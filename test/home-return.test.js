@@ -16,7 +16,8 @@ const HP = 'com.github.pbalazaar.homeplus';
 const IN_FRONT = [[1500, { appId: 'netflix' }], [2000, { appId: '' }]];
 const CLOSED = [[1930, { event: 'close', appId: 'netflix' }], [1940, { event: 'stop', appId: 'netflix' }]];
 
-/* the service, with subscriptions saying subs ({"<method>": [[ms, payload], ...]}, from when it subscribed) */
+/* the service, with subscriptions saying subs ({"<method>": [[ms, payload], ...]}, from when it subscribed; its watches
+ * at start-up all count from when it has made them, so one script's times can be read against another's) */
 async function start(subs, env = {}, config) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-return-'));
   fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix,youtube|YouTube,com.webos.app.livetv|Live TV');
@@ -68,6 +69,8 @@ describe('getting back to Home+', { concurrency: true }, () => {
       /* (45: the service's 50 ms timer can read a millisecond or two short here, as Node times it on libuv's
        * clock, not Date.now()'s; CI saw 49) */
       assert.ok(ms >= 45 && ms < 300, `launched ${ms} ms after the app quit (50 ms for another app to say it's coming)`);
+      /* (the service logs the takeover once SAM has answered, a moment after the launch) */
+      await until(() => /home takeover \(netflix quit\) ->/.test(t.log()), 2000, 'the takeover in the service log');
       assert.match(t.log(), /home takeover \(netflix quit\) -> com\.github\.pbalazaar\.homeplus ok/);
     } finally {
       await t.stop();

@@ -1,5 +1,19 @@
 // Minimal stand-in for webOS's webos-service module (preview harness only).
 const { EventEmitter } = require('events');
+// tests: the scripted answers of the subscriptions the service is making in one go (see subscribe)
+let together = null;
+function startTogether() { // in the order they're due, each its ms from now, however long setting them takes
+  const answers = together.sort((a, b) => a.ms - b.ms || a.n - b.n), at = Date.now();
+  together = null;
+  for (const { ms, uri, sub, payload } of answers) {
+    setTimeout(() => {
+      if (process.env.HOMEPLUS_PREVIEW_LUNA_LOG) {
+        require('fs').appendFileSync(process.env.HOMEPLUS_PREVIEW_LUNA_LOG, JSON.stringify({ uri, said: payload, t: Date.now() }) + '\n');
+      }
+      sub.emit('response', { payload });
+    }, Math.max(0, at + ms - Date.now()));
+  }
+}
 module.exports = class Service {
   constructor() { this.activityManager = { create() {} }; }
   register(method, handler) {
@@ -22,16 +36,15 @@ module.exports = class Service {
     if (uri.endsWith('/getForegroundAppInfo')) this.front = sub;
     if (app && uri.endsWith('/getForegroundAppInfo')) setImmediate(() => sub.emit('response', { payload: { appId: app } }));
     // tests: HOMEPLUS_PREVIEW_SUBSCRIPTIONS, what subscriptions say and when: {"<method>": [[ms, payload], ...]}, the
-    // ms from when the service subscribed (each is in HOMEPLUS_PREVIEW_LUNA_LOG too, as it comes)
+    // ms from when the service subscribed (each is in HOMEPLUS_PREVIEW_LUNA_LOG too, as it comes). Subscriptions it
+    // makes in one go (its watches at start-up) count from when it has made them all, so a busy machine pausing it
+    // between two can't change which of their answers comes first.
     const script = JSON.parse(process.env.HOMEPLUS_PREVIEW_SUBSCRIPTIONS || '{}')[uri.slice(uri.lastIndexOf('/') + 1)] || [];
-    for (const [ms, payload] of script) {
-      setTimeout(() => {
-        if (process.env.HOMEPLUS_PREVIEW_LUNA_LOG) {
-          require('fs').appendFileSync(process.env.HOMEPLUS_PREVIEW_LUNA_LOG, JSON.stringify({ uri, said: payload, t: Date.now() }) + '\n');
-        }
-        sub.emit('response', { payload });
-      }, ms);
+    if (script.length && !together) {
+      together = [];
+      process.nextTick(startTogether);
     }
+    for (const [ms, payload] of script) together.push({ ms, uri, sub, payload, n: together.length });
     return sub;
   }
   call(uri, params, cb) {
