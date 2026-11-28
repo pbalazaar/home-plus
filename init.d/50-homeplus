@@ -6,18 +6,31 @@
 # 1. Elevates the Home+ service so it can list/launch apps (idempotent).
 # 2. Starts the service. It watches the foreground app and replaces LG's home
 #    screen with Home+ - including at boot.
-# What it did goes to /var/lib/webosbrew/homeplus-boot.log (this boot's only).
+# What it did goes to /var/lib/webosbrew/homeplus-boot.log (this boot's; the one before is
+# homeplus-boot.log.1), and a line when it starts and one when it's done to homeplus-boots.log, the
+# start-ups' history the service keeps too (service/boot-history.js): a start-up with no line from
+# this script is one Homebrew Channel skipped its init.d in (its failsafe mode).
 
 APP=com.github.pbalazaar.homeplus
 SVC=$APP.service
 SVC_DIR=/media/developer/apps/usr/palm/services/$SVC
 ELEVATE=/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service
 LOG=/var/lib/webosbrew/homeplus-boot.log
+HISTORY=/var/lib/webosbrew/homeplus-boots.log
 
 # Home+'s service isn't installed (any more): stop, and leave the TV alone.
 [ -f "$SVC_DIR/service.js" ] || { echo "homeplus: $SVC_DIR isn't installed; nothing to do" >&2; exit 0; }
 
+# A line for the history, as the service writes them: "<UTC time> boot <boot id> up <seconds>s: <what>"
+BOOT=$(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null)
+note() {
+  up=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+  echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') boot ${BOOT:-?} up ${up:-?}s: $*" >> "$HISTORY"
+}
+
+[ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
 (
+  note "boot script started"
   echo "homeplus boot $(date)"
 
   if [ -x "$ELEVATE" ]; then
@@ -42,6 +55,10 @@ LOG=/var/lib/webosbrew/homeplus-boot.log
     sleep 2
   done
   if [ $i -lt 30 ]; then
-    request 30000 startup 2>/dev/null
+    reply=$(request 30000 startup 2>/dev/null | tr -d '\r')
+    echo "$reply"
+    note "boot script done: the service is up; startup: $(echo "$reply" | tr -d '\n')"
+  else
+    note "boot script done: the service didn't answer for a minute"
   fi
 ) >"$LOG" 2>&1 &

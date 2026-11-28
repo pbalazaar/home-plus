@@ -269,24 +269,26 @@ Change the timings, or turn any of these off, in **Settings → Display & OLED**
 **If Home+ won't open,** do the same by hand over SSH:
 
 ```sh
-rm -f /var/lib/webosbrew/init.d/50-homeplus /var/lib/webosbrew/homeplus-boot.log
+rm -f /var/lib/webosbrew/init.d/50-homeplus /var/lib/webosbrew/homeplus-boot.log* /var/lib/webosbrew/homeplus-boots.log
 rm -rf /var/lib/homeplus
 luna-send -n 1 luna://com.webos.appInstallService/dev/remove '{"id":"com.github.pbalazaar.homeplus"}'
 ```
 
 If you added the lginputhook keybinds, delete them in the LG Input Hook app.
 
-**If Home+ is removed another way** (from the Homebrew Channel, say), it can't tidy up after itself, but what it leaves behind does nothing. The boot script is a link into Home+'s package, so it goes with Home+, and the Homebrew Channel skips the link left behind. The Home, Settings and Input keybinds check for Home+ first, and without it open LG's home screen, Quick Settings and Input picker, as the buttons do without Home+. Its key filter stays in LG's compositor until the TV restarts, and does the same. What stays, to delete by hand if you like: those keybinds (in the LG Input Hook app), the link and its log (the first line above), and your settings, sign-ins and pictures (`/var/lib/homeplus`). Keybinds you made yourself for other buttons that open Home+ do nothing once it's gone, so delete those too.
+**If Home+ is removed another way** (from the Homebrew Channel, say), it can't tidy up after itself, but what it leaves behind does nothing. The boot script is a link into Home+'s package, so it goes with Home+, and the Homebrew Channel skips the link left behind. The Home, Settings and Input keybinds check for Home+ first, and without it open LG's home screen, Quick Settings and Input picker, as the buttons do without Home+. Its key filter stays in LG's compositor until the TV restarts, and does the same. What stays, to delete by hand if you like: those keybinds (in the LG Input Hook app), the link and its logs (the first line above), and your settings, sign-ins and pictures (`/var/lib/homeplus`). Keybinds you made yourself for other buttons that open Home+ do nothing once it's gone, so delete those too.
 
-If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot scripts after a crash during start-up, so the TV comes back without Home+'s.
+If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot scripts after a crash during start-up, so the TV comes back without Home+'s. Turning the TV off, or restarting it, in the first minute or so after turning it on counts as such a crash too. The next start-up then runs no boot script at all (not Home+'s, not LG Input Hook's, not anyone else's), the Home button opens LG's home screen, and the Homebrew Channel says "Failsafe mode" and offers to reboot. `/var/lib/webosbrew/homeplus-boots.log` shows those start-ups (see Troubleshooting).
 
 ## Troubleshooting
 
 - **Home+ is stuck on a setup screen:** press Try Again. If that doesn't help, these logs on the TV say why:
-  - `/tmp/homeplus-service.log`: the service.
+  - `/tmp/homeplus-service.log`: the service, since it last started (`homeplus-service.log.1`: the time before). A restart of the TV empties `/tmp`.
   - `homeplus-native.log`: the launcher's own log, inside its app sandbox. Find it with `find / -name homeplus-native.log`.
-  - `/var/lib/webosbrew/homeplus-boot.log`: the boot script, at the last start-up.
+  - `/var/lib/webosbrew/homeplus-boot.log`: the boot script, at the last start-up (`homeplus-boot.log.1`: the one before).
+  - `/var/lib/webosbrew/homeplus-boots.log`: every start-up, kept across restarts: when the boot script started and finished, and when the service started.
 - **The Home button still opens LG's home screen:** check **Settings → Remote → Home Button**. If you use lginputhook, restart the TV after changing its keybinds. With No Flash, `/tmp/homeplus-service.log` has a `key filter:` line, with the buttons it takes, whenever Home+ adds or changes its key filter.
+- **Now and then the TV starts without Home+:** look in `/var/lib/webosbrew/homeplus-boots.log`. A start-up whose line says "Home+'s boot script didn't run in this start-up" is one the Homebrew Channel started in failsafe mode (see above), usually because the TV was turned off within a minute of being turned on. Restart the TV once, and give it a minute before turning it off again.
 - **No Continue Watching:** sign in under **Settings → Accounts**, and make sure the app's tile is in the top row.
 - **A streaming app shows a glow, not what's popular:** check **Settings → Accounts → TMDB**, and that the app's name is one TMDB lists for your TV's country.
 - **"No Jellyfin server found":** the TV and the server must be on the same network, with the server's auto-discovery on (it is by default). Or give Home+ its address (see [Jellyfin](#jellyfin)).

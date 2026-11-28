@@ -38,13 +38,21 @@ test.before(async () => {
   fs.writeFileSync(path.join(initd, '50-homeplus'), '#!/bin/sh\n# Home+ 0.11\n', { mode: 0o755 });
   fs.writeFileSync(path.join(initd, '90-someone-else'), '#!/bin/sh\n', { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boot.log'), 'homeplus boot\n');
+  fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boot.log.1'), 'homeplus boot (the one before)\n');
+  /* the start-ups' history (service/boot-history.js), with this start-up's boot script in it, and the TV's /proc */
+  fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boots.log'), '2026-11-28T14:04:30Z boot 3f2a9c1e up 51s: boot script started\n');
+  fs.writeFileSync(path.join(dir, 'boot_id'), '3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n');
+  fs.writeFileSync(path.join(dir, 'uptime'), '54.12 100.00\n');
   bindsFile = path.join(dir, 'lginputhook', 'keybinds.json');
   fs.mkdirSync(path.dirname(bindsFile));
   fs.writeFileSync(bindsFile, JSON.stringify(Object.assign({
     773: { action: 'launch', id: 'com.github.pmiraka.homeplus' }, /* made in LG Input Hook's app, as the README said, for Home+ under its old id */
     139: { action: 'exec', command: `sh ${SCRIPT}` } /* made by Home+ 0.11 */
   }, theirs)));
-  svc = await startService(dir, { HOMEPLUS_APP_DIR: app, HOMEPLUS_INITD_DIR: initd, HOMEPLUS_INPUTHOOK_BINDS: bindsFile });
+  svc = await startService(dir, {
+    HOMEPLUS_APP_DIR: app, HOMEPLUS_INITD_DIR: initd, HOMEPLUS_INPUTHOOK_BINDS: bindsFile,
+    HOMEPLUS_BOOT_ID_FILE: path.join(dir, 'boot_id'), HOMEPLUS_UPTIME_FILE: path.join(dir, 'uptime')
+  });
 });
 
 test.after(async () => {
@@ -232,6 +240,32 @@ test('setup: FIFOs put at those names don\'t hold the service\'s start up', { sk
   }
 });
 
+test('setup: the service adds its start to the start-ups\' history, beside the boot script\'s log', async () => {
+  const history = path.join(dir, 'webosbrew', 'homeplus-boots.log');
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'service', 'package.json'), 'utf8')).version;
+  const said = fs.readFileSync(history, 'utf8'); /* (another test's service, on the same init.d, adds its start too) */
+  assert.match(said, /^2026-11-28T14:04:30Z boot 3f2a9c1e up 51s: boot script started\n/, 'added to');
+  assert.match(said, new RegExp(`\\n\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ boot 3f2a9c1e up 54s: service ${version.replace(/\./g, '\\.')} started\\n`));
+  const ours = said.split('\n').filter((l) => l.includes(' boot 3f2a9c1e ')).join('\n'); /* (the other's on this machine's /proc) */
+  assert.doesNotMatch(ours, /didn't run|no boot script/, 'the boot script ran in this start-up');
+});
+
+test('setup: the service\'s log of its start before is kept beside this one\'s', { skip: windows }, async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-setup-log-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  const logFile = path.join(d, 'homeplus-service.log');
+  fs.writeFileSync(logFile, 'the start before\n', { mode: 0o600 });
+  const s = await startService(d, { HOMEPLUS_LOG: logFile });
+  try {
+    assert.equal(fs.readFileSync(logFile + '.1', 'utf8'), 'the start before\n');
+    assert.equal(fs.statSync(logFile + '.1').mode & 0o777, 0o600, 'its own to read');
+    assert.doesNotMatch(fs.readFileSync(logFile, 'utf8'), /the start before/, 'this start\'s log begins anew');
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 /* last: it removes Home+ */
 test('setup: Remove Home+ takes away its boot script and log, its binds and its settings, and nothing else', async () => {
   const copy = () => { try { return fs.lstatSync(path.join(initd, '50-homeplus')).isFile(); } catch (e) { return false; } };
@@ -241,7 +275,8 @@ test('setup: Remove Home+ takes away its boot script and log, its binds and its 
   assert.equal(r.json.bootScript, true);
   assert.equal(r.json.inputhookBinds, 2);
   assert.throws(() => fs.lstatSync(path.join(initd, '50-homeplus')), /ENOENT/, 'the boot script');
-  assert.equal(fs.existsSync(path.join(dir, 'webosbrew', 'homeplus-boot.log')), false, 'its log');
+  for (const f of ['homeplus-boot.log', 'homeplus-boot.log.1', 'homeplus-boots.log'])
+    assert.equal(fs.existsSync(path.join(dir, 'webosbrew', f)), false, `its log: ${f}`);
   assert.ok(fs.existsSync(path.join(initd, '90-someone-else')), 'other boot scripts stay');
   assert.deepEqual(binds(), theirs);
   for (const f of ['homeplus-home.sh', 'homeplus-settings.sh', 'homeplus-input.sh'])

@@ -32,9 +32,12 @@ const service = new Service(pkg.name);
 process.on('uncaughtException', (e) => log('uncaught:', (e && e.stack) || e));
 process.on('unhandledRejection', (e) => log('unhandled rejection:', (e && e.stack) || e));
 
-// Diagnostics: /tmp/homeplus-service.log (cleared on each service start, capped at 256 KB; only ever
-// the service's own file: service/tmp.js). HOMEPLUS_LOG: tests keep theirs elsewhere.
+// Diagnostics: /tmp/homeplus-service.log (begun anew on each service start, the one before kept as
+// homeplus-service.log.1; capped at 256 KB; only ever the service's own files: service/tmp.js). A restart
+// of the TV empties /tmp: homeplus-boots.log keeps what each start-up did (service/boot-history.js).
+// HOMEPLUS_LOG: tests keep theirs elsewhere.
 const LOG = process.env.HOMEPLUS_LOG || '/tmp/homeplus-service.log';
+try { tmp.write(LOG + '.1', tmp.read(LOG)); } catch (e) { /* none yet in this start-up */ }
 try { tmp.write(LOG, ''); } catch (e) { /* ignore */ }
 function log(...parts) {
   const line = new Date().toISOString() + ' ' + parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join(' ') + '\n';
@@ -396,6 +399,12 @@ const APP_DIR = process.env.HOMEPLUS_APP_DIR || path.join(__dirname, '..', '..',
 const INITD_DIR = '/var/lib/webosbrew/init.d';
 const INITD = path.join(process.env.HOMEPLUS_INITD_DIR || INITD_DIR, '50-homeplus'); /* tests: elsewhere */
 const BOOT_LOG = path.join(path.dirname(INITD), '..', 'homeplus-boot.log'); /* the boot script's */
+const bootHistory = require('./boot-history')({
+  file: path.join(path.dirname(INITD), '..', 'homeplus-boots.log'), log,
+  write: (file, text) => writeFileAtomic(file, text, 0o644),
+  bootIdFile: process.env.HOMEPLUS_BOOT_ID_FILE, uptimeFile: process.env.HOMEPLUS_UPTIME_FILE /* tests: elsewhere */
+});
+if (isRoot()) bootHistory.start(pkg.version);
 
 // ---- Home Chooser (service/home-chooser.js), installed beside Home+: what Home+ did to the Home button is
 // undone (its LG Input Hook bind, Default Home App, No Flash, its key filter in Home Chooser's list), and
@@ -1077,7 +1086,10 @@ async function uninstall() {
   steps.defaultHome = true;
   await unmountRedirect().catch(() => {});
   steps.keyFilter = await keyFilter.remove().catch((e) => e.message); /* (out of the compositor's list; a reboot would do it too) */
-  try { [INITD, BOOT_LOG].forEach((f) => remove.rmSync(f, { force: true })); steps.bootScript = true; } catch (e) { steps.bootScript = e.message; }
+  try {
+    [INITD, BOOT_LOG, BOOT_LOG + '.1', bootHistory.file].forEach((f) => remove.rmSync(f, { force: true }));
+    steps.bootScript = true;
+  } catch (e) { steps.bootScript = e.message; }
   try { /* (binds left alone keep their scripts: they may run one) */
     steps.inputhookBinds = dropInputhookBinds();
     Object.keys(KEY_SCRIPTS).forEach((f) => remove.rmSync(f, { force: true }));

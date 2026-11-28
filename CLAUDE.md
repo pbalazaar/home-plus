@@ -31,7 +31,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Plex's PIN at plex.tv/link). `tools/native-preview/harness.js` mocks all three (`HOMEPLUS_PREVIEW_MEDIA`)
   and TMDB (`HOMEPLUS_PREVIEW_TMDB`). LG's generic backgrounds (`*default_background*`, `*_preview.png`)
   don't count as artwork: those apps get the icon glow.
-  Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`).
+  Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`; the start before's is
+  `.1`). What each start-up of the TV did, across restarts: `/var/lib/webosbrew/homeplus-boots.log`
+  (`service/boot-history.js`; the boot script adds its own lines), which tells a start-up whose boot script
+  Homebrew Channel skipped (its failsafe mode, see Known TV quirks).
 - `native/qml/` — the Control Center over other apps: QML that LG's compositor (surface-manager) runs as a
   system UI, as it runs LG's Quick Settings, opened by the service on the Settings key when Home+ isn't in
   front (`systemUIManager/launch` with our own `main` and `windowType: _WEBOS_SYSTEM_UI_TYPE_OVERLAY`; the
@@ -199,8 +202,9 @@ appears in your own SSH command line** — it kills the session. Use:
   package (replacing the copy 0.11.1 and older made): Homebrew Channel's publishing rules want a link,
   so the script goes with the package. The C3's run-parts (busybox 1.35) skips the dead link left
   after a plain uninstall with one stderr line and runs the rest (exit 0; tried on the TV). The
-  script logs the last boot to `/var/lib/webosbrew/homeplus-boot.log` (not /tmp: the rules ask for it
-  there) and stops if Home+'s service isn't installed.
+  script logs the last boot to `/var/lib/webosbrew/homeplus-boot.log` (the one before: `.1`; not /tmp: the
+  rules ask for it there), a line when it starts and one when it's done to `homeplus-boots.log`, and stops
+  if Home+'s service isn't installed.
 - The Home button is left alone (`homeMode` "off") until the launcher has asked
   "Use Home+ as Your Home Screen?" once (`homeAsked` in config.json). Settings has the switch.
 - Home Chooser (`org.webosbrew.homechooser`, webosbrew/apps-repo#330; `service/home-chooser.js`): while its
@@ -236,6 +240,14 @@ appears in your own SSH command line** — it kills the session. Use:
   `HOMEPLUS_PREVIEW_OLD=1` (the old Home+'s service answers: "Uninstall the Old Home+").
 
 ## Known TV quirks
+- Homebrew Channel's startup (`/var/lib/webosbrew/startup.sh`, about 25 s into a C3's start-up) sets
+  `/var/luna/preferences/webosbrew_failsafe`, runs init.d (run-parts, one script after another), and removes it
+  10 s after the last one. A start-up cut off in between (a crash, or the TV turned off or restarted in its
+  first minute or so: every power-off is a full shutdown with Quick Start+ off) makes the next one failsafe.
+  That start-up runs no init.d script and starts telnetd. It shows the toast "Failsafe mode!", then, 15 s later
+  and with the flag gone, an alert whose first button, "Reboot now", restarts the TV (`machineReboot`). Slow
+  scripts before `50-homeplus` lengthen the window and hold Home+'s start back. Nothing of this stays after
+  a restart but `homeplus-boots.log`.
 - Drawing on the C3 (Mali-G52 MC3, r46p0; measured with `perf.c`): the screen refreshes at 60 Hz, but after
   50 Hz video (an IPTV channel) it stays at 50 Hz, frames 20 ms apart, and SDL still says 60. `SDL_GL_SwapWindow`
   returns at once and the wait for a refresh is in the frame's first draw to the screen (a free buffer), so
