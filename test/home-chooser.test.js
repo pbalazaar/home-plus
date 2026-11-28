@@ -9,6 +9,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const createHomeChooser = require('../service/home-chooser');
+const { rmSync } = require('../service/remove'); /* (runtime.test.js runs this file on the TV's Node too: no fs.rmSync before 14.14) */
+const { mkdirSync: mkdirs } = require('../service/mkdir'); /* (nor mkdirSync's recursive before 10.12) */
 const { startService, sleep, until, last } = require('./helpers');
 
 const { ID, releaseMajor } = createHomeChooser;
@@ -22,10 +24,10 @@ const CONFIGD = { getConfigs: [[100, { returnValue: true, subscribed: true, conf
 
 const tempDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `homeplus-${name}-`));
 function install(appsDir) {
-  fs.mkdirSync(path.join(appsDir, ID), { recursive: true });
+  mkdirs(path.join(appsDir, ID));
   fs.writeFileSync(path.join(appsDir, ID, 'appinfo.json'), JSON.stringify({ id: ID, title: 'Home Chooser' }));
 }
-const uninstall = (appsDir) => fs.rmSync(path.join(appsDir, ID), { recursive: true, force: true });
+const uninstall = (appsDir) => rmSync(path.join(appsDir, ID), { recursive: true, force: true });
 const chooserFor = (appsDir, releaseFile, more = {}) =>
   createHomeChooser(Object.assign({ luna: async () => ({ returnValue: true }), log: () => {}, appsDir, releaseFile, onChange: () => {} }, more));
 
@@ -52,7 +54,7 @@ test('home chooser: it keeps the key filter list on webOS 4 and 6 to 9, and on a
       assert.equal(at(text), owns, String(text));
     }
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -69,7 +71,7 @@ test('home chooser: asking for Home+ opens Home Chooser with the request, only w
     answer = { returnValue: false, errorText: 'refused' };
     await assert.rejects(hc.request(HP), /didn't open: refused/);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -89,7 +91,7 @@ test('home chooser: it\'s told when Home Chooser comes and goes, and at start wh
     await until(() => said.length === 3, 4000, 'told it came');
     assert.deepEqual(said, [true, false, true]);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -99,7 +101,7 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
   const dir = tempDir(name);
   fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix,com.webos.app.home|Home');
   const appsDir = path.join(dir, 'apps'), hook = path.join(dir, 'lginputhook'), lunaLog = path.join(dir, 'luna.log');
-  fs.mkdirSync(path.join(appsDir, HP), { recursive: true });
+  mkdirs(path.join(appsDir, HP));
   if (chooser) install(appsDir);
   fs.writeFileSync(path.join(dir, 'starfish-release'), release);
   if (binds) {
@@ -126,7 +128,7 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
     config: () => JSON.parse(fs.readFileSync(path.join(dir, 'config', 'config.json'), 'utf8')),
     async stop() {
       await svc.stop();
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     }
   };
 }
@@ -170,7 +172,7 @@ test('home chooser: with it installed, Home+ leaves the Home button to it, and a
     assert.match(system.json.errorText, /Home Chooser/);
   } finally {
     await t.stop();
-    fs.rmSync(request + '.response', { force: true });
+    rmSync(request + '.response', { force: true });
   }
 });
 
