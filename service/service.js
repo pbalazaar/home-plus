@@ -357,12 +357,45 @@ async function mountRedirect() {
 }
 
 async function unmountRedirect() {
-  if (!redirectTarget) return;
+  if (!redirectTarget) return unmountLeftRedirect();
   const r = await run('umount', [redirectTarget]);
   if (r.err) throw new Error('could not unmount LG Home redirect: ' + (r.out.trim() || r.err.message));
   log('no-flash mode off');
   redirectTarget = null;
   await luna(APPMGR + '/closeByAppId', { id: LG_HOME });
+}
+
+// A redirect an earlier run of the service left: an update stops the service without unmounting it (a
+// reboot drops it), and this run may not use No Flash (Home Chooser came meanwhile, say). It's Home+'s by
+// the page it shows: in /proc/self/mountinfo, the bind on top at LG home's page has Home+'s
+// home-redirect.html for its root (the path in its file system). Anyone else's bind stays, and so does
+// Home+'s under someone else's (umount takes the top one). One that won't unmount is said in the log, and
+// tried again at the next change.
+const unoctal = (s) => s.replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8)));
+async function leftRedirect() {
+  if (!(await redirectAvailable())) return null;
+  let table = '';
+  try { table = fs.readFileSync('/proc/self/mountinfo', 'utf8'); } catch (e) { return null; }
+  const main = lgHomeChecked.main;
+  /* "36 25 179:12 /lib/homeplus/home-redirect.html <LG home's page> rw,relatime - ext4 /dev/... rw", in mount order */
+  const top = table.split('\n').map((l) => l.split(' ')).filter((f) => f.length > 4 && unoctal(f[4]) === main).pop();
+  return top && path.basename(unoctal(top[3])) === 'home-redirect.html' ? main : null;
+}
+
+async function unmountLeft() {
+  const target = await leftRedirect();
+  if (!target) return;
+  const r = await run('umount', [target]);
+  if (r.err) return log('no-flash: the redirect an earlier run left stays mounted:', r.out.trim() || r.err.message);
+  log('no-flash: unmounted the redirect an earlier run left on', target);
+  await luna(APPMGR + '/closeByAppId', { id: LG_HOME }); /* (its next start loads its own page) */
+}
+/* one look at a time: at start, Home Chooser's word and the start's own can come together (LG's app list can
+ * take seconds then), and two looks would unmount twice */
+let leftUnmount = null;
+function unmountLeftRedirect() {
+  const done = () => { leftUnmount = null; };
+  return leftUnmount || (leftUnmount = unmountLeft().then(done, (e) => { done(); log('no-flash:', e.message); }));
 }
 
 // Until the launcher has asked "Use Home+ as your home screen?", the Home button is left alone. While Home
@@ -638,7 +671,9 @@ function upgradeBinds() {
   const binds = readBinds();
   if (!binds) return; /* not JSON (being written, say): left alone */
   if (Object.entries(binds).some(([k, b]) => ourBind(b, k))) writeKeyScripts(); /* (an update may change them) */
-  const keys = Object.keys(OLD_BINDS).filter((k) => binds[k] && OLD_BINDS[k](binds[k]));
+  /* (not the Home key's while Home Chooser is installed: the button is Home Chooser's, so a bind made there for
+   * Home+ isn't made Home+'s, and stays as it was made) */
+  const keys = Object.keys(OLD_BINDS).filter((k) => binds[k] && OLD_BINDS[k](binds[k]) && !(k === HOME_KEY && homeChooser.installed()));
   if (!keys.length) return;
   for (const k of keys) binds[k] = OUR_BINDS[k];
   writeBinds(binds);

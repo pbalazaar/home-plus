@@ -217,7 +217,11 @@ appears in your own SSH command line** — it kills the session. Use:
 - Home Chooser (`org.webosbrew.homechooser`, webosbrew/apps-repo#330; `service/home-chooser.js`): while its
   appinfo.json is beside Home+'s folder, `homeMode` is "chooser" and the Home button is Home Chooser's. No watch
   takeover, no return when an app quits, none after standby, no `startup` launch, no No Flash, no Default Home
-  (refused; on when it came: turned off), and Home+'s LG Input Hook Home bind (773) is dropped. Home+ is one of its
+  (refused; on when it came: turned off), and Home+'s LG Input Hook Home bind (773) is dropped (a "Launch App: Home+"
+  made there meanwhile isn't upgraded by `upgradeBinds`: it stays as it was made). A No Flash redirect an earlier run
+  left (an update stops the service without unmounting) is unmounted too: `leftRedirect()` takes the top bind at LG
+  Home's page in `/proc/self/mountinfo` for Home+'s only if its root is Home+'s `home-redirect.html`, so no one else's
+  goes (in tests the harness reads `<dir>/mountinfo` for that table). Home+ is one of its
   launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
   first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
   the owner. On webOS 4 and 6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it

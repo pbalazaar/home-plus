@@ -489,12 +489,19 @@ if (process.env.HOMEPLUS_PREVIEW_REDIRECT) {
   fs.writeFileSync(path.join(folder, 'index.html'), 'LG Home');
   global.__stubApps.push({ id: 'com.webos.app.home', folderPath: folder });
   const read = fs.readFileSync;
-  fs.readFileSync = (file, ...args) => file === '/proc/mounts' ? '' : read(file, ...args);
+  /* /proc/self/mountinfo: a test's assets/mountinfo (binds an earlier run left, say), or nothing */
+  const mountinfo = path.join(assets, 'mountinfo');
+  fs.readFileSync = (file, ...args) => file === '/proc/mounts' ? ''
+    : file === '/proc/self/mountinfo' ? (fs.existsSync(mountinfo) ? read(mountinfo, ...args) : '') : read(file, ...args);
   const cp = require('child_process'), exec = cp.execFile;
   cp.execFile = (cmd, args, cb) => {
     if (cmd !== 'mount' && cmd !== 'umount') return exec(cmd, args, cb);
     fs.appendFileSync(path.join(assets, 'mount-calls'), JSON.stringify({ cmd, args }) + '\n');
     const fail = cmd === 'umount' && fs.existsSync(path.join(assets, 'fail-umount'));
+    if (!fail && cmd === 'umount' && fs.existsSync(mountinfo)) { /* the top bind there goes from the table */
+      const lines = read(mountinfo, 'utf8').split('\n'), at = lines.map((l) => l.split(' ')[4]).lastIndexOf(args[0]);
+      if (at >= 0) fs.writeFileSync(mountinfo, lines.filter((l, i) => i !== at).join('\n'));
+    }
     setImmediate(() => cb(fail ? new Error('simulated unmount failure') : null, '', ''));
   };
 }

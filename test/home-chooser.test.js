@@ -96,10 +96,13 @@ test('home chooser: it\'s told when Home Chooser comes and goes, and at start wh
 });
 
 /* The real service, with Home Chooser installed (chooser) or not yet (install() later), on webOS release.
- * binds(hook): LG Input Hook's binds (none: it isn't installed); config: config.json to start with. */
-async function service(name, { chooser = true, release = 'Rockhopper release 9.2.1-2608 (x)', binds, config, subs = {}, env = {} } = {}) {
+ * binds(hook): LG Input Hook's binds (none: it isn't installed); config: config.json to start with; apps: the
+ * TV's apps (apps.txt); before(dir): anything else the test folder needs before the service starts. */
+async function service(name, { chooser = true, release = 'Rockhopper release 9.2.1-2608 (x)', binds, config, subs = {}, env = {},
+  apps = 'netflix|Netflix,com.webos.app.home|Home', before } = {}) {
   const dir = tempDir(name);
-  fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix,com.webos.app.home|Home');
+  fs.writeFileSync(path.join(dir, 'apps.txt'), apps);
+  if (before) before(dir);
   const appsDir = path.join(dir, 'apps'), hook = path.join(dir, 'lginputhook'), lunaLog = path.join(dir, 'luna.log');
   mkdirs(path.join(appsDir, HP));
   if (chooser) install(appsDir);
@@ -122,6 +125,7 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
   const calls = () => (fs.existsSync(lunaLog) ? fs.readFileSync(lunaLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   return {
     dir, appsDir, svc, calls,
+    said: () => (fs.existsSync(path.join(dir, 'service.log')) ? fs.readFileSync(path.join(dir, 'service.log'), 'utf8') : ''),
     launches: (id) => calls().filter((c) => c.uri === 'luna://com.webos.applicationManager/launch' && c.params && c.params.id === id),
     sets: () => calls().filter((c) => c.uri.endsWith('/setConfigs')),
     binds: () => JSON.parse(fs.readFileSync(path.join(hook, 'keybinds.json'), 'utf8')),
@@ -225,6 +229,57 @@ test('home chooser: Default Home App goes back to LG Home when Home Chooser come
     await until(async () => (await t.svc.call('GET', '/api/home')).json.defaultHomeEnabled === false, 5000, 'Default Home off');
     assert.equal((await t.svc.call('GET', '/api/home')).json.mode, 'chooser');
     assert.equal(last(t.calls().filter((c) => c.uri.endsWith('/setDefaultApp'))).params.appId, 'com.webos.app.home');
+  } finally {
+    await t.stop();
+  }
+});
+
+/* No Flash left mounted by an earlier run (an update stops the service without unmounting it), and Home Chooser
+ * installed since: Home+'s redirect over LG Home's page goes, and no one else's bind does. LG Home here is a web
+ * app whose page can be redirected (the C3's is native), and /proc/self/mountinfo is the test's. */
+test('home chooser: No Flash an earlier run left mounted is unmounted, and no one else\'s bind', async () => {
+  const bind = (id, root, at) => `${id} 25 179:12 ${root} ${at} rw,relatime - ext4 /dev/mmcblk0p12 rw`;
+  for (const other of [null, '/other/page.html']) {
+    const t = await service('hc-left', { apps: 'netflix|Netflix', env: { HOMEPLUS_PREVIEW_REDIRECT: '1' },
+      config: { homeAsked: true, homeMode: 'redirect' },
+      before: (dir) => {
+        const page = path.join(dir, 'lg-home', 'index.html');
+        fs.writeFileSync(path.join(dir, 'mountinfo'), [bind(30, '/homechooser-runtime/home-gate', '/usr/bin/com.webos.app.home'),
+          bind(36, '/lib/homeplus/home-redirect.html', page)].concat(other ? [bind(40, other, page)] : []).join('\n') + '\n');
+      } });
+    const page = path.join(t.dir, 'lg-home', 'index.html'), callsFile = path.join(t.dir, 'mount-calls');
+    const mounts = () => (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+    const closes = () => t.calls().filter((c) => c.uri.endsWith('/closeByAppId') && c.params && c.params.id === 'com.webos.app.home');
+    try {
+      if (other) await until(() => t.said().includes('Home Chooser is installed'), 5000, 'Home Chooser seen');
+      else await until(() => t.said().includes('unmounted the redirect an earlier run left'), 5000, 'the redirect unmounted');
+      /* (Settings saving the Home button looks again, and answers once it has) */
+      const saved = await t.svc.call('POST', '/api/home', { body: { asked: true } });
+      assert.equal(saved.status, 200, JSON.stringify(saved.json));
+      assert.deepEqual(mounts(), other ? [] : [{ cmd: 'umount', args: [page] }], other ? 'the bind on top isn\'t Home+\'s' : 'once, LG Home\'s page');
+      assert.equal(closes().length, other ? 0 : 1, 'LG Home closed so that it loads its own page');
+      const home = (await t.svc.call('GET', '/api/home')).json;
+      assert.equal(home.mode, 'chooser');
+      assert.equal(home.noFlashActive, false);
+    } finally {
+      await t.stop();
+    }
+  }
+});
+
+/* LG Input Hook's "Launch App: Home+" on Home, made while Home Chooser is installed: Home+ makes its other binds its
+ * own, as ever, but not that one (the Home button is Home Chooser's), and doesn't take it away either */
+test('home chooser: a Home bind made for Home+ while it\'s installed stays as it was made', async () => {
+  const t = await service('hc-bind', { binds: () => ({}) });
+  const hook = path.join(t.dir, 'lginputhook');
+  try {
+    await until(() => t.said().includes('Home Chooser is installed'), 5000, 'Home Chooser seen');
+    await sleep(300); /* (what it does then: the Home bind Home+ had goes) */
+    fs.writeFileSync(path.join(hook, 'keybinds.json'), JSON.stringify({ 773: { action: 'launch', id: HP },
+      139: { action: 'exec', command: `sh ${path.join(__dirname, '..', 'service', 'settings-key.sh')}` } }));
+    await until(() => (t.binds()['139'] || {}).command === `sh ${path.join(hook, 'homeplus-settings.sh')}`, 5000, '0.11\'s Settings bind made Home+\'s');
+    await sleep(800);
+    assert.deepEqual(t.binds()['773'], { action: 'launch', id: HP });
   } finally {
     await t.stop();
   }
