@@ -22,7 +22,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Stremio + Trakt (`service.js`, `trakt.js`), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
   on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`), or an app's own recommendations from LG's
   `getAllContents` (`recommendations.js`; hold OK on the app, Hide Recommendations: prefs
-  `hiddenRecommendations`, its ids, and TMDB's are shown instead). The launcher shows each as a Top Shelf
+  `hiddenRecommendations`, its ids, and TMDB's are shown instead), or, signed in, new videos from the owner's
+  YouTube subscriptions in YouTube's (`youtube.js`, see Known TV quirks). The launcher shows each as a Top Shelf
   carousel (one title at a time, turning every 10 s unless Settings keeps it still; Up then Left/Right steps through).
   The Control Center (`control.js`, `/api/control`, luna `control`) uses tvpower (`power/powerOff`,
   `power/turnOffScreen` with `standbyMode: "active"`: "passive" can't bring the picture back), settingsservice
@@ -31,8 +32,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   JSON-RPC on 127.0.0.1:8090, PicCap's capture over its luna service); the list on show is `controlCenter`
   in config.json (editable from the launcher: hold OK in the Control Center). Sign-ins
   are codes/QR codes approved on another device (Stremio's link.stremio.com, Jellyfin Quick Connect,
-  Plex's PIN at plex.tv/link). `tools/native-preview/harness.js` mocks all three (`HOMEPLUS_PREVIEW_MEDIA`)
-  and TMDB (`HOMEPLUS_PREVIEW_TMDB`). LG's generic backgrounds (`*default_background*`, `*_preview.png`)
+  Plex's PIN at plex.tv/link, Google's code at google.com/device). `tools/native-preview/harness.js` mocks all three
+  (`HOMEPLUS_PREVIEW_MEDIA`), TMDB (`HOMEPLUS_PREVIEW_TMDB`) and Google (`HOMEPLUS_PREVIEW_YOUTUBE`, on 47903: 47902 is
+  the stand-in HyperHDR's). LG's generic backgrounds (`*default_background*`, `*_preview.png`)
   don't count as artwork: those apps get the icon glow.
   Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`; the start before's is
   `.1`). What each start-up of the TV did, across restarts: `/var/lib/webosbrew/homeplus-boots.log`
@@ -394,8 +396,17 @@ appears in your own SSH command line** — it kills the session. Use:
   "Recommended on YouTube": 5 videos whose pictures are LG's (`eic.imagesvc.lgtvcommon.com/homeprv/
   youtube.leanback.v4/IT/1/...`), one `parentCsn` in every link (`v=<id>&launch=launcher&...`), music videos for
   Italy, the store country, on 2026-11-28: they look like a list for the country, not the owner's. The owner's
-  own can't be had: YouTube's API deprecated `activities.list`'s `home` (it gives what a signed-out visitor sees),
-  and its TV app's private API is out.
+  own feed can't be had: YouTube's API deprecated `activities.list`'s `home` (it gives what a signed-out visitor
+  sees), and its TV app's private API is out. The owner's subscriptions can (`youtube.js`): the Data API v3 with a
+  Google Cloud project and "TVs and Limited Input devices" client of the owner's own (pasted on the keys page; the
+  console shows a new client's secret only once), signed in with Google's device flow, `youtube.readonly`. A
+  project left in Testing gets refresh tokens that die after 7 days: it must be published (unverified is fine for
+  one person, past Google's warning). Every call costs 1 unit of 10,000 a day: subscriptions.list (50 a page),
+  one or two playlistItems.list per channel (`UULF`, then `UU`), videos.list (50 ids a call), so a list is kept 30
+  minutes at least, longer as the last one cost more (7,000 units a day at most). A channel's `UULF` + id list is
+  its Videos tab (no Shorts, no live), undocumented: where it's missing, `UU` + id (all uploads) less anything up
+  to 3 minutes. A video opens as the row's links do, `deeplinkingParams` `{target: '$CONTENTID', value: 'v=<id>'}`
+  (their `v=<id>` without the rest; not yet tried on the C3).
 
 ## Open items
 - Confirm the colour keys on a remote that has them.

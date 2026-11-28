@@ -29,7 +29,7 @@
 
 ## What it does
 
-- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin and Plex show what you're partway through; streaming apps show what's popular on them (with a free TMDB key); other apps get a glow taken from their icon.
+- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin and Plex show what you're partway through; streaming apps show what's popular on them (with a free TMDB key), and YouTube new videos from your subscriptions; other apps get a glow taken from their icon.
 - **Liquid Glass:** the dock, clock, buttons and menus bend the light at their edges and blur only what sits behind text. Focused tiles lift, sway and catch a moving light. The Magic Remote pointer steers that light.
 - **App tiles:** like iOS 26's, every app can show its own colours, sit on a dark tile, or turn to glass: clear, or tinted in one of ten colours.
 - **Motion and sound:** everything moves on springs, and menus grow out of the button that opened them. A soft click plays when focus moves, played the way tvOS plays its own: deeper on bigger items, softer when you move fast, and from where the focus is, in stereo. **Settings → General → Sounds** turns it off.
@@ -214,9 +214,22 @@ Home+ checks the key with TMDB before keeping it, and `{"key":""}` removes it. T
 
 Apps that publish clickable recommendations show those titles in Top Shelf. **OK** opens a recommendation in its app. Home+ adds TMDB details only when TMDB also lists that title on the app in your TV's country. Unverified matches keep the app's own artwork and title. Availability data comes from [JustWatch](https://www.justwatch.com) through TMDB. Top Shelf Details set to Off skips these title lookups.
 
-Don't want an app's recommendations? Hold **OK** on the app and choose **Hide Recommendations**. Its Top Shelf then shows what Home+ shows for an app that publishes none: what's popular on it, or what's trending. **Show Recommendations**, in the same place, brings them back. YouTube's, for one, look like a list for your TV's LG store country rather than yours, and YouTube doesn't let other apps read your own (its API's home feed now gives what a signed-out visitor sees).
+Don't want an app's recommendations? Hold **OK** on the app and choose **Hide Recommendations**. Its Top Shelf then shows what Home+ shows for an app that publishes none: what's popular on it, or what's trending. **Show Recommendations**, in the same place, brings them back. YouTube's, for one, look like a list for your TV's LG store country rather than yours; for your own, sign in to YouTube ([below](#youtube-subscriptions)).
 
 For apps without compatible recommendations, Home+ shows the 10 most popular films and series TMDB lists for that service. These are refreshed every 12 hours; **OK** opens the app and names the title to search for.
+
+### YouTube subscriptions
+
+![New videos from your subscriptions in YouTube's Top Shelf](preview/native-youtube-subscriptions.png)
+
+Signed in to YouTube, its Top Shelf shows new videos from the channels you subscribe to, newest first, without Shorts or live streams. **OK** plays one in the YouTube app. YouTube doesn't give other apps your home feed, but it does give your subscriptions, through a free Google Cloud project of your own:
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project. In **APIs & Services → Library**, find **YouTube Data API v3** and enable it.
+2. Open **Google Auth Platform** (the OAuth consent screen) and get started: an app name, your email, and **External** as its audience. Then, in **Audience**, choose **Publish app**. Google signs an app still in Testing out after 7 days, so publish it before you sign in.
+3. In **Clients**, create a client of the type **TVs and Limited Input devices**. Copy its Client ID and Client secret: Google shows the secret only once.
+4. On the TV, go to **Settings → Accounts → YouTube** and scan the QR code with your phone, on the same network as the TV. Paste the Client ID and secret into the page it opens.
+5. Go to **Settings → Accounts → YouTube** again, then enter the code it shows at <https://www.google.com/device>. Your app isn't one Google has reviewed, so it says it hasn't verified it: choose **Advanced**, then **Go to** your app's name.
+
+Home+ asks Google only to view your YouTube account. It takes up to 200 of your subscriptions and each one's three newest videos, and shows the 15 newest. A project may spend 10,000 units a day and each channel costs one or two, so the list is fetched when you focus YouTube, no more than every 30 minutes (less often with many subscriptions). **Settings → Accounts → YouTube** signs out; YouTube's Top Shelf then shows its own recommendations again, or what's trending if you've hidden them.
 
 ## Home button
 
@@ -308,17 +321,18 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 **Why does LG's home screen flash when I press Home?** Without [No Flash](#home-button), Home+ can only replace LG's home screen once it has appeared. With it, the Home button opens Home+ directly.
 
-**Why do I need my own TMDB or Trakt key?** Home+ doesn't come with keys of its own, so each TV uses its own. Both are free, and you paste them on your phone from a QR code, with no typing on the TV. Plex, Jellyfin and Stremio need no key.
+**Why do I need my own TMDB, Trakt or Google keys?** Home+ doesn't come with keys of its own, so each TV uses its own. They're free, and you paste them on your phone from a QR code, with no typing on the TV. Plex, Jellyfin and Stremio need no key.
 
 **Does it work on my TV?** Maybe. Besides the author's LG C3 (webOS 9.2.1), people have tried it on an LG C1 (webOS 6) and an LG C4 (webOS 26); other models and versions are untested. [COMPATIBILITY.md](COMPATIBILITY.md) has the list, and a report from your TV, good or bad, adds to it.
 
 ## Privacy and security
 
-- **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin server, and TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key. With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin and Plex artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start a Jellyfin sign-in.
-- **Signing out:** Settings → Accounts signs out of Stremio and ends Home+'s session on your Jellyfin server. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access.
+- **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin server, TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key, and Google (`oauth2.googleapis.com`, `www.googleapis.com`, and `i.ytimg.com` for the videos' pictures) if you sign in to YouTube. With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin and Plex artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start a Jellyfin sign-in.
+- **Signing out:** Settings → Accounts signs out of Stremio, ends Home+'s session on your Jellyfin server, and ends its access to your YouTube account at Google. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access. Google lists your YouTube app on [its security settings page](https://security.google.com/settings/security/permissions), where you can remove its access too.
+- **YouTube:** Home+ uses YouTube API Services, so signing in to YouTube means you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms), and [Google's Privacy Policy](https://policies.google.com/privacy) applies. The videos' list is kept in memory only.
 - **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, and the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB). Both are readable only by root, and **Remove Home+** deletes them.
 - **The local API:** the service runs as root and answers only on `127.0.0.1`. Every request needs a token the service writes into Home+'s app folder, and requests from web pages and other hosts are refused.
-- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB or Trakt), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key and Trakt's Client ID (and an optional older app's Client Secret), nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes.
+- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt or YouTube), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret) and your Google client's ID and secret, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes.
 - **The Control Center over other apps:** its glass is made from frames of the video, which only exist while it's open. They're kept in memory (`/tmp/homeplus-cc`), readable only by root, and deleted when it closes. Nothing is saved or sent anywhere. LG's compositor runs it from Home+'s app folder.
 
 ## Building from source

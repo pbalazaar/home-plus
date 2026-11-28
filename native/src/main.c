@@ -459,6 +459,10 @@ int main(int argc, char **argv)
             S.trakt_poll = 0;
             net_get_json("/api/trakt/status", TAG_TRAKT_STATUS, 0, 0);
         }
+        if (S.youtube_poll && now >= S.youtube_poll) {
+            S.youtube_poll = 0;
+            net_get_json("/api/youtube/status", TAG_YOUTUBE_STATUS, 0, 0);
+        }
         if (S.media_poll && now >= S.media_poll) {
             char path[48];
             S.media_poll = 0;

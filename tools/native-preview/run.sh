@@ -75,7 +75,7 @@ case "${HOMEPLUS_PREVIEW_SCENE:-}" in
   remote-chooser) chooser HOMEPLUS_PREVIEW=1; shot remote-chooser "UODDDDROR" 4800; exit 0 ;;
   pointer-entry)
     pointer_case pointer-home netflix "......ML.X.YVJC" "500,850 800,850"
-    pointer_case pointer-home-move youtube "......ML.X.YVJMC" "500,850 800,850 500,850"
+    pointer_case pointer-home-move youtube.leanback.v4 "......ML.X.YVJMC" "500,850 800,850 500,850"
     pointer_case pointer-cold netflix "......VJC" "800,850"
     exit 0 ;;
   "") ;;
@@ -154,6 +154,16 @@ service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATI
 shot recommendations-sheet "......H" 4000
 shot recommendations-hidden "......H.DDO" 7000
 shot recommendations-show-sheet "......H" 4000
+# YouTube signed in (a stand-in Google), its own recommendations hidden, as on the C3: new videos from your
+# subscriptions in its Top Shelf (the keys wait for the app list), the second one, and its menu, with no Show
+# Recommendations while they show; then not signed in yet: Settings -> Accounts, and the code its sign-in shows
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_YOUTUBE=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false,"hiddenRecommendations":["youtube.leanback.v4"]}'
+shot youtube-subscriptions "......R" 5000
+shot youtube-browse "......R......UR" 5600
+shot youtube-sheet "......R....H" 4800
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_YOUTUBE=signin
+shot youtube-accounts "UODDDDRODDDDDODDDD" 5200
+shot youtube-signin "UODDDDRODDDDDODDDDO" 6400
 # streaming apps: what's popular on them (a mock TMDB), turning, and stepping through with Up
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1
 shot popular "" 5200

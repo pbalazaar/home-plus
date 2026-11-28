@@ -231,8 +231,10 @@ void open_app_sheet(void)
         snprintf(t, sizeof t, "Sign In to %s", SRC_NAME[src]);
         sheet_add(t, ACT_MEDIA_LINK, src, 0);
     }
-    if (is_recs_hidden(a->id)) sheet_add_app("Show Recommendations", ACT_RECS, a->id, 0);
-    else if (a->feat_recs) sheet_add_app("Hide Recommendations", ACT_RECS, a->id, 0); /* its own, in its Top Shelf */
+    if (!a->feat_subs) { /* (your YouTube subscriptions aren't its recommendations: Settings -> Accounts signs out) */
+        if (is_recs_hidden(a->id)) sheet_add_app("Show Recommendations", ACT_RECS, a->id, 0);
+        else if (a->feat_recs) sheet_add_app("Hide Recommendations", ACT_RECS, a->id, 0); /* its own, in its Top Shelf */
+    }
     sheet_add("Hide App", ACT_HIDE, 0, 0); /* not red: Hidden gives it back */
     if (a->removable) sheet_add_app("Delete App", ACT_DELETE_ASK, a->id, 1); /* from the TV, like tvOS's */
     sheet_add("Cancel", ACT_CANCEL, 0, 0);

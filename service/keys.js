@@ -1,5 +1,5 @@
-// The keys page: TMDB's key and Trakt's Client ID (and an older app's optional Secret), pasted on a phone rather than typed with
-// the remote. The TV shows a QR code (qr.js) for a link to this page, served on the local network
+// The keys page: TMDB's key, Trakt's Client ID (and an older app's optional Secret) and a Google client's ID and secret for
+// YouTube (youtube.js), pasted on a phone rather than typed with the remote. The TV shows a QR code (qr.js) for a link to this page, served on the local network
 // while it's asked for: on a port of its own, at a path no one can guess (128 random bits), and only
 // until the keys are saved or KEYS_TTL_MS goes by. The service's own API stays on 127.0.0.1.
 'use strict';
@@ -27,7 +27,7 @@ function lanAddress() {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function page({ tmdbSet, traktSet, notes = [], done = false }) {
+function page({ tmdbSet, traktSet, youtubeSet, notes = [], done = false }) {
   const note = notes.map((n) => `<p class="${n.ok ? 'ok' : 'err'}">${esc(n.text)}</p>`).join('');
   const form = done ? '<p>You can close this page.</p>' : `
 <form method="post">
@@ -41,6 +41,13 @@ function page({ tmdbSet, traktSet, notes = [], done = false }) {
   <code>http://localhost</code> as its reply URI, then copy its Client ID.</p>
   <label>Client ID<input name="traktClientId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <label>Client Secret (optional, for older apps)<input name="traktClientSecret" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <h2>YouTube <span>${youtubeSet ? 'set up' : 'not set up'}</span></h2>
+  <p>New videos from your subscriptions in YouTube's Top Shelf. In the
+  <a href="https://console.cloud.google.com/">Google Cloud console</a>, make a project, turn on the YouTube Data API v3,
+  and create an OAuth client of the type &ldquo;TVs and Limited Input devices&rdquo;. Copy its Client ID and secret.
+  The README's YouTube section has every step.</p>
+  <label>Client ID<input name="youtubeClientId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>Client secret<input name="youtubeClientSecret" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <p class="small">Leave a field empty to keep what's there.</p>
   <button>Save</button>
 </form>`;
@@ -62,18 +69,18 @@ function readForm(req) {
     req.on('data', (c) => { if (buf.length < 8192) buf += c; });
     req.on('end', () => {
       const p = new URLSearchParams(buf), o = {};
-      for (const k of ['tmdbKey', 'traktClientId', 'traktClientSecret']) o[k] = String(p.get(k) || '').trim();
+      for (const k of ['tmdbKey', 'traktClientId', 'traktClientSecret', 'youtubeClientId', 'youtubeClientSecret']) o[k] = String(p.get(k) || '').trim();
       resolve(o);
     });
   });
 }
 
-module.exports = function createKeysPage({ tmdb, trakt, log, emit }) {
+module.exports = function createKeysPage({ tmdb, trakt, youtube, log, emit }) {
   let server = null, secret = '', url = '', timer = null;
   const sockets = new Set(); /* Node 16 (the TV's) has no closeAllConnections: a phone's kept-alive one goes too */
 
   function status() {
-    return { open: !!server, url, tmdb: tmdb.status().configured, trakt: trakt.status().configured };
+    return { open: !!server, url, tmdb: tmdb.status().configured, trakt: trakt.status().configured, youtube: youtube.status().configured };
   }
 
   function close() {
@@ -96,7 +103,7 @@ module.exports = function createKeysPage({ tmdb, trakt, log, emit }) {
     const got = Buffer.from(String(req.url || '').split('?')[0]), want = Buffer.from(`/${secret}`);
     if (!secret || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(404, 'Not found');
     const st = status();
-    if (req.method !== 'POST') return send(200, page({ tmdbSet: st.tmdb, traktSet: st.trakt }));
+    if (req.method !== 'POST') return send(200, page({ tmdbSet: st.tmdb, traktSet: st.trakt, youtubeSet: st.youtube }));
     const f = await readForm(req), notes = [];
     let failed = false;
     if (f.tmdbKey) {
@@ -117,6 +124,15 @@ module.exports = function createKeysPage({ tmdb, trakt, log, emit }) {
         notes.push({ ok: true, text: 'Trakt saved. On the TV, sign in from Settings → Accounts → Trakt.' });
       }
     }
+    if (f.youtubeClientId || f.youtubeClientSecret) {
+      try {
+        youtube.setup(f.youtubeClientId, f.youtubeClientSecret);
+        notes.push({ ok: true, text: 'YouTube saved. On the TV, sign in from Settings → Accounts → YouTube.' });
+      } catch (e) {
+        failed = true;
+        notes.push({ ok: false, text: `YouTube: ${e.message}.` });
+      }
+    }
     if (!notes.length) notes.push({ ok: false, text: 'Nothing to save: paste a key first.' });
     const saved = notes.some((n) => n.ok);
     if (saved) {
@@ -125,7 +141,7 @@ module.exports = function createKeysPage({ tmdb, trakt, log, emit }) {
     }
     const done = saved && !failed;
     const now = status();
-    send(200, page({ tmdbSet: now.tmdb, traktSet: now.trakt, notes, done }));
+    send(200, page({ tmdbSet: now.tmdb, traktSet: now.trakt, youtubeSet: now.youtube, notes, done }));
     if (done) setTimeout(close, 500); /* the link works once */
   }
 

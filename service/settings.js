@@ -23,10 +23,11 @@ const APPS_MS = 60000; /* how long a look at the TV's apps is good for */
 const CLIENTS = { 'org.litefin.app': 'jellyfin', 'org.moonfin.webos': 'jellyfin', 'com.breezyfin.app': 'jellyfin', 'com.ocenfin.app': 'jellyfin',
   'com.beb.plxnative': 'plex' };
 
-// the sign-in an app's Top Shelf uses, as the launcher works it out (util.c: media_source)
+// the sign-in an app's Top Shelf uses, as the launcher works it out (util.c: media_source; YouTube's by its id, settings.c)
 function source(app) {
   const name = `${app.id} ${app.title}`.toLowerCase();
   if (CLIENTS[app.id]) return CLIENTS[app.id];
+  if (app.id === 'youtube.leanback.v4') return 'youtube'; /* (your subscriptions, in its Top Shelf) */
   return name.includes('stremio') ? 'stremio' : name.includes('jellyfin') ? 'jellyfin' : name.includes('plex') || app.id === 'cdp-30' ? 'plex' : '';
 }
 
@@ -129,6 +130,11 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     for (const [src, label] of [['jellyfin', 'Jellyfin'], ['plex', 'Plex']]) {
       if (has(src)) rows.push(inHome(src, label, a[src].connected ? 'Connected' : 'Not Connected', 'What you’re partway through on your server.', 'accounts'));
     }
+    const yt = a.youtube || {};
+    if (yt.connected || installed.has('youtube')) {
+      rows.push(inHome('youtube', 'YouTube', yt.connected ? 'Connected' : yt.configured ? 'Not Connected' : 'Not Set Up',
+        'New videos from your subscriptions, in YouTube’s Top Shelf.', 'accounts'));
+    }
     rows.push(inHome('tmdb', 'TMDB', a.tmdb.configured ? 'Set Up' : 'Not Set Up', 'What’s popular on your streaming apps.', 'accounts'));
     return { rows, body: 'Each app’s Continue Watching, or what’s popular on it, shows when you focus it in the top row.' };
   }
@@ -136,7 +142,8 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
   const about = () => ({
     rows: [Object.assign(inHome('remove', 'Remove Home+', '', 'Undoes everything Home+ set up, then uninstalls it.', 'about'), { destructive: true })],
     body: `Home+ ${version}, ${elevated() ? 'set up with Homebrew Channel' : 'not set up yet'}\nMIT licence · github.com/pbalazaar/home-plus\n` +
-      'Not affiliated with LG, Apple, Stremio, Trakt, Jellyfin or Plex.\nUses the TMDB API but is not endorsed or certified by TMDB.'
+      'Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\nUses the TMDB API but is not endorsed or certified by TMDB.\n' +
+      'Uses YouTube API Services: youtube.com/t/terms'
   });
 
   // The TV's apps, for Accounts and TV Settings: they don't change while a panel's open, and each key press

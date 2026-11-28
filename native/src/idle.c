@@ -73,7 +73,7 @@ int wait_event(SDL_Event *e, int timeout_ms, int drew)
     return SDL_PollEvent(e);
 }
 
-/* How long the loop may sleep: until what's due next (a retry, a Trakt check, a
+/* How long the loop may sleep: until what's due next (a retry, a Trakt or YouTube check, a
  * long press, the toast ending, the next OLED stage, closing the audio, the
  * next minute for the clock and pixel orbit while something is on screen), or
  * the hidden pump. -1 = until something happens. */
@@ -98,12 +98,12 @@ int next_wake_ms(void)
      * picture comes, which wakes the loop) */
     if (turn && (Sint32)(turn - S.drawn_at) <= 0) turn = 0;
     if (page && (Sint32)(page - S.drawn_at) <= 0) page = 0;
-    Uint32 due[11] = { S.setup_retry, S.next_retry, S.trakt_poll, S.media_poll, S.ok_down && !S.ok_long ? S.ok_down + LONG_PRESS_MS : 0, turn,
+    Uint32 due[12] = { S.setup_retry, S.next_retry, S.trakt_poll, S.youtube_poll, S.media_poll, S.ok_down && !S.ok_long ? S.ok_down + LONG_PRESS_MS : 0, turn,
                       S.toast_tex && S.toast_until > now ? S.toast_until : 0,
                       S.offscreen || S.idle_stage >= 2 ? 0 : idle_due(dim_ms, off_ms),
                       snd_active() ? now + 1000 : 0, visible ? now + (60000 - now % 60000) : 0, page };
     int wait = -1;
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < 12; i++) {
         if (!due[i]) continue;
         int d = (Sint32)(due[i] - now) > 0 ? (int)(due[i] - now) : 0;
         if (wait < 0 || d < wait) wait = d;

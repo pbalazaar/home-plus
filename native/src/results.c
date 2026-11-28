@@ -119,6 +119,8 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"controlCenter\"")) settings_key();
         if (r->body && strstr(r->body, "\"inputs\"")) input_key();
         if (r->body && strstr(r->body, "\"keys\"")) net_get_json("/api/keys", TAG_KEYS_STATUS, 0, 0); /* pasted on a phone */
+        if (r->body && strstr(r->body, "\"featured\"")) /* an app's Top Shelf changed (YouTube's subscriptions): asked again when on show */
+            for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
         if (r->body) { /* asked for from the Control Center over another app, which brings Home+ to the front */
             int want = strstr(r->body, "\"settings\"") ? OPEN_SETTINGS : strstr(r->body, "\"recents\"") ? OPEN_RECENTS
                      : strstr(r->body, "\"accessibility\"") ? OPEN_ACCESSIBILITY : strstr(r->body, "\"general\"") ? OPEN_GENERAL
@@ -236,6 +238,10 @@ int handle_result(Result *r)
     case TAG_MEDIA_LINK:
     case TAG_MEDIA_STATUS: /* Stremio, Jellyfin and Plex sign-in */
         on_media_signin(r);
+        break;
+    case TAG_YOUTUBE_LINK:
+    case TAG_YOUTUBE_STATUS:
+        on_youtube_signin(r);
         break;
     case TAG_TRAKT_LINK:
     case TAG_TRAKT_STATUS:

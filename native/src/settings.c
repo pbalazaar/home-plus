@@ -204,6 +204,10 @@ void settings_page(int page, int index)
             if (S.src_connected[src] || source_installed(src))
                 row(SRC_NAME[src], S.src_connected[src] ? "Connected" : "Not Connected",
                     S.src_connected[src] ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, src, 0, "What you\xE2\x80\x99re partway through on your server.");
+        if (S.youtube_connected || app_by_id(YOUTUBE_APP)) /* its Google client first: the keys page */
+            row("YouTube", S.youtube_connected ? "Connected" : S.youtube_configured ? "Not Connected" : "Not Set Up",
+                S.youtube_connected ? ACT_ACCOUNT_ASK : S.youtube_configured ? ACT_YOUTUBE_LINK : ACT_KEYS, ACCOUNT_YOUTUBE, 0,
+                "New videos from your subscriptions, in YouTube\xE2\x80\x99s Top Shelf.");
         row("TMDB", S.tmdb_configured ? "Set Up" : "Not Set Up", ACT_KEYS, 0, 0, "What\xE2\x80\x99s popular on your streaming apps.");
         sheet_body("Each app\xE2\x80\x99s Continue Watching, or what\xE2\x80\x99s popular on it, shows when you focus it in the top row.");
         break;
@@ -218,9 +222,10 @@ void settings_page(int page, int index)
         if (S.last_unknown_key) snprintf(keys, sizeof keys, "Last remote key Home+ ignored: %d", S.last_unknown_key);
         char about[700];
         snprintf(about, sizeof about, "Home+ %s, %s\n%s\nMIT licence \xC2\xB7 github.com/pbalazaar/home-plus\n"
-                 "Not affiliated with LG, Apple, Stremio, Trakt, Jellyfin or Plex.\n"
+                 "Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\n"
                  "Uses the TMDB API but is not endorsed or certified by TMDB.\n"
-                 "Streaming availability data from JustWatch.",
+                 "Streaming availability data from JustWatch.\n"
+                 "Uses YouTube API Services: youtube.com/t/terms",
                  S.svc_version[0] ? S.svc_version : "\xE2\x80\x93",
                  S.svc_elevated ? "set up with Homebrew Channel" : "not set up yet", keys);
         sheet_body(about);

@@ -205,6 +205,13 @@ test('settings: Accounts lists the sign-ins this TV has apps for, and each opens
   assert.deepEqual(await ids({ apps: [{ id: 'io.strem.tv', title: 'Stremio' }, { id: 'org.moonfin.webos', title: 'Moonfin' }, { id: 'cdp-30', title: 'Plex' }] }),
     ['stremio', 'trakt', 'jellyfin', 'plex', 'tmdb'], 'by name, by id, and the other clients the launcher knows');
   assert.deepEqual(await ids({ accounts: { jellyfin: { connected: true } } }), ['trakt', 'jellyfin', 'tmdb'], 'signed in, it stays with its app gone');
+  const youtube = [{ id: 'youtube.leanback.v4', title: 'YouTube' }];
+  assert.deepEqual(await ids({ apps: youtube }), ['trakt', 'youtube', 'tmdb'], 'YouTube, with its app here');
+  assert.deepEqual(await ids({ accounts: { youtube: { connected: true } } }), ['trakt', 'youtube', 'tmdb'], 'or signed in');
+  assert.deepEqual(await ids({ apps: [{ id: 'com.google.youtube.kids', title: 'YouTube Kids' }] }), ['trakt', 'tmdb'], 'by its id');
+  const yt = async (account) => (await setup({ apps: youtube, accounts: { youtube: account } }).row('accounts', 'youtube')).value;
+  assert.deepEqual([await yt({}), await yt({ configured: true }), await yt({ configured: true, connected: true })],
+    ['Not Set Up', 'Not Connected', 'Connected']);
 
   const { page } = setup({ apps: [{ id: 'io.strem.tv', title: 'Stremio' }], accounts: { stremio: { connected: true }, trakt: { configured: true, connected: false }, tmdb: { configured: true } } });
   const accounts = await page('accounts');

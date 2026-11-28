@@ -13,6 +13,8 @@ const [assets, serviceDir] = process.argv.slice(2);
 const { mkdirSync } = require(path.join(serviceDir, 'mkdir'));
 const { requestOptions } = require(path.join(serviceDir, 'net'));
 const APPS = fs.readFileSync(path.join(assets, 'apps.txt'), 'utf8').trim().split(',').map((s) => s.split('|'));
+/* YouTube, by the id it has on this list: the preview's is its real one (tests' lists may call it "youtube") */
+const YOUTUBE = APPS.some(([id]) => id === 'youtube.leanback.v4') ? 'youtube.leanback.v4' : 'youtube';
 const COLORS = { netflix: '#E50914', prime: '#00A8E1', disney: '#113CCF', hdmi1: '#3A3A40' };
 
 // Stremio: a signed-in config and five shows mid-watch. The config lives in HOMEPLUS_CONFIG_DIR
@@ -240,6 +242,64 @@ if (process.env.HOMEPLUS_PREVIEW_TMDB) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
 
+// HOMEPLUS_PREVIEW_YOUTUBE: a stand-in Google (its sign-in, and the Data API's subscriptions, playlist items and
+// videos) with four channels' new videos, a Short and a live stream among them, and a client on the keys page.
+// "signin": nobody's signed in yet, and the code is never entered; anything else: signed in already.
+if (process.env.HOMEPLUS_PREVIEW_YOUTUBE) {
+  const http = require('http');
+  const PORT = 47903, BASE = `http://127.0.0.1:${PORT}`;
+  const json = (res, code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+  const CHANNELS = ['Field Notes', 'Kitchen Theory', 'Low Orbit', 'Trail Days'];
+  const channelId = (i) => `UC${String(i).repeat(22)}`;
+  /* [channel, title, seconds, hours ago, live]; the pictures are the preview's shows (the stub https.get, above) */
+  const VIDEOS = [
+    [2, 'What Happens to Light Near a Black Hole', 14 * 60 + 12, 3],
+    [1, 'The Perfect Loaf, Explained', 18 * 60 + 40, 5],
+    [0, 'Building a Cabin by Hand: Year One', 24 * 60 + 5, 20],
+    [3, 'Three Days on the Coastal Path', 42 * 60, 50],
+    [1, 'One Pan, Four Dinners', 45, 1], /* a Short: left out */
+    [3, 'Live from the Summit', 0, 0.5, 'live'], /* live: left out */
+    [0, 'Wiring the Workshop', 31 * 60 + 30, 100]
+  ].map(([c, title, seconds, hours, live], i) => ({ id: `previewvid${i}`, c, title, seconds, live, pic: i % 5,
+    at: new Date(Date.now() - hours * 3600 * 1000).toISOString(),
+    description: `${title}. A look at how it came together, from the first sketch to the last day.\nhttps://example.com/notes\n#preview` }));
+  http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      const url = new URL(req.url, BASE), p = url.pathname, q = url.searchParams;
+      if (p === '/device/code') {
+        return json(res, 200, { device_code: 'preview-device', user_code: 'HPLS-TVQR', verification_url: 'https://www.google.com/device',
+          expires_in: 1800, interval: 5 });
+      }
+      if (p === '/token') {
+        if (/grant_type=refresh_token/.test(body)) return json(res, 200, { access_token: 'preview-access', expires_in: 3599 });
+        return json(res, 428, { error: 'authorization_pending' });
+      }
+      if (p === '/revoke') return json(res, 200, {});
+      if (p === '/youtube/v3/subscriptions') return json(res, 200, { items: CHANNELS.map((_, i) => ({ snippet: { resourceId: { channelId: channelId(i) } } })) });
+      if (p === '/youtube/v3/playlistItems') {
+        const c = CHANNELS.findIndex((_, i) => q.get('playlistId') === `UULF${channelId(i).slice(2)}`);
+        return json(res, 200, { items: VIDEOS.filter((v) => v.c === c).map((v) => ({ contentDetails: { videoId: v.id, videoPublishedAt: v.at } })) });
+      }
+      if (p === '/youtube/v3/videos') {
+        const ids = (q.get('id') || '').split(',');
+        return json(res, 200, { items: VIDEOS.filter((v) => ids.includes(v.id)).map((v) => ({ id: v.id,
+          snippet: { title: v.title, channelTitle: CHANNELS[v.c], description: v.description, liveBroadcastContent: v.live || 'none',
+            thumbnails: { maxres: { url: `https://i.ytimg.com/vi/tt000000${v.pic}/maxresdefault.jpg` } } },
+          contentDetails: { duration: v.live ? 'P0D' : `PT${Math.floor(v.seconds / 60)}M${v.seconds % 60}S` } })) });
+      }
+      res.writeHead(404); res.end();
+    });
+  }).listen(PORT, '127.0.0.1');
+  process.env.HOMEPLUS_GOOGLE_OAUTH = BASE;
+  process.env.HOMEPLUS_YOUTUBE_API = `${BASE}/youtube/v3`;
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  Object.assign(cfg, { youtubeClientId: 'preview.apps.googleusercontent.com', youtubeClientSecret: 'preview-secret' },
+    process.env.HOMEPLUS_PREVIEW_YOUTUBE === 'signin' ? {} : { youtubeAccess: 'preview-access', youtubeRefresh: 'preview-refresh', youtubeExpires: Date.now() + 3600 * 1000 });
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+}
+
 // HOMEPLUS_PREVIEW_AMBIENT: HyperHDR and PicCap are installed (ambient light): a stand-in HyperHDR
 // (its JSON-RPC) and PicCap's service (below), LEDs on and capture running
 const ambient = { leds: true, capture: true };
@@ -296,6 +356,8 @@ global.__stubLuna = (uri, params) => {
     if (uri.endsWith('/getAppInfo') && params.id === 'netflix')
       return { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
   }
+  if (process.env.HOMEPLUS_PREVIEW_YOUTUBE && uri.endsWith('/getAppInfo') && params.id === YOUTUBE)
+    return { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } }; /* as the C3's YouTube */
   if (uri.endsWith('/getAllInputStatus')) {
     return { returnValue: true, arcDevice: true, devices: [
       { id: 'HDMI_1', appId: 'com.webos.app.hdmi1', label: 'HDMI 1', hdmiPlugIn: false },
@@ -366,7 +428,7 @@ global.__stubLuna = (uri, params) => {
     if (m) { ambient.capture = m[1] === 'start'; return { returnValue: true }; }
   }
   // Recents: Netflix, YouTube and Spotify were opened; webOS also runs Disney+ in the background
-  if (uri.endsWith('/running')) return { returnValue: true, running: ['netflix', 'youtube', 'spotify', 'disney'].map((id) => ({ id })) };
+  if (uri.endsWith('/running')) return { returnValue: true, running: ['netflix', YOUTUBE, 'spotify', 'disney'].map((id) => ({ id })) };
   return null;
 };
 if (HOME_MODEL) {
@@ -410,7 +472,7 @@ if (HOME_MODEL) {
 }
 if (!process.env.HOMEPLUS_RECENTS_FILE) { /* (tests may give one of their own) */
   process.env.HOMEPLUS_RECENTS_FILE = path.join(CONFIG_DIR, 'recents.json');
-  fs.writeFileSync(process.env.HOMEPLUS_RECENTS_FILE, JSON.stringify({ youtube: Date.now() - 60000, netflix: Date.now() - 120000, spotify: Date.now() - 600000 }));
+  fs.writeFileSync(process.env.HOMEPLUS_RECENTS_FILE, JSON.stringify({ [YOUTUBE]: Date.now() - 60000, netflix: Date.now() - 120000, spotify: Date.now() - 600000 }));
 }
 
 const BUILT_IN = ['com.webos.app.hdmi1', 'com.palm.app.settings', 'browser']; /* LG's own: they can't be deleted */

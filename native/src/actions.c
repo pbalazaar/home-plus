@@ -226,12 +226,24 @@ void run_action(Action act, int arg, const char *id)
         if (S.at_page == PAGE_CONFIRM) settings_page(PAGE_ACCOUNTS, S.at_parent_index);
         else settings_again();
         break;
+    case ACT_YOUTUBE_LINK:
+        toast("Asking Google for a code\xE2\x80\xA6", 6000);
+        net_post("/api/youtube/link", "{}", TAG_YOUTUBE_LINK);
+        break;
+    case ACT_YOUTUBE_UNLINK: /* (the service says YouTube's Top Shelf changed: the "featured" event) */
+        net_post("/api/youtube/disconnect", "{}", 0);
+        S.youtube_connected = 0;
+        toast("YouTube disconnected", 3000);
+        if (S.at_page == PAGE_CONFIRM) settings_page(PAGE_ACCOUNTS, S.at_parent_index);
+        else settings_again();
+        break;
     case ACT_ACCOUNT_ASK: { /* signing out asks first; Cancel and Back go back to Accounts */
         char title[64];
-        snprintf(title, sizeof title, "Sign Out of %s?", arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
+        snprintf(title, sizeof title, "Sign Out of %s?", arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
         sheet_open(title);
-        sheet_body("Its Continue Watching leaves the Top Shelf until you sign in again.");
-        sheet_add("Sign Out", arg == SRC_COUNT ? ACT_TRAKT_UNLINK : ACT_MEDIA_UNLINK, arg, 1);
+        sheet_body(arg == ACCOUNT_YOUTUBE ? "Your subscriptions leave YouTube\xE2\x80\x99s Top Shelf until you sign in again."
+                                          : "Its Continue Watching leaves the Top Shelf until you sign in again.");
+        sheet_add("Sign Out", arg == ACCOUNT_YOUTUBE ? ACT_YOUTUBE_UNLINK : arg == SRC_COUNT ? ACT_TRAKT_UNLINK : ACT_MEDIA_UNLINK, arg, 1);
         sheet_add("Cancel", ACT_UP, 0, 0);
         S.sheet.index = 1; /* Cancel first, so a stray OK keeps the sign-in */
         S.sheet.page = PAGE_CONFIRM;
@@ -244,7 +256,7 @@ void run_action(Action act, int arg, const char *id)
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index);
         else sheet_dismiss();
         break;
-    case ACT_KEYS: /* TMDB's and Trakt's keys, pasted on a phone: the service opens a page for it, its link a QR code */
+    case ACT_KEYS: /* TMDB's, Trakt's and YouTube's keys, pasted on a phone: the service opens a page for it, its link a QR code */
         net_post("/api/keys/open", "{}", TAG_KEYS);
         settings_again();
         break;

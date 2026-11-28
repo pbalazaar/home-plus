@@ -87,9 +87,14 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
     const matches = cards(await rows(true), appId).filter((c) => itemId(appId, c.titleText) === id);
     const card = matches[0];
     if (!card || matches.some((c) => c.onClick.contentId !== card.onClick.contentId)) return null;
-    return luna(`${APPMGR}/launch`, { id: appId,
-      replaceParams: { deeplinkingParams: { target: '$CONTENTID', value: card.onClick.contentId } } });
+    return open(appId, card.onClick.contentId);
   }
 
-  return { featured, launch };
+  // opens a title in its app by the app's own content ID, as LG's home does (null: the app can't be sent to one)
+  async function open(appId, contentId) {
+    if (!(await canOpen(appId))) return null;
+    return luna(`${APPMGR}/launch`, { id: appId, replaceParams: { deeplinkingParams: { target: '$CONTENTID', value: contentId } } });
+  }
+
+  return { featured, launch, open };
 };

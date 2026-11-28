@@ -1680,6 +1680,9 @@ async function apiApps() {
 }
 
 const trakt = require('./trakt')({ readConfig, writeConfig, log });
+// New videos from the owner's YouTube subscriptions, for YouTube's Top Shelf (their own Google client)
+const youtube = require('./youtube')({ readConfig, writeConfig, log, emit });
+youtube.start();
 
 // The TV's store country (LG's, which matches the apps it offers): TMDB's region.
 let tvCountry = null;
@@ -1692,8 +1695,8 @@ async function tvRegion() {
 }
 const tmdb = require('./tmdb')({ readConfig, writeConfig, log, region: tvRegion });
 const recommendations = require('./recommendations')({ luna, tmdb, log });
-// TMDB's and Trakt's keys, pasted on a phone: a page on the local network while the launcher shows its QR code
-const keysPage = require('./keys')({ tmdb, trakt, log, emit });
+// TMDB's key, and Trakt's and YouTube's clients, pasted on a phone: a page on the local network while the launcher shows its QR code
+const keysPage = require('./keys')({ tmdb, trakt, youtube, log, emit });
 const ambient = require('./ambient')({ luna, log });
 const control = require('./control')({ luna, log, readConfig, writeConfig, extra: ambient }); /* the Control Center's TV controls, and ambient light (HyperHDR, PicCap) */
 const picCapture = ambient.find((c) => c.id === 'screenCapture'); /* Blur Over Video pauses it */
@@ -1702,14 +1705,16 @@ const picCapture = ambient.find((c) => c.id === 'screenCapture'); /* Blur Over V
 // for its Top Shelf (pictures through us). Recommendations the owner hid (hold OK on the app's tile:
 // prefs.hiddenRecommendations, their apps' ids) give way to that fallback, as for an app that publishes none.
 // YouTube's, for one, look like a list for the TV's store country, not the owner's (on the C3 their
-// pictures are LG's, under homeprv/youtube.leanback.v4/IT/, and they're music videos for Italy).
+// pictures are LG's, under homeprv/youtube.leanback.v4/IT/, and they're music videos for Italy): signed in
+// to YouTube (youtube.js), its Top Shelf has the owner's subscriptions instead.
 async function apiFeatured(id) {
   if (!titles[id]) await listApps();
   const hasArt = !!(images[id] && images[id].art && images[id].art.length); /* else: what's trending */
   const prefs = readConfig().prefs || {};
   const detailsEnabled = prefs.topShelfDetails !== 'off';
   const own = !(Array.isArray(prefs.hiddenRecommendations) && prefs.hiddenRecommendations.indexOf(id) >= 0);
-  const f = (own && await recommendations.featured(id, titles[id], detailsEnabled)) || await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
+  const f = await youtube.featured(id) || (own && await recommendations.featured(id, titles[id], detailsEnabled)) ||
+    await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
   return { kind: f.kind, provider: f.provider, items: f.items.map((it) => Object.assign({}, it, { background: proxied(it.background), logo: proxied(it.logo) })) };
 }
 // Media servers: each one's Continue Watching shows in its own app's Top Shelf.
@@ -1764,7 +1769,7 @@ async function apiContinue() {
   const t = trakt.status();
   return {
     source: 'stremio', connected: !!cfg.stremioAuthKey || t.connected, stremio: !!cfg.stremioAuthKey, trakt: t, items,
-    jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status() // for Settings -> Accounts
+    jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(), youtube: youtube.status() // for Settings -> Accounts
   };
 }
 
@@ -1807,7 +1812,9 @@ let hint = null; /* the toast waiting for its app to open: { message, timer } */
 // Opens an app. toast: a hint shown by the system, so it appears over the app that just opened.
 async function openApp(id, params, toast, recommendationId) {
   clearWake();
-  const direct = recommendationId ? await recommendations.launch(id, recommendationId) : null;
+  const video = youtube.contentId(id, recommendationId); /* one from the owner's YouTube subscriptions */
+  const direct = video ? await recommendations.open(id, video)
+    : recommendationId ? await recommendations.launch(id, recommendationId) : null;
   const openedTitle = direct && direct.returnValue !== false;
   const r = openedTitle ? direct : await luna(APPMGR + '/launch', params ? { id, params } : { id });
   if (toast && !openedTitle && r && r.returnValue !== false) {
@@ -1890,7 +1897,8 @@ function setPrefs(b) {
 
 const settings = require('./settings')({
   log, readConfig, setPrefs, home: homeState, setHome, apps: apiApps, tvApps: async () => (await apiSystem()).settings,
-  accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status() }),
+  accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(),
+    youtube: youtube.status() }),
   version: pkg.version, elevated: isRoot
 });
 
@@ -1969,6 +1977,9 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/trakt/status') return sendJSON(res, 200, trakt.status());
     if (url.pathname === '/api/trakt/link' && req.method === 'POST') return sendJSON(res, 200, await trakt.startDevice());
     if (url.pathname === '/api/trakt/disconnect' && req.method === 'POST') return sendJSON(res, 200, trakt.disconnect());
+    if (url.pathname === '/api/youtube/status') return sendJSON(res, 200, youtube.status());
+    if (url.pathname === '/api/youtube/link' && req.method === 'POST') return sendJSON(res, 200, await youtube.startDevice());
+    if (url.pathname === '/api/youtube/disconnect' && req.method === 'POST') return sendJSON(res, 200, youtube.disconnect());
     if (url.pathname === '/api/launch' && req.method === 'POST') {
       const { id, params, toast, recommendationId } = await readBody(req);
       if (!id) return sendJSON(res, 400, { returnValue: false, errorText: 'id is required' });

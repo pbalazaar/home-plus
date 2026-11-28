@@ -15,6 +15,7 @@ void sheet_close(void)
     S.sheet.nbody = 0;
     S.sheet.locked = 0;
     S.trakt_poll = 0;
+    S.youtube_poll = 0;
     tex_free(&S.sheet.ptitle);
     tex_free(&S.sheet.psub);
     for (int c = 0; c < S.sheet.ncat; c++) tex_free(&S.sheet.cat_tex[c]);

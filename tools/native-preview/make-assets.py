@@ -5,7 +5,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 font = ImageFont.truetype(sys.argv[2], 120)
-APPS = [("netflix", "Netflix", (229, 9, 20), "N"), ("youtube", "YouTube", (255, 0, 0), "▶"),
+APPS = [("netflix", "Netflix", (229, 9, 20), "N"), ("youtube.leanback.v4", "YouTube", (255, 0, 0), "▶"),
         ("stremio", "Stremio", (123, 91, 245), "S"), ("prime", "Prime Video", (0, 168, 225), "p"),
         ("disney", "Disney+", (17, 60, 207), "D+"), ("plex", "Plex", (229, 160, 13), "›"),
         ("spotify", "Spotify - Music and Podcasts", (30, 215, 96), "♪"), ("twitch", "Twitch", (145, 70, 255), "t"),
