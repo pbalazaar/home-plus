@@ -97,7 +97,7 @@ Item {
             closeOne();
             return;
         }
-        view.tick();
+        view.tick(!closeAll); // a card is big: a deeper tick (Sounds.qml)
     }
 
     function ok() {

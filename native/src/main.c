@@ -151,7 +151,7 @@ int update(float dt)
     if (key != S.focus_key) {
         /* a tick when a key moved focus: not when a layer opens or closes, nor
          * when the pointer or a reset moves it */
-        if (S.tick_armed && layer == S.focus_key / 1000000) snd_play(SND_TICK);
+        if (S.tick_armed && layer == S.focus_key / 1000000) snd_play(focus_tick(), focus_x());
         S.focus_key = key;
         /* only focus landing on the home screen sways it: moving through a sheet or Recents swayed the tile
          * under them, and redrew and blurred the scene behind them for 1.6 s a move */
@@ -444,13 +444,13 @@ int main(int argc, char **argv)
         if (S.ok_down && !S.ok_long && now - S.ok_down >= LONG_PRESS_MS) {
             S.ok_long = 1;
             if (!S.sheet.open && !S.recents.open && !S.moving && S.zone == 0) {
-                snd_play(SND_SELECT);
+                snd_play(SND_SELECT, focus_x());
                 open_app_sheet();
             } else if (S.cc.open && !S.sheet.open) {
-                snd_play(SND_SELECT);
+                snd_play(SND_SELECT, focus_x());
                 cc_long_press();
             } else if (!S.sheet.open && !S.recents.open && S.zone == ZONE_RAIL && S.rail_source == SRC_JELLYFIN) {
-                snd_play(SND_SELECT);
+                snd_play(SND_SELECT, focus_x());
                 open_card_sheet();
             }
             dirty = 1;

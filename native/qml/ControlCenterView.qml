@@ -273,7 +273,7 @@ FocusScope {
     onListIndexChanged: if (sounds) sounds.tick()
     onSheetIndexChanged: if (sounds) sounds.tick()
 
-    function tick() { if (sounds) sounds.tick(); }
+    function tick(large) { if (sounds) sounds.tick(large); }
     function soundsOn(on) {
         if (on && !sounds) {
             var sc = Qt.createComponent("Sounds.qml");

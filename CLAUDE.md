@@ -60,7 +60,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
     while it's open (`ambient.js`). The glass has no Light/Dark: like tvOS's, it takes its look from what's behind.
   - It can't post a notification that leaves the remote to the app: an overlay keeps the keys even when it
     doesn't take them (tried), so Home+'s hints stay LG's toasts.
-  - Sounds play through QtMultimedia's `SoundEffect` (`Sounds.qml`, loaded on its own in case it can't).
+  - Sounds play through QtMultimedia's `SoundEffect` (`Sounds.qml`, loaded on its own in case it can't), which
+    can't pan: they play in the middle. `tools/make-sounds.py` writes them from `sound.c`'s numbers, and
+    `native/test/sound_test.c` fails if the two differ.
   - In a Repeater's delegate, a name is looked up on the delegate's own item before the file's ids, so an id
     such as `right` or a property such as `top` is an anchor line there (a width of undefined, and no error):
     `tools/qml-check` only drives the logic, so render a panel too when its layout changes.
@@ -68,8 +70,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
     frame rate and the last key code. A failure to load is reported to the service (`overlay failed:` in its log).
 - `native/` — the launcher (`com.github.pbalazaar.homeplus`): C, SDL2 + our own GLES2 renderer
   (`src/render.c`: Liquid Glass shader, SDF shapes, Kawase blur; GL loaded at run time),
-  `src/sound.c` (synthesised focus sounds). The launcher itself is a file per feature (`src/home.h` lists them,
-  with the layout, types and the one global state `S` they share): OLED idle stages and pixel orbit are in
+  `src/sound.c` (focus sounds made at start-up, in stereo: deeper on big items, softer on quick moves, panned
+  with the focus, each mixed into what's still playing; `docs/plans/2026-11-28-focus-sounds-design.md`).
+  The launcher itself is a file per feature (`src/home.h` lists them, with the layout, types and the one
+  global state `S` they share): OLED idle stages and pixel orbit are in
   `main.c`'s `update()`, the wait for the next stage in `idle.c`.
   Frame timing (`perf.c`), off unless `/tmp/homeplus-perf` exists in Home+'s jail
   (`/var/palm/jail/com.github.pbalazaar.homeplus/tmp/`, `HOMEPLUS_PERF=1` in the preview): each run of frames is

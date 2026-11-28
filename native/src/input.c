@@ -48,6 +48,27 @@ void focus_rect(float *x, float *y, float *w, float *h)
     }
 }
 
+/* the tick for what has focus: as tvOS does, deeper on a big item (the App
+ * Switcher's cards, the Top Shelf) and higher on a small one (the clock); the
+ * rest, Close All among them, are medium */
+int focus_tick(void)
+{
+    if (S.recents.open) return S.recents.close_all ? SND_TICK : SND_TICK_LARGE;
+    if (S.sheet.open || S.cc.open) return SND_TICK;
+    return S.zone == ZONE_TOP ? SND_TICK_SMALL : S.zone == ZONE_RAIL ? SND_TICK_LARGE : SND_TICK;
+}
+
+/* where focus is across the screen, from 0 (left) to 1 (right): sounds follow it
+ * (sound.h). The App Switcher's card and a sheet are in the middle. */
+float focus_x(void)
+{
+    float x, y, w, h;
+    if (S.recents.open || S.sheet.open) return 0.5f;
+    if (S.cc.open) return cc_rect(S.cc.index, &x, &y, &w, &h) ? (x + w / 2) / W : 0.5f;
+    focus_rect(&x, &y, &w, &h);
+    return (x + w / 2) / W;
+}
+
 static void activate(void)
 {
     if (S.zone == ZONE_TOP) {
@@ -312,7 +333,7 @@ void on_key_down(SDL_KeyboardEvent *e)
         else if (k == SDLK_DOWN && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
         else if ((k == SDLK_LEFT || k == SDLK_RIGHT) && S.sheet.it[S.sheet.index].swatches) {
             int i = S.icon_tint + (k == SDLK_RIGHT ? 1 : -1);
-            if (i >= 0 && i < NTINTS) icon_tint_set(i), snd_play(SND_TICK);
+            if (i >= 0 && i < NTINTS) icon_tint_set(i), snd_play(focus_tick(), focus_x());
         } else if (is_back(k) && !S.sheet.locked) {
             if (S.sheet.page == PAGE_KEYS) keys_close();
             if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index);
@@ -369,7 +390,7 @@ void ok_release(void)
     int was_long = S.ok_long;
     S.ok_down = 0;
     if (was_long) return;
-    snd_play(SND_SELECT);
+    snd_play(SND_SELECT, focus_x());
     if (S.recents.open) {
         sw_ok();
     } else if (S.sheet.open) {

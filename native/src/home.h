@@ -732,6 +732,8 @@ float top_x(void);
 void enter_top(int col);
 int top_down_tile(void);
 void focus_rect(float *x, float *y, float *w, float *h);
+int focus_tick(void);
+float focus_x(void);
 void move_focus(int dx, int dy);
 int is_back(SDL_Keycode k);
 void keys_take_over(void);
