@@ -400,7 +400,7 @@ const INITD_DIR = '/var/lib/webosbrew/init.d';
 const INITD = path.join(process.env.HOMEPLUS_INITD_DIR || INITD_DIR, '50-homeplus'); /* tests: elsewhere */
 const BOOT_LOG = path.join(path.dirname(INITD), '..', 'homeplus-boot.log'); /* the boot script's */
 const bootHistory = require('./boot-history')({
-  file: path.join(path.dirname(INITD), '..', 'homeplus-boots.log'), log,
+  file: path.join(path.dirname(INITD), '..', 'homeplus-boots.log'), log, scriptFile: path.join(APP_DIR, 'init.d', '50-homeplus'),
   write: (file, text) => writeFileAtomic(file, text, 0o644),
   bootIdFile: process.env.HOMEPLUS_BOOT_ID_FILE, uptimeFile: process.env.HOMEPLUS_UPTIME_FILE /* tests: elsewhere */
 });

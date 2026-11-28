@@ -6,7 +6,10 @@
  * So a start-up where the Home button stayed LG's can be told apart afterwards. Homebrew Channel skips
  * the scripts in its init.d (Home+'s, LG Input Hook's, ...) at a start-up after one that didn't finish:
  * a crash, or the TV turned off within a minute or so of being turned on. That's its failsafe mode,
- * and the service, started then by opening Home+, says the boot script didn't run.
+ * and the service, started then by opening Home+, says the boot script didn't run. Only once the history
+ * has a line of the boot script's from some start-up (a Home+ from before it kept one wrote none), and
+ * not in a start-up Home+ was installed or updated in: the boot script that ran at its start, if one did,
+ * was another's.
  */
 'use strict';
 
@@ -14,6 +17,8 @@ const fs = require('fs');
 
 module.exports = function bootHistory(options) {
   const { file, log, write } = options; /* write(file, text): whole or not at all (for the trim) */
+  const scriptFile = options.scriptFile; /* the boot script itself, in Home+'s package: an install or update writes it */
+  const now = options.now || Date.now;
   const bootIdFile = options.bootIdFile || '/proc/sys/kernel/random/boot_id';
   const uptimeFile = options.uptimeFile || '/proc/uptime';
   const keep = options.keep || 400; /* lines: three a start-up, so months of them */
@@ -38,19 +43,27 @@ module.exports = function bootHistory(options) {
     } catch (e) { log('start-up history:', e.message); }
   }
 
-  // whether the boot script started in this start-up of the TV
+  // whether the boot script started in this start-up of the TV: true or false, or null when that can't be
+  // told (no line of the boot script's in the history yet, or Home+ installed or updated since the start-up began)
   function bootScriptRan() {
     const id = ` boot ${bootId()} `;
-    return lines().some((l) => l.indexOf(id) > 0 && / boot script started$/.test(l));
+    const started = lines().filter((l) => / boot script started$/.test(l));
+    if (started.some((l) => l.indexOf(id) > 0)) return true;
+    if (!started.length) return null;
+    const up = uptime();
+    let written = null;
+    try { written = scriptFile ? fs.statSync(scriptFile).ctimeMs : null; } catch (e) { /* not there */ }
+    if (written !== null && up !== null && written > now() - up * 1000) return null;
+    return false;
   }
 
   function start(version) {
     const up = uptime(), known = up !== null && bootId() !== '?'; /* (no /proc: not a TV) */
-    const ran = !known || bootScriptRan();
+    const ran = !known || bootScriptRan() !== false;
     note(`service ${version} started` + (ran ? '' : ' with no boot script in this start-up yet'));
     if (ran) return;
     const check = () => {
-      if (bootScriptRan()) return; /* (late: the start-up was slow, not skipped) */
+      if (bootScriptRan() !== false) return; /* (late: the start-up was slow, not skipped) */
       const why = 'Home+\'s boot script didn\'t run in this start-up: Homebrew Channel skips its init.d after ' +
         'a start-up that didn\'t finish (its failsafe mode)';
       log(why);

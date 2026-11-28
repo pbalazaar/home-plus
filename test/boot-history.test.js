@@ -14,7 +14,7 @@ const BOOT = '3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10';
 
 /* a TV's /proc as the module reads it (boot: its boot_id, up: seconds since it started), a history in it,
  * and setTimeout taken: timers[] gets each [fn, ms] */
-function tv({ boot = BOOT, up = 54.3, before = '', keep } = {}) {
+function tv({ boot = BOOT, up = 54.3, before = '', keep, scriptFile, now } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus boots-'));
   const file = path.join(dir, 'homeplus-boots.log'), bootIdFile = path.join(dir, 'boot_id'), uptimeFile = path.join(dir, 'uptime');
   if (boot !== null) fs.writeFileSync(bootIdFile, boot + '\n');
@@ -22,7 +22,7 @@ function tv({ boot = BOOT, up = 54.3, before = '', keep } = {}) {
   if (before) fs.writeFileSync(file, before);
   const logged = [], timers = [], writes = [];
   const history = createHistory({
-    file, bootIdFile, uptimeFile, keep, log: (...parts) => logged.push(parts.join(' ')),
+    file, bootIdFile, uptimeFile, keep, scriptFile, now, log: (...parts) => logged.push(parts.join(' ')),
     write: (f, text) => { writes.push(f); fs.writeFileSync(f, text); },
     setTimeout: (fn, ms) => { timers.push([fn, ms]); return { unref() {} }; }
   });
@@ -65,7 +65,7 @@ test('start-up history: a start-up the boot script didn\'t run in (Homebrew Chan
 
 for (const late of [true, false]) {
   test(`start-up history: started early, the service looks again once the boot script would have run (it ${late ? 'did, late' : 'didn\'t'})`, () => {
-    const t = tv({ up: 30.9 });
+    const t = tv({ up: 30.9, before: SCRIPT('0badc0de', 50) });
     try {
       t.history.start('0.26.0');
       assert.equal(t.timers.length, 1);
@@ -73,13 +73,44 @@ for (const late of [true, false]) {
       if (late) fs.appendFileSync(t.file, SCRIPT('3f2a9c1e', 95));
       t.timers[0][0]();
       const lines = t.lines();
-      assert.match(lines[0], / service 0\.26\.0 started with no boot script in this start-up yet$/);
-      assert.equal(lines.length, 2);
-      if (late) assert.match(lines[1], /: boot script started$/, 'no failsafe line');
-      else assert.match(lines[1], /didn't run in this start-up/);
+      assert.match(lines[1], / service 0\.26\.0 started with no boot script in this start-up yet$/);
+      assert.equal(lines.length, 3);
+      if (late) assert.match(lines[2], /3f2a9c1e up 95s: boot script started$/, 'no failsafe line');
+      else assert.match(lines[2], /didn't run in this start-up/);
     } finally { t.done(); }
   });
 }
+
+test('start-up history: no line of the boot script\'s in it yet (a Home+ from before it, or none installed till now): it can\'t tell', () => {
+  const t = tv({ up: 4000.2 });
+  try {
+    t.history.start('0.26.0');
+    assert.match(t.lines()[0], / up 4000s: service 0\.26\.0 started$/);
+    assert.equal(t.lines().length, 1, 'no failsafe line');
+    assert.deepEqual(t.timers, []);
+    assert.equal(t.history.bootScriptRan(), null);
+    assert.deepEqual(t.logged, []);
+  } finally { t.done(); }
+});
+
+test('start-up history: Home+ installed or updated in this start-up: the boot script that ran at its start was another\'s', () => {
+  const t = tv({ up: 4000.2, before: SCRIPT('0badc0de', 51) });
+  const scriptFile = path.join(t.dir, '50-homeplus');
+  fs.writeFileSync(scriptFile, '#!/bin/sh\n'); /* (written just now: 4000 s into this start-up) */
+  const at = fs.statSync(scriptFile).ctimeMs;
+  try {
+    const updated = createHistory({ file: t.file, bootIdFile: path.join(t.dir, 'boot_id'), uptimeFile: path.join(t.dir, 'uptime'), scriptFile,
+      now: () => at + 1000, log: (...parts) => t.logged.push(parts.join(' ')), write: () => {}, setTimeout: () => ({ unref() {} }) });
+    updated.start('0.26.0');
+    assert.match(t.lines()[1], / service 0\.26\.0 started$/);
+    assert.equal(t.lines().length, 2, 'no failsafe line');
+    assert.equal(updated.bootScriptRan(), null);
+    /* the same file from before the start-up began: it's this script that didn't run */
+    const before = createHistory({ file: t.file, bootIdFile: path.join(t.dir, 'boot_id'), uptimeFile: path.join(t.dir, 'uptime'), scriptFile,
+      now: () => at + 4001 * 1000, log: () => {}, write: () => {}, setTimeout: () => ({ unref() {} }) });
+    assert.equal(before.bootScriptRan(), false);
+  } finally { t.done(); }
+});
 
 test('start-up history: away from a TV (no /proc), the service only says it started', () => {
   const t = tv({ boot: null, up: null });

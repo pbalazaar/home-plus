@@ -34,7 +34,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`; the start before's is
   `.1`). What each start-up of the TV did, across restarts: `/var/lib/webosbrew/homeplus-boots.log`
   (`service/boot-history.js`; the boot script adds its own lines), which tells a start-up whose boot script
-  Homebrew Channel skipped (its failsafe mode, see Known TV quirks).
+  Homebrew Channel skipped (its failsafe mode, see Known TV quirks): not before the history has a line of the
+  boot script's (a Home+ from before it wrote none), nor in a start-up Home+ was installed or updated in (the
+  script's ctime is after the start-up began).
 - `native/qml/` — the Control Center over other apps: QML that LG's compositor (surface-manager) runs as a
   system UI, as it runs LG's Quick Settings, opened by the service on the Settings key when Home+ isn't in
   front (`systemUIManager/launch` with our own `main` and `windowType: _WEBOS_SYSTEM_UI_TYPE_OVERLAY`; the
