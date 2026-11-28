@@ -251,7 +251,7 @@ static void settings_step(int dir)
     S.at_page = S.sheet.page;
     S.at_index = S.sheet.index;
     S.at_parent_index = S.sheet.parent_index;
-    snd_play(SND_TICK);
+    snd_play(focus_tick(), focus_x());
     run_action(it.act, dir < 0 ? -1 : it.arg, it.id);
 }
 
