@@ -386,6 +386,7 @@ typedef struct {
      * presses what the keys focused. Moving the pointer clearly hands it back. */
     int ptr_mode;
     int ptr_entry; /* wait for deliberate motion after a D-pad entry */
+    Uint32 ptr_entry_at; /* ...and when that entry began (SDL ticks) */
     int cursor_up; /* the Magic Remote's pointer is on screen */
     int ptr_ax, ptr_ay; /* where the pointer was when the keys took over, -1: not seen yet */
     Uint32 setup_retry;
