@@ -460,7 +460,7 @@ test('youtube api: its Top Shelf through the service, a video opened in YouTube,
     const after = (await s.call('GET', `/api/featured?app=${APP}`)).json;
     assert.notEqual(after.kind, 'subscriptions', 'signed out: not your subscriptions');
     assert.deepEqual((await s.call('POST', '/api/youtube/link')).json, { configured: true, connected: false,
-      pending: { code: 'HPLS-TVQR', url: 'google.com/device' }, error: '' });
+      pending: { code: 'HPL-STV-QRCD', url: 'google.com/device' }, error: '' });
   } finally {
     await s.stop();
     rmSync(d, { recursive: true, force: true, maxRetries: 5 });

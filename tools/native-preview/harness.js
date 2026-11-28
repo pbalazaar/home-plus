@@ -269,7 +269,7 @@ if (process.env.HOMEPLUS_PREVIEW_YOUTUBE) {
     req.on('end', () => {
       const url = new URL(req.url, BASE), p = url.pathname, q = url.searchParams;
       if (p === '/device/code') {
-        return json(res, 200, { device_code: 'preview-device', user_code: 'HPLS-TVQR', verification_url: 'https://www.google.com/device',
+        return json(res, 200, { device_code: 'preview-device', user_code: 'HPL-STV-QRCD', verification_url: 'https://www.google.com/device',
           expires_in: 1800, interval: 5 });
       }
       if (p === '/token') {

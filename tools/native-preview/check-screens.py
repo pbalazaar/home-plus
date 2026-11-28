@@ -34,6 +34,13 @@ for name in scenes:
         card = img.convert('L').crop((820, 360, 1100, 640)).histogram()
         if sum(card[:80]) / sum(card) < 0.2:
             problems.append(f'{name}: the QR code has no dark modules')
+    if name == 'youtube-signin':
+        # Google's code (3-3-4 letters) is wider than a sheet: the sheet grows, so the code keeps clear of the
+        # ends of the Cancel button below it (white on the dark glass, both)
+        lit = img.convert('L').point(lambda v: 255 if v > 200 else 0)
+        code, cancel = lit.crop((0, 540, 1920, 600)).getbbox(), lit.crop((0, 690, 1920, 700)).getbbox()
+        if not code or not cancel or min(code[0] - cancel[0], cancel[2] - code[2]) < 24:
+            problems.append(f'{name}: the code has no room around it (code {code}, Cancel {cancel})')
     if name == 'back-later' and (out / 'native-back-home.png').exists():
         # its render targets let go while it was away, and made again for the first frame back: the home
         # screen draws as it does after a moment away (back-home)
