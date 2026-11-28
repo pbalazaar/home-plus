@@ -24,7 +24,7 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 | `GET /api/system` | LG's settings apps |
 | `GET /api/running`, `POST /api/close` | Recents, and closing apps |
 | `POST /api/remove` | Deletes an app from the TV (`{"id": ...}`) |
-| `GET` / `POST /api/home` | Home button mode; `onboarded` marks the welcome steps done |
+| `GET` / `POST /api/home` | Home button mode (`chooser` while Home Chooser is installed; `{"chooser":true}` asks it for Home+); `onboarded` marks the welcome steps done |
 | `GET /api/keys`, `POST .../open`, `POST .../close`, `GET .../qr` | The keys page for TMDB and Trakt, on the local network: whether it's open, its link, its QR code |
 | `GET` / `POST /api/prefs` | `sounds`, `dimMinutes`, `offMinutes`, `pixelShift`, `calmColours`, `clock24`, `reduceMotion`, `reduceTransparency` |
 | `POST /api/uninstall` | Remove Home+ |

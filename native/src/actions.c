@@ -22,6 +22,16 @@ static void home_mode(const char *mode, int welcome)
     home_post(body);
 }
 
+/* Home Chooser sets what the Home button opens: the service asks it to use Home+, and it asks the owner */
+static void home_chooser(int welcome)
+{
+    if (S.home_pending) return;
+    S.home_welcome_next = welcome;
+    home_post(S.onboarded ? "{\"chooser\":true,\"asked\":true}" : "{\"chooser\":true,\"asked\":true,\"onboarded\":false}");
+}
+
+static int chooser(void) { return !strcmp(S.home_mode, "chooser"); }
+
 void run_action(Action act, int arg, const char *id)
 {
     App *a = item_app(S.focus);
@@ -139,7 +149,11 @@ void run_action(Action act, int arg, const char *id)
         setup_retry_now();
         break;
     case ACT_HOME_YES:
-        home_mode(S.noflash_available ? "redirect" : "watch", S.at_page == PAGE_WELCOME);
+        if (chooser()) home_chooser(S.at_page == PAGE_WELCOME);
+        else home_mode(S.noflash_available ? "redirect" : "watch", S.at_page == PAGE_WELCOME);
+        break;
+    case ACT_HOME_CHOOSER:
+        home_chooser(0);
         break;
     case ACT_HOME_NO:
         home_mode("off", S.at_page == PAGE_WELCOME);

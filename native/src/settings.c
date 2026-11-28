@@ -103,7 +103,7 @@ void settings_page(int page, int index)
         return;
     }
     char v[96], v2[32];
-    int home_on = S.home_mode[0] && strcmp(S.home_mode, "off");
+    int home_on = S.home_mode[0] && strcmp(S.home_mode, "off"), chooser = !strcmp(S.home_mode, "chooser");
     sheet_open("Settings");
     cats_build();
     int side = cat_of(page) < 0, cat = side ? index : cat_of(page);
@@ -117,22 +117,29 @@ void settings_page(int page, int index)
     }
     switch (page) {
     case PAGE_HOME:
-        row("Home Button", home_on ? "Opens Home+" : "Opens LG Home", ACT_HOME_TOGGLE, 0, 0,
-            "Home+ in place of LG\xE2\x80\x99s home screen, after apps too.");
-        row("Default Home App", S.default_home_enabled ? "Home+" : "LG Home", ACT_DEFAULT_HOME, 0, 0,
-            !S.default_home_available ? (S.default_home_reason[0] ? S.default_home_reason :
-            "Default Home+ isn\xE2\x80\x99t available on this TV.") : "Use Home+ as the TV\xE2\x80\x99s default Home app. LG Home stays available.");
-        row("Open Home+ at Startup", S.startup_enabled ? "On" : "Off", ACT_STARTUP, 0, 0,
-            "Open Home+ after the TV starts. Off follows the TV\xE2\x80\x99s own startup behaviour.");
-        if (home_on && S.noflash_available && !S.default_home_enabled)
-            row("No Flash", S.noflash_active ? "On" : "Off", ACT_HOME_MODE, 0, 0, "LG\xE2\x80\x99s home screen never shows, not even for a moment.");
+        if (chooser) { /* Home Chooser sets what the Home button opens: OK asks it to use Home+ (no Left and Right) */
+            row("Home Button", "Home Chooser", ACT_HOME_CHOOSER, 0, 0, "Home Chooser sets what it opens. OK asks it to use Home+.");
+        } else {
+            row("Home Button", home_on ? "Opens Home+" : "Opens LG Home", ACT_HOME_TOGGLE, 0, 0,
+                "Home+ in place of LG\xE2\x80\x99s home screen, after apps too.");
+            row("Default Home App", S.default_home_enabled ? "Home+" : "LG Home", ACT_DEFAULT_HOME, 0, 0,
+                !S.default_home_available ? (S.default_home_reason[0] ? S.default_home_reason :
+                "Default Home+ isn\xE2\x80\x99t available on this TV.") : "Use Home+ as the TV\xE2\x80\x99s default Home app. LG Home stays available.");
+            row("Open Home+ at Startup", S.startup_enabled ? "On" : "Off", ACT_STARTUP, 0, 0,
+                "Open Home+ after the TV starts. Off follows the TV\xE2\x80\x99s own startup behaviour.");
+            if (home_on && S.noflash_available && !S.default_home_enabled)
+                row("No Flash", S.noflash_active ? "On" : "Off", ACT_HOME_MODE, 0, 0, "LG\xE2\x80\x99s home screen never shows, not even for a moment.");
+        }
         if (S.settings_key_available) { /* Home+'s key filter or LG Input Hook catches the keys */
             row("Settings Button", S.settings_key ? "Control Center" : "LG Quick Settings", ACT_SETTINGS_KEY, 0, 0,
                 "The Control Center, over other apps too.");
             row("Input Button", S.input_key ? "Home+ Inputs" : "LG Input Picker", ACT_INPUT_KEY, 0, 0,
                 "The Control Center\xE2\x80\x99s inputs, over other apps too.");
         }
-        if (!S.noflash_available && !S.settings_key_available)
+        if (chooser && !S.settings_key_available) /* (on webOS 6 to 9 Home+'s key filter stays out of Home Chooser's list) */
+            sheet_body("LG Input Hook from Homebrew Channel lets the Settings and\n"
+                       "Input buttons open Home+\xE2\x80\x99s Control Center (see the README).");
+        else if (!S.noflash_available && !S.settings_key_available)
             sheet_body("On this TV, LG Input Hook from Homebrew Channel opens Home+\n"
                        "without LG\xE2\x80\x99s home screen showing first (see the README).");
         break;

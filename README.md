@@ -240,6 +240,14 @@ Home+ turns that keybind into a command that opens Home+ only while it's install
 
 If LG Input Hook already has that keybind, it catches the Home button before Home+'s key filter could, so Settings doesn't offer No Flash: you have it already.
 
+### With Home Chooser
+
+[Home Chooser](https://github.com/webosbrew/home-chooser), from the Homebrew Channel, is one app that sets what the Home button opens, whichever launcher you use. While it's installed, Home+ leaves the Home button to it. Home+ no longer opens itself over LG's home screen, when an app closes, after standby or at startup, and Settings no longer offers No Flash, Default Home App or Open Home+ at Startup. Home+ also undoes what it set up for the button: its LG Input Hook keybind for button 773, Default Home App, and its key filter on webOS 4 and 6 to 9, where Home Chooser's own Home filter goes in the same list.
+
+To make Home+ your Home, pick it in Home Chooser, or press OK on **Settings → Remote → Home Button** (it says **Home Chooser**): Home+ asks Home Chooser, and Home Chooser asks you to confirm. The welcome's Home question asks it the same way.
+
+With LG Input Hook, the Settings and Input buttons work as before. Without it, on webOS 4 and 6 to 9 nothing takes those two buttons for Home+, so they open LG's Quick Settings and Input picker. Remove Home Chooser and Home+'s own **Home Button** setting applies again (add the keybind for button 773 again if you used one).
+
 ## OLED protection
 
 A home screen keeps bright, static things in place for hours, so Home+ adds to LG's own Pixel Refresher and Screen Shift:

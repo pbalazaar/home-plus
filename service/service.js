@@ -328,8 +328,10 @@ async function redirectAvailable() {
 }
 
 // No Flash: LG's home page redirected or, where it can't be (the C3's home is a native app), Home+'s
-// key filter taking the Home key. Not offered while LG Input Hook's Home bind (Home+'s) takes it.
+// key filter taking the Home key. Not offered while LG Input Hook's Home bind (Home+'s) takes it, nor
+// while Home Chooser sets what Home opens.
 async function noFlashAvailable() {
+  if (homeChooser.installed()) return false;
   return ((await redirectAvailable()) || keyFilter.available()) && !hookHome();
 }
 
@@ -360,8 +362,10 @@ async function unmountRedirect() {
   await luna(APPMGR + '/closeByAppId', { id: LG_HOME });
 }
 
-// Until the launcher has asked "Use Home+ as your home screen?", the Home button is left alone.
+// Until the launcher has asked "Use Home+ as your home screen?", the Home button is left alone. While Home
+// Chooser is installed, it's Home Chooser's ('chooser').
 function homeMode(cfg) {
+  if (homeChooser.installed()) return 'chooser';
   if (cfg.homeOverride === false || (!cfg.homeAsked && !cfg.homeMode)) return 'off';
   if (cfg.defaultHomeEnabled) return 'system';
   return cfg.homeMode || 'watch';
@@ -393,6 +397,22 @@ const INITD_DIR = '/var/lib/webosbrew/init.d';
 const INITD = path.join(process.env.HOMEPLUS_INITD_DIR || INITD_DIR, '50-homeplus'); /* tests: elsewhere */
 const BOOT_LOG = path.join(path.dirname(INITD), '..', 'homeplus-boot.log'); /* the boot script's */
 
+// ---- Home Chooser (service/home-chooser.js), installed beside Home+: what Home+ did to the Home button is
+// undone (its LG Input Hook bind, Default Home App, No Flash, its key filter in Home Chooser's list), and
+// Home+'s own takeovers stop (homeMode 'chooser'). Once it's removed, Home+ does again what it's set to.
+const homeChooser = require('./home-chooser')({
+  luna, log, appsDir: path.dirname(APP_DIR),
+  releaseFile: process.env.HOMEPLUS_STARFISH_RELEASE || '/etc/starfish-release', /* tests: elsewhere */
+  checkMs: Number(process.env.HOMEPLUS_HOME_CHOOSER_CHECK_MS) || 60000,
+  onChange: async (installed) => {
+    if (installed) {
+      try { dropHomeBind(); } catch (e) { log('Home Chooser: LG Input Hook binds:', e.message); }
+      if (readConfig().defaultHomeEnabled) await systemHome.setEnabled(false).catch((e) => log('Home Chooser: default Home:', e.message));
+    }
+    await applyHomeMode();
+  }
+});
+
 const systemHome = require('./default-home')({
   luna, readConfig, writeConfig, configPath: findConfigPath, appDir: APP_DIR, initDir: path.dirname(INITD),
   stateDir: process.env.HOMEPLUS_DEFAULT_HOME_DIR || '/var/lib/webosbrew/homeplus-default-home',
@@ -406,8 +426,9 @@ const systemHome = require('./default-home')({
 });
 setTimeout(() => systemHome.recover().catch((e) => log('default Home recovery:', e.message)), 0);
 register('startup', async (msg) => {
-  try { msg.respond(Object.assign({ returnValue: true }, await systemHome.startup())); }
-  catch (e) { fail(msg, e.message); }
+  try { /* (with Home Chooser, the TV opens what it would, and Home Chooser what the owner chose) */
+    msg.respond(Object.assign({ returnValue: true }, homeChooser.installed() ? { launched: false } : await systemHome.startup()));
+  } catch (e) { fail(msg, e.message); }
 });
 
 function installBootScript() {
@@ -494,6 +515,7 @@ const keyFilter = require('./keyfilter')({
   lgHome: LG_HOME
 });
 if (isRoot()) keyFilter.start();
+if (isRoot()) homeChooser.start(); /* (once the key filter is: Home Chooser there takes Home+'s out of its list) */
 
 function keyOn(key, cfg = readConfig()) {
   const binds = readBinds();
@@ -506,11 +528,15 @@ function hookHome() {
   return !!binds && ourBind(binds[HOME_KEY], HOME_KEY);
 }
 
+// Home+'s key filter can be in the compositor's list: it has one, and it isn't Home Chooser's to keep
+const keyFilterUsable = () => keyFilter.available() && !homeChooser.ownsKeyFilters();
+
 // The keys the key filter takes: Home with No Flash where LG's home page can't be redirected, and Settings
-// and Input while their buttons are Home+'s. Each time one of those may have changed: true, or why the TV
-// didn't take it.
+// and Input while their buttons are Home+'s. None in a list that's Home Chooser's (Home+'s filter leaves it).
+// Each time one of those may have changed: true, or why the TV didn't take it.
 async function applyKeyFilter() {
   const cfg = readConfig();
+  if (homeChooser.ownsKeyFilters()) return keyFilter.set({});
   return keyFilter.set({
     home: homeMode(cfg) === 'redirect' && !(await redirectAvailable()),
     settings: keyOn(SETTINGS_KEY, cfg),
@@ -632,14 +658,14 @@ if (isRoot()) {
 function keyState(key) {
   const hook = fs.existsSync(path.dirname(INPUTHOOK_BINDS));
   /* without LG Input Hook, what the compositor's list has: a change configd didn't take isn't on */
-  return { available: hook || keyFilter.available(), on: keyOn(key) && (hook || keyFilter.takes(FILTER_KEYS[key])) };
+  return { available: hook || keyFilterUsable(), on: keyOn(key) && (hook || keyFilter.takes(FILTER_KEYS[key])) };
 }
 const settingsKeyState = () => keyState(SETTINGS_KEY);
 
 // kept in cfg (written here); then applyKeyFilter()
 function setKeyBind(key, on, cfg = readConfig()) {
   const hook = fs.existsSync(path.dirname(INPUTHOOK_BINDS));
-  if (!hook && !keyFilter.available()) throw new Error('LG Input Hook isn\'t installed');
+  if (!hook && !keyFilterUsable()) throw new Error('LG Input Hook isn\'t installed');
   if (hook) { /* its bind too: the hook takes the key before the compositor sees it */
     const binds = readBinds();
     if (!binds) throw new Error('LG Input Hook\'s keybinds.json isn\'t valid JSON'); /* (Settings says so; the file stays as it is) */
@@ -1098,6 +1124,7 @@ async function onForeground(appId) {
   if (appId === target) takeoverLanded = true;
   if (cfg.defaultHomeEnabled) return; // system Home handles Home; an explicit LG Home launch stays usable
   if (cfg.homeOverride === false) return;
+  if (homeMode(cfg) === 'chooser') return; // LG Home in front is what the owner chose in Home Chooser, or opened
   if (!homeApps(cfg).includes(appId)) return;
   if (redirectTarget) return; // the no-flash page already opens Home+
   await takeover(target, '');
@@ -1172,7 +1199,7 @@ function maybeHomeAfterWake(appId) {
   }
   if (wakePending && appId !== homeTarget(cfg) && wakeIdle(appId)) return;
   if (!appId && !wakeDirect) return;
-  if (appId === homeTarget(cfg) || !wakeFallback(appId, cfg) || homeMode(cfg) === 'off') return clearWake();
+  if (appId === homeTarget(cfg) || !wakeFallback(appId, cfg) || ['off', 'chooser'].includes(homeMode(cfg))) return clearWake();
   if (wakeTimer) {
     if (lastForeground === appId) return;
     clearTimeout(wakeTimer);
@@ -1181,7 +1208,7 @@ function maybeHomeAfterWake(appId) {
     wakeTimer = null;
     if (!wakeUntil || !tvOn || lastForeground !== appId) return;
     const cfg = readConfig();
-    if (!wakeFallback(appId, cfg) || homeMode(cfg) === 'off') return clearWake();
+    if (!wakeFallback(appId, cfg) || ['off', 'chooser'].includes(homeMode(cfg))) return clearWake();
     clearWake();
     takeover(homeTarget(cfg), ' (power on)').catch((e) => log('home wake failed', e.message));
   }, 650);
@@ -1211,7 +1238,7 @@ function homeAfterQuit() {
   const target = homeTarget(cfg);
   if (left === target && !tvOn) return; /* standby still needs the recent Home+ foreground */
   emptied.app = '';
-  if (left === target || homeApps(cfg).includes(left) || cfg.homeOverride === false || redirectTarget || !tvOn) return;
+  if (left === target || homeApps(cfg).includes(left) || cfg.homeOverride === false || homeMode(cfg) === 'chooser' || redirectTarget || !tvOn) return;
   for (const [id, at] of coming) if (id !== target && now - at < 10000) return; /* (it'll be in front) */
   takeover(target, ` (${left} quit)`).catch((e) => log('home takeover failed', e.message));
 }
@@ -1267,6 +1294,7 @@ function watchPower() {
       log('power wake', previous, '-> Active');
       const fromHome = homeBeforeStandby, cfg = readConfig();
       homeBeforeStandby = false;
+      if (homeMode(cfg) === 'chooser') return; /* (Home Chooser's: what the TV wakes into is its to say) */
       // Some TVs wake straight into LG Home without resolving the default Home app.
       if (!fromHome && !(cfg.defaultHomeEnabled === true && cfg.startupEnabled === true)) return;
       wakeFromHome = fromHome;
@@ -1755,8 +1783,10 @@ async function playInBackground(m, app, item, fromStart, run) {
 }
 
 // What Settings' Remote page changes: the Home button's mode, and the Settings and Input buttons. cfg is
-// saved here, and left as it's saved
+// saved here, and left as it's saved. With Home Chooser, the Home button is asked of it (chooser: true).
 async function setHome(b, cfg = readConfig()) {
+  if (b.defaultHome === true && homeMode(cfg) === 'chooser') throw new Error('Home Chooser sets what the Home button opens');
+  if (b.chooser === true) await homeChooser.request(NATIVE_ID); /* (it asks the owner "Use Home+ as Home?") */
   if (typeof b.defaultHome === 'boolean') {
     await systemHome.setEnabled(b.defaultHome); cfg = readConfig();
     if (!b.defaultHome) { dropHomeBind(); cfg.homeOverride = false; writeConfig(cfg); await applyHomeMode(); }

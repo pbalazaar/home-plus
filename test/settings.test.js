@@ -135,6 +135,20 @@ test('settings: on a TV where nothing catches the keys, the Remote page says wha
   assert.match(remote.body, /LG Input Hook/);
 });
 
+test('settings: with Home Chooser, the Remote page asks it for Home+, and has none of Home+\'s own Home rows', async () => {
+  const t = setup({ home: { mode: 'chooser', noFlashAvailable: false, defaultHomeAvailable: true } });
+  const remote = await t.page('remote');
+  assert.deepEqual(remote.rows.map((r) => r.id), ['homeButton', 'settingsButton', 'inputButton']);
+  const button = await t.row('remote', 'homeButton');
+  assert.deepEqual([button.kind, button.value], ['check', 'Home Chooser'], 'OK asks; there\'s nothing to step through');
+  await t.settings.act('homeButton', 1);
+  assert.deepEqual(t.homeAsked, [{ chooser: true }]);
+  assert.equal(remote.body, '');
+  const bare = await setup({ home: { mode: 'chooser', noFlashAvailable: false, settingsKey: { available: false, on: false } } }).page('remote');
+  assert.deepEqual(bare.rows.map((r) => r.id), ['homeButton']);
+  assert.match(bare.body, /LG Input Hook/, 'the Settings and Input buttons need it there');
+});
+
 test('settings: default Home and startup use separate confirmed actions', async () => {
   const tv = setup({ home: { defaultHomeAvailable: true, defaultHomeEnabled: false, startupEnabled: false } });
   assert.equal((await tv.row('remote', 'defaultHome')).value, 'LG Home');

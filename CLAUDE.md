@@ -203,6 +203,19 @@ appears in your own SSH command line** — it kills the session. Use:
   there) and stops if Home+'s service isn't installed.
 - The Home button is left alone (`homeMode` "off") until the launcher has asked
   "Use Home+ as Your Home Screen?" once (`homeAsked` in config.json). Settings has the switch.
+- Home Chooser (`org.webosbrew.homechooser`, webosbrew/apps-repo#330; `service/home-chooser.js`): while its
+  appinfo.json is beside Home+'s folder, `homeMode` is "chooser" and the Home button is Home Chooser's. No watch
+  takeover, no return when an app quits, none after standby, no `startup` launch, no No Flash, no Default Home
+  (refused; on when it came: turned off), and Home+'s LG Input Hook Home bind (773) is dropped. Home+ is one of its
+  launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
+  first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
+  the owner. On webOS 4 and 6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it
+  snapshots it and refuses to change one that changed since ("keyFilters changed externally"), so Home+'s key filter
+  stays out (`ownsKeyFilters()`; Settings and Input then need LG Input Hook). Taking it out sets the volatile value
+  to null, LG's list again, which Home Chooser's watcher answers by applying its own with a fresh snapshot. On 5 and
+  10+ it doesn't touch the list, and the filter may take Settings and Input, never Home. Install order on a TV with
+  Home+'s filter in the list: update Home+ first, then Home Chooser. Tests: `test/home-chooser.test.js`; preview:
+  `HOMEPLUS_PREVIEW_SCENE=remote-chooser`.
 - Once set up, the first open shows the welcome steps (`welcome_page()`, `setup.c`; `PAGE_WELCOME`): Welcome
   (Get Started or Skip), the Home question, the remote's buttons (with the key filter or LG Input Hook), Continue Watching sign-ins
   (apps on the TV), App Tiles, then a tip or two. Their choices are Settings' own actions. Done or skipped, they're

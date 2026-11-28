@@ -45,22 +45,26 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
   const onOff = (id, label, on, desc, key) => step(id, label, on ? 'On' : 'Off', desc, () => setPrefs({ [key]: !on }));
 
   function remote(h) {
-    const on = h.mode !== 'off', rows = [
-      step('homeButton', 'Home Button', on ? 'Opens Home+' : 'Opens LG Home', 'Home+ in place of LG’s home screen, after apps too.',
-        () => setHome({ mode: on ? 'off' : h.noFlashAvailable ? 'redirect' : 'watch', asked: true }))
-    ];
-    rows.push(step('defaultHome', 'Default Home App', h.defaultHomeEnabled ? 'Home+' : 'LG Home',
-      h.defaultHomeAvailable ? 'Use Home+ as the TV’s default Home app. LG Home stays available.' : h.defaultHomeReason || 'Default Home+ isn’t available on this TV.',
-      () => {
-        if (!h.defaultHomeEnabled && !h.defaultHomeAvailable) throw new Error(h.defaultHomeReason || 'Default Home+ isn’t available on this TV.');
-        return setHome({ defaultHome: !h.defaultHomeEnabled });
-      }));
-    rows.push(step('startupHome', 'Open Home+ at Startup', h.startupEnabled ? 'On' : 'Off',
-      'Open Home+ after the TV starts. Off follows the TV’s own startup behaviour.',
-      () => setHome({ startupEnabled: !h.startupEnabled })));
-    if (on && h.noFlashAvailable && !h.defaultHomeEnabled) {
-      rows.push(step('noFlash', 'No Flash', h.noFlashActive ? 'On' : 'Off', 'LG’s home screen never shows, not even for a moment.',
-        () => setHome({ mode: h.mode === 'watch' ? 'redirect' : 'watch' })));
+    const on = h.mode !== 'off', chooser = h.mode === 'chooser', rows = [];
+    if (chooser) { /* Home Chooser sets what the Home button opens: OK asks it to use Home+ (a check: nothing to step through) */
+      rows.push({ id: 'homeButton', kind: 'check', label: 'Home Button', value: 'Home Chooser', desc: 'Home Chooser sets what it opens. OK asks it to use Home+.',
+        on: false, set: () => setHome({ chooser: true }) });
+    } else {
+      rows.push(step('homeButton', 'Home Button', on ? 'Opens Home+' : 'Opens LG Home', 'Home+ in place of LG’s home screen, after apps too.',
+        () => setHome({ mode: on ? 'off' : h.noFlashAvailable ? 'redirect' : 'watch', asked: true })));
+      rows.push(step('defaultHome', 'Default Home App', h.defaultHomeEnabled ? 'Home+' : 'LG Home',
+        h.defaultHomeAvailable ? 'Use Home+ as the TV’s default Home app. LG Home stays available.' : h.defaultHomeReason || 'Default Home+ isn’t available on this TV.',
+        () => {
+          if (!h.defaultHomeEnabled && !h.defaultHomeAvailable) throw new Error(h.defaultHomeReason || 'Default Home+ isn’t available on this TV.');
+          return setHome({ defaultHome: !h.defaultHomeEnabled });
+        }));
+      rows.push(step('startupHome', 'Open Home+ at Startup', h.startupEnabled ? 'On' : 'Off',
+        'Open Home+ after the TV starts. Off follows the TV’s own startup behaviour.',
+        () => setHome({ startupEnabled: !h.startupEnabled })));
+      if (on && h.noFlashAvailable && !h.defaultHomeEnabled) {
+        rows.push(step('noFlash', 'No Flash', h.noFlashActive ? 'On' : 'Off', 'LG’s home screen never shows, not even for a moment.',
+          () => setHome({ mode: h.mode === 'watch' ? 'redirect' : 'watch' })));
+      }
     }
     if (h.settingsKey.available) { /* Home+'s key filter or LG Input Hook catches the keys */
       rows.push(step('settingsButton', 'Settings Button', h.settingsKey.on ? 'Control Center' : 'LG Quick Settings', 'The Control Center, over other apps too.',
@@ -68,8 +72,9 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
       rows.push(step('inputButton', 'Input Button', h.inputKey.on ? 'Home+ Inputs' : 'LG Input Picker', 'The Control Center’s inputs, over other apps too.',
         () => setHome({ inputKey: !h.inputKey.on })));
     }
-    const body = !h.noFlashAvailable && !h.settingsKey.available
-      ? 'On this TV, LG Input Hook from Homebrew Channel opens Home+\nwithout LG’s home screen showing first (see the README).' : '';
+    const body = h.settingsKey.available ? ''
+      : chooser ? 'LG Input Hook from Homebrew Channel lets the Settings and\nInput buttons open Home+’s Control Center (see the README).'
+        : !h.noFlashAvailable ? 'On this TV, LG Input Hook from Homebrew Channel opens Home+\nwithout LG’s home screen showing first (see the README).' : '';
     return { rows, body };
   }
 

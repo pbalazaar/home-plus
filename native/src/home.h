@@ -207,7 +207,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_ACCESSIBILITY, ACT_REDUCE_MOTION, ACT_REDUCE_TRANSPARENCY, ACT_CC_BLUR_VIDEO,
                ACT_PAGE, ACT_CLOCK, ACT_DIM, ACT_OFF, ACT_ORBIT, ACT_CALM, ACT_HIDDEN, ACT_SETTINGS_KEY, ACT_INPUT_KEY,
                ACT_ICON_LOOK, ACT_ICON_TINT,
-               ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET } Action;
+               ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -288,7 +288,7 @@ typedef struct {
     Uint32 media_poll;                /* and when to ask again whether it was approved */
     Tex *connect_tex[SRC_COUNT];      /* "Connect … to see Continue Watching" */
     int connect_w[SRC_COUNT], connect_h[SRC_COUNT];
-    char home_mode[16]; /* "system", "redirect" (no-flash), "watch" or "off" */
+    char home_mode[16]; /* "system", "redirect" (no-flash), "watch", "off" or "chooser" (Home Chooser sets it) */
     int default_home_enabled, default_home_available, startup_enabled;
     char default_home_reason[256];
     char home_error[400];
