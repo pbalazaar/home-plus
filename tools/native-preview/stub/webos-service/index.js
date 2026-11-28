@@ -33,13 +33,15 @@ module.exports = class Service {
   subscribe(uri) { // the app in front: HOMEPLUS_PREVIEW_FOREGROUND, once the service asks
     const sub = new EventEmitter();
     const app = process.env.HOMEPLUS_PREVIEW_FOREGROUND;
-    if (uri.endsWith('/getForegroundAppInfo')) this.front = sub;
-    if (app && uri.endsWith('/getForegroundAppInfo')) setImmediate(() => sub.emit('response', { payload: { appId: app } }));
+    const sysui = uri.startsWith('luna://com.webos.service.systemUIManager/'); // (LG's system UIs on screen, not the app in front)
+    if (!sysui && uri.endsWith('/getForegroundAppInfo')) this.front = sub;
+    if (!sysui && app && uri.endsWith('/getForegroundAppInfo')) setImmediate(() => sub.emit('response', { payload: { appId: app } }));
     // tests: HOMEPLUS_PREVIEW_SUBSCRIPTIONS, what subscriptions say and when: {"<method>": [[ms, payload], ...]}, the
-    // ms from when the service subscribed (each is in HOMEPLUS_PREVIEW_LUNA_LOG too, as it comes). Subscriptions it
-    // makes in one go (its watches at start-up) count from when it has made them all, so a busy machine pausing it
-    // between two can't change which of their answers comes first.
-    const script = JSON.parse(process.env.HOMEPLUS_PREVIEW_SUBSCRIPTIONS || '{}')[uri.slice(uri.lastIndexOf('/') + 1)] || [];
+    // ms from when the service subscribed (each is in HOMEPLUS_PREVIEW_LUNA_LOG too, as it comes); the system UI
+    // manager's are "systemUIManager/<method>". Subscriptions it makes in one go (its watches at start-up) count from
+    // when it has made them all, so a busy machine pausing it between two can't change which of their answers comes first.
+    const method = uri.slice(uri.lastIndexOf('/') + 1);
+    const script = JSON.parse(process.env.HOMEPLUS_PREVIEW_SUBSCRIPTIONS || '{}')[sysui ? 'systemUIManager/' + method : method] || [];
     if (script.length && !together) {
       together = [];
       process.nextTick(startTogether);

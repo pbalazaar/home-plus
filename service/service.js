@@ -505,6 +505,7 @@ const SETTINGS_KEY_SCRIPT = path.join(__dirname, 'settings-key.sh');
 const INPUT_KEY = '241';
 const INPUT_KEY_SCRIPT = path.join(__dirname, 'input-key.sh');
 const INPUT_PICKER = 'com.webos.app.quickinputpicker';
+const QUICK_SETTINGS = 'com.webos.app.quicksettings';
 
 // ---- Without LG Input Hook: Home+'s key filter in LG's compositor takes the same keys (service/keyfilter.js).
 // The Settings and Input keys are Home+'s when its bind in LG Input Hook is, or config.json says so
@@ -512,17 +513,22 @@ const INPUT_PICKER = 'com.webos.app.quickinputpicker';
 
 const KEY_PREFS = { [SETTINGS_KEY]: 'settingsKey', [INPUT_KEY]: 'inputKey' };
 const FILTER_KEYS = { [SETTINGS_KEY]: 'settings', [INPUT_KEY]: 'input' }; /* (the key filter's names for them) */
+// LG's Quick Settings or Input picker coming up by themselves as the compositor rebuilds its key filters,
+// after a change to their list: closed again (service/reload-guard.js)
+const reloadGuard = require('./reload-guard')({ luna, subscribe: (uri, params) => service.subscribe(uri, params), log });
 const keyFilter = require('./keyfilter')({
   luna,
   subscribe: (uri, params) => service.subscribe(uri, params),
   log,
   dir: () => path.dirname(findConfigPath()),
-  write: (file, text) => writeFileAtomic(file, text, 0o600), /* (the API's token is in it; the compositor runs as root) */
+  write: (file, text) => writeFileAtomic(file, text, 0o600), /* (its token is in it; the compositor runs as root) */
   api: `http://127.0.0.1:${IMAGE_PORT}/api/key`,
-  token: () => TOKEN,
+  token: () => keyToken(),
   appId: NATIVE_ID,
-  lgHome: LG_HOME
+  lgHome: LG_HOME,
+  rebuilt: (what) => reloadGuard.rebuilt(what)
 });
+if (isRoot()) reloadGuard.start(); /* (watching before the key filter's first change) */
 if (isRoot()) keyFilter.start();
 if (isRoot()) homeChooser.start(); /* (once the key filter is: Home Chooser there takes Home+'s out of its list) */
 
@@ -697,6 +703,7 @@ function setKeyBind(key, on, cfg = readConfig()) {
 // inputs, or closes it if they're on show; it's asked of the open panel, which keeps its frames.
 async function remoteKey(key) {
   if (key !== 'settings' && key !== 'input') throw new Error(`not a key Home+ handles: ${key}`);
+  reloadGuard.asked(key === 'input' ? INPUT_PICKER : QUICK_SETTINGS); /* (LG's, if it ends there, is the owner's) */
   if (lastForeground === NATIVE_ID) {
     emit(key === 'input' ? 'inputs' : 'controlCenter');
     return { opened: 'controlCenter' };
@@ -719,8 +726,14 @@ async function remoteKey(key) {
   return { opened: 'quickSettings' };
 }
 
-const quickSettings = () => luna(SYSUI + '/launch', { appId: 'com.webos.app.quicksettings' });
-const inputPicker = () => luna(SYSUI + '/launch', { appId: INPUT_PICKER });
+function quickSettings() {
+  reloadGuard.asked(QUICK_SETTINGS);
+  return luna(SYSUI + '/launch', { appId: QUICK_SETTINGS });
+}
+function inputPicker() {
+  reloadGuard.asked(INPUT_PICKER);
+  return luna(SYSUI + '/launch', { appId: INPUT_PICKER });
+}
 
 // ---- The Control Center over other apps. A second launch (the Settings key again) closes it;
 // so does another app coming to the front.
@@ -1584,11 +1597,33 @@ function writeToken() {
 }
 let tokenWritten = writeToken();
 
+// The key filter's own token (service/keyfilter.js), good for POST /api/key only: the remote's Settings
+// and Input keys. It's in the filter's file, which the compositor reads as root. Kept beside config.json
+// (root's alone), so a restart writes the same filter: one under a new name is a change to the
+// compositor's list, which rebuilds its filters (service/reload-guard.js).
+let KEY_TOKEN = '';
+function keyToken() {
+  if (KEY_TOKEN) return KEY_TOKEN;
+  const file = path.join(path.dirname(findConfigPath()), 'key-token');
+  try {
+    const kept = fs.readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{48}$/.test(kept)) return (KEY_TOKEN = kept);
+  } catch (e) { /* none yet */ }
+  const made = crypto.randomBytes(24).toString('hex');
+  try { writeFileAtomic(file, made, 0o600); } catch (e) { log('key filter: its token not kept:', e.message); }
+  return (KEY_TOKEN = made);
+}
+
+const tokenIs = (req, want) => {
+  const got = Buffer.from(String(req.headers['x-homeplus-token'] || '')), w = Buffer.from(want);
+  return w.length > 0 && got.length === w.length && crypto.timingSafeEqual(got, w);
+};
+
 function allowed(req) {
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || ''))) return false;
   if (req.headers.origin) return false;
-  const got = Buffer.from(String(req.headers['x-homeplus-token'] || '')), want = Buffer.from(TOKEN);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
+  if (tokenIs(req, TOKEN)) return true;
+  return req.method === 'POST' && req.url === '/api/key' && tokenIs(req, KEY_TOKEN); /* (the key filter's) */
 }
 
 function sendJSON(res, code, obj) {

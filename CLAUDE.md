@@ -16,7 +16,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Channel's `elevateService` (the launcher asks; see First run). Luna methods + a local HTTP API on `127.0.0.1:47823` (see `docs/ARCHITECTURE.md`).
   Also: Home button takeover (`watch` mode, and `redirect` = No Flash: a bind mount over LG home's
   start page, approved by the owner, or where that can't work (the C3) Home+'s key filter in LG's compositor,
-  `keyfilter.js`, see Known TV quirks; and an app that quits brings Home+ at once, see Known TV quirks), settings
+  `keyfilter.js`, with `reload-guard.js` for the Quick Settings a change to the filters' list can bring up, see
+  Known TV quirks; and an app that quits brings Home+ at once, see Known TV quirks), settings
   apps, recents, and Continue Watching from
   Stremio + Trakt (`service.js`, `trakt.js`), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
   on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`). The launcher shows each as a Top Shelf
@@ -287,6 +288,25 @@ appears in your own SSH command line** — it kills the session. Use:
   Home+, LG's home never in front, and Settings and Input worked. With LG Input Hook's binds, the hook takes
   those keys before the compositor sees them. LG's Quick Settings and Input picker (`/usr/lib/qt5/qml/QuickSettings`,
   `InputPicker`) are preloaded when the compositor starts, so their QML can't be swapped after boot.
+- Each change to that list makes the compositor rebuild every filter (`StarfishKeyFilter.qml`'s
+  `onKeyFiltersChanged`: its timers cancelled, its filters' luna subscriptions dropped, a new loader and
+  `init()` per file), and LG's `appLaunch.js`, started again, preloads Quick Settings and the Input picker
+  (`systemUIManager/launch` with `"reason": "preload"`, in `initAfterProfile`). Quick Settings closes itself after a
+  preload, so each is a fresh launch, and its view may load before the preload reaches it: then
+  `AdaptationLayer.onReady` and `Containers/RootView.qml`'s `viewLoader.onLoaded` find `isPreload` still false and it
+  shows (`QuickSettingsMain.qml`). On the C3 (2026-11-28) that brought it up when the TV came on and after an
+  update of Home+: the filter held the service's per-start token, so each start put a new file in the list. The
+  filter has its own token now (`key-token` beside config.json, good for `POST /api/key` only), kept across
+  restarts, so a restart leaves the list alone; a reboot empties the volatile value, so the start after one changes
+  it. For 8 s after a change (Home+'s, said before it's made; anyone else's, as configd says it),
+  `service/reload-guard.js` closes Quick Settings or the Input picker if it comes on screen unasked (no key Home+
+  heard in the 3 s before, no launch of its own), once a change; a key LG takes itself in that while is closed too.
+  `systemUIManager/getForegroundAppInfo` (subscribe) lists the system UIs on screen (`{"foregroundAppInfo":
+  [{"appId"}]}`, the visible ones) whenever that changes; a hidden preload isn't in it. The system log has
+  `FRESH_LAUNCH_SYSTEMUI`, `VIEW_CONTAINER_STATE` (created, launching with its payload, close) and `NL_VSC` (on or off
+  screen). configd: `setConfigs` of `null` with `"volatile": true` takes away the volatile value and a persistent one
+  over the layers too (Home Chooser's: its daemon puts it back ~0.16 s later, so two rebuilds); a volatile value
+  under a persistent one changes nothing.
 - When an app quits (its Exit, Back on its first screen, SAM's `closeByAppId`), SAM says `close` and `stop`
   (`getAppLifeEvents`), the foreground goes empty ~80 ms later, the screen is black, and 1.0 s after that SAM's
   last-app handler launches its idle app (settingsservice `general`/`lastAppHandlerPolicy` "idleApp", configd
@@ -369,3 +389,5 @@ appears in your own SSH command line** — it kills the session. Use:
 
 ## Open items
 - Confirm the colour keys on a remote that has them.
+- Whether LG's Input picker comes up after a rebuild as Quick Settings does (the guard closes either; only Quick
+  Settings was seen), and whether Home Chooser changes the list at each start-up.

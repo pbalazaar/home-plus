@@ -9,8 +9,11 @@
  * The filter takes only the keys Home+ is asked to (Home: No Flash; Settings, Input: their buttons in
  * Settings) and does what LG Input Hook's binds do: Home opens Home+, Settings and Input ask the
  * service (POST /api/key), and each does what the key does without Home+ when Home+ is gone or doesn't
- * answer. The keys and the API's token are written into it, so it's written again, under a new name,
- * when they change (the compositor may keep a file it has loaded by its name).
+ * answer. The keys and a token of its own (good for POST /api/key only) are written into it, so it's
+ * written again, under a new name, when they change (the compositor may keep a file it has loaded by its
+ * name). The token is kept across restarts, so a restart leaves the list alone: each change to it makes
+ * the compositor rebuild all its filters, which can bring LG's Quick Settings up by itself
+ * (service/reload-guard.js).
  */
 'use strict';
 
@@ -138,12 +141,15 @@ function ${HANDLER}(key, pressed, autoRepeat) {
 }
 
 // luna(uri, params): a call's answer. subscribe(uri, params): webos-service's subscription. dir(): the
-// folder its files go in (config.json's). write(file, text): written whole. token(): the API's.
-module.exports = function createKeyFilter({ luna, subscribe, log, dir, write, api, token, appId, lgHome }) {
+// folder its files go in (config.json's). write(file, text): written whole. token(): the one the filter
+// sends, kept across restarts (a new one is a new file, and a change to the list). rebuilt(what): the
+// list changes now, so the compositor rebuilds its filters (service/reload-guard.js).
+module.exports = function createKeyFilter({ luna, subscribe, log, dir, write, api, token, appId, lgHome, rebuilt = () => {} }) {
   let list = null; /* the compositor's list, as configd last said (null: it hasn't, or has none) */
   let wanted = null; /* the keys Home+ was asked to take: { home, settings, input } */
   let placed = null; /* the filter Home+ put in the list: { file, keys } */
   let failed = ''; /* why configd refused the last change */
+  let mine = null; /* the list Home+ set, until configd says it back (JSON) */
   let busy = Promise.resolve();
   const available = () => !!list && withFilter(list, 'x') !== null;
   const pick = (keys) => KEYS.reduce((o, k) => Object.assign(o, { [k]: !!(keys && keys[k]) }), {});
@@ -172,8 +178,11 @@ module.exports = function createKeyFilter({ luna, subscribe, log, dir, write, ap
       placed = file ? { file, keys } : null;
       return tidy(file);
     }
+    mine = JSON.stringify(withFilter(list, file)); /* (no file: configd's own list again, LG's without Home+'s) */
+    rebuilt('Home+ changed the list');
     const r = await luna(CONFIGD + '/setConfigs', { configs: { [KEY_FILTERS]: file ? withFilter(list, file) : null }, volatile: true });
     if (!r || r.returnValue === false) {
+      mine = null;
       failed = String((r && r.errorText) || 'no answer');
       log('key filter: configd refused it:', failed);
       return;
@@ -192,15 +201,21 @@ module.exports = function createKeyFilter({ luna, subscribe, log, dir, write, ap
   }
 
   // the compositor's list now, and whenever it changes: a configd reconfigure (its layers read again)
-  // drops volatile values, so Home+'s filter is put back
+  // drops volatile values, so Home+'s filter is put back. A change but Home+'s own (said before it's
+  // made) is someone else's: Home Chooser's, or that reconfigure.
   function watch() {
     try {
+      let first = true;
       const sub = subscribe(CONFIGD + '/getConfigs', { configNames: [KEY_FILTERS], subscribe: true });
       sub.on('response', (m) => {
         const p = (m && m.payload) || {};
         if (!p.configs && !p.missingConfigs) return;
         const now = p.configs && p.configs[KEY_FILTERS];
         list = Array.isArray(now) ? now : null;
+        const echo = JSON.stringify(list) === mine;
+        mine = null;
+        if (!echo && !first) rebuilt('the list changed');
+        first = false;
         if (placed && !(list && list.some((f) => ours(f) && f.file === placed.file))) placed = null;
         queue();
       });
