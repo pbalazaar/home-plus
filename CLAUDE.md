@@ -366,7 +366,10 @@ appears in your own SSH command line** — it kills the session. Use:
   messages (`choosing`, `loading`, `playing`...), about once a second while a title plays. Each hello shows "Phone
   connected", and the last client gone "Phone disconnected", so `stremio-origin.js` keeps one connection while the
   app runs. Home+ pairs as a phone does: the owner presses Home and types the code in Home+ (`origin.c`), as Home+
-  can't read another app's screen. Not yet tried on the C3 (2026-11-28).
+  can't read another app's screen. On the C3 (2026-11-28) its code stayed up while it was behind Home+, the code
+  typed on the row of keys paired them, and a film resumed at its place (660 s asked; the app kept 675 s a few
+  seconds in). Its "previews first" (Settings > Playback) holds a film until that share of its seek previews is
+  made: 68 s there, with the first frame held; OK starts it at once.
 - Jellyfin's LG app (`org.jellyfin.webos` 1.2.2) reads no launch parameters (it loads the server's jellyfin-web in
   an iframe), but it obeys its server, so OK on a card goes through that (`/api/resume`, `playOnTV` in `jellyfin.js`):
   `POST /Sessions/<id>/Playing?playCommand=PlayNow&itemIds=&startPositionTicks=` played about 2 s later, first time
@@ -431,8 +434,8 @@ appears in your own SSH command line** — it kills the session. Use:
   (their `v=<id>` without the rest), which on the C3 opens YouTube at that video.
 
 ## Open items
-- Stremio Origin on the C3: pairing, OK playing a title from its place, and what the remote's number keys send in
-  the code sheet (`digit_key` in `input.c` takes scancodes in `sym`; the key log shows what came: `unknown key sym=...`).
+- Stremio Origin on the C3: what the remote's number keys send in the code sheet, not tried yet (`digit_key` in
+  `input.c` takes scancodes in `sym`; the key log shows what came: `unknown key sym=...`).
 - Confirm the colour keys on a remote that has them.
 - Whether LG's Input picker comes up after a rebuild as Quick Settings does (the guard closes either; only Quick
   Settings was seen), and whether Home Chooser changes the list at each start-up.
