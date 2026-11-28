@@ -96,8 +96,8 @@ async function allPages(home = {}) {
     log: () => {}, readConfig: () => ({ prefs: { iconLook: 'tinted' }, layout: { hidden: ['a'] } }), setPrefs: () => {}, setHome: async () => {},
     home: async () => Object.assign({ mode: 'watch', noFlashActive: false, noFlashAvailable: true, settingsKey: { available: true, on: true }, inputKey: { available: true, on: true }, piccap: true }, home),
     apps: async () => [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' },
-      { id: 'youtube.leanback.v4', title: 'YouTube' }], tvApps: async () => [],
-    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {}, youtube: {} }), version: '1', elevated: () => true
+      { id: 'youtube.leanback.v4', title: 'YouTube' }, { id: 'tv.stremioorigin.app', title: 'Stremio Origin' }], tvApps: async () => [],
+    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }), version: '1', elevated: () => true
   });
   return (await settings.state()).pages;
 }

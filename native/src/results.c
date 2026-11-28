@@ -243,6 +243,11 @@ int handle_result(Result *r)
     case TAG_YOUTUBE_STATUS:
         on_youtube_signin(r);
         break;
+    case TAG_SO_PAIR:
+    case TAG_SO_STATUS:
+    case TAG_SO_CODE: /* Stremio Origin's pairing */
+        on_origin(r);
+        break;
     case TAG_TRAKT_LINK:
     case TAG_TRAKT_STATUS:
         on_trakt_signin(r);

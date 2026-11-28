@@ -164,6 +164,19 @@ shot youtube-sheet "......R....H" 4800
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_YOUTUBE=signin
 shot youtube-accounts "UODDDDRODDDDDODDDD" 5200
 shot youtube-signin "UODDDDRODDDDDODDDDO" 6400
+# Stremio Origin as Stremio's app, as on the C3 (a stand-in for its receiver): OK on a title you've started, not
+# paired yet, offers to pair; pairing opens it, and back in Home+ (the Home button) its code is typed on a row of
+# keys (two digits so far), then a wrong code; Settings -> Accounts. Paired: OK plays its titles (the line under
+# one says so), hold OK has Play From Beginning, and unpairing asks first
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_STREMIO_ORIGIN=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+shot origin-offer "......RR......UO" 4600
+shot origin-code "......RR......UOO.X...Y......ORO" 7400
+shot origin-wrong "......RR......UOO.X...Y......OOOO......" 8400
+shot origin-accounts "UODDDDRODDDDDOD" 5000
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_STREMIO_ORIGIN=paired HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+shot origin-paired "......RR......U" 4200
+shot origin-card-sheet "......RR......UH" 5000
+shot origin-unpair "UODDDDRODDDDDODO" 5600
 # streaming apps: what's popular on them (a mock TMDB), turning, and stepping through with Up
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1
 shot popular "" 5200

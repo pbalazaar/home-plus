@@ -11,6 +11,7 @@
  *   input.c     keys, the pointer, focus                    idle.c     the idle wait, OLED care, offscreen
  *   draw.c      shared drawing, the home screen             tiles.c    an icon's logo and cover
  *   util.c      small helpers                               perf.c     frame timing (off unless asked)
+ *   origin.c    Stremio Origin: paired, it plays its titles
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -105,13 +106,16 @@
 enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, TAG_QR, TAG_ICON, TAG_ART, TAG_RAIL_LOGO, TAG_RAIL_BG, TAG_FEATURED, TAG_CONTROL, TAG_LAUNCH, TAG_RESUME, TAG_WAKE,
        TAG_SYSTEM, TAG_TRAKT_LINK, TAG_TRAKT_STATUS, TAG_RUNNING, TAG_CLOSED, TAG_HOME, TAG_HOME_SET, TAG_KEY_SET,
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
-       TAG_PREFS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS };
+       TAG_PREFS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
+       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_COUNT };
 #define SRC_FEATURED (SRC_COUNT + 1)   /* a streaming app's popular titles (TMDB); not an index */
 #define ACCOUNT_YOUTUBE (SRC_COUNT + 2) /* Settings -> Accounts: YouTube's sign-in (SRC_COUNT: Trakt's) */
 #define YOUTUBE_APP "youtube.leanback.v4" /* its Top Shelf has your subscriptions, signed in */
+#define ACCOUNT_STREMIO_ORIGIN (SRC_COUNT + 3) /* Settings -> Accounts: Home+ paired with Stremio Origin */
+#define STREMIO_ORIGIN_APP "tv.stremioorigin.app" /* a Stremio for webOS that plays what Home+ names, paired (origin.c) */
 
 /* Control Center, like tvOS's: opened from the clock, its controls float under it on the
  * right, on Apple's grid of four round-button-sized units (91 px, 20 px apart). Which
@@ -142,7 +146,7 @@ typedef struct {
 
 /* Settings pages (a sheet's page; 0 = not a Settings page) */
 enum { PAGE_MAIN = 1, PAGE_HOME, PAGE_DISPLAY, PAGE_CC, PAGE_ACCESS, PAGE_ACCOUNTS, PAGE_TV, PAGE_ABOUT, PAGE_CONFIRM, PAGE_SIGNIN, PAGE_ICONS,
-       PAGE_WELCOME, PAGE_KEYS, PAGE_GENERAL };
+       PAGE_WELCOME, PAGE_KEYS, PAGE_GENERAL, PAGE_SO_CODE /* Stremio Origin's code, typed (origin.c) */ };
 
 /* zones: what the remote is moving through */
 enum { ZONE_GRID, ZONE_RAIL, ZONE_TOP };
@@ -213,7 +217,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_PAGE, ACT_CLOCK, ACT_DIM, ACT_OFF, ACT_ORBIT, ACT_CALM, ACT_HIDDEN, ACT_SETTINGS_KEY, ACT_INPUT_KEY,
                ACT_ICON_LOOK, ACT_ICON_TINT,
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
-               ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK } Action;
+               ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_OPEN, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -241,6 +245,7 @@ typedef struct {
     int swatches; /* Tinted's colours, the one that's on ringed: Left and Right pick another */
     Tex *desc;   /* Settings: a line on what the row does, under its name */
     int dw, dh;
+    int keypad;  /* the code sheet's digits, a row of keys: Left and Right pick one, OK types it (origin.c) */
 } SheetItem;
 
 typedef struct {
@@ -254,6 +259,8 @@ typedef struct {
     int top_hw[TOP_COUNT], top_hh[TOP_COUNT];
     Tex *rail_hint, *rail_browse, *launch_tex; /* "Press OK to open Stremio", and while browsing; "Opening Netflix…" */
     int rail_hint_w, rail_hint_h, rail_browse_w, rail_browse_h, launch_w, launch_h;
+    Tex *rail_plays; /* while browsing a paired Stremio Origin's titles: "OK plays" (made when first needed) */
+    int rail_plays_w, rail_plays_h;
     int launching, launch_item; /* OK on a tile: it breathes until the app is in front */
     Uint32 launch_at;
 
@@ -313,6 +320,12 @@ typedef struct {
     Uint32 trakt_poll; /* while showing a Trakt code: next status check */
     int youtube_configured, youtube_connected; /* YouTube: its Google client is in (the keys page), signed in */
     Uint32 youtube_poll; /* while showing Google's code: next status check */
+    /* Stremio Origin (origin.c): Home+ is paired with it; it was asked for a code (Home+ asks for it when it's back),
+     * at origin_asked_at; the card OK was on, played once they're paired; the code sheet's digits typed, its
+     * focused key (0: "1", 9: "0"), its code on the way; where its Cancel goes (Accounts, or 0: closed) */
+    int origin_paired, origin_pairing, origin_sending, origin_key, origin_parent, origin_parent_index;
+    Uint32 origin_asked_at;
+    char origin_title[64], origin_typed[5];
     int moving;
     float scroll, scroll_v, scroll_target; /* grid y offset */
     float scrolled;              /* 0 at the top row, 1 below it */
@@ -358,6 +371,7 @@ typedef struct {
         int first;            /* first list button on screen: long lists scroll */
         int page, parent, parent_index; /* Settings pages: Back opens the parent at that row */
         int wide;             /* label-and-value rows need the room */
+        int code;             /* the code sheet: a code's boxes under its words (origin.c) */
         int split, side, cat, ncat; /* Settings: two panes; side: focus is on the list of pages; cat: the page on show */
         int cat_page[MAX_CATS], cat_icon[MAX_CATS], cat_w[MAX_CATS], cat_h[MAX_CATS];
         Tex *cat_tex[MAX_CATS];
@@ -702,6 +716,7 @@ void close_apps(const char *id);
 App *app_by_id(const char *id);
 void open_app_sheet(void);
 void open_card_sheet(void);
+void open_at_title(const App *a, const char *name);
 void open_hidden_sheet(void);
 void move_item_to(int to);
 int apps_loading(void);
@@ -742,6 +757,22 @@ void open_settings_sheet(void);
 
 /* actions.c */
 void run_action(Action act, int arg, const char *id);
+
+/* origin.c */
+#define CODE_BOX_H 124 /* the code sheet: a digit's box, and the row of keys under the boxes */
+int is_stremio_origin(const App *a);
+void origin_ok(const App *a, const RailItem *it);
+void origin_pair(const char *title);
+void origin_open(const char *title);
+void origin_back(void);
+int origin_key(SDL_Keycode k, int digit);
+void origin_type(void);
+void origin_cancel(void);
+void origin_forget(void);
+void on_origin(Result *r);
+void draw_code(float px, float pw, float y, Uint8 ca);
+void draw_keypad(float bx, float y, float bw, int focused, Uint8 a);
+int keypad_at(float mx);
 
 /* input.c */
 float top_w(void);

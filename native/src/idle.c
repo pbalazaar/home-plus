@@ -186,6 +186,7 @@ void hidden_idle(Uint32 now)
 
 void come_back(void)
 {
+    int was_offscreen = S.offscreen;
     if (S.offscreen) { /* the first frame back is the screen at rest (nothing catches up on screen), coming into focus */
         pointer_home();
         S.settle = 1;
@@ -201,6 +202,7 @@ void come_back(void)
     if (S.setup == SETUP_DONE) request_data();
     /* only a setup that stopped on an error starts over; one in progress carries on */
     else if (S.setup == SETUP_NO_HBC || S.setup == SETUP_DENIED || S.setup == SETUP_FAILED || S.setup == SETUP_OLD) setup_retry_now();
+    if (was_offscreen) origin_back(); /* Stremio Origin showing its code: it's typed here */
 }
 
 /* Any input resets the OLED idle timer. Returns 1 when it only woke a dark

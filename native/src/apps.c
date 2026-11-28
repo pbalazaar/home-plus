@@ -163,13 +163,24 @@ void launch_app(const char *id, const char *params, const char *hint)
 
 void launch(const char *id, const char *hint) { launch_app(id, NULL, hint); }
 
-/* Plays a Jellyfin title in its app (from_start: from its start, else from where it stopped): the service opens the
- * app and has the server start it there. A title the service doesn't know gets what OK does on any card (results.c). */
+/* OK on a Continue Watching card whose app can't be told what to play: it opens, and says where the title is */
+void open_at_title(const App *a, const char *name)
+{
+    char hint[300];
+    snprintf(hint, sizeof hint, CONTINUE_HINT, name, a->title);
+    launch(a->id, hint);
+    snprintf(hint, sizeof hint, "Opening %s. Look for \xE2\x80\x9C%s\xE2\x80\x9D in Continue Watching.", a->title, name);
+    toast(hint, 6000);
+}
+
+/* Plays a title in its app (from_start: from its start, else from where it stopped): the service opens the app and
+ * has it start the title there, through Jellyfin's server or Stremio Origin's own receiver (origin.c). A title the
+ * service doesn't know gets what OK does on any card (results.c). */
 void resume_title(const App *a, const char *id, int from_start)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "app", a->id);
-    cJSON_AddStringToObject(o, "source", SRC_ID[SRC_JELLYFIN]);
+    cJSON_AddStringToObject(o, "source", SRC_ID[media_source(a)]);
     cJSON_AddStringToObject(o, "id", id);
     cJSON_AddBoolToObject(o, "fromStart", from_start);
     char *body = cJSON_PrintUnformatted(o);
@@ -240,7 +251,8 @@ void open_app_sheet(void)
     sheet_add("Cancel", ACT_CANCEL, 0, 0);
 }
 
-/* Hold OK on a Jellyfin card. Its button keeps the title's id: the carousel can change behind the sheet. */
+/* Hold OK on a Jellyfin card, or on a Stremio one with Stremio Origin paired. Its button keeps the title's id: the
+ * carousel can change behind the sheet. */
 void open_card_sheet(void)
 {
     App *a = item_app(S.focus);

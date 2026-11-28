@@ -82,6 +82,11 @@ void run_action(Action act, int arg, const char *id)
     case ACT_PLAY_START:
         if (a) resume_title(a, id, 1);
         break;
+    case ACT_SO_PAIR: origin_pair(id); break; /* Stremio Origin (origin.c) */
+    case ACT_SO_OPEN: origin_open(id); break;
+    case ACT_SO_DIGIT: origin_type(); break;
+    case ACT_SO_CANCEL: origin_cancel(); break;
+    case ACT_SO_FORGET: origin_forget(); break;
     case ACT_RECS: /* the app's own recommendations in its Top Shelf, hidden or back */
         if (chosen) recs_toggle(chosen);
         break;
@@ -237,13 +242,17 @@ void run_action(Action act, int arg, const char *id)
         if (S.at_page == PAGE_CONFIRM) settings_page(PAGE_ACCOUNTS, S.at_parent_index);
         else settings_again();
         break;
-    case ACT_ACCOUNT_ASK: { /* signing out asks first; Cancel and Back go back to Accounts */
+    case ACT_ACCOUNT_ASK: { /* signing out (unpairing) asks first; Cancel and Back go back to Accounts */
         char title[64];
-        snprintf(title, sizeof title, "Sign Out of %s?", arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
+        int origin = arg == ACCOUNT_STREMIO_ORIGIN;
+        if (origin) snprintf(title, sizeof title, "Unpair Stremio Origin?");
+        else snprintf(title, sizeof title, "Sign Out of %s?", arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
         sheet_open(title);
-        sheet_body(arg == ACCOUNT_YOUTUBE ? "Your subscriptions leave YouTube\xE2\x80\x99s Top Shelf until you sign in again."
-                                          : "Its Continue Watching leaves the Top Shelf until you sign in again.");
-        sheet_add("Sign Out", arg == ACCOUNT_YOUTUBE ? ACT_YOUTUBE_UNLINK : arg == SRC_COUNT ? ACT_TRAKT_UNLINK : ACT_MEDIA_UNLINK, arg, 1);
+        sheet_body(origin ? "OK on a title opens Stremio Origin again, without playing it."
+                   : arg == ACCOUNT_YOUTUBE ? "Your subscriptions leave YouTube\xE2\x80\x99s Top Shelf until you sign in again."
+                                            : "Its Continue Watching leaves the Top Shelf until you sign in again.");
+        if (origin) sheet_add("Unpair", ACT_SO_FORGET, arg, 1);
+        else sheet_add("Sign Out", arg == ACCOUNT_YOUTUBE ? ACT_YOUTUBE_UNLINK : arg == SRC_COUNT ? ACT_TRAKT_UNLINK : ACT_MEDIA_UNLINK, arg, 1);
         sheet_add("Cancel", ACT_UP, 0, 0);
         S.sheet.index = 1; /* Cancel first, so a stray OK keeps the sign-in */
         S.sheet.page = PAGE_CONFIRM;

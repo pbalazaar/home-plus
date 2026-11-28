@@ -24,11 +24,11 @@ void sheet_close(void)
         tex_free(&S.sheet.it[i].tex);
         tex_free(&S.sheet.it[i].val);
         tex_free(&S.sheet.it[i].desc);
-        S.sheet.it[i].chevron = S.sheet.it[i].check = S.sheet.it[i].swatches = 0;
+        S.sheet.it[i].chevron = S.sheet.it[i].check = S.sheet.it[i].swatches = S.sheet.it[i].keypad = 0;
     }
     S.sheet.open = 0;
     S.sheet.n = 0;
-    S.sheet.page = S.sheet.parent = S.sheet.parent_index = S.sheet.wide = 0;
+    S.sheet.page = S.sheet.parent = S.sheet.parent_index = S.sheet.wide = S.sheet.code = 0;
 }
 
 /* Closes the sheet the way it opened: its glass shrinks back into the button. */
@@ -71,6 +71,7 @@ void sheet_add(const char *label, Action act, int arg, int destructive)
     it->act = act;
     it->arg = arg;
     it->destructive = destructive;
+    it->id[0] = 0; /* (sheet_add_app's, or none: not the last sheet's) */
     it->tex = text_render(S.f_medium, SHEET_BUTTON_PX, label, 600, &it->w, &it->h);
 }
 
@@ -121,7 +122,8 @@ static float sheet_body_h(void)
 
 float sheet_head(void)
 {
-    return PAD + S.sheet.th + 24 + sheet_body_h() + (S.sheet_qr_s ? S.sheet_qr_s + 24 : 0) + (S.sheet_big ? S.sheet_big_h + 24 : 0);
+    return PAD + S.sheet.th + 24 + sheet_body_h() + (S.sheet_qr_s ? S.sheet_qr_s + 24 : 0) + (S.sheet_big ? S.sheet_big_h + 24 : 0) +
+           (S.sheet.code ? CODE_BOX_H + 24 : 0);
 }
 
 /* List rows on screen: all of them when they fit, else as many as fit above the
@@ -139,6 +141,10 @@ static void draw_row(const SheetItem *it, int focused, float bx, float y, float 
 {
     static const Uint8 RED[2][3] = { { RED_ON_GLASS }, { RED_ON_WHITE } };
     Uint8 a = (Uint8)(ca * k);
+    if (it->keypad) { /* the code sheet's keys (origin.c) */
+        draw_keypad(bx, y, bw, focused, a);
+        return;
+    }
     /* Settings rows (a value or a page): label on the left, value and › on the right */
     int row = it->val || it->chevron || it->swatches || it->desc;
     float tx = row ? bx + 36 : bx + (bw - it->w) / 2, ty = y + (BH - it->h) / 2;
@@ -347,6 +353,10 @@ void draw_sheet(void)
     if (S.sheet_big) {
         draw_text(S.sheet_big, S.sheet_big_w, S.sheet_big_h, px + (pw - S.sheet_big_w) / 2, y, ca);
         y += big;
+    }
+    if (S.sheet.code) { /* a code's boxes (origin.c) */
+        draw_code(px, pw, y, ca);
+        y += CODE_BOX_H + 24;
     }
     float bx = px + PAD, bw = pw - 2 * PAD, list_h = rows * (BH + BGAP);
     float more_above = fminf(fmaxf(S.sheet.scroll, 0), 1), more_below = fminf(fmaxf(nlist - rows - S.sheet.scroll, 0), 1);

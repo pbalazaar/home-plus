@@ -19,7 +19,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `keyfilter.js`, with `reload-guard.js` for the Quick Settings a change to the filters' list can bring up, see
   Known TV quirks; and an app that quits brings Home+ at once, see Known TV quirks), settings
   apps, recents, and Continue Watching from
-  Stremio + Trakt (`service.js`, `trakt.js`), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
+  Stremio + Trakt (`service.js`, `trakt.js`; OK on a card plays it in Stremio Origin once they're paired,
+  `stremio-origin.js` and the launcher's `origin.c`, see Known TV quirks), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
   on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`), or an app's own recommendations from LG's
   `getAllContents` (`recommendations.js`; hold OK on the app, Hide Recommendations: prefs
   `hiddenRecommendations`, its ids, and TMDB's are shown instead), or, signed in, new videos from the owner's
@@ -351,6 +352,21 @@ appears in your own SSH command line** — it kills the session. Use:
   tested, cold and warm). Its files are encrypted LG Store content; don't try to work around
   that. Continue Watching opens Stremio and the service shows a system toast
   (`com.webos.notification/createToast`) naming the title.
+- Stremio Origin (`tv.stremioorigin.app` 1.1.1, github.com/stremio-origin/webos, native and GPL, from Homebrew
+  Channel; the C3's Stremio since 2026-11, in place of io.strem.tv) reads one launch parameter, `{"cast": 1}` (no
+  trailer behind what plays), but its phone remote can name a title: a WebSocket receiver on 127.0.0.1:8765 while
+  it runs, in the background too (`src/core/cast.c`, `castlink.c`; UDP 8766 answers discovery). It takes the LAN
+  and 127.x, four clients at once, whose frames must be masked; it pings after 20 s of quiet and drops a client
+  after 60 (10 for one that never upgraded). `{"t":"pair"}` puts a 4-digit code on a pill at the top of its screen,
+  good for 2 minutes on that connection; the code sent back gets `{"t":"paired","token"}` (it keeps 8 tokens,
+  newest first; 3 wrong codes lock pairing for 60 s). `{"t":"hello","token"}` gets `ready` (`denied`, and the
+  connection closed, for a token it dropped), and `{"t":"playbest","title","meta":{type,id,vid,poster,background,
+  logo,season,episode},"pos":<s>}` plays the title with the stream its best-stream rules pick (`player_cast_best`):
+  the stream it kept for a title is only its own Continue Watching card's (`app_open_item`). It answers in `state`
+  messages (`choosing`, `loading`, `playing`...), about once a second while a title plays. Each hello shows "Phone
+  connected", and the last client gone "Phone disconnected", so `stremio-origin.js` keeps one connection while the
+  app runs. Home+ pairs as a phone does: the owner presses Home and types the code in Home+ (`origin.c`), as Home+
+  can't read another app's screen. Not yet tried on the C3 (2026-11-28).
 - Jellyfin's LG app (`org.jellyfin.webos` 1.2.2) reads no launch parameters (it loads the server's jellyfin-web in
   an iframe), but it obeys its server, so OK on a card goes through that (`/api/resume`, `playOnTV` in `jellyfin.js`):
   `POST /Sessions/<id>/Playing?playCommand=PlayNow&itemIds=&startPositionTicks=` played about 2 s later, first time
@@ -415,6 +431,8 @@ appears in your own SSH command line** — it kills the session. Use:
   (their `v=<id>` without the rest), which on the C3 opens YouTube at that video.
 
 ## Open items
+- Stremio Origin on the C3: pairing, OK playing a title from its place, and what the remote's number keys send in
+  the code sheet (`digit_key` in `input.c` takes scancodes in `sym`; the key log shows what came: `unknown key sym=...`).
 - Confirm the colour keys on a remote that has them.
 - Whether LG's Input picker comes up after a rebuild as Quick Settings does (the guard closes either; only Quick
   Settings was seen), and whether Home Chooser changes the list at each start-up.
