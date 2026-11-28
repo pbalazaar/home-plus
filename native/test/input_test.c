@@ -67,9 +67,17 @@ int main(void)
     S.zone = ZONE_GRID;
     S.focus = 3;
     check(!pointer_moved(200, 800), "inherited position before cursor notification stays a baseline");
+    cursor_set(1); /* webOS 9 wakes its pointer again just after the entry hid it */
+    pointer_visibility_changed(SDL_TRUE);
+    check(cursor_hidden() && !S.cursor_up, "a wake just after the entry is hidden again");
+    check(S.ptr_entry && !S.ptr_mode && S.focus == 3, "and keeps D-pad entry and focus");
+    cursor_set(1);
+    pointer_visibility_changed(SDL_TRUE);
+    check(cursor_hidden() && !S.cursor_up, "so is another wake that soon");
+    S.ptr_entry_at = SDL_GetTicks() - 10000; /* a while later */
     cursor_set(1); /* webOS has made its pointer available again */
     pointer_visibility_changed(SDL_TRUE);
-    check(!cursor_hidden() && S.cursor_up, "cursor-show notification is observed without hiding it again");
+    check(!cursor_hidden() && S.cursor_up, "a later cursor-show notification is observed without hiding it again");
     check(S.ptr_entry && !S.ptr_mode && S.focus == 3, "cursor-show keeps D-pad entry and focus");
     check(!pointer_moved(1500, 900), "cursor-show starts a fresh movement baseline");
     check(S.cursor_up, "entry motion preserves the observed cursor visibility");
@@ -82,15 +90,29 @@ int main(void)
     cursor_set(0);
     pointer_visibility_changed(SDL_FALSE);
     check(!S.cursor_up && cursor_hidden(), "cursor-hide notification records the system visibility");
+    pointer_home(); /* Home, with the remote pointed at once */
+    cursor_set(1);
+    pointer_visibility_changed(SDL_TRUE);
+    check(cursor_hidden(), "a wake just after Home is hidden again even while the remote moves");
+    check(!pointer_moved(600, 300), "its first position is a baseline");
+    check(pointer_moved(640, 300), "deliberate movement just after Home still enables the pointer");
+    check(!cursor_hidden() && S.cursor_up && !S.ptr_entry, "and shows it");
+    pointer_visibility_changed(SDL_TRUE);
+    check(!cursor_hidden() && S.cursor_up, "once the pointer has control, a wake isn't hidden again");
+    keys_take_over();
+    cursor_set(0); S.cursor_up = 0; /* an arrow hid it */
+    cursor_set(1);
+    pointer_visibility_changed(SDL_TRUE);
+    check(!cursor_hidden() && S.cursor_up, "after an arrow, a wake is the user's, however soon");
     pointer_home();
     check(!pointer_moved(1000, 600), "a short pointer wake still needs a fresh baseline");
-    check(!pointer_moved(1008, 606), "ten pixels of hand movement leave D-pad focus alone");
-    check(pointer_moved(1012, 600), "twelve pixels enable the pointer after entry");
-    check(!cursor_hidden() && !S.ptr_entry, "a short deliberate movement shows the pointer");
+    check(!pointer_moved(1024, 618), "thirty pixels of hand movement leave D-pad focus alone");
+    check(pointer_moved(1040, 600), "forty pixels enable the pointer after entry");
+    check(!cursor_hidden() && !S.ptr_entry, "a deliberate movement shows the pointer");
     keys_take_over();
     cursor_set(0); S.cursor_up = 0;
-    check(!pointer_moved(1020, 606), "ten pixels after an arrow still leave keys in charge");
-    check(pointer_moved(1024, 600), "twelve pixels restore pointing after an arrow too");
+    check(!pointer_moved(1064, 618), "thirty pixels after an arrow still leave keys in charge");
+    check(pointer_moved(1080, 600), "forty pixels restore pointing after an arrow too");
     SDL_Quit();
     printf(failures ? "input: %d failed\n" : "input: all passed\n", failures);
     return failures != 0;

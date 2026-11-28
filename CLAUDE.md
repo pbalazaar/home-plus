@@ -234,9 +234,13 @@ appears in your own SSH command line** — it kills the session. Use:
   are logged as `unknown key sym=...`.
 - With the Magic Remote cursor showing, OK arrives as a mouse click at the cursor. `input.c` keeps
   an input mode: arrow/colour/Back keys (and pointer hide, 485) hand control to the keys, and a
-  click then presses the keys' focus; the pointer takes over again after 12 px of real travel
-  (`PTR_TAKE_PX`), so tremor doesn't. Not yet confirmed whether LG also sends a Return key with that click
-  (if it does, `ok_down` dedupes them).
+  click then presses the keys' focus; the pointer takes over again after 40 px of real travel
+  (`PTR_TAKE_PX`), so tremor doesn't (with 12 px, the C3 gave it control about 2 s after Home, unasked). Not yet
+  confirmed whether LG also sends a Return key with that click (if it does, `ok_down` dedupes them).
+- Home+ hides the pointer when it opens (`pointer_home`), but on the C3 (webOS 9) lginput2 wakes it again
+  0.16 s later (`/var/log/messages`: `SDL_webOSCursorVisibility` 0, then `CUSTOM_KEY_CURSOR_ON`), so a
+  cursor-show within `PTR_ENTRY_HIDE_MS` of the entry is hidden again. The compositor's window properties
+  (`cursor_display`, `cursor_fps`, `restore_cursor_position`) can't stop LG drawing it.
 - The no-flash page can't work on the C3: LG's home is a native app (`/usr/bin/com.webos.app.home`, a 54 KB
   host for `qml/main.qml` in its folder), so No Flash there is Home+'s key filter (`service/keyfilter.js`). LG's
   compositor runs each key through JS filters listed in configd's `com.webos.surfacemanager.keyFilters`

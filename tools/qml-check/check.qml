@@ -272,12 +272,12 @@ Item {
             s.move(0, 1); expect(s.problem === "", "and that goes with the focus");
             v.keysTakeOver();
             expect(!v.pointerMoved(v, 100, 100), "a pointer lying still takes no focus");
-            expect(!v.pointerMoved(v, 108, 106), "ten pixels of hand movement leave keys in charge");
-            expect(v.pointerMoved(v, 112, 100), "twelve pixels enable pointing");
-            expect(v.pointerMoved(v, 113, 100), "and keeps it");
-            v.keysTakeOver(); expect(!v.pointerMoved(v, 113, 100), "until an arrow takes it back");
-            expect(!v.pointerMoved(v, 121, 106), "ten pixels after an arrow leave keys in charge");
-            expect(v.pointerMoved(v, 125, 100), "twelve pixels after an arrow restore pointing");
+            expect(!v.pointerMoved(v, 124, 118), "thirty pixels of hand movement leave keys in charge");
+            expect(v.pointerMoved(v, 140, 100), "forty pixels enable pointing");
+            expect(v.pointerMoved(v, 141, 100), "and keeps it");
+            v.keysTakeOver(); expect(!v.pointerMoved(v, 141, 100), "until an arrow takes it back");
+            expect(!v.pointerMoved(v, 165, 118), "thirty pixels after an arrow leave keys in charge");
+            expect(v.pointerMoved(v, 181, 100), "forty pixels after an arrow restore pointing");
             v.back(); expect(v.listKind === 0 && !v.closing, "Back from the list: the controls");
             v.back(); expect(v.closing, "Back again closes it");
             break;

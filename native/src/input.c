@@ -191,7 +191,10 @@ static int is_mapped(SDL_Keycode k)
     }
 }
 
-#define PTR_TAKE_PX 12 /* pointer travel (logical px) that hands control back to it */
+#define PTR_TAKE_PX 40 /* pointer travel (logical px) that hands control back to it */
+/* On Home, webOS 9 wakes the pointer again 0.16 s after Home+ hides it (the C3's lginput2), with no
+ * deliberate move. A wake this soon after an entry is hidden again; a later one is the user's. */
+#define PTR_ENTRY_HIDE_MS 1500
 static int ptr_lx = -1, ptr_ly = -1; /* the pointer's last position */
 
 void keys_take_over(void)
@@ -230,15 +233,21 @@ void pointer_home(void)
     keys_take_over();
     S.ptr_ax = S.ptr_ay = ptr_lx = ptr_ly = -1;
     S.ptr_entry = 1;
+    S.ptr_entry_at = SDL_GetTicks();
     pointer_visibility(SDL_FALSE);
 }
 
 /* webOS is reporting its cursor, not asking us to hide it again. A real show starts
- * a fresh entry baseline; repeated notifications must preserve movement progress. */
+ * a fresh entry baseline; repeated notifications must preserve movement progress.
+ * Only a wake just after the entry is hidden again (PTR_ENTRY_HIDE_MS). */
 void pointer_visibility_changed(SDL_bool visible)
 {
     if (visible && S.ptr_entry && !S.cursor_up)
         S.ptr_ax = S.ptr_ay = ptr_lx = ptr_ly = -1;
+    if (visible && S.ptr_entry && SDL_GetTicks() - S.ptr_entry_at < PTR_ENTRY_HIDE_MS) {
+        pointer_visibility(SDL_FALSE);
+        return;
+    }
     S.cursor_up = visible != SDL_FALSE;
 }
 
