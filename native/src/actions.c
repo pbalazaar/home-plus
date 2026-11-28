@@ -35,7 +35,7 @@ static int chooser(void) { return !strcmp(S.home_mode, "chooser"); }
 void run_action(Action act, int arg, const char *id)
 {
     App *a = item_app(S.focus);
-    App *chosen = act == ACT_DELETE_ASK || act == ACT_DELETE || act == ACT_UNHIDE ? app_by_id(id) : NULL; /* the button's app, now */
+    App *chosen = act == ACT_DELETE_ASK || act == ACT_DELETE || act == ACT_UNHIDE || act == ACT_RECS ? app_by_id(id) : NULL; /* the button's app, now */
     if (!chosen && (act == ACT_DELETE_ASK || act == ACT_DELETE || act == ACT_UNHIDE)) {
         toast("That app is gone", 3000);
         return;
@@ -81,6 +81,9 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_PLAY_START:
         if (a) resume_title(a, id, 1);
+        break;
+    case ACT_RECS: /* the app's own recommendations in its Top Shelf, hidden or back */
+        if (chosen) recs_toggle(chosen);
         break;
     case ACT_MOVE: S.moving = 1; break;
     case ACT_FRONT: move_item_to(0); save_layout(); break;

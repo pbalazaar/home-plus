@@ -1,6 +1,7 @@
 /* Home+ native: the Top Shelf: an app's pictures, and the carousel of Continue Watching or popular titles. */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "home.h"
@@ -245,8 +246,13 @@ void shelf_set_details(int mode)
  * popular titles app's, under a heading. */
 static void rail_fill(cJSON *arr, int src, const char *app, const char *heading, const char *opens)
 {
-    if (src != S.rail_source || strcmp(app, S.rail_app)) { /* another carousel: its heading, from its first title */
+    char says[sizeof S.rail_says];
+    snprintf(says, sizeof says, "%s\n%s", heading, opens);
+    /* another carousel, or another kind for the same app (its own recommendations hidden, TMDB's instead): its
+     * heading, from its first title */
+    if (src != S.rail_source || strcmp(app, S.rail_app) || strcmp(says, S.rail_says)) {
         char hint[160];
+        snprintf(S.rail_says, sizeof S.rail_says, "%s", says);
         tex_free(&S.heading_tex);
         S.heading_tex = text_render(S.f_semi, HEADING_PX, heading, 0, &S.hw, &S.hh); /* as big as the clock's */
         snprintf(hint, sizeof hint, "OK opens %s", opens);
@@ -398,6 +404,8 @@ void parse_featured(const char *json, App *a)
     int n = cJSON_GetArraySize(arr), trending = o && !strcmp(jstr(o, "kind"), "trending");
     int recommended = o && !strcmp(jstr(o, "kind"), "recommendations");
     a->feat = n > 0 ? 2 : 3;
+    a->feat_recs = recommended && n > 0;
+    if (n == 0 && rail_for(a)) S.rail_source = SRC_NONE, rail_clear(); /* (asked again, and none now: its own page) */
     if (n > 0 && a == shelf_app()) {
         char heading[ID_LEN + 16], name[ID_LEN];
         short_title(a, name, sizeof name);
@@ -410,6 +418,51 @@ void parse_featured(const char *json, App *a)
         S.rail_trending = trending;
     }
     cJSON_Delete(o);
+}
+
+/* Hold OK on an app, then Hide Recommendations: its own (the service's kind "recommendations") give way
+ * in its Top Shelf to what Home+ shows for an app that publishes none (what's popular on it, or trending,
+ * from TMDB), and Show Recommendations brings them back. The service keeps the list (prefs
+ * hiddenRecommendations). The app's Top Shelf asks again once that's saved (TAG_RECS), not before: the
+ * service could still answer with the old ones. */
+int is_recs_hidden(const char *id)
+{
+    for (int i = 0; i < S.nrecs_hidden; i++) if (!strcmp(S.recs_hidden[i], id)) return 1;
+    return 0;
+}
+
+void recs_parse(cJSON *prefs)
+{
+    cJSON *v;
+    S.nrecs_hidden = 0;
+    cJSON_ArrayForEach(v, cJSON_GetObjectItem(prefs, "hiddenRecommendations")) /* (none for a NULL prefs) */
+        if (cJSON_IsString(v) && S.nrecs_hidden < MAX_APPS) snprintf(S.recs_hidden[S.nrecs_hidden++], ID_LEN, "%s", v->valuestring);
+}
+
+void recs_toggle(App *a)
+{
+    int at = -1;
+    for (int i = 0; i < S.nrecs_hidden; i++) if (!strcmp(S.recs_hidden[i], a->id)) at = i;
+    if (at >= 0) {
+        memmove(&S.recs_hidden[at], &S.recs_hidden[at + 1], (size_t)(S.nrecs_hidden - at - 1) * ID_LEN);
+        S.nrecs_hidden--;
+    } else if (S.nrecs_hidden < MAX_APPS) {
+        copy_id(S.recs_hidden[S.nrecs_hidden++], a->id);
+    } else {
+        return;
+    }
+    cJSON *o = cJSON_CreateObject(), *ids = cJSON_AddArrayToObject(o, "hiddenRecommendations");
+    for (int i = 0; i < S.nrecs_hidden; i++) cJSON_AddItemToArray(ids, cJSON_CreateString(S.recs_hidden[i]));
+    char *body = cJSON_PrintUnformatted(o);
+    net_post("/api/prefs", body, TAG_RECS);
+    free(body);
+    cJSON_Delete(o);
+    copy_id(S.recs_app, a->id);
+    char name[ID_LEN], msg[ID_LEN + 48];
+    short_title(a, name, sizeof name);
+    if (at >= 0) snprintf(msg, sizeof msg, "%s\xE2\x80\x99s recommendations are back", name);
+    else snprintf(msg, sizeof msg, "%s\xE2\x80\x99s recommendations are hidden", name);
+    toast(msg, 3000);
 }
 
 /* ------------------------------------------------------------------ actions */

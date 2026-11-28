@@ -1699,12 +1699,17 @@ const control = require('./control')({ luna, log, readConfig, writeConfig, extra
 const picCapture = ambient.find((c) => c.id === 'screenCapture'); /* Blur Over Video pauses it */
 
 // An app's own clickable recommendations, or TMDB's popular/trending fallback,
-// for its Top Shelf (pictures through us).
+// for its Top Shelf (pictures through us). Recommendations the owner hid (hold OK on the app's tile:
+// prefs.hiddenRecommendations, their apps' ids) give way to that fallback, as for an app that publishes none.
+// YouTube's, for one, look like a list for the TV's store country, not the owner's (on the C3 their
+// pictures are LG's, under homeprv/youtube.leanback.v4/IT/, and they're music videos for Italy).
 async function apiFeatured(id) {
   if (!titles[id]) await listApps();
   const hasArt = !!(images[id] && images[id].art && images[id].art.length); /* else: what's trending */
-  const detailsEnabled = (readConfig().prefs || {}).topShelfDetails !== 'off';
-  const f = await recommendations.featured(id, titles[id], detailsEnabled) || await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
+  const prefs = readConfig().prefs || {};
+  const detailsEnabled = prefs.topShelfDetails !== 'off';
+  const own = !(Array.isArray(prefs.hiddenRecommendations) && prefs.hiddenRecommendations.indexOf(id) >= 0);
+  const f = (own && await recommendations.featured(id, titles[id], detailsEnabled)) || await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
   return { kind: f.kind, provider: f.provider, items: f.items.map((it) => Object.assign({}, it, { background: proxied(it.background), logo: proxied(it.logo) })) };
 }
 // Media servers: each one's Continue Watching shows in its own app's Top Shelf.

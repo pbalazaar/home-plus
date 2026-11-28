@@ -209,6 +209,7 @@ int handle_result(Result *r)
             S.icon_tint = TINT_INDIGO;
             for (int i = 0; i < NTINTS; i++)
                 if (!strcasecmp(tint, TINTS[i].name)) S.icon_tint = i;
+            recs_parse(o);
             cJSON_Delete(o);
             if ((r->kind == JOB_POST || was_details == SHELF_DETAILS_OFF) && S.shelf_details != SHELF_DETAILS_OFF) {
                 App *a = shelf_app();
@@ -217,6 +218,18 @@ int handle_result(Result *r)
             }
         } else if (r->kind == JOB_POST) {
             toast("Couldn\xE2\x80\x99t save Top Shelf Details", 3500);
+            net_get_json("/api/prefs", TAG_PREFS, 0, 0);
+        }
+        break;
+    case TAG_RECS: /* Hide (or Show) Recommendations saved: that app's Top Shelf asks again; not saved: the service's list */
+        if (r->status == 200) {
+            cJSON *o = cJSON_Parse(r->body);
+            if (o) recs_parse(o);
+            cJSON_Delete(o);
+            App *a = app_by_id(S.recs_app);
+            if (a) a->feat_refresh = 1;
+        } else {
+            toast("Couldn\xE2\x80\x99t save that", 3500);
             net_get_json("/api/prefs", TAG_PREFS, 0, 0);
         }
         break;

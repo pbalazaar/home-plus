@@ -20,7 +20,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Known TV quirks; and an app that quits brings Home+ at once, see Known TV quirks), settings
   apps, recents, and Continue Watching from
   Stremio + Trakt (`service.js`, `trakt.js`), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
-  on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`). The launcher shows each as a Top Shelf
+  on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`), or an app's own recommendations from LG's
+  `getAllContents` (`recommendations.js`; hold OK on the app, Hide Recommendations: prefs
+  `hiddenRecommendations`, its ids, and TMDB's are shown instead). The launcher shows each as a Top Shelf
   carousel (one title at a time, turning every 10 s unless Settings keeps it still; Up then Left/Right steps through).
   The Control Center (`control.js`, `/api/control`, luna `control`) uses tvpower (`power/powerOff`,
   `power/turnOffScreen` with `standbyMode: "active"`: "passive" can't bring the picture back), settingsservice
@@ -386,6 +388,14 @@ appears in your own SSH command line** — it kills the session. Use:
   `time/sleepTimer` setting doesn't start it. With the output on the TV's speakers, webOS reports no
   ARC device (a soundbar asleep, `arcDevice: false`), so Sound always offers HDMI ARC;
   `sound/eArcSupport` says whether it's eARC.
+- Apps' own recommendations are what each publishes for LG's home (`com.webos.service.applicationmanager/
+  getAllContents`, a row per launch point, `<appId>_default`). Home+ takes them only from an app whose
+  `deeplinkingParams` is `{"contentTarget":"$CONTENTID"}`. YouTube's (24.0.4 on the C3) is, so its row shows as
+  "Recommended on YouTube": 5 videos whose pictures are LG's (`eic.imagesvc.lgtvcommon.com/homeprv/
+  youtube.leanback.v4/IT/1/...`), one `parentCsn` in every link (`v=<id>&launch=launcher&...`), music videos for
+  Italy, the store country, on 2026-11-28: they look like a list for the country, not the owner's. The owner's
+  own can't be had: YouTube's API deprecated `activities.list`'s `home` (it gives what a signed-out visitor sees),
+  and its TV app's private API is out.
 
 ## Open items
 - Confirm the colour keys on a remote that has them.

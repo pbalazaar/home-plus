@@ -148,6 +148,12 @@ shot stremio-details-compact "RRUR" 5500
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATIONS=1 HOMEPLUS_PREVIEW_PREFS='{"topShelfDetails":"off","shelfTurns":false}'
 shot provider-details-off "UU" 4500
 shot provider-details-enabled "UUODDDDRODODDDDDRRBB" 10000
+# Hold OK on an app with recommendations of its own: Hide Recommendations; OK on it, and its Top Shelf has what's
+# popular on it (TMDB's), as for an app that publishes none; then its menu has Show Recommendations
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATIONS=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+shot recommendations-sheet "......H" 4000
+shot recommendations-hidden "......H.DDO" 7000
+shot recommendations-show-sheet "......H" 4000
 # streaming apps: what's popular on them (a mock TMDB), turning, and stepping through with Up
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1
 shot popular "" 5200

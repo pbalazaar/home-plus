@@ -105,7 +105,7 @@
 enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, TAG_QR, TAG_ICON, TAG_ART, TAG_RAIL_LOGO, TAG_RAIL_BG, TAG_FEATURED, TAG_CONTROL, TAG_LAUNCH, TAG_RESUME, TAG_WAKE,
        TAG_SYSTEM, TAG_TRAKT_LINK, TAG_TRAKT_STATUS, TAG_RUNNING, TAG_CLOSED, TAG_HOME, TAG_HOME_SET, TAG_KEY_SET,
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
-       TAG_PREFS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS };
+       TAG_PREFS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_COUNT };
@@ -178,6 +178,7 @@ typedef struct {
     int icon_state, art_state; /* 0 idle, 1 loading, 2 ready, 3 failed */
     int feat; /* a streaming service with popular titles (TMDB): 0 not asked, 1 asking, 2 yes, 3 no */
     int feat_refresh; /* saved detail preferences need fresh cards, after any request already on its way */
+    int feat_recs;    /* its last carousel was its own recommendations (it publishes some: Hide Recommendations) */
     int removable, deleted; /* it can be deleted from the TV; it was, and the app list hasn't caught up */
     int lw, lh, bw, bh;
     float s, sv; /* focus animation 0..1, and its spring velocity */
@@ -207,7 +208,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_ACCESSIBILITY, ACT_REDUCE_MOTION, ACT_REDUCE_TRANSPARENCY, ACT_CC_BLUR_VIDEO,
                ACT_PAGE, ACT_CLOCK, ACT_DIM, ACT_OFF, ACT_ORBIT, ACT_CALM, ACT_HIDDEN, ACT_SETTINGS_KEY, ACT_INPUT_KEY,
                ACT_ICON_LOOK, ACT_ICON_TINT,
-               ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER } Action;
+               ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -225,7 +226,7 @@ typedef struct {
     Action act;
     int arg;
     int destructive;
-    char id[ID_LEN]; /* ACT_LAUNCH_ID's app; the app of ACT_DELETE_ASK, ACT_DELETE and ACT_UNHIDE; ACT_PLAY_START's title */
+    char id[ID_LEN]; /* ACT_LAUNCH_ID's app; the app of ACT_DELETE_ASK, ACT_DELETE, ACT_UNHIDE and ACT_RECS; ACT_PLAY_START's title */
     Tex *tex;
     int w, h;
     Tex *val; /* Settings rows: the current value, drawn on the right */
@@ -260,11 +261,15 @@ typedef struct {
     int norder;
     char hidden[MAX_APPS][ID_LEN];
     int nhidden;
+    char recs_hidden[MAX_APPS][ID_LEN]; /* apps whose own recommendations the owner hid (prefs hiddenRecommendations) */
+    int nrecs_hidden;
+    char recs_app[ID_LEN];              /* the app whose Hide (or Show) Recommendations is being saved */
     int layout_loaded;
 
     RailItem rail[MAX_RAIL];      /* the Top Shelf carousel */
     int nrail, rail_connected, rail_index, rail_generation;
     char rail_app[ID_LEN];        /* SRC_FEATURED: whose popular titles */
+    char rail_says[2 * ID_LEN + 48]; /* its heading and what OK opens, as their texts were made */
     Uint32 rail_next;             /* when it turns to its next title (0: it isn't turning) */
     int feat_req, tmdb_configured; /* the app whose titles are on the way (-1: none); TMDB set up */
     int rail_trending;            /* SRC_FEATURED: what's trending, not what's on the app */
@@ -661,6 +666,9 @@ void rail_request(int src);
 void rail_clear(void);
 void parse_continue(const char *json, int src);
 void parse_featured(const char *json, App *a);
+int is_recs_hidden(const char *id);
+void recs_parse(cJSON *prefs);
+void recs_toggle(App *a);
 int rail_active(void);
 int rail_ready(int i);
 int carousel_coming(const App *a);
