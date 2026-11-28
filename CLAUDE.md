@@ -406,7 +406,7 @@ appears in your own SSH command line** — it kills the session. Use:
   minutes at least, longer as the last one cost more (7,000 units a day at most). A channel's `UULF` + id list is
   its Videos tab (no Shorts, no live), undocumented: where it's missing, `UU` + id (all uploads) less anything up
   to 3 minutes. A video opens as the row's links do, `deeplinkingParams` `{target: '$CONTENTID', value: 'v=<id>'}`
-  (their `v=<id>` without the rest; not yet tried on the C3).
+  (their `v=<id>` without the rest), which on the C3 opens YouTube at that video.
 
 ## Open items
 - Confirm the colour keys on a remote that has them.
