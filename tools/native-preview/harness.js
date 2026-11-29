@@ -563,9 +563,11 @@ if (process.env.HOMEPLUS_PREVIEW_OLD) require(path.join(serviceDir, 'package.jso
     const remove = require(path.join(serviceDir, 'remove'));
     const childProcess = require('child_process');
     const elevate = '/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service';
-    mkdirSync(path.dirname(elevate));
-    fs.writeFileSync(elevate, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
-    fs.writeFileSync('/usr/bin/luna-send', '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const lunaSend = '/usr/bin/luna-send', access = fs.accessSync;
+    fs.accessSync = function (file) {
+      if (file === elevate || file === lunaSend) return;
+      return access.apply(this, arguments);
+    };
     const fixtureDir = path.join(assets, 'real-update');
     remove.rmSync(fixtureDir, { recursive: true, force: true });
     const directories = ['application', 'service', 'package'].map(name => path.join(fixtureDir, name));
