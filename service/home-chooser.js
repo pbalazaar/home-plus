@@ -58,12 +58,22 @@ module.exports = function createHomeChooser({ luna, log, appsDir, releaseFile, o
     }, tries ? 1000 : 500);
     timer.unref();
   }
+  let watcher = null, every = null;
   function start() {
     try {
-      fs.watch(appsDir, { persistent: false }, () => soon(0)).on('error', () => {});
+      watcher = fs.watch(appsDir, { persistent: false }, () => soon(0)).on('error', () => {});
     } catch (e) { /* no such folder yet: the timer finds it */ }
-    setInterval(check, checkMs).unref();
+    every = setInterval(check, checkMs);
+    every.unref();
     check();
+  }
+  // no more looking (tests: before the folder goes. On Windows a watch on a folder that's being deleted
+  // can keep its process from ending, persistent or not)
+  function stop() {
+    if (watcher) watcher.close();
+    watcher = null;
+    clearInterval(every);
+    clearTimeout(timer);
   }
   // Asks Home Chooser to make appId the Home button's app: it opens and asks the owner. Nothing comes back
   // (the owner may say no), and it drops the request while it isn't set up yet or is busy.
@@ -74,7 +84,7 @@ module.exports = function createHomeChooser({ luna, log, appsDir, releaseFile, o
     log('Home Chooser asked to use', appId);
     return true;
   }
-  return { installed, release, ownsKeyFilters, start, request };
+  return { installed, release, ownsKeyFilters, start, stop, request };
 };
 module.exports.ID = ID;
 module.exports.releaseMajor = releaseMajor;

@@ -77,10 +77,11 @@ test('home chooser: asking for Home+ opens Home Chooser with the request, only w
 
 test('home chooser: it\'s told when Home Chooser comes and goes, and at start while it\'s there', async () => {
   const dir = tempDir('hc-watch'), said = [];
+  /* (the minute's look is far off: the folder's changes tell it) */
+  const hc = chooserFor(dir, path.join(dir, 'none'), { onChange: (on) => { said.push(on); }, checkMs: 60000 });
   try {
     install(dir);
-    /* (the minute's look is far off: the folder's changes tell it) */
-    chooserFor(dir, path.join(dir, 'none'), { onChange: (on) => { said.push(on); }, checkMs: 60000 }).start();
+    hc.start();
     await until(() => said.length === 1, 2000, 'told at start');
     uninstall(dir);
     await until(() => said.length === 2, 3000, 'told it went');
@@ -91,6 +92,7 @@ test('home chooser: it\'s told when Home Chooser comes and goes, and at start wh
     await until(() => said.length === 3, 4000, 'told it came');
     assert.deepEqual(said, [true, false, true]);
   } finally {
+    hc.stop(); /* (before its folder goes: on Windows a watch left on a folder being deleted can keep this file running) */
     rmSync(dir, { recursive: true, force: true });
   }
 });
