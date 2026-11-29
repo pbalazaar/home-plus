@@ -5,15 +5,18 @@
 #include "home.h"
 
 typedef struct {
-    char version[48], current[48], phase[24];
-    char title[160], summary[400], notes[600], message[400];
-    int prompt, automatic;
+    char version[48], current[48], phase[24], token[256];
+    char title[160], summary[400], notes[600], warning[600], message[400], progress[400];
+    int prompt, automatic, can_install;
 } UpdateState;
 
 static UpdateState U;
-static char shown_version[48], kept[48];
+static char shown_version[48], shown_token[256], kept[48];
 static int pending, getting, generation, valid, update_view_dirty, about_view_dirty;
-static int busy(void) { return !strcmp(U.phase, "checking"); }
+static int busy(void)
+{
+    return !strcmp(U.phase, "checking") || !strcmp(U.phase, "installing") || !strcmp(U.phase, "recovering");
+}
 
 static void text(char *out, size_t size, cJSON *object, const char *key)
 {
@@ -28,17 +31,26 @@ static void text(char *out, size_t size, cJSON *object, const char *key)
 static void page(void)
 {
     sheet_open(!strcmp(U.phase, "checking") ? "Checking for Home+ Updates" :
+               !strcmp(U.phase, "installing") ? "Updating Home+" :
+               !strcmp(U.phase, "recovering") ? "Recovering Home+" :
                !strcmp(U.phase, "error") ? "Home+ Update Status" : U.title[0] ? U.title : "Home+ Updates");
     S.sheet.page = PAGE_UPDATES;
-    char body[1600];
-    snprintf(body, sizeof body, "Installed %s  >  Available %s\n%s\n%s",
+    char body[2400];
+    snprintf(body, sizeof body, "Installed %s  >  Available %s\n%s\n%s\n%s\n%s",
              U.current[0] ? U.current : S.svc_version, U.version[0] ? U.version : "Not checked",
-             U.summary, !strcmp(U.phase, "ready") && U.notes[0] ? U.notes : U.message[0] ? U.message : U.notes);
+             U.summary, !strcmp(U.phase, "ready") && U.notes[0] ? U.notes : U.message[0] ? U.message : U.notes,
+             U.warning,
+             busy() && U.progress[0] ? U.progress : busy() ? "Installation continues independently. Home+ reopens when ready." : "");
     sheet_body(body);
     snprintf(shown_version, sizeof shown_version, "%s", U.version);
+    snprintf(shown_token, sizeof shown_token, "%s", U.token);
     sheet_add(!busy() && valid && !strcmp(U.phase, "ready") && shown_version[0] ? "Keep Current Version" : "Close",
               ACT_UPDATE_KEEP, 0, 0);
-    if (!pending && !busy()) sheet_add("Check Again", ACT_UPDATE_CHECK, 0, 0);
+    if (!pending && !busy()) {
+        if (valid && U.can_install && shown_version[0] && shown_token[0])
+            sheet_add("Install Official Release", ACT_UPDATE_INSTALL, 0, 1);
+        sheet_add("Check Again", ACT_UPDATE_CHECK, 0, 0);
+    }
     /* A held OK that opened this sheet must never activate its first choice. */
     S.ok_long = 1;
 }
@@ -95,12 +107,24 @@ void updates_action(Action act, int arg)
 {
     (void)arg;
     if (act == ACT_UPDATE_KEEP) { updates_keep(); return; }
+    if (pending) return;
     if (act == ACT_UPDATE_CHECK) { updates_open(1); return; }
-    if (act != ACT_UPDATE_AUTO || pending) return;
     cJSON *object = cJSON_CreateObject();
-    cJSON_AddStringToObject(object, "action", "automatic");
-    cJSON_AddBoolToObject(object, "enabled", !S.updates_automatic);
+    if (act == ACT_UPDATE_AUTO) {
+        cJSON_AddStringToObject(object, "action", "automatic");
+        cJSON_AddBoolToObject(object, "enabled", !S.updates_automatic);
+    } else if (act == ACT_UPDATE_INSTALL && !busy() && valid && U.can_install && !S.offscreen && !S.away &&
+               shown_version[0] && shown_token[0] && !strcmp(shown_version, U.version) && !strcmp(shown_token, U.token)) {
+        cJSON_AddStringToObject(object, "action", "install");
+        cJSON_AddStringToObject(object, "version", shown_version);
+        cJSON_AddStringToObject(object, "confirmation", shown_token);
+    } else { cJSON_Delete(object); return; }
     post(object);
+    if (act == ACT_UPDATE_INSTALL) {
+        snprintf(U.phase, sizeof U.phase, "installing");
+        snprintf(U.progress, sizeof U.progress, "Verifying the confirmed official release...");
+    }
+    if (S.sheet.page == PAGE_UPDATES) page();
 }
 
 void updates_result(Result *result)
@@ -116,13 +140,15 @@ void updates_result(Result *result)
         memset(&U, 0, sizeof U);
 #define FIELD(member, key) text(U.member, sizeof U.member, object, key)
         FIELD(version, "upstreamVersion"); FIELD(current, "currentVersion"); FIELD(phase, "phase");
-        FIELD(title, "title"); FIELD(summary, "summary"); FIELD(notes, "notes"); FIELD(message, "message");
+        FIELD(token, "confirmation"); FIELD(title, "title"); FIELD(summary, "summary");
+        FIELD(notes, "notes"); FIELD(warning, "warning"); FIELD(message, "message"); FIELD(progress, "progress");
 #undef FIELD
         U.prompt = cJSON_IsTrue(cJSON_GetObjectItem(object, "prompt"));
+        U.can_install = cJSON_IsTrue(cJSON_GetObjectItem(object, "canInstallUpstream"));
         U.automatic = cJSON_IsTrue(cJSON_GetObjectItem(object, "automatic"));
         S.updates_automatic = U.automatic;
     } else {
-        U.prompt = 0;
+        U.prompt = U.can_install = 0;
         snprintf(U.phase, sizeof U.phase, "error");
         snprintf(U.message, sizeof U.message, "%s", object && jstr(object, "errorText")[0] ? jstr(object, "errorText") : "The update service did not answer. Check again to retry.");
         if (result->tag == TAG_UPDATE_ACTION) { kept[0] = 0; toast(U.message, 5000); }

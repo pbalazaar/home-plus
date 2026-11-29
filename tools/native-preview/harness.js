@@ -535,8 +535,16 @@ if (process.env.HOMEPLUS_PREVIEW_OLD) require(path.join(serviceDir, 'package.jso
         if (!mode) throw new Error('Update checks are offline in the default preview.');
         if (mode === 'checking') await new Promise(resolve => setTimeout(resolve, 10000));
         if (mode === 'error') throw new Error('Preview release server unavailable');
-        return { repository: 'pbalazaar/home-plus', version: '99.0.0', tag: 'v99.0.0', notes: 'Preview release notes' };
-      }
+        return { repository: 'pbalazaar/home-plus', version: '99.0.0', tag: 'v99.0.0', commit: 'a'.repeat(40),
+          notes: 'Preview release notes', artifact: { version: '99.0.0', size: 1024, sha256: 'b'.repeat(64),
+            url: 'https://github.com/pbalazaar/home-plus/releases/download/v99.0.0/com.github.pbalazaar.homeplus_99.0.0_all.ipk' } };
+      },
+      launchWorker: async options => {
+        if (process.env.HOMEPLUS_PREVIEW_UPDATE_LOG) fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_UPDATE_LOG,
+          JSON.stringify({ worker: true, artifact: options.artifact }) + '\n');
+      },
+      foreground: () => true,
+      isRoot: () => true
     }));
     const act = controller.act;
     controller.act = async body => {

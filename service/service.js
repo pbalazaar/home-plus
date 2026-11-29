@@ -414,6 +414,7 @@ function onboarded(cfg) {
 }
 
 async function applyHomeMode() {
+  if (updates && updates.busy() && !updateReconcile) return;
   if (homeMode(readConfig()) === 'redirect' && (await redirectAvailable())) {
     if (!(await mountRedirect())) log('no-flash unavailable; using watch mode');
   } else {
@@ -455,6 +456,11 @@ const homeChooser = require('./home-chooser')({
   }
 });
 
+let updates = null, homeChanges = 0, updateReconcile = false, uninstalling = false;
+const UPDATE_HOME_CAPABILITY = {};
+function requireNoUpdate() {
+  if (updates && updates.busy()) throw new Error('Home+ installation or recovery is in progress');
+}
 const systemHome = require('./default-home')({
   luna, readConfig, writeConfig, configPath: findConfigPath, appDir: APP_DIR, initDir: path.dirname(INITD),
   stateDir: process.env.HOMEPLUS_DEFAULT_HOME_DIR || '/var/lib/webosbrew/homeplus-default-home',
@@ -466,6 +472,14 @@ const systemHome = require('./default-home')({
   },
   resume: applyHomeMode
 });
+for (const operation of ['setEnabled', 'remove', 'startup']) {
+  const original = systemHome[operation];
+  systemHome[operation] = async (...args) => {
+    if (!(operation === 'setEnabled' && args[1] === UPDATE_HOME_CAPABILITY)) requireNoUpdate();
+    homeChanges++;
+    try { return await original(...args); } finally { homeChanges--; }
+  };
+}
 setTimeout(() => systemHome.recover().catch((e) => log('default Home recovery:', e.message)), 0);
 register('startup', async (msg) => {
   try { /* (with Home Chooser, the TV opens what it would, and Home Chooser what the owner chose) */
@@ -586,7 +600,8 @@ async function applyKeyFilter() {
   const cfg = readConfig();
   if (homeChooser.ownsKeyFilters()) return keyFilter.set({});
   return keyFilter.set({
-    home: homeMode(cfg) === 'redirect' && !(await redirectAvailable()),
+    home: homeMode(cfg) === 'redirect' && !(await redirectAvailable()) &&
+      (!(updates && updates.busy()) || updateReconcile),
     settings: keyOn(SETTINGS_KEY, cfg),
     input: keyOn(INPUT_KEY, cfg)
   });
@@ -1129,6 +1144,13 @@ function dropElevation() {
 }
 
 async function uninstall() {
+  requireNoUpdate();
+  if (uninstalling) throw new Error('Home+ removal is already running');
+  uninstalling = true;
+  try { return await uninstallNow(); } catch (e) { uninstalling = false; throw e; }
+}
+
+async function uninstallNow() {
   const steps = {};
   await systemHome.remove(); // failure to restore Home must stop removal, not strand the Home button
   steps.defaultHome = true;
@@ -1195,6 +1217,7 @@ function homeApps(cfg) {
 }
 
 async function takeover(target, why) {
+  if (updates && updates.busy()) return;
   // If the launcher never came up after a takeover moments ago, don't keep retrying.
   if (!takeoverLanded && Date.now() - lastTakeover < 3000) return;
   lastTakeover = Date.now();
@@ -1426,22 +1449,28 @@ watchForeground();
 
 register('setHomeOverride', async (msg) => {
   try {
-    let cfg = readConfig();
-    const p = msg.payload || {};
-    if (p.enabled === false || ['redirect', 'watch'].includes(p.mode)) {
-      await systemHome.setEnabled(false); cfg = readConfig();
+    requireNoUpdate();
+    homeChanges++;
+    try {
+      let cfg = readConfig();
+      const p = msg.payload || {};
+      if (p.enabled === false || ['redirect', 'watch'].includes(p.mode)) {
+        await systemHome.setEnabled(false); cfg = readConfig();
+      }
+      if (p.enabled === false) dropHomeBind();
+      if (typeof p.enabled === 'boolean') cfg.homeOverride = p.enabled;
+      if (Array.isArray(p.homeApps)) cfg.homeApps = p.homeApps.map(String);
+      if (typeof p.target === 'string') cfg.homeTarget = p.target || undefined;
+      if (['redirect', 'watch'].includes(p.mode)) cfg.homeMode = p.mode;
+      writeConfig(cfg);
+      // rebuild: the no-flash page has the target baked in
+      await unmountRedirect();
+      await applyHomeMode();
+      msg.respond({ returnValue: true, enabled: cfg.homeOverride !== false, mode: homeMode(cfg),
+        homeApps: cfg.homeApps || DEFAULT_HOME_APPS, target: cfg.homeTarget || 'auto', lastForeground });
+    } finally {
+      homeChanges--;
     }
-    if (p.enabled === false) dropHomeBind();
-    if (typeof p.enabled === 'boolean') cfg.homeOverride = p.enabled;
-    if (Array.isArray(p.homeApps)) cfg.homeApps = p.homeApps.map(String);
-    if (typeof p.target === 'string') cfg.homeTarget = p.target || undefined;
-    if (['redirect', 'watch'].includes(p.mode)) cfg.homeMode = p.mode;
-    writeConfig(cfg);
-    // rebuild: the no-flash page has the target baked in
-    await unmountRedirect();
-    await applyHomeMode();
-    msg.respond({ returnValue: true, enabled: cfg.homeOverride !== false, mode: homeMode(cfg),
-      homeApps: cfg.homeApps || DEFAULT_HOME_APPS, target: cfg.homeTarget || 'auto', lastForeground });
   } catch (e) { fail(msg, e.message); }
 });
 
@@ -1904,6 +1933,12 @@ async function playInBackground(m, app, item, fromStart, run) {
 // What Settings' Remote page changes: the Home button's mode, and the Settings and Input buttons. cfg is
 // saved here, and left as it's saved. With Home Chooser, the Home button is asked of it (chooser: true).
 async function setHome(b, cfg = readConfig()) {
+  requireNoUpdate();
+  homeChanges++;
+  try { return await setHomeNow(b, cfg); } finally { homeChanges--; }
+}
+
+async function setHomeNow(b, cfg) {
   if (b.defaultHome === true && homeMode(cfg) === 'chooser') throw new Error('Home Chooser sets what the Home button opens');
   if (b.chooser === true) await homeChooser.request(NATIVE_ID); /* (it asks the owner "Use Home+ as Home?") */
   if (typeof b.defaultHome === 'boolean') {
@@ -1955,8 +1990,31 @@ function setPrefs(b) {
   return cfg.prefs;
 }
 
-const updates = require('./updates').createUpdates({
-  version: pkg.version, readConfig, writeConfig
+updates = require('./updates').createUpdates({
+  version: pkg.version,
+  appDir: APP_DIR,
+  serviceDir: __dirname,
+  packageDir: path.join(APP_DIR, '..', '..', 'packages', NATIVE_ID),
+  stateDir: process.env.HOMEPLUS_UPDATE_DIR || path.join(path.dirname(findConfigPath()), 'updater'),
+  configPath: findConfigPath(),
+  initDir: path.dirname(INITD),
+  homeStateFile: path.join(process.env.HOMEPLUS_DEFAULT_HOME_DIR || '/var/lib/webosbrew/homeplus-default-home', 'state.json'),
+  resumeHome: async () => {
+    updateReconcile = true;
+    try { await applyHomeMode(); } finally { updateReconcile = false; }
+  },
+  suspendHome: async () => {
+    const cfg = readConfig();
+    cfg.homeOverride = false;
+    writeConfig(cfg);
+    await unmountRedirect();
+    await applyKeyFilter();
+  },
+  readConfig,
+  writeConfig,
+  isRoot,
+  foreground: () => lastForeground === NATIVE_ID,
+  externalBusy: () => homeChanges > 0 || uninstalling
 });
 updates.start();
 
@@ -2022,8 +2080,26 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/home') { /* (the config is read once the body is in: a sign-in may save it meanwhile) */
       const b = req.method === 'POST' ? await readBody(req) : null;
       const cfg = readConfig();
-      if (b) await setHome(b, cfg);
-      return sendJSON(res, 200, await homeState());
+      if (b && b.updateTransaction) {
+        const stateDir = process.env.HOMEPLUS_UPDATE_DIR || path.join(path.dirname(findConfigPath()), 'updater');
+        const transaction = require('./update-worker').load(path.join(stateDir, 'transaction.json'));
+        if (!transaction.active || transaction.phase !== 'restoring-home' || transaction.id !== b.updateTransaction ||
+            transaction.configPath !== findConfigPath()) throw new Error('Invalid update Home restoration');
+        if (updateReconcile) throw new Error('Home restoration is already running');
+        if (b.updateConfig !== undefined && !['restore', 'suspend'].includes(b.updateConfig))
+          throw new Error('Invalid update config restoration');
+        updateReconcile = true;
+        try {
+          require('./updates').restoreConfig(transaction, writeConfig, b.updateConfig === 'suspend');
+          if (transaction.defaultHome && b.defaultHome === true) {
+            if (lastForeground !== NATIVE_ID && !readConfig().defaultHomeEnabled)
+              throw new Error('Default Home restoration waits for Home+');
+            await systemHome.setEnabled(true, UPDATE_HOME_CAPABILITY);
+          }
+          await applyHomeMode();
+        } finally { updateReconcile = false; }
+      } else if (b) await setHome(b, cfg);
+      return sendJSON(res, 200, Object.assign(await homeState(), b && b.updateTransaction ? { updateRecovery: 1 } : {}));
     }
     if (url.pathname === '/api/settings' && req.method === 'POST') { /* Settings over other apps: its pages, {row, dir} changes one first */
       const b = await readBody(req);
@@ -2116,7 +2192,7 @@ const imageServer = http.createServer(async (req, res) => {
     const cfg = readConfig();
     return sendJSON(res, 200, {
       id: pkg.name, /* (the launcher checks it's its own: the old Home+'s, still installed, takes the same port) */
-      version: pkg.version, elevated: isRoot(), token: tokenWritten,
+      version: pkg.version, elevated: isRoot(), token: tokenWritten, updateRecovery: 1,
       bootScript: fs.existsSync(INITD), homeAsked: !!cfg.homeAsked, homeMode: homeMode(cfg), onboarded: onboarded(cfg),
       tmdbConfigured: !!cfg.tmdbKey
     });

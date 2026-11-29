@@ -87,6 +87,23 @@ JS
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_KEEP_CONFIG=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_STARTUP=20
     shot updates-suppressed "" 3200
     exit 0 ;;
+  updates-installer)
+    UPDATE_LOG="$OUT/update-actions.jsonl"
+    : > "$UPDATE_LOG"
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG"
+    shot updates-installer-about "UODDDDRODDDDDDDO" 5600
+    shot updates-installer-ready "UODDDDRODDDDDDDOO" 6500
+    shot updates-installer-confirmed "UODDDDRODDDDDDDOO.......DO" 8200
+    node - "$UPDATE_LOG" <<'JS'
+const fs = require('fs'), assert = require('assert');
+const rows = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').map(JSON.parse);
+const install = rows.find(row => row.action === 'install');
+assert(install && install.version === '99.0.0' && /^[0-9a-f]{64}$/.test(install.confirmation),
+  'native must submit the exact displayed official release confirmation');
+assert(rows.some(row => row.worker === true && row.artifact && row.artifact.version === '99.0.0'),
+  'the confirmed official artifact must reach the worker boundary');
+JS
+    exit 0 ;;
   remote) shot remote "UODDDDROO" 4800; exit 0 ;;
   remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;
   remote-startup) shot remote-startup "UODDDDROODDO" 5600; exit 0 ;;

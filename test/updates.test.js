@@ -1,18 +1,59 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createUpdates } = require('../service/updates');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { createUpdates, restoreConfig } = require('../service/updates');
+const release = require('../service/update-release');
 const { configStore, until } = require('./helpers');
-
-const upstream = version => ({ repository: 'pbalazaar/home-plus', version, tag: 'v' + version, notes: 'Release notes' });
+const remove = require('../service/remove');
+const APP = release.APP;
+function official(version, digest) {
+  return {
+    repository: release.UPSTREAM,
+    version,
+    tag: 'v' + version,
+    commit: 'a'.repeat(40),
+    notes: 'Release notes',
+    artifact: {
+      version,
+      size: 1024,
+      sha256: digest || 'b'.repeat(64),
+      url: 'https://github.com/' + release.UPSTREAM + '/releases/download/v' + version + '/' +
+        APP + '_' + version + '_all.ipk'
+    }
+  };
+}
 function fixture(extra) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-updates-'));
   const store = configStore();
-  let requests = 0, value = upstream('0.27.0');
+  let requests = 0;
+  let value = official('0.27.0');
   const options = Object.assign({
-    version: '0.26.0', readConfig: store.readConfig, writeConfig: store.writeConfig, startupDelay: 1,
-    fetchRelease: async () => { requests++; return value; }
+    version: '0.26.0',
+    appDir: path.join(dir, 'application'),
+    serviceDir: path.join(dir, 'service'),
+    packageDir: path.join(dir, 'package'),
+    stateDir: path.join(dir, 'state'),
+    configPath: path.join(dir, 'config.json'),
+    initDir: path.join(dir, 'init.d'),
+    homeStateFile: path.join(dir, 'home-state.json'),
+    readConfig: store.readConfig,
+    writeConfig: store.writeConfig,
+    startupDelay: 1,
+    fetchRelease: async () => { requests++; return value; },
+    launchWorker: async () => {},
+    isRoot: () => true,
+    foreground: () => true
   }, extra);
-  return { store, options, requests: () => requests, release: next => { value = upstream(next); } };
+  return {
+    dir, store, options,
+    requests: () => requests,
+    release: next => { value = next; },
+    close() { remove.rmSync(dir, { recursive: true, force: true }); }
+  };
 }
 async function check(controller) {
   await controller.act({ action: 'check' });
@@ -28,28 +69,40 @@ test('fresh and explicitly disabled automatic checks make no requests; manual ch
     try {
       controller.start();
       await new Promise(resolve => setTimeout(resolve, 30));
-      for (let i = 0; i < 20; i++) controller.state(); // normal launcher polling is local only
+      for (let i = 0; i < 20; i++) controller.state();
       assert.strictEqual(controller.state().automatic, false);
       assert.strictEqual(f.requests(), 0);
       const state = await check(controller);
       assert.strictEqual(f.requests(), 1);
       assert.strictEqual(state.phase, 'ready');
-      assert.strictEqual(state.upstreamVersion, '0.27.0');
       assert.strictEqual(state.prompt, false);
-    } finally { controller.close(); }
+    } finally { controller.close(); f.close(); }
   }
 });
 
-test('saved true checks automatically, keeps for that release, and prompts only for a newer one', async () => {
+test('enabled notice-only cache is refreshed once; disabled cache remains network silent', async () => {
+  for (const automatic of [true, false]) {
+    const f = fixture();
+    f.store.writeConfig({ updates: { automatic, cached: {
+      repository: release.UPSTREAM, version: '0.27.0', tag: 'v0.27.0', notes: 'notice cache'
+    }, nextCheck: Date.now() + 86400000 } });
+    const controller = createUpdates(f.options);
+    try {
+      controller.start();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.strictEqual(f.requests(), automatic ? 1 : 0);
+    } finally { controller.close(); f.close(); }
+  }
+});
+
+test('keep persists across restart and a newer version prompts after the 24 hour cadence is recorded', async () => {
   const f = fixture();
   f.store.writeConfig({ updates: { automatic: true } });
   let controller = createUpdates(f.options);
   try {
-    controller.start();
-    await until(() => f.requests() === 1);
-    await until(() => controller.state().phase !== 'checking');
-    let state = controller.state();
+    let state = await check(controller);
     assert.strictEqual(state.prompt, true);
+    assert.match(state.warning, /unverified/i);
     await controller.act({ action: 'keep', version: state.upstreamVersion });
     assert.strictEqual(controller.state().prompt, false);
     const config = f.store.readConfig();
@@ -57,41 +110,114 @@ test('saved true checks automatically, keeps for that release, and prompts only 
     controller.close();
     controller = createUpdates(f.options);
     assert.strictEqual(controller.state().prompt, false);
-    f.release('0.28.0');
+    f.release(official('0.28.0'));
     state = await check(controller);
     assert.strictEqual(state.prompt, true);
-    assert.strictEqual(state.upstreamVersion, '0.28.0');
-  } finally { controller.close(); }
+  } finally { controller.close(); f.close(); }
 });
 
-test('failed checks retry after one hour and invalid or stale releases never prompt', async () => {
-  let clock = 1000, state;
-  const f = fixture({ now: () => clock, fetchRelease: async () => { throw new Error('offline'); } });
+test('exact confirmation is required and changed official metadata prevents installation', async () => {
+  let launches = 0;
+  const f = fixture({ launchWorker: async () => { launches++; } });
   const controller = createUpdates(f.options);
   try {
-    state = await check(controller);
+    const state = await check(controller);
+    assert.strictEqual(state.canInstallUpstream, true);
+    assert.match(state.warning, /drops custom code/i);
+    await assert.rejects(controller.act({ action: 'install', version: state.upstreamVersion, confirmation: 'bad' }), /confirmation/i);
+    await assert.rejects(controller.act({ action: 'install', version: state.upstreamVersion,
+      confirmation: state.confirmation, target: 'preserve' }), /target/i);
+    f.release(official('0.27.0', 'c'.repeat(64)));
+    await controller.act({ action: 'install', version: state.upstreamVersion, confirmation: state.confirmation });
+    await until(() => controller.state().phase !== 'installing');
+    assert.strictEqual(launches, 0);
+    assert.match(controller.state().message, /changed/i);
+  } finally { controller.close(); f.close(); }
+});
+
+test('confirmed official release is the only package passed to the independent worker', async () => {
+  let launched;
+  const f = fixture({ launchWorker: async options => { launched = options; } });
+  const controller = createUpdates(f.options);
+  try {
+    const state = await check(controller);
+    await controller.act({ action: 'install', version: state.upstreamVersion, confirmation: state.confirmation });
+    await until(() => !!launched);
+    assert.deepStrictEqual(launched.artifact, official('0.27.0').artifact);
+    assert.strictEqual(launched.confirmation, state.confirmation);
+  } finally { controller.close(); f.close(); }
+});
+
+test('older releases, duplicate requests and corrupt durable state fail closed', async () => {
+  const old = fixture({ fetchRelease: async () => official('0.25.0') });
+  let controller = createUpdates(old.options);
+  try {
+    const state = await check(controller);
+    assert.strictEqual(state.canInstallUpstream, false);
+    assert.strictEqual(state.prompt, false);
+  } finally { controller.close(); old.close(); }
+
+  let finish;
+  const f = fixture({ launchWorker: () => new Promise(resolve => { finish = resolve; }) });
+  controller = createUpdates(f.options);
+  try {
+    const state = await check(controller);
+    const action = { action: 'install', version: state.upstreamVersion, confirmation: state.confirmation };
+    await controller.act(action);
+    await assert.rejects(controller.act(action), /already running/i);
+    await until(() => typeof finish === 'function');
+    finish();
+  } finally { controller.close(); f.close(); }
+
+  const bad = fixture();
+  controller = createUpdates(bad.options);
+  try {
+    const state = await check(controller);
+    fs.mkdirSync(bad.options.stateDir);
+    fs.writeFileSync(path.join(bad.options.stateDir, 'transaction.json'), '{');
+    assert.strictEqual(controller.busy(), true);
+    assert.strictEqual(controller.state().phase, 'recovering');
+    await assert.rejects(controller.act({ action: 'install', version: state.upstreamVersion,
+      confirmation: state.confirmation }), /already running/i);
+  } finally { controller.close(); bad.close(); }
+});
+
+test('failed checks retry in one hour and only strict official releases are accepted', async () => {
+  let now = 1000;
+  const f = fixture({ now: () => now, fetchRelease: async () => { throw new Error('offline'); } });
+  const controller = createUpdates(f.options);
+  try {
+    const state = await check(controller);
     assert.strictEqual(state.phase, 'error');
-    assert.strictEqual(f.store.readConfig().updates.nextCheck, clock + 60 * 60 * 1000);
-  } finally { controller.close(); }
+    assert.strictEqual(f.store.readConfig().updates.nextCheck, now + 60 * 60 * 1000);
+  } finally { controller.close(); f.close(); }
+
   for (const value of [
-    { repository: 'Other/fork', version: '9.0.0', tag: 'v9.0.0' },
-    upstream('0.25.0')
+    Object.assign({}, official('9.0.0'), { repository: 'Other/fork' }),
+    Object.assign({}, official('9.0.0'), { commit: 'bad' }),
+    Object.assign({}, official('9.0.0'), { artifact: Object.assign({}, official('9.0.0').artifact, {
+      url: official('9.0.0').artifact.url.replace(release.UPSTREAM, 'Other/fork') }) })
   ]) {
-    const x = fixture({ fetchRelease: async () => value }), c = createUpdates(x.options);
-    try {
-      state = await check(c);
-      assert.strictEqual(state.prompt, false);
-      assert.notStrictEqual(state.phase, 'ready');
-    } finally { c.close(); }
+    const x = fixture({ fetchRelease: async () => value });
+    const c = createUpdates(x.options);
+    try { assert.strictEqual((await check(c)).phase, 'error'); }
+    finally { c.close(); x.close(); }
   }
 });
 
-test('only check, automatic and keep actions exist', async () => {
-  const f = fixture(), controller = createUpdates(f.options);
+test('config recovery restores updater-owned Home keys without overwriting concurrent changes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-config-'));
+  const configPath = path.join(dir, 'config.json');
+  const configBackup = path.join(dir, 'backup.json');
+  fs.writeFileSync(configBackup, JSON.stringify({ homeMode: 'redirect', homeOverride: true, account: 'old', layout: ['old'] }));
+  fs.writeFileSync(configPath, JSON.stringify({ homeMode: 'watch', homeOverride: false, account: 'new', layout: ['new'], updates: { automatic: true } }));
+  let written;
   try {
-    const state = await check(controller);
-    await assert.rejects(controller.act({ action: 'keep', version: '0.26.0' }), /changed/);
-    await controller.act({ action: 'keep', version: state.upstreamVersion });
-    await assert.rejects(controller.act({ action: 'install', version: state.upstreamVersion }), /Unknown/);
-  } finally { controller.close(); }
+    restoreConfig({ configPath, configBackup }, value => { written = value; fs.writeFileSync(configPath, JSON.stringify(value)); });
+    assert.strictEqual(written.homeMode, 'redirect');
+    assert.strictEqual(written.homeOverride, true);
+    assert.strictEqual(written.account, 'new');
+    assert.deepStrictEqual(written.layout, ['new']);
+    assert.deepStrictEqual(written.updates, { automatic: true });
+  } finally { remove.rmSync(dir, { recursive: true, force: true }); }
 });
