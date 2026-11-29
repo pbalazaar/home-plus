@@ -30,9 +30,18 @@ test('official release reader validates exact manifest, package identity and com
     ipkSize: 100,
     ipkHash: { sha256: 'b'.repeat(64) }
   };
+  const fork = 'MoBluey/home-plus';
+  const customTag = 'upstream-v' + version;
+  const resultName = release.APP + '.update.json';
+  const resultURL = 'https://github.com/' + fork + '/releases/download/' + customTag + '/' + resultName;
+  const custom = { draft: false, prerelease: false, tag_name: customTag,
+    assets: [{ name: resultName, browser_download_url: resultURL }] };
+  const result = { schemaVersion: 1, status: 'conflict' };
   let mode = 'normal';
   const server = await mockServer((req, url) => {
     if (mode === 'http') return { status: 403, json: {} };
+    if (url.pathname === '/repos/' + fork + '/releases/tags/' + customTag) return { json: custom };
+    if (url.pathname === '/' + fork + '/releases/download/' + customTag + '/' + resultName) return { json: result };
     if (url.pathname === '/repos/' + release.UPSTREAM + '/releases/latest') return { json: latest };
     if (url.pathname === prefix + manifestName) return { json: manifest };
     if (url.pathname === '/repos/' + release.UPSTREAM + '/git/ref/tags/' + tag) {
@@ -66,6 +75,11 @@ test('official release reader validates exact manifest, package identity and com
     assert.strictEqual(server.hits.length, 3);
     assert(server.hits.every(hit => !hit.path.endsWith('.ipk')));
     assert(server.hits.every(hit => hit.path.indexOf('Other/fork') === -1));
+
+    const managed = await release.fetchRelease(fork);
+    assert.deepStrictEqual(managed.upstream, value);
+    assert.deepStrictEqual(managed.result, result);
+    assert.strictEqual(managed.resultMessage, '');
 
     mode = 'tag';
     assert.strictEqual((await release.fetchRelease()).commit, 'a'.repeat(40));

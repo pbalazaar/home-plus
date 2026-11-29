@@ -5,9 +5,9 @@
 #include "home.h"
 
 typedef struct {
-    char version[48], current[48], phase[24], token[256];
+    char version[48], current[48], phase[24], source[32], token[256];
     char title[160], summary[400], notes[600], warning[600], message[400], progress[400];
-    int prompt, automatic, can_install;
+    int prompt, automatic, preserve, upstream;
 } UpdateState;
 
 static UpdateState U;
@@ -39,16 +39,19 @@ static void page(void)
     snprintf(body, sizeof body, "Installed %s  >  Available %s\n%s\n%s\n%s\n%s",
              U.current[0] ? U.current : S.svc_version, U.version[0] ? U.version : "Not checked",
              U.summary, !strcmp(U.phase, "ready") && U.notes[0] ? U.notes : U.message[0] ? U.message : U.notes,
-             U.warning,
-             busy() && U.progress[0] ? U.progress : busy() ? "Installation continues independently. Home+ reopens when ready." : "");
+             U.preserve ? "Custom changes are preserved in this build." :
+             strstr(U.source, "Unknown") ? "Replacing this build discards unverified custom changes." : U.warning,
+             busy() && U.progress[0] ? U.progress : busy() ? "Installation continues independently. Home+ reopens when ready." :
+             U.upstream ? "Install upstream drops custom code." : "");
     sheet_body(body);
     snprintf(shown_version, sizeof shown_version, "%s", U.version);
     snprintf(shown_token, sizeof shown_token, "%s", U.token);
-    sheet_add(!busy() && valid && !strcmp(U.phase, "ready") && shown_version[0] ? "Keep Current Version" : "Close",
-              ACT_UPDATE_KEEP, 0, 0);
+    sheet_add(busy() || pending ? "Close" : "Keep Current Build", ACT_UPDATE_KEEP, 0, 0);
     if (!pending && !busy()) {
-        if (valid && U.can_install && shown_version[0] && shown_token[0])
-            sheet_add("Install Official Release", ACT_UPDATE_INSTALL, 0, 1);
+        if (valid && shown_version[0] && shown_token[0]) {
+            if (U.preserve) sheet_add("Update Now", ACT_UPDATE_INSTALL, 0, 0);
+            if (U.upstream) sheet_add("Install Upstream", ACT_UPDATE_INSTALL, 1, 1);
+        }
         sheet_add("Check Again", ACT_UPDATE_CHECK, 0, 0);
     }
     /* A held OK that opened this sheet must never activate its first choice. */
@@ -80,7 +83,7 @@ static void post(cJSON *object)
 
 void updates_keep(void)
 {
-    if (!pending && !busy() && valid && !strcmp(U.phase, "ready") && shown_version[0]) {
+    if (!pending && !busy() && valid && shown_version[0]) {
         cJSON *object = cJSON_CreateObject();
         cJSON_AddStringToObject(object, "action", "keep");
         cJSON_AddStringToObject(object, "version", shown_version);
@@ -99,13 +102,13 @@ void updates_open(int check)
         post(object);
         snprintf(U.phase, sizeof U.phase, "checking");
         snprintf(U.message, sizeof U.message, "Checking for a newer release...");
+        U.preserve = U.upstream = 0;
         page();
     }
 }
 
 void updates_action(Action act, int arg)
 {
-    (void)arg;
     if (act == ACT_UPDATE_KEEP) { updates_keep(); return; }
     if (pending) return;
     if (act == ACT_UPDATE_CHECK) { updates_open(1); return; }
@@ -113,11 +116,13 @@ void updates_action(Action act, int arg)
     if (act == ACT_UPDATE_AUTO) {
         cJSON_AddStringToObject(object, "action", "automatic");
         cJSON_AddBoolToObject(object, "enabled", !S.updates_automatic);
-    } else if (act == ACT_UPDATE_INSTALL && !busy() && valid && U.can_install && !S.offscreen && !S.away &&
-               shown_version[0] && shown_token[0] && !strcmp(shown_version, U.version) && !strcmp(shown_token, U.token)) {
+    } else if (act == ACT_UPDATE_INSTALL && !busy() && valid && !S.offscreen && !S.away &&
+               shown_version[0] && shown_token[0] && !strcmp(shown_version, U.version) && !strcmp(shown_token, U.token) &&
+               (arg ? U.upstream : U.preserve)) {
         cJSON_AddStringToObject(object, "action", "install");
         cJSON_AddStringToObject(object, "version", shown_version);
         cJSON_AddStringToObject(object, "confirmation", shown_token);
+        cJSON_AddStringToObject(object, "target", arg ? "upstream" : "preserve");
     } else { cJSON_Delete(object); return; }
     post(object);
     if (act == ACT_UPDATE_INSTALL) {
@@ -140,15 +145,16 @@ void updates_result(Result *result)
         memset(&U, 0, sizeof U);
 #define FIELD(member, key) text(U.member, sizeof U.member, object, key)
         FIELD(version, "upstreamVersion"); FIELD(current, "currentVersion"); FIELD(phase, "phase");
-        FIELD(token, "confirmation"); FIELD(title, "title"); FIELD(summary, "summary");
+        FIELD(source, "currentSource"); FIELD(token, "confirmation"); FIELD(title, "title"); FIELD(summary, "summary");
         FIELD(notes, "notes"); FIELD(warning, "warning"); FIELD(message, "message"); FIELD(progress, "progress");
 #undef FIELD
         U.prompt = cJSON_IsTrue(cJSON_GetObjectItem(object, "prompt"));
-        U.can_install = cJSON_IsTrue(cJSON_GetObjectItem(object, "canInstallUpstream"));
+        U.preserve = cJSON_IsTrue(cJSON_GetObjectItem(object, "canInstallPreserved"));
+        U.upstream = cJSON_IsTrue(cJSON_GetObjectItem(object, "canInstallUpstream"));
         U.automatic = cJSON_IsTrue(cJSON_GetObjectItem(object, "automatic"));
         S.updates_automatic = U.automatic;
     } else {
-        U.prompt = U.can_install = 0;
+        U.prompt = U.preserve = U.upstream = 0;
         snprintf(U.phase, sizeof U.phase, "error");
         snprintf(U.message, sizeof U.message, "%s", object && jstr(object, "errorText")[0] ? jstr(object, "errorText") : "The update service did not answer. Check again to retry.");
         if (result->tag == TAG_UPDATE_ACTION) { kept[0] = 0; toast(U.message, 5000); }
@@ -170,6 +176,7 @@ void updates_tick(void)
         S.updates_poll = 0;
         net_get_json("/api/updates", TAG_UPDATES, 0, generation);
     }
-    if (valid && U.prompt && !strcmp(U.phase, "ready") && strcmp(kept, U.version) && !pending && !S.sheet.open && !S.cc.open &&
+    if (valid && U.prompt && (!strcmp(U.phase, "ready") || !strcmp(U.phase, "conflict") || !strcmp(U.phase, "failed")) &&
+        strcmp(kept, U.version) && !pending && !S.sheet.open && !S.cc.open &&
         !S.recents.open && !S.moving && !S.launching && !S.ok_down && !S.idle_stage) page();
 }

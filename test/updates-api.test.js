@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), os = require('os');
 const { startService, until } = require('./helpers'), remove = require('../service/remove');
-test('authenticated production updates HTTP route checks, confirms only the official package and keeps across restart', async () => {
+test('authenticated production updates HTTP route checks, confirms the explicit upstream target and keeps across restart', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-updates-api-'));
   fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix');
   const stateDir = path.join(dir, 'config', 'updater'), updateLog = path.join(dir, 'updates.jsonl');
@@ -18,7 +18,7 @@ test('authenticated production updates HTTP route checks, confirms only the offi
     const forged = await svc.call('POST', '/api/updates', { body: { action: 'install', version: r.json.upstreamVersion, confirmation: 'forged', url: 'https://evil.example/payload' } });
     assert.strictEqual(forged.json.returnValue, false);
     await svc.call('POST', '/api/updates', { body: { action: 'keep', version: r.json.upstreamVersion } });
-    const confirmed = await svc.call('POST', '/api/updates', { body: { action: 'install', version: r.json.upstreamVersion, confirmation: r.json.confirmation } });
+    const confirmed = await svc.call('POST', '/api/updates', { body: { action: 'install', version: r.json.upstreamVersion, confirmation: r.json.confirmation, target: 'upstream' } });
     assert.strictEqual(confirmed.status, 200);
     await until(() => fs.existsSync(updateLog) && fs.readFileSync(updateLog, 'utf8').includes('"worker":true'));
     await svc.stop(); svc = await startService(dir, env);

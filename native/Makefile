@@ -37,9 +37,14 @@ build/webos/homeplus: $(SRC) src/*.h
 	$(WEBOS_SDK)/bin/arm-webos-linux-gnueabi-strip $@
 	@rm -rf $(@D)/assets && cp -r assets $(@D)/assets
 
-test: $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/util-test $(TEST_OUT)/input-test $(TEST_OUT)/input-sdl-test \
+test: $(TEST_OUT)/updates-test $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/util-test $(TEST_OUT)/input-test $(TEST_OUT)/input-sdl-test \
       $(TEST_OUT)/sound-test
 	@python3 test/make-fixtures.py build/test
+	$(TEST_OUT)/updates-test
+	$(TEST_OUT)/updates-test hidden
+	$(TEST_OUT)/updates-test about
+	$(TEST_OUT)/updates-test pending
+	$(TEST_OUT)/updates-test getting
 	$(TEST_OUT)/net-test build/test
 	$(TEST_OUT)/icon-test
 	$(TEST_OUT)/util-test
@@ -58,6 +63,10 @@ $(TEST_OUT)/icon-test: test/icon_test.c src/icon.c src/*.h
 $(TEST_OUT)/util-test: test/util_test.c src/util.c src/*.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(TEST_FLAGS) -Isrc -o $@ test/util_test.c src/util.c third_party/cJSON.c -lm
+
+$(TEST_OUT)/updates-test: test/updates_test.c src/updates.c src/idle.c src/*.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(TEST_FLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc -o $@ test/updates_test.c src/updates.c src/idle.c third_party/cJSON.c $(HOST_SDL) -lm
 
 $(TEST_OUT)/input-test: test/input_test.c src/input.c src/idle.c src/*.h
 	@mkdir -p $(@D)
