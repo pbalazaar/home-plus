@@ -224,13 +224,14 @@ appears in your own SSH command line** — it kills the session. Use:
   goes (in tests the harness reads `<dir>/mountinfo` for that table). Home+ is one of its
   launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
   first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
-  the owner. On webOS 4 and 6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it
-  snapshots it and refuses to change one that changed since ("keyFilters changed externally"), so Home+'s key filter
-  stays out (`ownsKeyFilters()`; Settings and Input then need LG Input Hook). Taking it out sets the volatile value
-  to null, LG's list again, which Home Chooser's watcher answers by applying its own with a fresh snapshot. On 5 and
-  10+ it doesn't touch the list, and the filter may take Settings and Input, never Home. Install order on a TV with
-  Home+'s filter in the list: update Home+ first, then Home Chooser. Tests: `test/home-chooser.test.js`; preview:
-  `HOMEPLUS_PREVIEW_SCENE=remote-chooser`.
+  the owner. Its window opens under the Control Center, so Home Button there `closes` the panel once the service has
+  asked (`settings.js`; seen on the C3). On webOS 4 and 6–9 (and a release it can't read) Home Chooser keeps
+  configd's keyFilters list: it snapshots it and refuses to change one that changed since ("keyFilters changed
+  externally"), so Home+'s key filter stays out (`ownsKeyFilters()`; Settings and Input then need LG Input Hook).
+  Taking it out sets the volatile value to null, LG's list again, which Home Chooser's watcher answers by applying
+  its own with a fresh snapshot. On 5 and 10+ it doesn't touch the list, and the filter may take Settings and Input,
+  never Home. Install order on a TV with Home+'s filter in the list: update Home+ first, then Home Chooser. Tests:
+  `test/home-chooser.test.js`; preview: `HOMEPLUS_PREVIEW_SCENE=remote-chooser`.
 - Once set up, the first open shows the welcome steps (`welcome_page()`, `setup.c`; `PAGE_WELCOME`): Welcome
   (Get Started or Skip), the Home question, the remote's buttons (with the key filter or LG Input Hook), Continue Watching sign-ins
   (apps on the TV), App Tiles, then a tip or two. Their choices are Settings' own actions. Done or skipped, they're

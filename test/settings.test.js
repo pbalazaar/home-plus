@@ -119,6 +119,7 @@ test('settings: the Remote page asks for what the launcher\'s buttons ask for', 
 
   const off = setup({ home: { mode: 'off' } });
   assert.equal((await off.row('remote', 'homeButton')).value, 'Opens LG Home');
+  assert.equal((await off.row('remote', 'homeButton')).closes, undefined, 'it changes here: the panel stays');
   assert.equal(await off.row('remote', 'noFlash'), undefined, 'No Flash is for a Home button that\'s Home+\'s');
   await off.settings.act('homeButton', 1);
   assert.deepEqual(off.homeAsked, [{ mode: 'redirect', asked: true }], 'on, with No Flash where the TV has it');
@@ -141,6 +142,7 @@ test('settings: with Home Chooser, the Remote page asks it for Home+, and has no
   assert.deepEqual(remote.rows.map((r) => r.id), ['homeButton', 'settingsButton', 'inputButton']);
   const button = await t.row('remote', 'homeButton');
   assert.deepEqual([button.kind, button.value], ['check', 'Home Chooser'], 'OK asks; there\'s nothing to step through');
+  assert.equal(button.closes, true, 'and the panel closes once it has: Home Chooser\'s question opens under it');
   await t.settings.act('homeButton', 1);
   assert.deepEqual(t.homeAsked, [{ chooser: true }]);
   assert.equal(remote.body, '');

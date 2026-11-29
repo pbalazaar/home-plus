@@ -4,7 +4,8 @@ import QtGraphicalEffects 1.0
 // Settings over what's playing (opened by ControlCenterView.qml): Home+'s two panes, as it draws them
 // (sheet.c: draw_split, draw_row; the same sizes), its pages on the left and the one on show on the right,
 // with its keys (settings.c: settings_keydown). The service has the pages and changes a row when asked
-// (settings.js): this draws them and says which row. A row that can't be done over an app opens Home+.
+// (settings.js): this draws them and says which row. A row that can't be done over an app opens Home+; one
+// that `closes` closes the panel once the service has done it (what it opened is under the panel).
 Item {
     id: panel
     anchors.fill: parent
@@ -100,14 +101,16 @@ Item {
     // needn't reach the service in the order they were sent
     function change(r, dir) {
         problem = "";
-        changes.push({ row: r.id, dir: dir });
+        changes.push({ row: r.id, dir: dir, closes: r.closes === true });
         if (changes.length === 1) sendChange();
     }
 
     function sendChange() {
-        view.host.call("settings", changes[0], function (a) {
+        var c = changes[0];
+        view.host.call("settings", { row: c.row, dir: c.dir }, function (a) {
             changes.shift();
             if (a.returnValue === false) problem = "The TV didn’t do that"; // (as it was: nothing has changed)
+            else if (c.closes) return view.close(); // (what it opened is under the panel; what's still to send goes with it)
             else load(a);
             if (changes.length) sendChange();
         });

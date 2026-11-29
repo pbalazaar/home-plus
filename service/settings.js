@@ -5,7 +5,8 @@
  * codes, Hidden Apps, Remove Home+) opens Home+ on its page.
  *
  * A row's kind: step (OK, Left and Right change it), check (a choice: OK picks it), tint (colours: Left and
- * Right pick one), home (OK opens Home+ on `page`), app (OK opens `app`).
+ * Right pick one), home (OK opens Home+ on `page`), app (OK opens `app`). A row that `closes` closes the
+ * panel once it's done: what it opens comes up under the panel (Home Chooser's question, for Home Button).
  */
 'use strict';
 
@@ -49,7 +50,7 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     const on = h.mode !== 'off', chooser = h.mode === 'chooser', rows = [];
     if (chooser) { /* Home Chooser sets what the Home button opens: OK asks it to use Home+ (a check: nothing to step through) */
       rows.push({ id: 'homeButton', kind: 'check', label: 'Home Button', value: 'Home Chooser', desc: 'Home Chooser sets what it opens. OK asks it to use Home+.',
-        on: false, set: () => setHome({ chooser: true }) });
+        on: false, closes: true, set: () => setHome({ chooser: true }) });
     } else {
       rows.push(step('homeButton', 'Home Button', on ? 'Opens Home+' : 'Opens LG Home', 'Home+ in place of LG’s home screen, after apps too.',
         () => setHome({ mode: on ? 'off' : h.noFlashAvailable ? 'redirect' : 'watch', asked: true })));
