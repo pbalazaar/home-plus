@@ -297,6 +297,7 @@ test('fork workflow keeps candidate code in read-only jobs and publication in tr
 
 test('required service gate accepts no candidate and rejects failed or cancelled work', () => {
   const workflow = fs.readFileSync(path.resolve(__dirname, '../.github/workflows/fork-updates.yml'), 'utf8');
+  assert.match(workflow, /service-required:[\s\S]*?if: always\(\) && github\.repository != 'pbalazaar\/home-plus' && github\.event\.repository\.fork == true/);
   const step = workflow.match(/      - name: All service runtimes passed\n[\s\S]*?        run: \|\n((?:          .*\n)+)/);
   assert.ok(step, 'service gate script');
   const script = step[1].replace(/^ {10}/gm, '');

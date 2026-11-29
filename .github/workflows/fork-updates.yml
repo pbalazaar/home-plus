@@ -190,7 +190,7 @@ jobs:
   service-required:
     name: Service (ubuntu-24.04)
     needs: [prepare, service]
-    if: always()
+    if: always() && github.repository != 'pbalazaar/home-plus' && github.event.repository.fork == true
     runs-on: ubuntu-24.04
     steps:
       - name: All service runtimes passed
