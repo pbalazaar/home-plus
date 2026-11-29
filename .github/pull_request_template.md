@@ -13,4 +13,4 @@
 
 ## Screenshots
 
-<!-- For a change you can see: before and after. CI also renders every screen and attaches them to its run (the "screens" artifact). -->
+<!-- For a change you can see: before and after. CI doesn't render the screens: `tools/test.sh screens` puts them in build/screens/. -->
