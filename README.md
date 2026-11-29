@@ -14,8 +14,8 @@
 
 > **Can I use it?**
 > - Your LG TV is **rooted** and has the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel). Most current LG firmware can't be rooted; the Homebrew Channel's page explains how to check yours.
-> - It's **tested on an LG C3** with webOS 9.2.1 (firmware 23.20.59), and people have tried it on an **LG C1** (webOS 6) and an **LG C4** (webOS 26). Other models and webOS versions haven't been tried yet: [COMPATIBILITY.md](COMPATIBILITY.md) has the reports, and one from your TV adds to it.
-> - On the C3, the remote's Home, Settings and Input buttons need no extra app: Home+ adds a key filter of its own to LG's key handling, so the Home button opens Home+ without LG's home screen showing first, and the Settings button can open Home+'s Control Center over any app. On TVs where that isn't possible, the optional [LG Input Hook](https://github.com/Simon34545/lginputhook) app does it.
+> - It's **tested on an LG C3** with webOS 9.2.1 (firmware 23.20.59), and people have tried it on an **LG C1** (webOS 6), an **LG C4** (webOS 26) and an **LG QNED80** (webOS 25). Other models and webOS versions haven't been tried yet: [COMPATIBILITY.md](COMPATIBILITY.md) has the reports, and one from your TV adds to it.
+> - On the C3, the remote's Home, Settings and Input buttons need no extra app: Home+ adds a key filter of its own to LG's key handling, so the Home button opens Home+ without LG's home screen showing first, and the Settings button can open Home+'s Control Center over any app. On TVs where that isn't possible, the optional [LG Input Hook](https://github.com/Simon34545/lginputhook) app does it. With [Home Chooser](#with-home-chooser) installed, the Home button is Home Chooser's, and on webOS 6 to 9 the Settings and Input buttons need LG Input Hook.
 
 **Install:** download the `.ipk` from the [latest release](https://github.com/pbalazaar/home-plus/releases/latest), install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) (Apps → Install), and open **Home+**. Changed your mind? **Settings → About → Remove Home+** removes its setup and uninstalls it. More in [Install](#install).
 
@@ -25,7 +25,7 @@
 
 *Screenshots show a real TV's apps and Continue Watching. The Jellyfin one uses placeholder shows.*
 
-> **Not affiliated with LG, Apple, Stremio, Trakt, Jellyfin, Plex or TMDB.** Home+ uses the TMDB API but is not endorsed or certified by TMDB. Home+ is an independent project. tvOS and Liquid Glass are Apple's names for Apple's designs; Home+ only borrows the look. It runs on **rooted** TVs and uses Stremio's, Trakt's and Plex's web APIs unofficially. Use it at your own risk.
+> **Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or TMDB.** Home+ uses the TMDB API but is not endorsed or certified by TMDB. Home+ is an independent project. tvOS and Liquid Glass are Apple's names for Apple's designs; Home+ only borrows the look. It runs on **rooted** TVs and uses Stremio's, Trakt's and Plex's web APIs unofficially. Use it at your own risk.
 
 ## What it does
 
@@ -36,7 +36,7 @@
 - **Continue Watching:** what you're partway through in Stremio (with your Trakt progress), Jellyfin or Plex, newest first. It turns to the next title every 10 seconds (or stays still: **Settings → Display & OLED → Top Shelf**); press **Up**, then **Left** and **Right**, to step through them. You sign in with a code or a QR code, so no password is typed on the TV.
 - **Recents:** an App Switcher for the apps you opened that are still running, most recent first. Apps webOS runs by itself (preloaded, or started again in the background) stay out. Open them, close them one by one, or close them all. Press **Back** on the first app to open Recents.
 - **Your layout:** hold **OK** on an app to move it, move it to the front, hide it or its own recommendations, or delete it from the TV (like tvOS's Delete App; LG's built-in apps, the Homebrew Channel, LG Input Hook and Home+ itself can't be deleted). Hidden apps collect in a "Hidden" tile at the end.
-- **Your home screen, all day:** optionally, the Home button opens Home+ instead of LG's home screen, closing an app comes back to it, and it's what you see after the TV starts.
+- **Your home screen, all day:** optionally, the Home button opens Home+ instead of LG's home screen, closing an app comes back to it, and it's what you see after the TV starts. With [Home Chooser](#with-home-chooser) installed, Home Chooser sets what the Home button opens, and Home+ is one of its choices.
 - **No ads:** no sponsored rows or tiles. Its network connections are listed in [Privacy and security](#privacy-and-security).
 - **OLED care:** the picture drifts by a pixel every minute, and an idle Home+ dims, then goes black.
 - **Light on the TV:** a native app (C, SDL2, OpenGL ES 2) that draws nothing while nothing moves. It shares the GPU happily with PicCap and HyperHDR.
@@ -44,11 +44,13 @@
 ## Requirements
 
 - A **rooted** LG TV running **webOS 5 (2020) or later**, with the **[Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)** installed. Whether yours can be rooted depends on its firmware: [CanI.RootMy.TV](https://cani.rootmy.tv/) says. webOS 4 and older can be rooted too, but their Node.js (0.12 or older) can't run Home+'s service.
-- **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3) and an LG C4 (webOS 26); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli), and runs the service's tests on each one's Node. If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not.
+- **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli), and runs the service's tests on each one's Node. If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not.
 - **Optional:**
-  - for Continue Watching, any of: a [Stremio](https://www.stremio.com) account and the Stremio app; a [Jellyfin](https://jellyfin.org) server and the Jellyfin app; a [Plex](https://www.plex.tv) server and the Plex app;
+  - for Continue Watching, any of: a [Stremio](https://www.stremio.com) account and a Stremio app (in [Stremio Origin](#stremio-origin), **OK** plays a title from where you left off); a [Jellyfin](https://jellyfin.org) server and the Jellyfin app; a [Plex](https://www.plex.tv) server and the Plex app;
   - a [Trakt](https://trakt.tv) account;
-  - [lginputhook](https://github.com/Simon34545/lginputhook), for a Home button without a flash, and the Settings and Input buttons, on TVs where Home+ can't add its own key filter (see [Home button](#home-button)).
+  - a free [TMDB](https://www.themoviedb.org) key, for what's popular on streaming apps, and a free Google Cloud project of your own, for your [YouTube subscriptions](#youtube-subscriptions);
+  - [lginputhook](https://github.com/Simon34545/lginputhook), for a Home button without a flash, and the Settings and Input buttons, on TVs where Home+ can't add its own key filter (see [Home button](#home-button));
+  - [Home Chooser](https://github.com/webosbrew/home-chooser), to choose what the Home button opens: Home+ or another launcher (see [With Home Chooser](#with-home-chooser)).
 
 ## Install
 
@@ -72,7 +74,7 @@ Updates install the same way. An update resets the service's root access, and Ho
 
 | Key | What it does |
 |---|---|
-| Arrows, **OK** | Move and open. Hold **OK** for an app's options, or a Jellyfin title's. |
+| Arrows, **OK** | Move and open. Hold **OK** for an app's options, or a Jellyfin or Stremio Origin title's. |
 | **Back** | Closes a menu, steps out of Continue Watching or the clock, then jumps to the first app. On the first app it opens Recents. It never leaves Home+. |
 | **Red** | Recents |
 | **Green** | Settings |
@@ -85,7 +87,7 @@ Updates install the same way. An update resets the service's root access, and Ho
 
 From the top row, press **Up** to reach the clock at the top right, as on tvOS; **OK** on it opens the Control Center. On Stremio, Jellyfin or Plex, Up goes into Continue Watching first, as the chevron above the dock shows.
 
-The remote's own **Settings** and **Input** keys open LG's menus, and apps never receive them. Where Home+ can catch them (on the C3 by itself, elsewhere with LG Input Hook: see [Home button](#home-button)), **Settings → Remote** can give them to Home+. **Settings Button** makes the Settings key open the Control Center, over Home+ and over any other app or input too, where it opens on top of what's playing and the video carries on underneath (see below). **Input Button** makes the Input key open the Control Center's inputs on their own: **OK** switches to one, and **Back** or the Input key again closes them.
+The remote's own **Settings** and **Input** keys open LG's menus, and apps never receive them. Where Home+ can catch them (on the C3 by itself; elsewhere, and with [Home Chooser](#with-home-chooser) installed on webOS 6 to 9, with LG Input Hook: see [Home button](#home-button)), **Settings → Remote** can give them to Home+. **Settings Button** makes the Settings key open the Control Center, over Home+ and over any other app or input too, where it opens on top of what's playing and the video carries on underneath (see below). **Input Button** makes the Input key open the Control Center's inputs on their own: **OK** switches to one, and **Back** or the Input key again closes them.
 
 ![Settings](docs/screenshots/settings.jpg)
 
@@ -112,13 +114,13 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 
 | Section | What's there |
 |---|---|
-| **Remote** | Whether the Home button opens Home+ or LG's home screen, the default Home app and startup choice, No Flash on TVs that support it, and what the Settings and Input buttons open (where Home+'s key filter or LG Input Hook can catch them) |
+| **Remote** | Whether the Home button opens Home+ or LG's home screen, the default Home app and startup choice, No Flash on TVs that support it (with Home Chooser installed, only a Home Button row that asks it for Home+), and what the Settings and Input buttons open (where Home+'s key filter or LG Input Hook can catch them) |
 | **Display & OLED** | Dim After, Turn Off After, Pixel Shift, Calm Colours (dark app backgrounds, so ambient lights don't flood the room), whether the Top Shelf turns pages by itself, and Top Shelf Details (Off, Compact or Full) |
 | **App Tiles** | Default, Dark, Clear or Tinted, and Tinted's colour |
 | **Control Center** | Blur Over Video (with PicCap installed, where the Settings button opens the Control Center over other apps): pauses PicCap's capture while the Control Center is open over an app, so its glass can blur the video |
 | **General** | Focus sounds, a 12-hour or 24-hour clock, and Hidden Apps (once you've hidden one) |
 | **Accessibility** | Reduce Motion, Reduce Transparency |
-| **Accounts** | Stremio, Trakt, Jellyfin, Plex and TMDB: whether they're connected, signing in and signing out |
+| **Accounts** | Stremio, Stremio Origin, Trakt, Jellyfin, Plex, YouTube and TMDB: whether each is connected (Stremio Origin: paired), signing in and signing out |
 | **TV Settings** | LG's own settings apps |
 | **About** | Version, whether Home+ is set up, the last remote key it ignored, licence, and **Remove Home+** (undoes everything and uninstalls, see below) |
 
@@ -219,7 +221,7 @@ Streaming apps (Netflix, Prime Video, Disney+, Apple TV, Max and others) show wh
    luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/tmdbSetup '{"key":"…"}'
    ```
 
-Home+ checks the key with TMDB before keeping it, and `{"key":""}` removes it. The catalogs are your TV's LG store country's; if you watch from elsewhere, give the two-letter country code with `{"region":"AL"}` (`""` goes back to the TV's). Apps with no picture of their own (YouTube, Smart IPTV and the like) rotate through what's trending on TMDB instead, under "Trending Now".
+Home+ checks the key with TMDB before keeping it, and `{"key":""}` removes it. The catalogs are your TV's LG store country's; if you watch from elsewhere, give the two-letter country code with `{"region":"AL"}` (`""` goes back to the TV's). Apps with no picture of their own (Smart IPTV and the like, or YouTube with its recommendations hidden) rotate through what's trending on TMDB instead, under "Trending Now".
 
 ![Trending Now behind YouTube](docs/screenshots/trending.jpg)
 
@@ -268,11 +270,13 @@ If LG Input Hook already has that keybind, it catches the Home button before Hom
 
 ### With Home Chooser
 
-[Home Chooser](https://github.com/webosbrew/home-chooser), from the Homebrew Channel, is one app that sets what the Home button opens, whichever launcher you use. While it's installed, Home+ leaves the Home button to it. Home+ no longer opens itself over LG's home screen, when an app closes, after standby or at startup, and Settings no longer offers No Flash, Default Home App or Open Home+ at Startup. Home+ also undoes what it set up for the button: its LG Input Hook keybind for button 773, Default Home App, No Flash (also when it was left on from before an update), and its key filter on webOS 4 and 6 to 9, where Home Chooser's own Home filter goes in the same list. A keybind for button 773 that you make in LG Input Hook while Home Chooser is installed is yours: Home+ leaves it as you made it.
+[Home Chooser](https://github.com/webosbrew/home-chooser), from the Homebrew Channel, is one app that sets what the Home button opens, whichever launcher you use. While it's installed, Home+ leaves the Home button to it. Home+ no longer opens itself over LG's home screen, when an app closes, after standby or at startup, and Settings no longer offers No Flash, Default Home App or Open Home+ at Startup. Home+ also undoes what it set up for the button: its LG Input Hook keybind for button 773, Default Home App, No Flash (also when it was left on from before an update), and its key filter on webOS 6 to 9, where Home Chooser's own Home filter goes in the same list. A keybind for button 773 that you make in LG Input Hook while Home Chooser is installed is yours: Home+ leaves it as you made it.
 
 To make Home+ your Home, pick it in Home Chooser, or press OK on **Settings → Remote → Home Button** (it says **Home Chooser**): Home+ asks Home Chooser, and Home Chooser asks you to confirm. The welcome's Home question asks it the same way.
 
-With LG Input Hook, the Settings and Input buttons work as before. Without it, on webOS 4 and 6 to 9 nothing takes those two buttons for Home+, so they open LG's Quick Settings and Input picker. Remove Home Chooser and Home+'s own **Home Button** setting applies again (add the keybind for button 773 again if you used one).
+Installing Home Chooser along with an update of Home+? Update Home+ and open it once first. An update resets Home+'s root access, and Home+ needs it to hand the Home button over to Home Chooser.
+
+With LG Input Hook, the Settings and Input buttons work as before. Without it, on webOS 6 to 9 nothing takes those two buttons for Home+, so they open LG's Quick Settings and Input picker. Remove Home Chooser and Home+'s own **Home Button** setting applies again (add the keybind for button 773 again if you used one).
 
 ## OLED protection
 
@@ -286,9 +290,9 @@ Change the timings, or turn any of these off, in **Settings → Display & OLED**
 ## Removing Home+
 
 **Settings → About → Remove Home+** undoes everything Home+ set up, then uninstalls it:
-- it turns off the Home button takeover, and takes its key filter out of LG's compositor;
+- it turns off the Home button takeover, puts back the TV's default Home app, and takes its key filter out of LG's compositor;
 - it deletes its boot script, the boot script's log, and its settings;
-- it deletes its sign-ins and keys (Stremio, Trakt, Jellyfin, Plex, TMDB);
+- it deletes its sign-ins and keys (Stremio, Stremio Origin's pairing, Trakt, Jellyfin, Plex, TMDB, YouTube) from the TV. To also end its sessions with Stremio and your Jellyfin server, and its access to YouTube, sign out under **Settings → Accounts** first;
 - it removes its lginputhook keybinds, the Home, Settings and Input keys' (your others stay);
 - it deletes the root access files the Homebrew Channel created.
 
@@ -313,7 +317,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
   - `homeplus-native.log`: the launcher's own log, inside its app sandbox. Find it with `find / -name homeplus-native.log`.
   - `/var/lib/webosbrew/homeplus-boot.log`: the boot script, at the last start-up (`homeplus-boot.log.1`: the one before).
   - `/var/lib/webosbrew/homeplus-boots.log`: every start-up, kept across restarts: when the boot script started and finished, and when the service started.
-- **The Home button still opens LG's home screen:** check **Settings → Remote → Home Button**. If you use lginputhook, restart the TV after changing its keybinds. With No Flash, `/tmp/homeplus-service.log` has a `key filter:` line, with the buttons it takes, whenever Home+ adds or changes its key filter.
+- **The Home button still opens LG's home screen:** check **Settings → Remote → Home Button** (with Home Chooser installed, choose Home+ in Home Chooser). If you use lginputhook, restart the TV after changing its keybinds. With No Flash, `/tmp/homeplus-service.log` has a `key filter:` line, with the buttons it takes, whenever Home+ adds or changes its key filter.
 - **Now and then the TV starts without Home+:** look in `/var/lib/webosbrew/homeplus-boots.log`. A start-up whose line says "Home+'s boot script didn't run in this start-up" is one the Homebrew Channel started in failsafe mode (see above), usually because the TV was turned off within a minute of being turned on. Restart the TV once, and give it a minute before turning it off again.
 - **No Continue Watching:** sign in under **Settings → Accounts**, and make sure the app's tile is in the top row.
 - **A streaming app shows a glow, not what's popular:** check **Settings → Accounts → TMDB**, and that the app's name is one TMDB lists for your TV's country.
@@ -324,7 +328,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 **Will it harm my TV?** Home+ runs a background service with root access and sets up a boot-script link, a key filter in LG's compositor that a restart clears, and optional LG Input Hook keybinds. Root access and boot changes carry risk; testing on one TV cannot guarantee safety on every model or firmware. The key filter and the keybinds fall back to LG's buttons when Home+ is gone. If the TV has trouble starting, the Homebrew Channel's failsafe can skip boot scripts. [Removing Home+](#removing-home) explains cleanup, including what a plain uninstall leaves behind.
 
-**Can I go back to LG's home screen?** Yes. **Settings → Remote → Home Button** gives the Home button back to LG, and **Settings → About → Remove Home+** removes its setup and uninstalls.
+**Can I go back to LG's home screen?** Yes. **Settings → Remote → Home Button** gives the Home button back to LG (with Home Chooser installed, choose LG Home in Home Chooser), and **Settings → About → Remove Home+** removes its setup and uninstalls.
 
 **Does it work without root?** No. Opening apps, the Home button and the Control Center all need the root access the Homebrew Channel gives.
 
@@ -334,7 +338,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 **Why do I need my own TMDB, Trakt or Google keys?** Home+ doesn't come with keys of its own, so each TV uses its own. They're free, and you paste them on your phone from a QR code, with no typing on the TV. Plex, Jellyfin and Stremio need no key.
 
-**Does it work on my TV?** Maybe. Besides the author's LG C3 (webOS 9.2.1), people have tried it on an LG C1 (webOS 6) and an LG C4 (webOS 26); other models and versions are untested. [COMPATIBILITY.md](COMPATIBILITY.md) has the list, and a report from your TV, good or bad, adds to it.
+**Does it work on my TV?** Maybe. Besides the author's LG C3 (webOS 9.2.1), people have tried it on an LG C1 (webOS 6), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); other models and versions are untested. [COMPATIBILITY.md](COMPATIBILITY.md) has the list, and a report from your TV, good or bad, adds to it.
 
 ## Privacy and security
 
@@ -342,7 +346,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 - **Signing out:** Settings → Accounts signs out of Stremio, ends Home+'s session on your Jellyfin server, and ends its access to your YouTube account at Google. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access. Google lists your YouTube app on [its security settings page](https://security.google.com/settings/security/permissions), where you can remove its access too.
 - **YouTube:** Home+ uses YouTube API Services, so signing in to YouTube means you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms), and [Google's Privacy Policy](https://policies.google.com/privacy) applies. The videos' list is kept in memory only.
 - **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, and the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB). Both are readable only by root, and **Remove Home+** deletes them.
-- **The local API:** the service runs as root and answers only on `127.0.0.1`. Every request needs a token the service writes into Home+'s app folder, and requests from web pages and other hosts are refused.
+- **The local API:** the service runs as root and answers only on `127.0.0.1`. Every request needs a token the service writes into Home+'s app folder, and requests from web pages and other hosts are refused. Home+'s key filter in LG's compositor passes keys on with a token of its own, which is good for nothing else.
 - **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt or YouTube), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret) and your Google client's ID and secret, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes.
 - **The Control Center over other apps:** its glass is made from frames of the video, which only exist while it's open. They're kept in memory (`/tmp/homeplus-cc`), readable only by root, and deleted when it closes. Nothing is saved or sent anywhere. LG's compositor runs it from Home+'s app folder.
 
@@ -362,7 +366,7 @@ Every push is built and tested by GitHub Actions. Pushing a `v*` tag does the sa
 
 ## Thanks
 
-Thanks to [MoBluey](https://github.com/MoBluey) for contributing code and testing on an LG C4, [mattokar](https://github.com/mattokar) for the LG C1 report, and [idk123guy5-arch](https://github.com/idk123guy5-arch) for the LG QNED report. Thanks to everyone who reports an issue, tests Home+ or helps improve it.
+Thanks to [MoBluey](https://github.com/MoBluey) for contributing code and testing on an LG C4, [mattokar](https://github.com/mattokar) for the LG C1 report, [idk123guy5-arch](https://github.com/idk123guy5-arch) for the LG QNED report, and [Haxiboy](https://github.com/Haxiboy) for the Magic Remote pointer report. Thanks to everyone who reports an issue, tests Home+ or helps improve it.
 
 ## How Home+ is built and tested
 
