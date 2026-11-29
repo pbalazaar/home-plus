@@ -224,10 +224,11 @@ appears in your own SSH command line** — it kills the session. Use:
   goes (in tests the harness reads `<dir>/mountinfo` for that table). Home+ is one of its
   launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
   first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
-  the owner. Its window opens under the Control Center, so Home Button there `closes` the panel once the service has
-  asked (`settings.js`; seen on the C3). On webOS 4 and 6–9 (and a release it can't read) Home Chooser keeps
-  configd's keyFilters list: it snapshots it and refuses to change one that changed since ("keyFilters changed
-  externally"), so Home+'s key filter stays out (`ownsKeyFilters()`; Settings and Input then need LG Input Hook).
+  the owner. Its window opens under the Control Center: Home Button there `closes` the panel once the service has
+  asked (`settings.js`), but on the C3 the panel stayed open over it all the same (see Open items). On webOS 4 and
+  6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it snapshots it and refuses to
+  change one that changed since ("keyFilters changed externally"), so Home+'s key filter stays out
+  (`ownsKeyFilters()`; Settings and Input then need LG Input Hook).
   Taking it out sets the volatile value to null, LG's list again, which Home Chooser's watcher answers by applying
   its own with a fresh snapshot. On 5 and 10+ it doesn't touch the list, and the filter may take Settings and Input,
   never Home. Install order on a TV with Home+'s filter in the list: update Home+ first, then Home Chooser. Tests:
@@ -417,3 +418,8 @@ appears in your own SSH command line** — it kills the session. Use:
 - Confirm the colour keys on a remote that has them.
 - Whether LG's Input picker comes up after a rebuild as Quick Settings does (the guard closes either; only Quick
   Settings was seen), and whether Home Chooser changes the list at each start-up.
+- The Control Center's Home Button with Home Chooser: on the C3 the panel stayed open over Home Chooser's notice
+  (2026-11-29), though the panel gets the row's `closes` and the request reaches Home Chooser (what the panel does
+  after that isn't logged). Home Chooser is a web app in a transparent overlay window of its
+  own. Next to try: close the panel first, and ask Home Chooser once the panel's `closed` event has come, as the Home
+  and app rows close it without waiting. Not a release blocker (the owner's call).
