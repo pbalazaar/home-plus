@@ -12,7 +12,8 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 | `GET /api/status` | Version, whether the service is root, setup state (no token needed) |
 | `GET /api/apps` | App list |
 | `POST /api/launch` | Open an app |
-| `POST /api/resume` | Play a Jellyfin title in its app: `{"app", "source": "jellyfin", "id", "fromStart"}`. Opens the app and answers as `/api/launch` does; the server is told what to play after that |
+| `POST /api/resume` | Play a Jellyfin title in its app, or a Stremio one in Stremio Origin: `{"app", "source": "jellyfin"` or `"stremio", "id", "fromStart"}`. Opens the app (Stremio Origin with `{"cast": 1}`) and answers as `/api/launch` does; the server, or Stremio Origin's receiver, is told what to play after that |
+| `GET /api/stremio-origin/status`, `POST .../pair`, `.../code`, `.../cancel`, `.../forget` | Pairing with Stremio Origin: `{paired, pairing, asking}` (pairing: its code is on its screen; asking: it's still being reached); pair opens it and has it show a code; `{"code"}` is the code typed (`{"paired": true}`, or `{"error": "wrong"}`, `"locked"`, `"expired"`); cancel takes the code off its screen; forget unpairs |
 | `GET` / `POST /api/layout` | Tile order and hidden apps |
 | `GET /api/continue` | Continue Watching from Stremio and Trakt, or with `?source=jellyfin` or `plex` |
 | `GET /api/featured?app=<id>` | An app's Top Shelf: new videos from your YouTube subscriptions, the app's own recommendations, or what's popular on it (TMDB) |

@@ -82,6 +82,10 @@ static void activate(void)
                 resume_title(a, S.rail[S.rail_index].id, 0);
                 return;
             }
+            if (S.rail_source == SRC_STREMIO && is_stremio_origin(a)) { /* paired, it plays the title itself */
+                origin_ok(a, &S.rail[S.rail_index]);
+                return;
+            }
             char hint[300];
             const RailItem *item = &S.rail[S.rail_index];
             const char *name = item->name;
@@ -94,15 +98,13 @@ static void activate(void)
                 launch(a->id, NULL);
                 return;
             }
-            if (S.rail_source == SRC_FEATURED) {
-                snprintf(hint, sizeof hint, "Search for \xE2\x80\x9C%s\xE2\x80\x9D in %s", name, a->title);
-                launch(a->id, hint);
-                snprintf(hint, sizeof hint, "Opening %s. Search for \xE2\x80\x9C%s\xE2\x80\x9D.", a->title, name);
-            } else {
-                snprintf(hint, sizeof hint, CONTINUE_HINT, name, a->title);
-                launch(a->id, hint);
-                snprintf(hint, sizeof hint, "Opening %s. Look for \xE2\x80\x9C%s\xE2\x80\x9D in Continue Watching.", a->title, name);
+            if (S.rail_source != SRC_FEATURED) {
+                open_at_title(a, name);
+                return;
             }
+            snprintf(hint, sizeof hint, "Search for \xE2\x80\x9C%s\xE2\x80\x9D in %s", name, a->title);
+            launch(a->id, hint);
+            snprintf(hint, sizeof hint, "Opening %s. Search for \xE2\x80\x9C%s\xE2\x80\x9D.", a->title, name);
             toast(hint, 6000);
         }
         return;
@@ -198,6 +200,22 @@ static SDL_Keycode remote_key(const SDL_Keysym *ks)
 int is_back(SDL_Keycode k)
 {
     return k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_BACKSPACE;
+}
+
+/* A number key's digit, or -1: a keyboard's (its row or its keypad), or the remote's, whose scancode comes in sym
+ * as the arrows' does (SDL_SCANCODE_1..0), told from a keyboard's space or quote (the same numbers, as keycodes)
+ * by its scancode: the same, or 1 as LG's own keys' */
+static int digit_key(const SDL_Keysym *ks)
+{
+    SDL_Keycode s = ks->sym;
+    if (s >= SDLK_0 && s <= SDLK_9) return (int)(s - SDLK_0);
+    if (s >= SDLK_KP_1 && s <= SDLK_KP_9) return (int)(s - SDLK_KP_1) + 1;
+    if (s == SDLK_KP_0) return 0;
+    if ((SDL_Keycode)ks->scancode != s && ks->scancode != 1) return -1;
+    if (s >= SDL_SCANCODE_1 && s <= SDL_SCANCODE_9) return (int)(s - SDL_SCANCODE_1) + 1;
+    if (s == SDL_SCANCODE_0) return 0;
+    if (s >= SDL_SCANCODE_KP_1 && s <= SDL_SCANCODE_KP_9) return (int)(s - SDL_SCANCODE_KP_1) + 1;
+    return s == SDL_SCANCODE_KP_0 ? 0 : -1;
 }
 
 /* keys Home+ acts on; anything else gets logged so it can be mapped */
@@ -328,6 +346,7 @@ void on_key_down(SDL_KeyboardEvent *e)
         return;
     }
     if (S.sheet.open) {
+        if (origin_key(k, digit_key(&e->keysym))) return; /* Stremio Origin's code being typed */
         if (settings_keydown(k)) return;
         if (k == SDLK_UP && S.sheet.index > 0) S.sheet.index--;
         else if (k == SDLK_DOWN && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
@@ -476,6 +495,12 @@ int pointer_at(int mx, int my, int apply)
     if (S.sheet.open && S.sheet.split) return settings_pointer(mx, my, apply);
     if (S.sheet.open) {
         int outside, i = sheet_button_at(mx, my, &outside);
+        if (i >= 0 && S.sheet.it[i].keypad) { /* the code sheet's keys: the one under it */
+            int key = keypad_at((float)mx);
+            if (key < 0) return 0;
+            if (apply) S.sheet.index = i, S.origin_key = key;
+            return 1;
+        }
         if (i >= 0 && apply) S.sheet.index = i;
         return i >= 0;
     }

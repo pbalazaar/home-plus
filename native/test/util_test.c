@@ -31,6 +31,7 @@ int main(void)
 {
     /* by name, as the store's builds differ */
     check("io.strem.tv", "Stremio", SRC_STREMIO);
+    check(STREMIO_ORIGIN_APP, "Stremio Origin", SRC_STREMIO); /* (Homebrew Channel's: its Top Shelf is Stremio's too) */
     check("org.jellyfin.webos", "Jellyfin", SRC_JELLYFIN);
     check("cdp-30", "Plex", SRC_PLEX);
     check("com.plexapp.webos", "Plex: Stream Movies & TV", SRC_PLEX);
