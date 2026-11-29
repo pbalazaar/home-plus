@@ -354,6 +354,7 @@ void on_key_down(SDL_KeyboardEvent *e)
             int i = S.icon_tint + (k == SDLK_RIGHT ? 1 : -1);
             if (i >= 0 && i < NTINTS) icon_tint_set(i), snd_play(focus_tick(), focus_x());
         } else if (is_back(k) && !S.sheet.locked) {
+            if (S.sheet.page == PAGE_UPDATES) { updates_keep(); return; }
             if (S.sheet.page == PAGE_KEYS) keys_close();
             if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index);
             else sheet_dismiss();

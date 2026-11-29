@@ -69,6 +69,24 @@ assert.deepStrictEqual(apps, [process.argv[3]], 'the real launcher must open the
 JS
 }
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
+  updates)
+    UPDATE_LOG="$OUT/update-actions.jsonl"
+    : > "$UPDATE_LOG"
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG"
+    shot updates-about "UODDDDRODDDDDDDO" 5600
+    shot updates-ready "UODDDDRODDDDDDDOO" 6500
+    shot updates-kept "UODDDDRODDDDDDDOO.......B" 7600
+    node - "$HOMEPLUS_CONFIG_DIR/config.json" "$UPDATE_LOG" <<'JS'
+const fs = require('fs'), assert = require('assert');
+assert.strictEqual(JSON.parse(fs.readFileSync(process.argv[2])).updates.ignoredVersion, '99.0.0');
+const acts = fs.readFileSync(process.argv[3], 'utf8').trim().split('\n').map(JSON.parse);
+assert(acts.some(a => a.action === 'check'), 'native About must request a real check');
+assert(acts.some(a => a.action === 'keep' && a.version === '99.0.0'), 'Back must persist the displayed version');
+assert(!acts.some(a => a.action === 'install'), 'release notices must never request installation');
+JS
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_KEEP_CONFIG=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_STARTUP=20
+    shot updates-suppressed "" 3200
+    exit 0 ;;
   remote) shot remote "UODDDDROO" 4800; exit 0 ;;
   remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;
   remote-startup) shot remote-startup "UODDDDROODDO" 5600; exit 0 ;;
@@ -99,7 +117,7 @@ shot settings-shelf-details "UODDDDRODODDDDD" 5600
 # Settings: Right on a row changes it in place (Dim After, one step on), and About, at the end of its pages
 shot settings-step "UODDDDRODOR" 4800
 shot settings-about "UODDDDRODDDDDDD" 5200
-shot settings-remove "UODDDDRODDDDDDDOO" 5800
+shot settings-remove "UODDDDRODDDDDDDODDO" 6200
 shot last-row "DD" 3500
 shot move-hint "H.O" 3800
 shot pointer-settings "MCM" 4200 "1790,80 960,600"
