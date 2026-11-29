@@ -171,6 +171,8 @@ module.exports = function createTrakt({ readConfig, writeConfig, log }) {
       episode,
       progress,
       remainingMin: runtime ? Math.max(1, Math.round(runtime * (1 - progress))) : 0,
+      videoId, /* what Stremio Origin plays (OK on the card), from position (seconds) */
+      position: runtime ? Math.floor(runtime * 60 * progress) : 0,
       lastWatched: p.paused_at || '',
       // Trakt doesn't know which app played it; Stremio can open anything with an IMDb id.
       deepLink: imdb ? `stremio:///detail/${ep ? 'series' : 'movie'}/${imdb}/${videoId}` : ''

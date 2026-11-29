@@ -1304,6 +1304,29 @@ function homeAfterQuit() {
 }
 
 const stremioServer = require('./stremio-server')({ luna, log });
+const stremioOrigin = require('./stremio-origin')({ log, readConfig, writeConfig });
+
+// OK on a Stremio card with Stremio Origin paired: it plays there (Stremio's LG app can't be told what to play), through
+// its receiver. A title is known by the last Continue Watching list (asked again for a service started since then);
+// Trakt's own ids aren't Stremio's.
+const stremioPlays = {
+  async known(id) {
+    if (!continued.has(id)) await apiContinue().catch((e) => log('continue failed', e.message));
+    const it = continued.get(id);
+    return it && !/^trakt-/.test(it.id) ? it : null;
+  },
+  async playOnTV(q, stillWanted) {
+    const r = await stremioOrigin.play(continued.get(q.id), q.fromStart, stillWanted);
+    if (!r.unpaired || !stillWanted()) return r.played;
+    tellInstead('Stremio Origin no longer knows Home+. Pair them again in Home+’s Settings → Accounts.');
+    return true; /* (said) */
+  }
+};
+const PAIR_HINT = 'Note the code at the top of the screen, then press Home and type it in Home+';
+const PAIR_FAILED = {
+  unreachable: 'Stremio Origin didn’t answer Home+. Open it once, then try again.',
+  locked: 'Stremio Origin takes no codes for a minute after three wrong ones. Try again then.'
+};
 
 function watchLife() {
   try {
@@ -1795,6 +1818,7 @@ async function apiContinue() {
     if (!prev || String(it.lastWatched) > String(prev.lastWatched)) byId.set(it.id, it);
   }
   const selected = sortStable([...byId.values()], (a, b) => String(b.lastWatched).localeCompare(String(a.lastWatched))).slice(0, 16);
+  continued = new Map(selected.map((it) => [it.id, it]));
   const items = await Promise.all(selected.map(async (it) => {
     const details = cfg.prefs && cfg.prefs.topShelfDetails === 'off' ? null : await tmdb.detailsByImdb(it.id, it.type);
     return Object.assign({}, it, details || {}, {
@@ -1804,7 +1828,8 @@ async function apiContinue() {
   const t = trakt.status();
   return {
     source: 'stremio', connected: !!cfg.stremioAuthKey || t.connected, stremio: !!cfg.stremioAuthKey, trakt: t, items,
-    jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(), youtube: youtube.status() // for Settings -> Accounts
+    jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(), youtube: youtube.status(), // for Settings -> Accounts
+    stremioOrigin: stremioOrigin.status() // (and whether OK on a card plays it there)
   };
 }
 
@@ -1933,7 +1958,7 @@ function setPrefs(b) {
 const settings = require('./settings')({
   log, readConfig, setPrefs, home: homeState, setHome, apps: apiApps, tvApps: async () => (await apiSystem()).settings,
   accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(),
-    youtube: youtube.status() }),
+    youtube: youtube.status(), stremioOrigin: stremioOrigin.status() }),
   version: pkg.version, elevated: isRoot
 });
 
@@ -2020,15 +2045,33 @@ async function handleApi(req, res) {
       if (!id) return sendJSON(res, 400, { returnValue: false, errorText: 'id is required' });
       return sendJSON(res, 200, await openApp(id, params, toast, recommendationId));
     }
-    if (url.pathname === '/api/resume' && req.method === 'POST') { /* OK on a Jellyfin card: { app, source, id, fromStart } */
+    if (url.pathname === '/api/resume' && req.method === 'POST') { /* OK on a Jellyfin or Stremio card: { app, source, id, fromStart } */
       const { app, source, id, fromStart } = await readBody(req);
-      const m = media[source], run = resumeRun = { app, seen: false };
+      const origin = source === 'stremio', m = origin ? (app === stremioOrigin.APP ? stremioPlays : null) : media[source];
+      const run = resumeRun = { app, seen: false };
       if (!app || !m || !m.playOnTV) return sendJSON(res, 400, { returnValue: false, errorText: 'app and a source that can play are required' });
       const item = await m.known(id);
       if (!item) return sendJSON(res, 404, { returnValue: false, errorText: 'that title isn\'t in the list' });
-      const r = await openApp(app, null, `${item.positionTicks && !fromStart ? 'Resuming' : 'Playing'} “${item.name}”`);
+      const r = await openApp(app, origin ? { cast: 1 } : null, /* ("cast": no trailer before the title) */
+        `${(item.positionTicks || item.position) && !fromStart ? 'Resuming' : 'Playing'} “${item.name}”`);
       if (r && r.returnValue !== false) playInBackground(m, app, item, !!fromStart, run).catch((e) => log('resume failed', e.message));
       return sendJSON(res, 200, r);
+    }
+    const so = /^\/api\/stremio-origin\/(status|pair|code|cancel|forget)$/.exec(url.pathname);
+    if (so) { /* pairing with Stremio Origin: it shows a code, typed in Home+ */
+      if (so[1] === 'status') return sendJSON(res, 200, stremioOrigin.status());
+      if (req.method !== 'POST') return sendJSON(res, 405, { returnValue: false, errorText: 'POST' });
+      if (so[1] === 'pair') { /* it opens, and shows its code once it's up: the launcher, hidden by then, asks when it's back */
+        const r = await openApp(stremioOrigin.APP, null, PAIR_HINT);
+        if (!r || r.returnValue === false) return sendJSON(res, 200, { error: 'unopened' });
+        stremioOrigin.pair().then((p) => { if (PAIR_FAILED[p.error]) tellInstead(PAIR_FAILED[p.error]); })
+          .catch((e) => log('stremio origin: pairing failed', e.message));
+        return sendJSON(res, 200, stremioOrigin.status());
+      }
+      if (so[1] === 'code') return sendJSON(res, 200, await stremioOrigin.code(String((await readBody(req)).code || '')));
+      if (so[1] === 'cancel') stremioOrigin.cancel();
+      else stremioOrigin.forget('in Settings');
+      return sendJSON(res, 200, stremioOrigin.status());
     }
     if (url.pathname === '/api/layout') {
       const l = req.method === 'POST' ? await readBody(req) : null;
@@ -2148,6 +2191,7 @@ service.register('ping', (msg) => {
 // ------------------------------------------------------------------ Stremio
 
 let cache = { at: 0, items: null };
+let continued = new Map(); /* the last Continue Watching list's titles by id, as they came (OK on a card plays one) */
 
 const META = 'https://images.metahub.space';
 
@@ -2185,6 +2229,8 @@ function toItem(li) {
     episode: ep.episode,
     progress: duration ? Math.min(1, offset / duration) : 0,
     remainingMin: duration ? Math.max(1, Math.round((duration - offset) / 60000)) : 0,
+    videoId: videoId || id, /* what Stremio Origin plays (OK on the card), from position (seconds) */
+    position: Math.floor(offset / 1000),
     lastWatched: st.lastWatched || li._mtime || '',
     deepLink: `stremio:///detail/${enc(li.type)}/${enc(id)}` + (videoId ? '/' + enc(videoId) : '')
   };

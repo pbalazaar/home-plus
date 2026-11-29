@@ -17,6 +17,7 @@
 #define TITLE_PX 66
 #define TITLE_LONG_PX 56 /* a title too long for a line (a video's): two lines, a size down */
 #define SHELF_DETAIL_ALPHA 230 /* readable over bright artwork without a text panel */
+#define PLAYS_HINT "Left and right for more  \xC2\xB7  OK plays  \xC2\xB7  Hold OK for options"
 
 static int rail_has_details(const RailItem *it)
 {
@@ -278,8 +279,9 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
         snprintf(hint, sizeof hint, "OK opens %s", opens);
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, hint, 0, &S.rail_hint_w, &S.rail_hint_h);
-        /* while you step through them, OK is on the title: Jellyfin's can be played */
-        if (src == SRC_JELLYFIN) snprintf(hint, sizeof hint, "Left and right for more  \xC2\xB7  OK plays  \xC2\xB7  Hold OK for options");
+        /* while you step through them, OK is on the title: Jellyfin's can be played (and a paired Stremio Origin's:
+         * browse_hint) */
+        if (src == SRC_JELLYFIN) snprintf(hint, sizeof hint, PLAYS_HINT);
         else snprintf(hint, sizeof hint, "Left and right for more  \xC2\xB7  OK opens %s", opens);
         tex_free(&S.rail_browse);
         S.rail_browse = text_render(S.f_medium, HINT_PX, hint, 0, &S.rail_browse_w, &S.rail_browse_h);
@@ -404,6 +406,7 @@ void parse_continue(const char *json, int src)
         cJSON *yt = cJSON_GetObjectItem(o, "youtube");
         S.youtube_configured = cJSON_IsTrue(cJSON_GetObjectItem(yt, "configured"));
         S.youtube_connected = cJSON_IsTrue(cJSON_GetObjectItem(yt, "connected"));
+        S.origin_paired = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "stremioOrigin"), "paired"));
         int tmdb = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "tmdb"), "configured"));
         if (tmdb && !S.tmdb_configured) /* just set up: ask again about apps that had nothing */
             for (int i = 0; i < S.napps; i++) if (S.apps[i].feat == 3) S.apps[i].feat = 0;
@@ -732,6 +735,23 @@ static int pic_has_image(Pic p)
     return p.kind == PIC_ART || p.kind == PIC_RAIL || p.kind == PIC_HELD || ((p.kind == PIC_GLOW || p.kind == PIC_COVER) && S.apps[p.i].cover_tex);
 }
 
+/* The line under the title while you step through them: rail_browse, or "OK plays" on a paired Stremio Origin's (its
+ * carousel is Stremio's, shown for the Stremio tile too, so it's chosen as it's drawn) */
+static Tex *browse_hint(int *w, int *h)
+{
+    if (S.rail_source == SRC_STREMIO && S.origin_paired && is_stremio_origin(item_app(S.focus))) {
+        if (!S.rail_plays) S.rail_plays = text_render(S.f_medium, HINT_PX, PLAYS_HINT, 0, &S.rail_plays_w, &S.rail_plays_h);
+        if (S.rail_plays) {
+            *w = S.rail_plays_w;
+            *h = S.rail_plays_h;
+            return S.rail_plays;
+        }
+    }
+    *w = S.rail_browse_w;
+    *h = S.rail_browse_h;
+    return S.rail_browse;
+}
+
 /* The carousel's title, like tvOS's Top Shelf: a heading, the title's logo (or its
  * name), what it is, how far you are, where the app opens, and dots for where it
  * is among the others (brighter while you step through them). title: how far the
@@ -784,6 +804,8 @@ static void draw_rail_content(RailItem *cur, Uint8 alpha, float title, float ske
         y += bh + 16;
     }
     float cc = 1 - fminf(fmaxf(S.cc.t, 0), 1); /* the Control Center, open, says what OK does */
+    int hint_w = 0, hint_h = 0;
+    Tex *browse = browse_hint(&hint_w, &hint_h);
     if (full) y = FEATURED_OVERVIEW_Y;
     float resume_y = CONTINUE_RESUME_Y;
     if (full) {
@@ -793,16 +815,15 @@ static void draw_rail_content(RailItem *cur, Uint8 alpha, float title, float ske
             line_y += cur->oh[l] + 3;
         }
         resume_y = fmaxf(resume_y, line_y + 5);
-        if (S.zone == ZONE_RAIL && S.rail_browse) {
+        if (S.zone == ZONE_RAIL && browse) {
             float limit = S.rail_source == SRC_STREMIO ? resume_y : DOCK_Y - 64 - (n > 1 ? 32 : 0) + 22;
             float hint_y = line_y + 7;
-            if (hint_y + S.rail_browse_h + 8 > limit) hint_y = TOP_Y + BAR + 22;
-            draw_shelf_text(S.rail_browse, S.rail_browse_w, S.rail_browse_h, LEFT, hint_y,
-                            (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
+            if (hint_y + hint_h + 8 > limit) hint_y = TOP_Y + BAR + 22;
+            draw_shelf_text(browse, hint_w, hint_h, LEFT, hint_y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
         }
     } else {
-        if (S.zone == ZONE_RAIL && S.rail_browse)
-            draw_shelf_text(S.rail_browse, S.rail_browse_w, S.rail_browse_h, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
+        if (S.zone == ZONE_RAIL && browse)
+            draw_shelf_text(browse, hint_w, hint_h, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
         else draw_shelf_text(S.rail_hint, S.rail_hint_w, S.rail_hint_h, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255 * cc)); /* (from the tile: OK opens the app) */
     }
     if (full && S.rail_source == SRC_STREMIO && cur->resume_tex)

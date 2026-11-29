@@ -140,7 +140,7 @@ Sign in under **Settings → Accounts**, or hold **OK** on the app and choose **
 
 ![Signing in to Plex with a QR code](docs/screenshots/plex-signin.jpg)
 
-Pressing **OK** on a Jellyfin card plays the title in the Jellyfin app ([how](#jellyfin)). On other cards it opens the app: apps on LG TVs can't be opened at a specific title from outside, so a notification names the title, ready to pick from the app's own Continue Watching.
+Pressing **OK** on a Jellyfin card plays the title in the Jellyfin app ([how](#jellyfin)), and so does a Stremio card in [Stremio Origin](#stremio-origin), once Home+ is paired with it. On other cards it opens the app: apps on LG TVs can't be opened at a specific title from outside, so a notification names the title, ready to pick from the app's own Continue Watching.
 
 ### Stremio
 
@@ -154,6 +154,17 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/stremioLogin '{"emai
 ```
 
 The password goes only to `api.strem.io`. Either way, the TV keeps only the session key that Stremio returns.
+
+### Stremio Origin
+
+[Stremio Origin](https://github.com/stremio-origin/webos) is a Stremio app for webOS, from Homebrew Channel. Its Top Shelf is Stremio's Continue Watching, and once Home+ is paired with it, **OK** on a title plays it there from where you left off. Hold **OK** on a title for **Play From Beginning** and **Open Stremio Origin**.
+
+Home+ pairs with it the way its phone remote does, once:
+1. Press **OK** on a title in its Top Shelf and choose **Pair With Stremio Origin** (or go to **Settings → Accounts → Stremio Origin**).
+2. Stremio Origin opens and shows a four-digit code at the top of its screen. Note it, then press **Home**.
+3. Type the code in Home+: **Left**, **Right** and **OK** on its row of digits, or the remote's number keys.
+
+Stremio Origin picks the stream with its own best-stream rules, as it does for its phone remote; the stream it remembers for a title is only used from its own Continue Watching. Home+ talks to it on the TV itself. **Settings → Accounts → Stremio Origin** unpairs; Stremio Origin keeps its last eight pairings and forgets older ones.
 
 ### Trakt
 
@@ -327,7 +338,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 ## Privacy and security
 
-- **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin server, TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key, and Google (`oauth2.googleapis.com`, `www.googleapis.com`, and `i.ytimg.com` for the videos' pictures) if you sign in to YouTube. With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin and Plex artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start a Jellyfin sign-in.
+- **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin server, TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key, and Google (`oauth2.googleapis.com`, `www.googleapis.com`, and `i.ytimg.com` for the videos' pictures) if you sign in to YouTube. Paired with Stremio Origin, Home+ talks to it on the TV itself (`127.0.0.1`, port 8765). With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin and Plex artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start a Jellyfin sign-in.
 - **Signing out:** Settings → Accounts signs out of Stremio, ends Home+'s session on your Jellyfin server, and ends its access to your YouTube account at Google. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access. Google lists your YouTube app on [its security settings page](https://security.google.com/settings/security/permissions), where you can remove its access too.
 - **YouTube:** Home+ uses YouTube API Services, so signing in to YouTube means you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms), and [Google's Privacy Policy](https://policies.google.com/privacy) applies. The videos' list is kept in memory only.
 - **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, and the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB). Both are readable only by root, and **Remove Home+** deletes them.

@@ -8,6 +8,7 @@ void request_data(void) {}
 void setup_retry_now(void) {}
 void perf_check(void) {}
 void perf_back(void) {}
+void origin_back(void) {}
 
 #ifdef INPUT_WEBOS_CURSOR
 static int visible = 1;

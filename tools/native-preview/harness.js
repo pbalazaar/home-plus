@@ -300,6 +300,20 @@ if (process.env.HOMEPLUS_PREVIEW_YOUTUBE) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
 
+// HOMEPLUS_PREVIEW_STREMIO_ORIGIN: Stremio's app is Stremio Origin, as on the C3, its receiver a stand-in
+// (stremio-origin.js: its code is 4821) on 47904; "paired": Home+ is paired with it already
+const ORIGIN = process.env.HOMEPLUS_PREVIEW_STREMIO_ORIGIN;
+if (ORIGIN) {
+  const token = 'f'.repeat(32);
+  require('./stremio-origin')({ tokens: ORIGIN === 'paired' ? [token] : [] }).listen(47904);
+  process.env.HOMEPLUS_STREMIO_ORIGIN = '127.0.0.1:47904';
+  if (ORIGIN === 'paired') {
+    const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    cfg.stremioOriginToken = token;
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+  }
+}
+
 // HOMEPLUS_PREVIEW_AMBIENT: HyperHDR and PicCap are installed (ambient light): a stand-in HyperHDR
 // (its JSON-RPC) and PicCap's service (below), LEDs on and capture running
 const ambient = { leds: true, capture: true };
@@ -478,7 +492,8 @@ if (!process.env.HOMEPLUS_RECENTS_FILE) { /* (tests may give one of their own) *
 const BUILT_IN = ['com.webos.app.hdmi1', 'com.palm.app.settings', 'browser']; /* LG's own: they can't be deleted */
 // HOMEPLUS_PREVIEW_NO_APPS: webOS lists no apps, so the launcher never gets its list
 global.__stubApps = process.env.HOMEPLUS_PREVIEW_NO_APPS ? [] : APPS.map(([id, title]) => ({
-  id, title, version: '1.0', folderPath: assets, icon: `${id}.png`, iconColor: COLORS[id] || '',
+  id: ORIGIN && id === 'stremio' ? 'tv.stremioorigin.app' : id, title: ORIGIN && id === 'stremio' ? 'Stremio Origin' : title, /* (Stremio's picture) */
+  version: '1.0', folderPath: assets, icon: `${id}.png`, iconColor: COLORS[id] || '',
   removable: !BUILT_IN.includes(id), systemApp: BUILT_IN.includes(id)
 }));
 // Test-only fake web LG Home and mount commands; never mount on the host.
