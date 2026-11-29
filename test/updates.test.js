@@ -81,7 +81,7 @@ test('failed checks retry after one hour and invalid or stale releases never pro
     try {
       state = await check(c);
       assert.strictEqual(state.prompt, false);
-      assert.notStrictEqual(state.phase, 'ready');
+      assert.notEqual(state.phase, 'ready');
     } finally { c.close(); }
   }
 });
