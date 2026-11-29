@@ -397,6 +397,67 @@ test('youtube: the keys page’s client is checked and trimmed, and another one 
   assert.deepEqual(emitted, ['featured'], 'its Top Shelf, without the old sign-in');
 });
 
+test('youtube: a renewal Google answers after a sign-out, or after another client was set, isn’t kept', async () => {
+  const a = channel('a'), other = { youtubeClientId: '456-def.apps.googleusercontent.com', youtubeClientSecret: 'GOCSPX-other' };
+  const renewed = { json: { access_token: 'access-2', expires_in: 3599, scope: SCOPE, token_type: 'Bearer' } };
+  const revoked = { status: 400, json: { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' } };
+  const client = { youtubeClientId: CLIENT, youtubeClientSecret: 'GOCSPX-secret' };
+  for (const [what, change, answer, left] of [
+    ['signed out', (yt) => yt.disconnect(), renewed, client],
+    ['signed out, and the revoking got to Google first', (yt) => yt.disconnect(), revoked, client],
+    ['another client', (yt) => yt.setup(other.youtubeClientId, other.youtubeClientSecret), renewed, other]]) {
+    let answered;
+    const renewal = new Promise((resolve) => { answered = resolve; });
+    serve({ subs: [a], channels: { [a]: { title: 'Channel A', long: true, videos: [{ id: 'videoA00000', hours: 1, seconds: 600 }] } },
+      token: 'access-2', oauth: { token: () => renewal, revoke: () => ({ json: {} }) } });
+    const store = signedIn({ youtubeExpires: 0 });
+    const emitted = [];
+    const yt = make(store, emitted);
+    const start = server.hits.length;
+    const shelf = yt.featured(APP);
+    await until(() => since(start, '/token').length, 3000, 'the renewal');
+    change(yt);
+    answered(answer);
+    assert.equal(await shelf, null, what);
+    assert.deepEqual(store.get(), left, `${what}: nothing of the old sign-in comes back`);
+    assert.deepEqual(yt.status(), { configured: true, connected: false, pending: null, error: '' }, `${what}: not one Google ended`);
+    assert.deepEqual(emitted, ['featured'], `${what}: its Top Shelf, once, without them`);
+    assert.equal(since(start, '/youtube/v3/subscriptions').length, 0, `${what}: nothing asked of YouTube with it`);
+  }
+});
+
+test('youtube: a list YouTube sends after a sign-out isn’t kept for the next sign-in', async () => {
+  const a = channel('a'), b = channel('b');
+  for (const held of ['/youtube/v3/subscriptions', '/youtube/v3/videos']) {
+    const world = serve({ subs: [a], channels: {
+      [a]: { title: 'Channel A', long: true, videos: [{ id: 'videoA00000', hours: 1, seconds: 600 }] },
+      [b]: { title: 'Channel B', long: true, videos: [{ id: 'videoB00000', hours: 1, seconds: 600 }] }
+    }, oauth: {
+      revoke: () => ({ json: {} }),
+      'device/code': () => ({ json: DEVICE }),
+      token: () => ({ json: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3599, scope: SCOPE, token_type: 'Bearer' } })
+    } });
+    const answer = route; /* (Google, with the answer to `held` kept till it's let go) */
+    let release;
+    const released = new Promise((resolve) => { release = resolve; });
+    route = async (req, url, body) => { if (url.pathname === held) await released; return answer(req, url, body); };
+    const store = signedIn();
+    const emitted = [];
+    const yt = make(store, emitted);
+    const start = server.hits.length;
+    const shelf = yt.featured(APP);
+    await until(() => since(start, held).length, 3000, held);
+    yt.disconnect();
+    release();
+    assert.equal(await shelf, null, held);
+    assert.deepEqual(emitted, ['featured'], `${held}: no new list for the old sign-in`);
+    Object.assign(world, { subs: [b], token: 'access-2' }); /* another account signs in */
+    await yt.startDevice();
+    await until(() => emitted.length > 1, 3000, 'the new sign-in’s list');
+    assert.deepEqual(ids(await yt.featured(APP)), ['yt:videoB00000'], `${held}: the new account’s subscriptions`);
+  }
+});
+
 test('youtube: lengths, ages, synopses and cuts', () => {
   const { duration, playTime, age, blurb, fit } = createYouTube;
   assert.equal(duration('PT1H2M3S'), 3723);

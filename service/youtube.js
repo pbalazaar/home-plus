@@ -121,6 +121,7 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
   let pending = null; /* { code, url, device, expiresAt, interval }: a code on show */
   let pollTimer = null, error = '';
   let renewing = null; /* a new access token on its way */
+  let signIn = 0; /* which sign-in it is: what comes after it's forgotten (a renewal, a list) isn't kept */
   let subs = { at: 0, ids: [] };
   let feed = { at: 0, videos: null, cost: 0 }; /* videos: [{ id, title, channel, description, seconds, at, picture }] */
   let fetching = null, failedAt = 0;
@@ -137,8 +138,9 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
       pending: pending ? { code: pending.code, url: pending.url } : null, error };
   }
 
-  // the sign-in and what came of it go (in cfg, to be written)
+  // the sign-in and what came of it go (in cfg, to be written), and what's still on its way for it with them
   function forget(cfg) {
+    signIn++;
     delete cfg.youtubeAccess;
     delete cfg.youtubeRefresh;
     delete cfg.youtubeExpires;
@@ -259,12 +261,13 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
   }
 
   async function renew() {
-    const { cfg, clientId, secret } = creds();
+    const { cfg, clientId, secret } = creds(), was = signIn;
     if (!cfg.youtubeRefresh) {
       endedByGoogle('no refresh token');
       throw notSignedIn();
     }
     const r = await oauth('/token', { client_id: clientId, client_secret: secret, refresh_token: cfg.youtubeRefresh, grant_type: 'refresh_token' });
+    if (signIn !== was) throw notSignedIn(); /* signed out, or another client set, while Google answered: not kept */
     const j = r.json || {};
     if (r.status === 200 && j.access_token) {
       saveTokens(j);
@@ -309,7 +312,7 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
 
   async function subscriptions() {
     if (subs.at && Date.now() - subs.at < SUBS_MS) return { ids: subs.ids, cost: 0 };
-    const ids = [];
+    const ids = [], was = signIn;
     let page = '', cost = 0;
     do {
       const j = await api('subscriptions', Object.assign({ part: 'snippet', mine: 'true', maxResults: '50', order: 'relevance' },
@@ -321,6 +324,7 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
       }
       page = typeof j.nextPageToken === 'string' ? j.nextPageToken : '';
     } while (page && ids.length < MAX_CHANNELS);
+    if (signIn !== was) throw notSignedIn(); /* (signed out while they came: not kept for the next sign-in) */
     subs = { at: Date.now(), ids: ids.slice(0, MAX_CHANNELS) };
     return { ids: subs.ids, cost };
   }
@@ -375,9 +379,11 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
   // the list again (once at a time); a new one is announced, for the launcher to ask for it
   function refresh() {
     if (!fetching) {
+      const was = signIn;
       fetching = (async () => {
         try {
           const f = await fetchFeed();
+          if (signIn !== was) throw notSignedIn(); /* (as for its subscriptions) */
           const before = (feed.videos || []).map((v) => v.id).join();
           feed = { at: Date.now(), videos: f.videos, cost: f.cost };
           failedAt = 0;
