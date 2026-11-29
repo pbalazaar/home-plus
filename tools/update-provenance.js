@@ -49,7 +49,7 @@ function validate(info) {
   return { schemaVersion: 1, upstream: { repository: info.upstream.repository, version: info.upstream.version, tag: info.upstream.tag, commit: info.upstream.commit },
     source, customised: info.customised, customisations: info.customisations, updater: info.updater };
 }
-function inventory(application, service) {
+function inventory(application, service, packageDir) {
   const hashes = {};
   function walk(dir, prefix) {
     for (const name of fs.readdirSync(dir).sort()) {
@@ -65,7 +65,9 @@ function inventory(application, service) {
       else throw new Error('Package payload must contain regular files');
     }
   }
-  walk(application, 'application'); walk(service, 'service'); return hashes;
+  walk(application, 'application'); walk(service, 'service');
+  if (packageDir) walk(packageDir, 'package');
+  return hashes;
 }
 module.exports = { capture, validate, inventory };
 if (require.main === module) process.stdout.write(JSON.stringify(capture(path.dirname(__dirname)), null, 2) + '\n');

@@ -130,12 +130,13 @@ if (!problems.length) {
     let key;
     if (p.startsWith(APP + '/')) key = 'application/' + p.slice(APP.length + 1);
     if (p.startsWith(SVC + '/')) key = 'service/' + p.slice(SVC.length + 1);
+    if (p.startsWith(PKG + '/')) key = 'package/' + p.slice(PKG.length + 1);
     if (key) expectedHashes[key] = crypto.createHash('sha256').update(entry.data).digest('hex');
   }
   const hashes = info.fileHashes || {};
   check(Object.keys(expectedHashes).length === Object.keys(hashes).length &&
     Object.keys(expectedHashes).every(key => hashes[key] === expectedHashes[key]),
-    'update-info.json fileHashes do not exactly match the shipped application/service');
+    'update-info.json fileHashes do not exactly match the shipped application/service/package payload');
 
   // modes: programs 0755, nothing writable by anyone but root (the service runs as root)
   for (const [p, e] of data) check(!(e.mode & 0o022), `${p} is writable by others (mode ${e.mode.toString(8)})`);

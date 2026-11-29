@@ -11,7 +11,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const RETRY = 60 * 60 * 1000;
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 
-function provenance(appDir, serviceDir) {
+function provenance(appDir, serviceDir, packageDir) {
   try {
     const info = JSON.parse(fs.readFileSync(path.join(appDir, 'update-info.json'), 'utf8'));
     if (info.schemaVersion !== 1 || !info.upstream || info.upstream.repository !== UPSTREAM || !info.source || !repository(info.source.repository) ||
@@ -38,7 +38,7 @@ function provenance(appDir, serviceDir) {
         else seen[key] = true;
       }
     }
-    walk(appDir, 'application'); walk(serviceDir, 'service');
+    walk(appDir, 'application'); walk(serviceDir, 'service'); walk(packageDir, 'package');
     if (Object.keys(info.fileHashes).some(key => key !== 'application/' + RUNTIME_COOKIE && !seen[key]))
       throw new Error('Installed file inventory is incomplete');
     return { known: true, info, label: info.customised ? 'Custom build' : 'Official build' };
@@ -67,7 +67,7 @@ function restoreConfig(state, writeConfig, suspendDefault) {
 function createUpdates(options) {
   const now = options.now || Date.now;
   const fetchRelease = options.fetchRelease || release.fetchRelease;
-  let current = provenance(options.appDir, options.serviceDir || __dirname);
+  let current = provenance(options.appDir, options.serviceDir || __dirname, options.packageDir);
   let feed = current.known && forkRepository(current.info.source.repository) ? current.info.source.repository : null;
   let candidate = null, checking = false, installing = false, timer = null, closed = false, cacheValid = false;
   let view = { returnValue: true, currentVersion: options.version, upstreamVersion: '', phase: 'idle', currentSource: current.label,
@@ -75,7 +75,7 @@ function createUpdates(options) {
     warning: current.warning || '', message: '', canInstallPreserved: false, canInstallUpstream: false, progress: '' };
 
   function refreshProvenance() {
-    current = provenance(options.appDir, options.serviceDir || __dirname);
+    current = provenance(options.appDir, options.serviceDir || __dirname, options.packageDir);
     feed = current.known && forkRepository(current.info.source.repository) ? current.info.source.repository : null;
     view.currentSource = current.label;
     view.warning = current.warning || '';

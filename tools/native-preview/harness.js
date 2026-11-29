@@ -22,6 +22,7 @@ const COLORS = { netflix: '#E50914', prime: '#00A8E1', disney: '#113CCF', hdmi1:
 const CONFIG_DIR = process.env.HOMEPLUS_CONFIG_DIR || '/var/lib/homeplus';
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const UPDATE_MODE = process.env.HOMEPLUS_PREVIEW_UPDATES || '';
+let UPDATE_PACKAGE_DIR;
 mkdirSync(CONFIG_DIR);
 // A modeled newer TV for the default-Home scenes and API integration checks. No production switch.
 const HOME_MODEL = process.env.HOMEPLUS_PREVIEW_DEFAULT_HOME;
@@ -49,10 +50,12 @@ if (process.env.HOMEPLUS_PREVIEW_PREFS) {
 if (UPDATE_MODE === 'preserved' && process.env.HOMEPLUS_PREVIEW_UPDATE_REAL_WORKER !== '1') {
   const provenance = require(path.join(serviceDir, '..', 'tools', 'update-provenance'));
   const appDir = path.join(CONFIG_DIR, 'preserved-app');
+  UPDATE_PACKAGE_DIR = path.join(CONFIG_DIR, 'preserved-package');
   process.env.HOMEPLUS_APP_DIR = appDir;
-  mkdirSync(appDir);
+  mkdirSync(appDir); mkdirSync(UPDATE_PACKAGE_DIR);
   fs.writeFileSync(path.join(appDir, 'appinfo.json'), JSON.stringify({ id: HOME_APP, version: '0.26.0' }));
   fs.writeFileSync(path.join(appDir, 'homeplus'), 'preview custom native app');
+  fs.writeFileSync(path.join(UPDATE_PACKAGE_DIR, 'packageinfo.json'), JSON.stringify({ id: HOME_APP, version: '0.26.0' }));
   const info = {
     schemaVersion: 1,
     upstream: { repository: 'pbalazaar/home-plus', version: '0.26.0', tag: 'v0.26.0', commit: 'a'.repeat(40) },
@@ -61,7 +64,7 @@ if (UPDATE_MODE === 'preserved' && process.env.HOMEPLUS_PREVIEW_UPDATE_REAL_WORK
     customisations: ['native/src/updates.c'],
     updater: true
   };
-  info.fileHashes = provenance.inventory(appDir, serviceDir);
+  info.fileHashes = provenance.inventory(appDir, serviceDir, UPDATE_PACKAGE_DIR);
   fs.writeFileSync(path.join(appDir, 'update-info.json'), JSON.stringify(info));
 }
 // The service as it runs on the TV: elevated (root), whoever runs the preview.
@@ -574,8 +577,8 @@ if (process.env.HOMEPLUS_PREVIEW_OLD) require(path.join(serviceDir, 'package.jso
       const entry = files[name];
       if (entry.directory || name.endsWith('/update-info.json')) continue;
       const index = archive.roots.findIndex(prefix => name.indexOf(prefix + '/') === 0);
-      if (index < 0 || index > 1) continue;
-      const prefix = index ? 'service' : 'application';
+      if (index < 0 || index > 2) continue;
+      const prefix = ['application', 'service', 'package'][index];
       fileHashes[prefix + '/' + name.slice(archive.roots[index].length + 1)] = archive.hash(entry.data);
     }
     files[archive.roots[0] + '/update-info.json'] = { mode: 0o644, data: Buffer.from(JSON.stringify({
@@ -689,10 +692,13 @@ if (process.env.HOMEPLUS_PREVIEW_OLD) require(path.join(serviceDir, 'package.jso
     };
     overrides['isRoot'] = () => true;
     if (fixture) Object.assign(overrides, fixture.options);
-    else overrides.launchWorker = async options => {
-      if (process.env.HOMEPLUS_PREVIEW_UPDATE_LOG) fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_UPDATE_LOG,
-        JSON.stringify({ worker: true, artifact: options.artifact }) + '\n');
-    };
+    else {
+      if (UPDATE_PACKAGE_DIR) overrides.packageDir = UPDATE_PACKAGE_DIR;
+      overrides.launchWorker = async options => {
+        if (process.env.HOMEPLUS_PREVIEW_UPDATE_LOG) fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_UPDATE_LOG,
+          JSON.stringify({ worker: true, artifact: options.artifact }) + '\n');
+      };
+    }
     const controller = create(Object.assign({}, opts, overrides));
     const act = controller.act;
     controller.act = async body => {

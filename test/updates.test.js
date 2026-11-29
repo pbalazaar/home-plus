@@ -56,10 +56,12 @@ function fixture(extra) {
   };
 }
 function known(f, repository) {
-  const app = f.options.appDir, service = f.options.serviceDir;
-  fs.mkdirSync(app); fs.mkdirSync(service);
+  const app = f.options.appDir, service = f.options.serviceDir, packageDir = f.options.packageDir;
+  fs.mkdirSync(app); fs.mkdirSync(service); fs.mkdirSync(packageDir);
   fs.writeFileSync(path.join(app, 'payload'), 'known');
+  fs.writeFileSync(path.join(packageDir, 'packageinfo.json'), 'known package');
   const digest = crypto.createHash('sha256').update('known').digest('hex');
+  const packageDigest = crypto.createHash('sha256').update('known package').digest('hex');
   fs.writeFileSync(path.join(app, 'update-info.json'), JSON.stringify({
     schemaVersion: 1,
     upstream: { repository: release.UPSTREAM, version: '0.26.0', tag: 'v0.26.0', commit: 'a'.repeat(40) },
@@ -67,7 +69,7 @@ function known(f, repository) {
     customised: repository !== release.UPSTREAM,
     customisations: repository === release.UPSTREAM ? [] : ['service/updates.js'],
     updater: true,
-    fileHashes: { 'application/payload': digest }
+    fileHashes: { 'application/payload': digest, 'package/packageinfo.json': packageDigest }
   }));
 }
 async function check(controller) {
@@ -191,6 +193,21 @@ test('verified installed fork fixes the feed and passes its immutable preserved 
     await until(() => !!launched);
     assert.deepStrictEqual(launched.artifact, artifact);
     assert.strictEqual(launched.target, 'preserve');
+  } finally { controller.close(); f.close(); }
+});
+
+test('package metadata drift makes installed provenance unknown and disables preservation', async () => {
+  let feed = 'not checked';
+  const f = fixture({ fetchRelease: async repository => { feed = repository; return official('0.27.0'); } });
+  known(f, 'MoBluey/home-plus');
+  fs.writeFileSync(path.join(f.options.packageDir, 'packageinfo.json'), 'changed package');
+  const controller = createUpdates(f.options);
+  try {
+    const state = await check(controller);
+    assert.strictEqual(feed, null);
+    assert.strictEqual(state.currentSource, 'Unknown build');
+    assert.strictEqual(state.canInstallPreserved, false);
+    assert.strictEqual(state.canInstallUpstream, true);
   } finally { controller.close(); f.close(); }
 });
 
