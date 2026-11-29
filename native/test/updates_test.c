@@ -5,6 +5,7 @@
 #include "home.h"
 State S;
 static char sent[2048];
+static char labels[8][64];
 static int gen, posts, gets, opened, settings_refreshed;
 static Uint32 ticks = 100;
 Uint32 SDL_GetTicks(void) { return ticks; }
@@ -12,9 +13,12 @@ int snd_active(void) { return 0; }
 const char *jstr(cJSON *o, const char *k) { cJSON *v = cJSON_GetObjectItem(o, k); return cJSON_IsString(v) ? v->valuestring : ""; }
 void net_post(const char *p, const char *b, int tag) { assert(!strcmp(p, "/api/updates")); snprintf(sent, sizeof sent, "%s", b); posts++; }
 void net_get_json(const char *p, int tag, int index, int generation) { gen = generation; gets++; }
-void sheet_open(const char *t) { S.sheet.open = 1; S.sheet.n = S.sheet.index = 0; opened++; }
+void sheet_open(const char *t) { S.sheet.open = 1; S.sheet.n = S.sheet.index = 0; memset(labels, 0, sizeof labels); opened++; }
 void sheet_body(const char *t) {}
-void sheet_add(const char *l, Action a, int arg, int d) { S.sheet.it[S.sheet.n].act=a; S.sheet.it[S.sheet.n++].arg=arg; }
+void sheet_add(const char *l, Action a, int arg, int d) {
+    snprintf(labels[S.sheet.n], sizeof labels[S.sheet.n], "%s", l);
+    S.sheet.it[S.sheet.n].act=a; S.sheet.it[S.sheet.n++].arg=arg;
+}
 void sheet_dismiss(void) { S.sheet.open = 0; S.sheet.page = 0; }
 void toast(const char *s, int n) {}
 void settings_again(void) { settings_refreshed++; }
@@ -85,6 +89,9 @@ int main(int argc, char **argv)
     S.offscreen=0; updates_action(ACT_UPDATE_INSTALL,0);
     assert(posts==2 && strstr(sent,"hash-a") && strstr(sent,"preserve"));
     updates_action(ACT_UPDATE_INSTALL,0); assert(posts==2);
+    answer("{\"returnValue\":true,\"phase\":\"idle\",\"upstreamVersion\":\"0.26.0\",\"confirmation\":\"\"}",TAG_UPDATE_ACTION,0);
+    updates_open(0); assert(!strcmp(labels[0], "Close"));
+    updates_keep(); assert(posts==2);
     puts("updates: foreground, suppression, stale GET, explicit token, fail closed and repeat checks passed");
     SDL_Quit(); return 0;
 }

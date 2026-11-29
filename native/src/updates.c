@@ -30,6 +30,8 @@ static void text(char *out, size_t size, cJSON *object, const char *key)
 
 static void page(void)
 {
+    int candidate = valid && U.version[0] && U.token[0] &&
+                    (!strcmp(U.phase, "ready") || !strcmp(U.phase, "conflict") || !strcmp(U.phase, "failed"));
     sheet_open(!strcmp(U.phase, "checking") ? "Checking for Home+ Updates" :
                !strcmp(U.phase, "installing") ? "Updating Home+" :
                !strcmp(U.phase, "recovering") ? "Recovering Home+" :
@@ -46,9 +48,9 @@ static void page(void)
     sheet_body(body);
     snprintf(shown_version, sizeof shown_version, "%s", U.version);
     snprintf(shown_token, sizeof shown_token, "%s", U.token);
-    sheet_add(busy() || pending ? "Close" : "Keep Current Build", ACT_UPDATE_KEEP, 0, 0);
+    sheet_add(busy() || pending || !candidate ? "Close" : "Keep Current Build", ACT_UPDATE_KEEP, 0, 0);
     if (!pending && !busy()) {
-        if (valid && shown_version[0] && shown_token[0]) {
+        if (candidate) {
             if (U.preserve) sheet_add("Update Now", ACT_UPDATE_INSTALL, 0, 0);
             if (U.upstream) sheet_add("Install Upstream", ACT_UPDATE_INSTALL, 1, 1);
         }
@@ -83,7 +85,7 @@ static void post(cJSON *object)
 
 void updates_keep(void)
 {
-    if (!pending && !busy() && valid && shown_version[0]) {
+    if (!pending && !busy() && valid && shown_version[0] && shown_token[0]) {
         cJSON *object = cJSON_CreateObject();
         cJSON_AddStringToObject(object, "action", "keep");
         cJSON_AddStringToObject(object, "version", shown_version);
