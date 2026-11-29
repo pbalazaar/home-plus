@@ -245,7 +245,8 @@ test('setup: the service adds its start to the start-ups\' history, beside the b
   const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'service', 'package.json'), 'utf8')).version;
   const said = fs.readFileSync(history, 'utf8'); /* (another test's service, on the same init.d, adds its start too) */
   assert.match(said, /^2026-11-28T14:04:30Z boot 3f2a9c1e up 51s: boot script started\n/, 'added to');
-  assert.match(said, new RegExp(`\\n\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ boot 3f2a9c1e up 54s: service ${version.replace(/\./g, '\\.')} started\\n`));
+  const v = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); /* (as itself in a regular expression) */
+  assert.match(said, new RegExp(`\\n\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ boot 3f2a9c1e up 54s: service ${v} started\\n`));
   const ours = said.split('\n').filter((l) => l.includes(' boot 3f2a9c1e ')).join('\n'); /* (the other's on this machine's /proc) */
   assert.doesNotMatch(ours, /didn't run|no boot script/, 'the boot script ran in this start-up');
 });

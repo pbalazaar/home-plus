@@ -72,10 +72,12 @@ function fit(text, bytes) {
   return `${chars.slice(0, n).join('').trim()}…`;
 }
 
-// a description as a synopsis: its first lines that aren't links, hashtags or chapters
+// a description as a synopsis: its first lines that aren't links, hashtags or chapters (a line of hashtags: each
+// word is one; looked at word by word, as one pattern over the line, /^(#\S+\s*)+$/, backtracks for ever on some)
+const hashtags = (l) => l.split(/\s+/).every((w) => /^#\S/.test(w));
 function blurb(description) {
   const lines = String(description || '').split('\n').map((l) => l.trim())
-    .filter((l) => l && !/https?:\/\/|www\./i.test(l) && !/^(#\S+\s*)+$/.test(l) && !/^\(?\d{1,2}:\d{2}/.test(l));
+    .filter((l) => l && !/https?:\/\/|www\./i.test(l) && !hashtags(l) && !/^\(?\d{1,2}:\d{2}/.test(l));
   let out = '';
   for (const l of lines) {
     if (out && out.length + l.length > 300) break;

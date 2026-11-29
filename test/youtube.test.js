@@ -423,6 +423,7 @@ test('youtube: lengths, ages, synopses and cuts', () => {
   assert.equal(age(45 * 24 * HOUR), '1 month ago');
   assert.equal(age(400 * 24 * HOUR), '1 year ago');
   assert.equal(blurb('Subscribe!\nhttps://x.y/z\nwww.shop.example\n#a #b\n0:00 Intro\n(1:23) Part two\nThe end.'), 'Subscribe! The end.');
+  assert.equal(blurb('#c#d\n#e and more\nThe end.'), '#e and more The end.', 'a line of hashtags goes, one with words stays');
   assert.equal(blurb(''), '');
   const lines = Array.from({ length: 10 }, (_, i) => `Line ${i}: ${'x'.repeat(50)}.`);
   assert.equal(blurb(lines.join('\n')), lines.slice(0, 5).join(' '), 'about 300 characters, in whole lines');
