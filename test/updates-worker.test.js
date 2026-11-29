@@ -920,5 +920,3 @@ for (const blocked of ['diagnostic', 'mandatory']) test('preparation cleanup fai
     assert(output.includes(blocked + ' cleanup outcome verified'));
   } finally { f.close(); }
 });
-
-

@@ -528,24 +528,106 @@ if (process.env.HOMEPLUS_PREVIEW_OLD) require(path.join(serviceDir, 'package.jso
   const mod = require(path.join(serviceDir, 'updates'));
   const create = mod.createUpdates;
   const mode = process.env.HOMEPLUS_PREVIEW_UPDATES || '';
+  const realWorker = process.env.HOMEPLUS_PREVIEW_UPDATE_REAL_WORKER === '1';
+
+  function updateFiles(archive, version) {
+    const files = {};
+    const add = (index, name, value, mode) => {
+      files[archive.roots[index] + '/' + name] = {
+        mode: mode || 0o644,
+        data: Buffer.from(typeof value === 'object' ? JSON.stringify(value) : value)
+      };
+    };
+    add(0, 'appinfo.json', { id: HOME_APP, version, type: 'native', main: 'homeplus', appCategory: ['home'] });
+    add(0, 'homeplus', 'native-' + version, 0o755);
+    add(1, 'package.json', { name: HOME_APP + '.service', version });
+    add(1, 'services.json', { id: HOME_APP + '.service' });
+    add(1, 'service.js', 'service-' + version);
+    add(2, 'packageinfo.json', { id: HOME_APP, app: HOME_APP, version, services: [HOME_APP + '.service'] });
+    return files;
+  }
+
+  function installFiles(archive, entries, directories) {
+    for (const name of Object.keys(entries)) {
+      const index = archive.roots.findIndex(prefix => name.indexOf(prefix + '/') === 0);
+      const file = path.join(directories[index], name.slice(archive.roots[index].length + 1));
+      if (entries[name].directory) mkdirSync(file);
+      else { mkdirSync(path.dirname(file)); fs.writeFileSync(file, entries[name].data, { mode: entries[name].mode }); }
+    }
+  }
+
+  function realUpdateFixture() {
+    const archive = require(path.join(serviceDir, 'update-archive'));
+    const release = require(path.join(serviceDir, 'update-release'));
+    const guard = require(path.join(serviceDir, 'default-home-guard'));
+    const remove = require(path.join(serviceDir, 'remove'));
+    const childProcess = require('child_process');
+    const elevate = '/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service';
+    mkdirSync(path.dirname(elevate));
+    fs.writeFileSync(elevate, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    fs.writeFileSync('/usr/bin/luna-send', '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const fixtureDir = path.join(assets, 'real-update');
+    remove.rmSync(fixtureDir, { recursive: true, force: true });
+    const directories = ['application', 'service', 'package'].map(name => path.join(fixtureDir, name));
+    installFiles(archive, updateFiles(archive, '0.26.0'), directories);
+    const target = archive.pack(updateFiles(archive, '99.0.0'), '99.0.0');
+    const stateDir = path.join(fixtureDir, 'state'), initDir = path.join(fixtureDir, 'init.d');
+    mkdirSync(stateDir, 0o700); mkdirSync(initDir, 0o700);
+    process.env.HOMEPLUS_UPDATE_DIR = stateDir;
+    const receipt = process.env.HOMEPLUS_PREVIEW_UPDATE_RECEIPT || path.join(fixtureDir, 'receipt.json');
+    const transaction = path.join(stateDir, 'transaction.json');
+    const workerLog = receipt + '.log';
+    const probe = path.join(fixtureDir, 'installed-worker-probe.js');
+    fs.writeFileSync(probe, "'use strict';\nconst fs=require('fs'),path=require('path');\nconst file=process.argv[2],receipt=process.argv[3],stateDir=path.dirname(file);\nconst worker=require(path.join(stateDir,'update-worker')),archive=require(path.join(stateDir,'update-archive'));\nconst recovery=require(path.join(stateDir,'default-home-guard')),mkdir=require(path.join(stateDir,'mkdir')).mkdirSync;\nconst state=worker.load(file),events=[],health=[];\nfunction install(source,label){return archive.inspect(fs.readFileSync(source),source===state.backup?state.previousVersion:state.artifact.version).then(value=>{\n  for(const name of Object.keys(value.files)){const index=archive.roots.findIndex(prefix=>name.indexOf(prefix+'/')===0),dest=path.join(state.directories[index],name.slice(archive.roots[index].length+1)),entry=value.files[name];\n    if(entry.directory)mkdir(dest);else{mkdir(path.dirname(dest));fs.writeFileSync(dest,entry.data,{mode:entry.mode});}}\n  events.push(label);\n});}\nconst production=worker.production(state,file);\nconst ops={bootId:()=> 'runtime-v2:'+ 'f'.repeat(64),foreground:async()=>'com.github.pbalazaar.homeplus',\n  installTarget:()=>install(state.targetFile,'install-target'),installBackup:()=>install(state.backup,'install-backup'),\n  elevate:async()=>events.push('elevate'),health:async version=>{await new Promise(resolve=>setTimeout(resolve,4000));\n    const app=JSON.parse(fs.readFileSync(path.join(state.directories[0],'appinfo.json'))),svc=JSON.parse(fs.readFileSync(path.join(state.directories[1],'package.json')));\n    if(app.version!==version||svc.version!==version)throw new Error('fixture exact-version health failed');health.push(version);events.push('health-'+version);},\n  enter:async()=>{events.push('normal-entry');return true;},restoreHome:async()=>{fs.copyFileSync(process.env.HOMEPLUS_TOKEN_FILE,path.join(state.directories[0],'api-token'));await production.restoreHome();events.push('live-home-restore');},\n  fallback:async()=>events.push('fallback')};\nworker.run(file,ops).then(async()=>{const final=worker.load(file),backup=await archive.inspect(fs.readFileSync(final.backup),final.previousVersion);\n  const config=JSON.parse(fs.readFileSync(final.configPath)),saved=JSON.parse(fs.readFileSync(final.configBackup));\n  recovery.atomic(receipt,{phase:final.phase,active:final.active,backupHash:archive.hash(fs.readFileSync(final.backup)),expectedBackupHash:final.backupHash,\n    backupFiles:Object.keys(backup.inventory).length,installedVersion:JSON.parse(fs.readFileSync(path.join(final.directories[0],'appinfo.json'))).version,\n    health,events,homeRestored:config.homeMode===saved.homeMode&&config.homeOverride===saved.homeOverride});\n},error=>{console.error(error.stack||error);try{console.error(JSON.stringify(worker.load(file)));}catch(ignored){}process.exitCode=1;});\n");
+    release.download = async (url, size) => {
+      if (url !== 'https://github.com/pbalazaar/home-plus/releases/download/v99.0.0/com.github.pbalazaar.homeplus_99.0.0_all.ipk' ||
+          size !== target.length) throw new Error('Unexpected preview package request');
+      return target;
+    };
+    guard.luna = async (uri, params) => {
+      if (uri.endsWith('/getConfiguration')) {
+        const answer = { returnValue: true }; answer['root'] = true; return answer;
+      }
+      if (!uri.endsWith('/exec') || !params)
+        throw new Error('Unexpected preview recovery request');
+      if (params.command.indexOf(' --version') >= 0) return { returnValue: true };
+      if (params.command.indexOf(' --start ') < 0) throw new Error('Unexpected preview recovery command');
+      const fd = fs.openSync(workerLog, 'a', 0o600);
+      const child = childProcess.spawn(process.execPath, [probe, transaction, receipt], {
+        detached: true, stdio: ['ignore', fd, fd], env: process.env
+      });
+      child.unref(); fs.closeSync(fd);
+      return { returnValue: true };
+    };
+    const artifact = { version: '99.0.0', size: target.length,
+      url: 'https://github.com/pbalazaar/home-plus/releases/download/v99.0.0/com.github.pbalazaar.homeplus_99.0.0_all.ipk' };
+    artifact['sha256'] = archive.hash(target);
+    return { artifact, options: { appDir: directories[0], serviceDir: directories[1], packageDir: directories[2],
+      stateDir, initDir, homeStateFile: path.join(fixtureDir, 'home-state.json') } };
+  }
+
   mod.createUpdates = opts => {
-    const controller = create(Object.assign({}, opts, {
+    const fixture = realWorker ? realUpdateFixture() : null;
+    const overrides = {
       startupDelay: mode ? Number(process.env.HOMEPLUS_PREVIEW_UPDATE_STARTUP || 600000) : 86400000,
       fetchRelease: async () => {
         if (!mode) throw new Error('Update checks are offline in the default preview.');
         if (mode === 'checking') await new Promise(resolve => setTimeout(resolve, 10000));
         if (mode === 'error') throw new Error('Preview release server unavailable');
+        const artifact = fixture ? fixture.artifact : { version: '99.0.0', size: 1024, sha256: 'b'.repeat(64),
+          url: 'https://github.com/pbalazaar/home-plus/releases/download/v99.0.0/com.github.pbalazaar.homeplus_99.0.0_all.ipk' };
         return { repository: 'pbalazaar/home-plus', version: '99.0.0', tag: 'v99.0.0', commit: 'a'.repeat(40),
-          notes: 'Preview release notes', artifact: { version: '99.0.0', size: 1024, sha256: 'b'.repeat(64),
-            url: 'https://github.com/pbalazaar/home-plus/releases/download/v99.0.0/com.github.pbalazaar.homeplus_99.0.0_all.ipk' } };
+          notes: 'Preview release notes', artifact };
       },
-      launchWorker: async options => {
-        if (process.env.HOMEPLUS_PREVIEW_UPDATE_LOG) fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_UPDATE_LOG,
-          JSON.stringify({ worker: true, artifact: options.artifact }) + '\n');
-      },
-      foreground: () => true,
-      isRoot: () => true
-    }));
+      foreground: () => true
+    };
+    overrides['isRoot'] = () => true;
+    if (fixture) Object.assign(overrides, fixture.options);
+    else overrides.launchWorker = async options => {
+      if (process.env.HOMEPLUS_PREVIEW_UPDATE_LOG) fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_UPDATE_LOG,
+        JSON.stringify({ worker: true, artifact: options.artifact }) + '\n');
+    };
+    const controller = create(Object.assign({}, opts, overrides));
     const act = controller.act;
     controller.act = async body => {
       if (process.env.HOMEPLUS_PREVIEW_UPDATE_LOG) fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_UPDATE_LOG, JSON.stringify(body) + '\n');
