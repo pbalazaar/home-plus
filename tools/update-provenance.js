@@ -51,22 +51,22 @@ function validate(info) {
 }
 function inventory(application, service, packageDir) {
   const hashes = {};
-  function walk(dir, prefix) {
+  function walk(dir, prefix, runtimeExclusions) {
     for (const name of fs.readdirSync(dir).sort()) {
-      if (name === 'update-info.json' || name === 'api-token' || name === 'cache') continue;
+      if (runtimeExclusions && (name === 'update-info.json' || name === 'api-token' || name === 'cache')) continue;
       const file = path.join(dir, name), key = prefix + '/' + name, st = fs.lstatSync(file);
       if (st.isSymbolicLink()) throw new Error('Package payload must not contain symbolic links');
       if (key === 'application/' + RUNTIME_COOKIE) {
         if (!st.isFile()) throw new Error('Runtime cookie must be a regular file');
         continue;
       }
-      if (st.isDirectory()) walk(file, key);
+      if (st.isDirectory()) walk(file, key, runtimeExclusions);
       else if (st.isFile()) hashes[key] = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
       else throw new Error('Package payload must contain regular files');
     }
   }
-  walk(application, 'application'); walk(service, 'service');
-  if (packageDir) walk(packageDir, 'package');
+  walk(application, 'application', true); walk(service, 'service', true);
+  if (packageDir) walk(packageDir, 'package', false);
   return hashes;
 }
 module.exports = { capture, validate, inventory };

@@ -211,6 +211,21 @@ test('package metadata drift makes installed provenance unknown and disables pre
   } finally { controller.close(); f.close(); }
 });
 
+test('package runtime-looking basenames are not exempt from drift detection', async () => {
+  let feed = 'not checked';
+  const f = fixture({ fetchRelease: async repository => { feed = repository; return official('0.27.0'); } });
+  known(f, 'MoBluey/home-plus');
+  fs.mkdirSync(path.join(f.options.packageDir, 'cache'));
+  fs.writeFileSync(path.join(f.options.packageDir, 'cache', 'state'), 'manual package payload');
+  const controller = createUpdates(f.options);
+  try {
+    const state = await check(controller);
+    assert.strictEqual(feed, null);
+    assert.strictEqual(state.currentSource, 'Unknown build');
+    assert.strictEqual(state.canInstallPreserved, false);
+  } finally { controller.close(); f.close(); }
+});
+
 test('older releases, duplicate requests and corrupt durable state fail closed', async () => {
   const old = fixture({ fetchRelease: async () => official('0.25.0') });
   let controller = createUpdates(old.options);

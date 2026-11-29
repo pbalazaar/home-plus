@@ -24,21 +24,21 @@ function provenance(appDir, serviceDir, packageDir) {
       throw new Error('Unknown integration bases');
     release.version(info.upstream.version);
     const seen = {};
-    function walk(dir, prefix) {
+    function walk(dir, prefix, runtimeExclusions) {
       for (const name of fs.readdirSync(dir)) {
-        if (name === 'update-info.json' || name === 'api-token' || name === 'cache' || name === 'data') continue;
+        if (runtimeExclusions && (name === 'update-info.json' || name === 'api-token' || name === 'cache' || name === 'data')) continue;
         const file = path.join(dir, name), key = prefix + '/' + name, stat = fs.lstatSync(file);
         if (key === 'application/' + RUNTIME_COOKIE) {
           if (!stat.isFile()) throw new Error('Unverified runtime file');
           continue;
         }
         if (prefix === 'application' && /^qml-[a-z0-9]+$/.test(name) && stat.isSymbolicLink() && fs.readlinkSync(file) === 'qml') continue;
-        if (stat.isDirectory()) walk(file, key);
+        if (stat.isDirectory()) walk(file, key, runtimeExclusions);
         else if (!stat.isFile() || info.fileHashes[key] !== hash(fs.readFileSync(file))) throw new Error('Installed files have unverified changes');
         else seen[key] = true;
       }
     }
-    walk(appDir, 'application'); walk(serviceDir, 'service'); walk(packageDir, 'package');
+    walk(appDir, 'application', true); walk(serviceDir, 'service', true); walk(packageDir, 'package', false);
     if (Object.keys(info.fileHashes).some(key => key !== 'application/' + RUNTIME_COOKIE && !seen[key]))
       throw new Error('Installed file inventory is incomplete');
     return { known: true, info, label: info.customised ? 'Custom build' : 'Official build' };

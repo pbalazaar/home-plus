@@ -14,6 +14,7 @@ test('unknown exported origin stays unknown; hashes cover payload without genera
   fs.writeFileSync(path.join(app, 'homeplus'), 'binary');
   fs.writeFileSync(path.join(service, 'updates.js'), 'service');
   fs.writeFileSync(path.join(packageDir, 'packageinfo.json'), 'package');
+  fs.mkdirSync(path.join(packageDir, 'cache')); fs.writeFileSync(path.join(packageDir, 'cache/state'), 'package state');
   fs.writeFileSync(path.join(app, 'update-info.json'), 'generated');
   fs.writeFileSync(path.join(app, 'api-token'), 'secret');
   fs.mkdirSync(path.join(service, 'cache')); fs.writeFileSync(path.join(service, 'cache/private'), 'secret');
@@ -22,7 +23,8 @@ test('unknown exported origin stays unknown; hashes cover payload without genera
   assert.deepEqual(provenance.inventory(app, service, packageDir), {
     'application/homeplus': crypto.createHash('sha256').update('binary').digest('hex'),
     'service/updates.js': crypto.createHash('sha256').update('service').digest('hex'),
-    'package/packageinfo.json': crypto.createHash('sha256').update('package').digest('hex')
+    'package/packageinfo.json': crypto.createHash('sha256').update('package').digest('hex'),
+    'package/cache/state': crypto.createHash('sha256').update('package state').digest('hex')
   });
   assert.equal(JSON.stringify(info).includes(dir), false);
   fs.symlinkSync('/etc/passwd', path.join(service, 'escape'));
