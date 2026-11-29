@@ -37,6 +37,9 @@ const pages = () => [
     rows: [{ id: 'tv-settings', kind: 'app', app: 'com.palm.app.settings', label: 'All Settings', value: '', desc: '' }] },
   { id: 'about', name: 'About', about: 'Home+ itself, and removing it.', icon: 'info', rows: [
     { id: 'remove', kind: 'home', page: 'about', destructive: true, label: 'Remove Home+', value: '', desc: 'Undoes everything Home+ set up.' }
+  ] },
+  { id: 'remote', name: 'Remote', about: 'What the Home, Settings and Input buttons open.', icon: 'remote', rows: [ /* (with Home Chooser) */
+    { id: 'homeButton', kind: 'check', label: 'Home Button', value: 'Home Chooser', desc: 'OK asks it to use Home+.', on: false, closes: true }
   ] }
 ];
 function changeSetting(row, dir) {

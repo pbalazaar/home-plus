@@ -182,11 +182,12 @@ function stubConfigd(list = LG_LIST, { refuse = false } = {}) {
 }
 
 function keyFilter(configd, dir, token = 't1') {
-  const logged = [];
+  const logged = [], rebuilds = [];
   const kf = createKeyFilter({ luna: configd.luna, subscribe: configd.subscribe, log: (...p) => logged.push(p.join(' ')), dir: () => dir,
-    write: (f, text) => fs.writeFileSync(f, text, { mode: 0o600 }), api: API, token: () => token, appId: ID, lgHome: 'com.webos.app.home' });
+    write: (f, text) => fs.writeFileSync(f, text, { mode: 0o600 }), api: API, token: () => token, appId: ID, lgHome: 'com.webos.app.home',
+    rebuilt: (what) => rebuilds.push({ what, sets: configd.sets.length }) });
   kf.start();
-  return Object.assign(kf, { logged });
+  return Object.assign(kf, { logged, rebuilds });
 }
 const files = (dir) => fs.readdirSync(dir).filter((f) => f.startsWith('keyfilter-'));
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-keyfilter-'));
@@ -317,6 +318,52 @@ test('key filter: a service started again (a new token) puts its own in place of
     assert.equal(ours.length, 1);
     assert.match(fs.readFileSync(ours[0].file, 'utf8'), /"X-Homeplus-Token", "t2"/);
     assert.deepEqual(files(dir), [path.basename(ours[0].file)]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('key filter: a service started again with the same token leaves the list alone', async () => {
+  const configd = stubConfigd(), dir = tempDir();
+  try {
+    const before = keyFilter(configd, dir, 't1');
+    configd.answer();
+    await before.set({ settings: true });
+    await tick(); /* (configd says it back to that service) */
+    configd.gone(); /* (an update stops the service; its filter stays in configd) */
+    const after = keyFilter(configd, dir, 't1');
+    configd.answer();
+    await tick();
+    assert.equal(await after.set({ settings: true }), true);
+    assert.equal(configd.sets.length, 1, 'no change: the compositor doesn\'t rebuild its filters');
+    assert.deepEqual(after.rebuilds, []);
+    assert.equal(after.takes('settings'), true);
+    assert.equal(files(dir).length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('key filter: each change to the list is a rebuild: Home+\'s said before it\'s made, another\'s as configd says it', async () => {
+  const configd = stubConfigd(), dir = tempDir();
+  try {
+    const kf = keyFilter(configd, dir);
+    configd.answer();
+    await tick();
+    assert.deepEqual(kf.rebuilds, [], 'not the list as it was');
+    await kf.set({ settings: true });
+    await tick();
+    assert.deepEqual(kf.rebuilds, [{ what: 'Home+ changed the list', sets: 0 }], 'before the change, and not again as configd says it back');
+    configd.reconfigure(); /* (volatile values dropped: LG's own list again, then Home+'s put back) */
+    await tick();
+    await kf.set({ settings: true });
+    await tick();
+    assert.deepEqual(kf.rebuilds.slice(1), [{ what: 'the list changed', sets: 1 }, { what: 'Home+ changed the list', sets: 1 }]);
+    const refusing = stubConfigd(LG_LIST, { refuse: true });
+    const b = keyFilter(refusing, dir);
+    refusing.answer();
+    await b.set({ settings: true });
+    assert.deepEqual(b.rebuilds[0], { what: 'Home+ changed the list', sets: 0 }, '(said as it was asked: configd may take it)');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

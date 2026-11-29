@@ -90,20 +90,23 @@ test('qml sizes: the pointer takes over as in Home+', () => {
   assert.equal(prop('ptrTakePx'), define('PTR_TAKE_PX'));
 });
 
-/* every page, with every row it can have */
-async function allPages() {
+/* every page, with every row it can have (home: the Remote page's state, Home Chooser's say) */
+async function allPages(home = {}) {
   const settings = require(path.join(ROOT, 'service/settings'))({ /* (by path: this file isn't one of those that run on the TV's Node) */
     log: () => {}, readConfig: () => ({ prefs: { iconLook: 'tinted' }, layout: { hidden: ['a'] } }), setPrefs: () => {}, setHome: async () => {},
-    home: async () => ({ mode: 'watch', noFlashActive: false, noFlashAvailable: true, settingsKey: { available: true, on: true }, inputKey: { available: true, on: true }, piccap: true }),
-    apps: async () => [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' }], tvApps: async () => [],
-    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {} }), version: '1', elevated: () => true
+    home: async () => Object.assign({ mode: 'watch', noFlashActive: false, noFlashAvailable: true, settingsKey: { available: true, on: true }, inputKey: { available: true, on: true }, piccap: true }, home),
+    apps: async () => [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' },
+      { id: 'youtube.leanback.v4', title: 'YouTube' }], tvApps: async () => [],
+    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {}, youtube: {} }), version: '1', elevated: () => true
   });
   return (await settings.state()).pages;
 }
 
 test('copy: Settings over other apps says what Home+ says', async () => {
   let rows = 0;
-  for (const page of await allPages()) {
+  /* (and with Home Chooser installed, whose Remote page says other things) */
+  const pages = [].concat(await allPages(), await allPages({ mode: 'chooser', noFlashAvailable: false, settingsKey: { available: false, on: false } }));
+  for (const page of pages) {
     for (const t of [page.name, page.about]) assert.ok(WORDS.includes(`"${t}"`), `Home+ says "${t}"`);
     for (const line of (page.body || '').split('\n').filter((l) => l && !l.startsWith('Home+ 1,'))) assert.ok(WORDS.includes(line), `Home+ says "${line}"`);
     for (const r of page.rows) {

@@ -170,7 +170,10 @@ void welcome_page(int index)
         break;
     case WELCOME_HOME:
         sheet_open("Use Home+ as Your Home Screen?");
-        sheet_body("The Home button will open Home+ instead of LG\xE2\x80\x99s home screen.\nYou can change this any time in Settings.");
+        if (!strcmp(S.home_mode, "chooser")) /* Home Chooser sets what the Home button opens: Use Home+ asks it */
+            sheet_body("Home Chooser sets what the Home button opens. It will ask\nyou to confirm Home+, and you can change it there any time.");
+        else
+            sheet_body("The Home button will open Home+ instead of LG\xE2\x80\x99s home screen.\nYou can change this any time in Settings.");
         sheet_add("Use Home+", ACT_HOME_YES, 0, 0);
         sheet_add("Not Now", ACT_HOME_NO, 0, 0);
         break;

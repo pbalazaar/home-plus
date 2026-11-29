@@ -32,9 +32,12 @@ const service = new Service(pkg.name);
 process.on('uncaughtException', (e) => log('uncaught:', (e && e.stack) || e));
 process.on('unhandledRejection', (e) => log('unhandled rejection:', (e && e.stack) || e));
 
-// Diagnostics: /tmp/homeplus-service.log (cleared on each service start, capped at 256 KB; only ever
-// the service's own file: service/tmp.js). HOMEPLUS_LOG: tests keep theirs elsewhere.
+// Diagnostics: /tmp/homeplus-service.log (begun anew on each service start, the one before kept as
+// homeplus-service.log.1; capped at 256 KB; only ever the service's own files: service/tmp.js). A restart
+// of the TV empties /tmp: homeplus-boots.log keeps what each start-up did (service/boot-history.js).
+// HOMEPLUS_LOG: tests keep theirs elsewhere.
 const LOG = process.env.HOMEPLUS_LOG || '/tmp/homeplus-service.log';
+try { tmp.write(LOG + '.1', tmp.read(LOG)); } catch (e) { /* none yet in this start-up */ }
 try { tmp.write(LOG, ''); } catch (e) { /* ignore */ }
 function log(...parts) {
   const line = new Date().toISOString() + ' ' + parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join(' ') + '\n';
@@ -328,8 +331,10 @@ async function redirectAvailable() {
 }
 
 // No Flash: LG's home page redirected or, where it can't be (the C3's home is a native app), Home+'s
-// key filter taking the Home key. Not offered while LG Input Hook's Home bind (Home+'s) takes it.
+// key filter taking the Home key. Not offered while LG Input Hook's Home bind (Home+'s) takes it, nor
+// while Home Chooser sets what Home opens.
 async function noFlashAvailable() {
+  if (homeChooser.installed()) return false;
   return ((await redirectAvailable()) || keyFilter.available()) && !hookHome();
 }
 
@@ -352,7 +357,7 @@ async function mountRedirect() {
 }
 
 async function unmountRedirect() {
-  if (!redirectTarget) return;
+  if (!redirectTarget) return unmountLeftRedirect();
   const r = await run('umount', [redirectTarget]);
   if (r.err) throw new Error('could not unmount LG Home redirect: ' + (r.out.trim() || r.err.message));
   log('no-flash mode off');
@@ -360,8 +365,43 @@ async function unmountRedirect() {
   await luna(APPMGR + '/closeByAppId', { id: LG_HOME });
 }
 
-// Until the launcher has asked "Use Home+ as your home screen?", the Home button is left alone.
+// A redirect an earlier run of the service left: an update stops the service without unmounting it (a
+// reboot drops it), and this run may not use No Flash (Home Chooser came meanwhile, say). It's Home+'s by
+// the page it shows: in /proc/self/mountinfo, the bind on top at LG home's page has Home+'s
+// home-redirect.html for its root (the path in its file system). Anyone else's bind stays, and so does
+// Home+'s under someone else's (umount takes the top one). One that won't unmount is said in the log, and
+// tried again at the next change.
+const unoctal = (s) => s.replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8)));
+async function leftRedirect() {
+  if (!(await redirectAvailable())) return null;
+  let table = '';
+  try { table = fs.readFileSync('/proc/self/mountinfo', 'utf8'); } catch (e) { return null; }
+  const main = lgHomeChecked.main;
+  /* "36 25 179:12 /lib/homeplus/home-redirect.html <LG home's page> rw,relatime - ext4 /dev/... rw", in mount order */
+  const top = table.split('\n').map((l) => l.split(' ')).filter((f) => f.length > 4 && unoctal(f[4]) === main).pop();
+  return top && path.basename(unoctal(top[3])) === 'home-redirect.html' ? main : null;
+}
+
+async function unmountLeft() {
+  const target = await leftRedirect();
+  if (!target) return;
+  const r = await run('umount', [target]);
+  if (r.err) return log('no-flash: the redirect an earlier run left stays mounted:', r.out.trim() || r.err.message);
+  log('no-flash: unmounted the redirect an earlier run left on', target);
+  await luna(APPMGR + '/closeByAppId', { id: LG_HOME }); /* (its next start loads its own page) */
+}
+/* one look at a time: at start, Home Chooser's word and the start's own can come together (LG's app list can
+ * take seconds then), and two looks would unmount twice */
+let leftUnmount = null;
+function unmountLeftRedirect() {
+  const done = () => { leftUnmount = null; };
+  return leftUnmount || (leftUnmount = unmountLeft().then(done, (e) => { done(); log('no-flash:', e.message); }));
+}
+
+// Until the launcher has asked "Use Home+ as your home screen?", the Home button is left alone. While Home
+// Chooser is installed, it's Home Chooser's ('chooser').
 function homeMode(cfg) {
+  if (homeChooser.installed()) return 'chooser';
   if (cfg.homeOverride === false || (!cfg.homeAsked && !cfg.homeMode)) return 'off';
   if (cfg.defaultHomeEnabled) return 'system';
   return cfg.homeMode || 'watch';
@@ -392,6 +432,28 @@ const APP_DIR = process.env.HOMEPLUS_APP_DIR || path.join(__dirname, '..', '..',
 const INITD_DIR = '/var/lib/webosbrew/init.d';
 const INITD = path.join(process.env.HOMEPLUS_INITD_DIR || INITD_DIR, '50-homeplus'); /* tests: elsewhere */
 const BOOT_LOG = path.join(path.dirname(INITD), '..', 'homeplus-boot.log'); /* the boot script's */
+const bootHistory = require('./boot-history')({
+  file: path.join(path.dirname(INITD), '..', 'homeplus-boots.log'), log, scriptFile: path.join(APP_DIR, 'init.d', '50-homeplus'),
+  write: (file, text) => writeFileAtomic(file, text, 0o644),
+  bootIdFile: process.env.HOMEPLUS_BOOT_ID_FILE, uptimeFile: process.env.HOMEPLUS_UPTIME_FILE /* tests: elsewhere */
+});
+if (isRoot()) bootHistory.start(pkg.version);
+
+// ---- Home Chooser (service/home-chooser.js), installed beside Home+: what Home+ did to the Home button is
+// undone (its LG Input Hook bind, Default Home App, No Flash, its key filter in Home Chooser's list), and
+// Home+'s own takeovers stop (homeMode 'chooser'). Once it's removed, Home+ does again what it's set to.
+const homeChooser = require('./home-chooser')({
+  luna, log, appsDir: path.dirname(APP_DIR),
+  releaseFile: process.env.HOMEPLUS_STARFISH_RELEASE || '/etc/starfish-release', /* tests: elsewhere */
+  checkMs: Number(process.env.HOMEPLUS_HOME_CHOOSER_CHECK_MS) || 60000,
+  onChange: async (installed) => {
+    if (installed) {
+      try { dropHomeBind(); } catch (e) { log('Home Chooser: LG Input Hook binds:', e.message); }
+      if (readConfig().defaultHomeEnabled) await systemHome.setEnabled(false).catch((e) => log('Home Chooser: default Home:', e.message));
+    }
+    await applyHomeMode();
+  }
+});
 
 const systemHome = require('./default-home')({
   luna, readConfig, writeConfig, configPath: findConfigPath, appDir: APP_DIR, initDir: path.dirname(INITD),
@@ -406,8 +468,9 @@ const systemHome = require('./default-home')({
 });
 setTimeout(() => systemHome.recover().catch((e) => log('default Home recovery:', e.message)), 0);
 register('startup', async (msg) => {
-  try { msg.respond(Object.assign({ returnValue: true }, await systemHome.startup())); }
-  catch (e) { fail(msg, e.message); }
+  try { /* (with Home Chooser, the TV opens what it would, and Home Chooser what the owner chose) */
+    msg.respond(Object.assign({ returnValue: true }, homeChooser.installed() ? { launched: false } : await systemHome.startup()));
+  } catch (e) { fail(msg, e.message); }
 });
 
 function installBootScript() {
@@ -475,6 +538,7 @@ const SETTINGS_KEY_SCRIPT = path.join(__dirname, 'settings-key.sh');
 const INPUT_KEY = '241';
 const INPUT_KEY_SCRIPT = path.join(__dirname, 'input-key.sh');
 const INPUT_PICKER = 'com.webos.app.quickinputpicker';
+const QUICK_SETTINGS = 'com.webos.app.quicksettings';
 
 // ---- Without LG Input Hook: Home+'s key filter in LG's compositor takes the same keys (service/keyfilter.js).
 // The Settings and Input keys are Home+'s when its bind in LG Input Hook is, or config.json says so
@@ -482,18 +546,24 @@ const INPUT_PICKER = 'com.webos.app.quickinputpicker';
 
 const KEY_PREFS = { [SETTINGS_KEY]: 'settingsKey', [INPUT_KEY]: 'inputKey' };
 const FILTER_KEYS = { [SETTINGS_KEY]: 'settings', [INPUT_KEY]: 'input' }; /* (the key filter's names for them) */
+// LG's Quick Settings or Input picker coming up by themselves as the compositor rebuilds its key filters,
+// after a change to their list: closed again (service/reload-guard.js)
+const reloadGuard = require('./reload-guard')({ luna, subscribe: (uri, params) => service.subscribe(uri, params), log });
 const keyFilter = require('./keyfilter')({
   luna,
   subscribe: (uri, params) => service.subscribe(uri, params),
   log,
   dir: () => path.dirname(findConfigPath()),
-  write: (file, text) => writeFileAtomic(file, text, 0o600), /* (the API's token is in it; the compositor runs as root) */
+  write: (file, text) => writeFileAtomic(file, text, 0o600), /* (its token is in it; the compositor runs as root) */
   api: `http://127.0.0.1:${IMAGE_PORT}/api/key`,
-  token: () => TOKEN,
+  token: () => keyToken(),
   appId: NATIVE_ID,
-  lgHome: LG_HOME
+  lgHome: LG_HOME,
+  rebuilt: (what) => reloadGuard.rebuilt(what)
 });
+if (isRoot()) reloadGuard.start(); /* (watching before the key filter's first change) */
 if (isRoot()) keyFilter.start();
+if (isRoot()) homeChooser.start(); /* (once the key filter is: Home Chooser there takes Home+'s out of its list) */
 
 function keyOn(key, cfg = readConfig()) {
   const binds = readBinds();
@@ -506,11 +576,15 @@ function hookHome() {
   return !!binds && ourBind(binds[HOME_KEY], HOME_KEY);
 }
 
+// Home+'s key filter can be in the compositor's list: it has one, and it isn't Home Chooser's to keep
+const keyFilterUsable = () => keyFilter.available() && !homeChooser.ownsKeyFilters();
+
 // The keys the key filter takes: Home with No Flash where LG's home page can't be redirected, and Settings
-// and Input while their buttons are Home+'s. Each time one of those may have changed: true, or why the TV
-// didn't take it.
+// and Input while their buttons are Home+'s. None in a list that's Home Chooser's (Home+'s filter leaves it).
+// Each time one of those may have changed: true, or why the TV didn't take it.
 async function applyKeyFilter() {
   const cfg = readConfig();
+  if (homeChooser.ownsKeyFilters()) return keyFilter.set({});
   return keyFilter.set({
     home: homeMode(cfg) === 'redirect' && !(await redirectAvailable()),
     settings: keyOn(SETTINGS_KEY, cfg),
@@ -597,7 +671,9 @@ function upgradeBinds() {
   const binds = readBinds();
   if (!binds) return; /* not JSON (being written, say): left alone */
   if (Object.entries(binds).some(([k, b]) => ourBind(b, k))) writeKeyScripts(); /* (an update may change them) */
-  const keys = Object.keys(OLD_BINDS).filter((k) => binds[k] && OLD_BINDS[k](binds[k]));
+  /* (not the Home key's while Home Chooser is installed: the button is Home Chooser's, so a bind made there for
+   * Home+ isn't made Home+'s, and stays as it was made) */
+  const keys = Object.keys(OLD_BINDS).filter((k) => binds[k] && OLD_BINDS[k](binds[k]) && !(k === HOME_KEY && homeChooser.installed()));
   if (!keys.length) return;
   for (const k of keys) binds[k] = OUR_BINDS[k];
   writeBinds(binds);
@@ -632,14 +708,14 @@ if (isRoot()) {
 function keyState(key) {
   const hook = fs.existsSync(path.dirname(INPUTHOOK_BINDS));
   /* without LG Input Hook, what the compositor's list has: a change configd didn't take isn't on */
-  return { available: hook || keyFilter.available(), on: keyOn(key) && (hook || keyFilter.takes(FILTER_KEYS[key])) };
+  return { available: hook || keyFilterUsable(), on: keyOn(key) && (hook || keyFilter.takes(FILTER_KEYS[key])) };
 }
 const settingsKeyState = () => keyState(SETTINGS_KEY);
 
 // kept in cfg (written here); then applyKeyFilter()
 function setKeyBind(key, on, cfg = readConfig()) {
   const hook = fs.existsSync(path.dirname(INPUTHOOK_BINDS));
-  if (!hook && !keyFilter.available()) throw new Error('LG Input Hook isn\'t installed');
+  if (!hook && !keyFilterUsable()) throw new Error('LG Input Hook isn\'t installed');
   if (hook) { /* its bind too: the hook takes the key before the compositor sees it */
     const binds = readBinds();
     if (!binds) throw new Error('LG Input Hook\'s keybinds.json isn\'t valid JSON'); /* (Settings says so; the file stays as it is) */
@@ -662,6 +738,7 @@ function setKeyBind(key, on, cfg = readConfig()) {
 // inputs, or closes it if they're on show; it's asked of the open panel, which keeps its frames.
 async function remoteKey(key) {
   if (key !== 'settings' && key !== 'input') throw new Error(`not a key Home+ handles: ${key}`);
+  reloadGuard.asked(key === 'input' ? INPUT_PICKER : QUICK_SETTINGS); /* (LG's, if it ends there, is the owner's) */
   if (lastForeground === NATIVE_ID) {
     emit(key === 'input' ? 'inputs' : 'controlCenter');
     return { opened: 'controlCenter' };
@@ -684,8 +761,14 @@ async function remoteKey(key) {
   return { opened: 'quickSettings' };
 }
 
-const quickSettings = () => luna(SYSUI + '/launch', { appId: 'com.webos.app.quicksettings' });
-const inputPicker = () => luna(SYSUI + '/launch', { appId: INPUT_PICKER });
+function quickSettings() {
+  reloadGuard.asked(QUICK_SETTINGS);
+  return luna(SYSUI + '/launch', { appId: QUICK_SETTINGS });
+}
+function inputPicker() {
+  reloadGuard.asked(INPUT_PICKER);
+  return luna(SYSUI + '/launch', { appId: INPUT_PICKER });
+}
 
 // ---- The Control Center over other apps. A second launch (the Settings key again) closes it;
 // so does another app coming to the front.
@@ -1051,7 +1134,10 @@ async function uninstall() {
   steps.defaultHome = true;
   await unmountRedirect().catch(() => {});
   steps.keyFilter = await keyFilter.remove().catch((e) => e.message); /* (out of the compositor's list; a reboot would do it too) */
-  try { [INITD, BOOT_LOG].forEach((f) => remove.rmSync(f, { force: true })); steps.bootScript = true; } catch (e) { steps.bootScript = e.message; }
+  try {
+    [INITD, BOOT_LOG, BOOT_LOG + '.1', bootHistory.file].forEach((f) => remove.rmSync(f, { force: true }));
+    steps.bootScript = true;
+  } catch (e) { steps.bootScript = e.message; }
   try { /* (binds left alone keep their scripts: they may run one) */
     steps.inputhookBinds = dropInputhookBinds();
     Object.keys(KEY_SCRIPTS).forEach((f) => remove.rmSync(f, { force: true }));
@@ -1098,6 +1184,7 @@ async function onForeground(appId) {
   if (appId === target) takeoverLanded = true;
   if (cfg.defaultHomeEnabled) return; // system Home handles Home; an explicit LG Home launch stays usable
   if (cfg.homeOverride === false) return;
+  if (homeMode(cfg) === 'chooser') return; // LG Home in front is what the owner chose in Home Chooser, or opened
   if (!homeApps(cfg).includes(appId)) return;
   if (redirectTarget) return; // the no-flash page already opens Home+
   await takeover(target, '');
@@ -1172,7 +1259,7 @@ function maybeHomeAfterWake(appId) {
   }
   if (wakePending && appId !== homeTarget(cfg) && wakeIdle(appId)) return;
   if (!appId && !wakeDirect) return;
-  if (appId === homeTarget(cfg) || !wakeFallback(appId, cfg) || homeMode(cfg) === 'off') return clearWake();
+  if (appId === homeTarget(cfg) || !wakeFallback(appId, cfg) || ['off', 'chooser'].includes(homeMode(cfg))) return clearWake();
   if (wakeTimer) {
     if (lastForeground === appId) return;
     clearTimeout(wakeTimer);
@@ -1181,7 +1268,7 @@ function maybeHomeAfterWake(appId) {
     wakeTimer = null;
     if (!wakeUntil || !tvOn || lastForeground !== appId) return;
     const cfg = readConfig();
-    if (!wakeFallback(appId, cfg) || homeMode(cfg) === 'off') return clearWake();
+    if (!wakeFallback(appId, cfg) || ['off', 'chooser'].includes(homeMode(cfg))) return clearWake();
     clearWake();
     takeover(homeTarget(cfg), ' (power on)').catch((e) => log('home wake failed', e.message));
   }, 650);
@@ -1211,7 +1298,7 @@ function homeAfterQuit() {
   const target = homeTarget(cfg);
   if (left === target && !tvOn) return; /* standby still needs the recent Home+ foreground */
   emptied.app = '';
-  if (left === target || homeApps(cfg).includes(left) || cfg.homeOverride === false || redirectTarget || !tvOn) return;
+  if (left === target || homeApps(cfg).includes(left) || cfg.homeOverride === false || homeMode(cfg) === 'chooser' || redirectTarget || !tvOn) return;
   for (const [id, at] of coming) if (id !== target && now - at < 10000) return; /* (it'll be in front) */
   takeover(target, ` (${left} quit)`).catch((e) => log('home takeover failed', e.message));
 }
@@ -1267,6 +1354,7 @@ function watchPower() {
       log('power wake', previous, '-> Active');
       const fromHome = homeBeforeStandby, cfg = readConfig();
       homeBeforeStandby = false;
+      if (homeMode(cfg) === 'chooser') return; /* (Home Chooser's: what the TV wakes into is its to say) */
       // Some TVs wake straight into LG Home without resolving the default Home app.
       if (!fromHome && !(cfg.defaultHomeEnabled === true && cfg.startupEnabled === true)) return;
       wakeFromHome = fromHome;
@@ -1544,11 +1632,33 @@ function writeToken() {
 }
 let tokenWritten = writeToken();
 
+// The key filter's own token (service/keyfilter.js), good for POST /api/key only: the remote's Settings
+// and Input keys. It's in the filter's file, which the compositor reads as root. Kept beside config.json
+// (root's alone), so a restart writes the same filter: one under a new name is a change to the
+// compositor's list, which rebuilds its filters (service/reload-guard.js).
+let KEY_TOKEN = '';
+function keyToken() {
+  if (KEY_TOKEN) return KEY_TOKEN;
+  const file = path.join(path.dirname(findConfigPath()), 'key-token');
+  try {
+    const kept = fs.readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{48}$/.test(kept)) return (KEY_TOKEN = kept);
+  } catch (e) { /* none yet */ }
+  const made = crypto.randomBytes(24).toString('hex');
+  try { writeFileAtomic(file, made, 0o600); } catch (e) { log('key filter: its token not kept:', e.message); }
+  return (KEY_TOKEN = made);
+}
+
+const tokenIs = (req, want) => {
+  const got = Buffer.from(String(req.headers['x-homeplus-token'] || '')), w = Buffer.from(want);
+  return w.length > 0 && got.length === w.length && crypto.timingSafeEqual(got, w);
+};
+
 function allowed(req) {
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || ''))) return false;
   if (req.headers.origin) return false;
-  const got = Buffer.from(String(req.headers['x-homeplus-token'] || '')), want = Buffer.from(TOKEN);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
+  if (tokenIs(req, TOKEN)) return true;
+  return req.method === 'POST' && req.url === '/api/key' && tokenIs(req, KEY_TOKEN); /* (the key filter's) */
 }
 
 function sendJSON(res, code, obj) {
@@ -1605,6 +1715,9 @@ async function apiApps() {
 }
 
 const trakt = require('./trakt')({ readConfig, writeConfig, log });
+// New videos from the owner's YouTube subscriptions, for YouTube's Top Shelf (their own Google client)
+const youtube = require('./youtube')({ readConfig, writeConfig, log, emit });
+youtube.start();
 
 // The TV's store country (LG's, which matches the apps it offers): TMDB's region.
 let tvCountry = null;
@@ -1617,19 +1730,26 @@ async function tvRegion() {
 }
 const tmdb = require('./tmdb')({ readConfig, writeConfig, log, region: tvRegion });
 const recommendations = require('./recommendations')({ luna, tmdb, log });
-// TMDB's and Trakt's keys, pasted on a phone: a page on the local network while the launcher shows its QR code
-const keysPage = require('./keys')({ tmdb, trakt, log, emit });
+// TMDB's key, and Trakt's and YouTube's clients, pasted on a phone: a page on the local network while the launcher shows its QR code
+const keysPage = require('./keys')({ tmdb, trakt, youtube, log, emit });
 const ambient = require('./ambient')({ luna, log });
 const control = require('./control')({ luna, log, readConfig, writeConfig, extra: ambient }); /* the Control Center's TV controls, and ambient light (HyperHDR, PicCap) */
 const picCapture = ambient.find((c) => c.id === 'screenCapture'); /* Blur Over Video pauses it */
 
 // An app's own clickable recommendations, or TMDB's popular/trending fallback,
-// for its Top Shelf (pictures through us).
+// for its Top Shelf (pictures through us). Recommendations the owner hid (hold OK on the app's tile:
+// prefs.hiddenRecommendations, their apps' ids) give way to that fallback, as for an app that publishes none.
+// YouTube's, for one, look like a list for the TV's store country, not the owner's (on the C3 their
+// pictures are LG's, under homeprv/youtube.leanback.v4/IT/, and they're music videos for Italy): signed in
+// to YouTube (youtube.js), its Top Shelf has the owner's subscriptions instead.
 async function apiFeatured(id) {
   if (!titles[id]) await listApps();
   const hasArt = !!(images[id] && images[id].art && images[id].art.length); /* else: what's trending */
-  const detailsEnabled = (readConfig().prefs || {}).topShelfDetails !== 'off';
-  const f = await recommendations.featured(id, titles[id], detailsEnabled) || await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
+  const prefs = readConfig().prefs || {};
+  const detailsEnabled = prefs.topShelfDetails !== 'off';
+  const own = !(Array.isArray(prefs.hiddenRecommendations) && prefs.hiddenRecommendations.indexOf(id) >= 0);
+  const f = await youtube.featured(id) || (own && await recommendations.featured(id, titles[id], detailsEnabled)) ||
+    await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
   return { kind: f.kind, provider: f.provider, items: f.items.map((it) => Object.assign({}, it, { background: proxied(it.background), logo: proxied(it.logo) })) };
 }
 // Media servers: each one's Continue Watching shows in its own app's Top Shelf.
@@ -1684,7 +1804,7 @@ async function apiContinue() {
   const t = trakt.status();
   return {
     source: 'stremio', connected: !!cfg.stremioAuthKey || t.connected, stremio: !!cfg.stremioAuthKey, trakt: t, items,
-    jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status() // for Settings -> Accounts
+    jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(), youtube: youtube.status() // for Settings -> Accounts
   };
 }
 
@@ -1727,7 +1847,9 @@ let hint = null; /* the toast waiting for its app to open: { message, timer } */
 // Opens an app. toast: a hint shown by the system, so it appears over the app that just opened.
 async function openApp(id, params, toast, recommendationId) {
   clearWake();
-  const direct = recommendationId ? await recommendations.launch(id, recommendationId) : null;
+  const video = youtube.contentId(id, recommendationId); /* one from the owner's YouTube subscriptions */
+  const direct = video ? await recommendations.open(id, video)
+    : recommendationId ? await recommendations.launch(id, recommendationId) : null;
   const openedTitle = direct && direct.returnValue !== false;
   const r = openedTitle ? direct : await luna(APPMGR + '/launch', params ? { id, params } : { id });
   if (toast && !openedTitle && r && r.returnValue !== false) {
@@ -1755,8 +1877,10 @@ async function playInBackground(m, app, item, fromStart, run) {
 }
 
 // What Settings' Remote page changes: the Home button's mode, and the Settings and Input buttons. cfg is
-// saved here, and left as it's saved
+// saved here, and left as it's saved. With Home Chooser, the Home button is asked of it (chooser: true).
 async function setHome(b, cfg = readConfig()) {
+  if (b.defaultHome === true && homeMode(cfg) === 'chooser') throw new Error('Home Chooser sets what the Home button opens');
+  if (b.chooser === true) await homeChooser.request(NATIVE_ID); /* (it asks the owner "Use Home+ as Home?") */
   if (typeof b.defaultHome === 'boolean') {
     await systemHome.setEnabled(b.defaultHome); cfg = readConfig();
     if (!b.defaultHome) { dropHomeBind(); cfg.homeOverride = false; writeConfig(cfg); await applyHomeMode(); }
@@ -1808,7 +1932,8 @@ function setPrefs(b) {
 
 const settings = require('./settings')({
   log, readConfig, setPrefs, home: homeState, setHome, apps: apiApps, tvApps: async () => (await apiSystem()).settings,
-  accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status() }),
+  accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(),
+    youtube: youtube.status() }),
   version: pkg.version, elevated: isRoot
 });
 
@@ -1887,6 +2012,9 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/trakt/status') return sendJSON(res, 200, trakt.status());
     if (url.pathname === '/api/trakt/link' && req.method === 'POST') return sendJSON(res, 200, await trakt.startDevice());
     if (url.pathname === '/api/trakt/disconnect' && req.method === 'POST') return sendJSON(res, 200, trakt.disconnect());
+    if (url.pathname === '/api/youtube/status') return sendJSON(res, 200, youtube.status());
+    if (url.pathname === '/api/youtube/link' && req.method === 'POST') return sendJSON(res, 200, await youtube.startDevice());
+    if (url.pathname === '/api/youtube/disconnect' && req.method === 'POST') return sendJSON(res, 200, youtube.disconnect());
     if (url.pathname === '/api/launch' && req.method === 'POST') {
       const { id, params, toast, recommendationId } = await readBody(req);
       if (!id) return sendJSON(res, 400, { returnValue: false, errorText: 'id is required' });

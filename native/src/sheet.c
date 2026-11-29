@@ -15,6 +15,7 @@ void sheet_close(void)
     S.sheet.nbody = 0;
     S.sheet.locked = 0;
     S.trakt_poll = 0;
+    S.youtube_poll = 0;
     tex_free(&S.sheet.ptitle);
     tex_free(&S.sheet.psub);
     for (int c = 0; c < S.sheet.ncat; c++) tex_free(&S.sheet.cat_tex[c]);
@@ -308,6 +309,7 @@ void draw_sheet(void)
     float pw = S.sheet.wide ? 900 : SHEET_W; /* Settings: room for a label and its value */
     if (S.sheet.tw + 2 * PAD > pw) pw = S.sheet.tw + 2 * PAD;
     for (int i = 0; i < S.sheet.nbody; i++) if (S.sheet.bw[i] + 2 * PAD > pw) pw = S.sheet.bw[i] + 2 * PAD;
+    if (S.sheet_big && S.sheet_big_w + 4 * PAD > pw) pw = S.sheet_big_w + 4 * PAD; /* a sign-in code, with room around it */
     float ph = sheet_head() + (rows + nfoot) * (BH + BGAP) - (S.sheet.n ? BGAP : 24) + PAD;
     if (S.sheet.split) pw = SPLIT_W, ph = SPLIT_H;
     float px = (W - pw) / 2, py = (H - ph) / 2;

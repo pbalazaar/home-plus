@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|pointer-entry runs just that workflow.
+# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
 set -e
@@ -20,7 +20,14 @@ service() { # start the harness service with the given environment
   env "$@" NODE_PATH="$HERE/stub" node "$HERE/harness.js" "$ASSETS" "$ROOT/service" & SVC=$!
   sleep 1
 }
-trap 'kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR"' EXIT
+chooser() { # the harness service, with Home Chooser installed beside Home+ on a webOS 9 TV
+  APPS=${TMPDIR:-/tmp}/homeplus-preview-apps
+  mkdir -p "$APPS/org.webosbrew.homechooser" "$APPS/com.github.pbalazaar.homeplus"
+  echo '{"id":"org.webosbrew.homechooser","title":"Home Chooser"}' > "$APPS/org.webosbrew.homechooser/appinfo.json"
+  echo 'Rockhopper release 9.2.1-1 (preview)' > "$APPS/starfish-release"
+  service "$@" HOMEPLUS_APP_DIR="$APPS/com.github.pbalazaar.homeplus" HOMEPLUS_STARFISH_RELEASE="$APPS/starfish-release"
+}
+trap 'kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps"' EXIT
 service HOMEPLUS_PREVIEW=1
 # Prefer a real GLES2 renderer (Mesa under Xvfb) so the glass effects show, like on the TV.
 if command -v xvfb-run >/dev/null; then
@@ -65,9 +72,10 @@ case "${HOMEPLUS_PREVIEW_SCENE:-}" in
   remote) shot remote "UODDDDROO" 4800; exit 0 ;;
   remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;
   remote-startup) shot remote-startup "UODDDDROODDO" 5600; exit 0 ;;
+  remote-chooser) chooser HOMEPLUS_PREVIEW=1; shot remote-chooser "UODDDDROR" 4800; exit 0 ;;
   pointer-entry)
     pointer_case pointer-home netflix "......ML.X.YVJC" "500,850 800,850"
-    pointer_case pointer-home-move youtube "......ML.X.YVJMC" "500,850 800,850 500,850"
+    pointer_case pointer-home-move youtube.leanback.v4 "......ML.X.YVJMC" "500,850 800,850 500,850"
     pointer_case pointer-cold netflix "......VJC" "800,850"
     exit 0 ;;
   "") ;;
@@ -140,6 +148,22 @@ shot stremio-details-compact "RRUR" 5500
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATIONS=1 HOMEPLUS_PREVIEW_PREFS='{"topShelfDetails":"off","shelfTurns":false}'
 shot provider-details-off "UU" 4500
 shot provider-details-enabled "UUODDDDRODODDDDDRRBB" 10000
+# Hold OK on an app with recommendations of its own: Hide Recommendations; OK on it, and its Top Shelf has what's
+# popular on it (TMDB's), as for an app that publishes none; then its menu has Show Recommendations
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATIONS=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+shot recommendations-sheet "......H" 4000
+shot recommendations-hidden "......H.DDO" 7000
+shot recommendations-show-sheet "......H" 4000
+# YouTube signed in (a stand-in Google), its own recommendations hidden, as on the C3: new videos from your
+# subscriptions in its Top Shelf (the keys wait for the app list), the second one, and its menu, with no Show
+# Recommendations while they show; then not signed in yet: Settings -> Accounts, and the code its sign-in shows
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_YOUTUBE=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false,"hiddenRecommendations":["youtube.leanback.v4"]}'
+shot youtube-subscriptions "......R" 5000
+shot youtube-browse "......R......UR" 5600
+shot youtube-sheet "......R....H" 4800
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_YOUTUBE=signin
+shot youtube-accounts "UODDDDRODDDDDODDDD" 5200
+shot youtube-signin "UODDDDRODDDDDODDDDO" 6400
 # streaming apps: what's popular on them (a mock TMDB), turning, and stepping through with Up
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1
 shot popular "" 5200
@@ -182,6 +206,12 @@ shot first-run-tiles "OODDDDDODO" 4600
 shot first-run-done "OODDDDDODDDDO" 4900
 service HOMEPLUS_PREVIEW_FRESH=1 HOMEPLUS_INPUTHOOK_BINDS="$ASSETS/lginputhook/keybinds.json"
 shot first-run-keys "OO" 3600
+# Home Chooser installed beside Home+: it sets what the Home button opens, so the Remote page and the welcome's
+# Home question ask it for Home+ (and with no LG Input Hook here, the page says what would take the Settings and Input keys)
+chooser HOMEPLUS_PREVIEW=1
+shot remote-chooser "UODDDDROR" 4800
+chooser HOMEPLUS_PREVIEW_FRESH=1
+shot first-run-home-chooser "O" 3300
 service HOMEPLUS_PREVIEW_UNROOTED=1
 shot first-run-no-hbc "" 6000
 # the old Home+ (com.github.pmiraka.homeplus, Home+'s id up to 0.14.0) still installed: its service answers

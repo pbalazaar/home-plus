@@ -16,10 +16,14 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Channel's `elevateService` (the launcher asks; see First run). Luna methods + a local HTTP API on `127.0.0.1:47823` (see `docs/ARCHITECTURE.md`).
   Also: Home button takeover (`watch` mode, and `redirect` = No Flash: a bind mount over LG home's
   start page, approved by the owner, or where that can't work (the C3) Home+'s key filter in LG's compositor,
-  `keyfilter.js`, see Known TV quirks; and an app that quits brings Home+ at once, see Known TV quirks), settings
+  `keyfilter.js`, with `reload-guard.js` for the Quick Settings a change to the filters' list can bring up, see
+  Known TV quirks; and an app that quits brings Home+ at once, see Known TV quirks), settings
   apps, recents, and Continue Watching from
   Stremio + Trakt (`service.js`, `trakt.js`), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
-  on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`). The launcher shows each as a Top Shelf
+  on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`), or an app's own recommendations from LG's
+  `getAllContents` (`recommendations.js`; hold OK on the app, Hide Recommendations: prefs
+  `hiddenRecommendations`, its ids, and TMDB's are shown instead), or, signed in, new videos from the owner's
+  YouTube subscriptions in YouTube's (`youtube.js`, see Known TV quirks). The launcher shows each as a Top Shelf
   carousel (one title at a time, turning every 10 s unless Settings keeps it still; Up then Left/Right steps through).
   The Control Center (`control.js`, `/api/control`, luna `control`) uses tvpower (`power/powerOff`,
   `power/turnOffScreen` with `standbyMode: "active"`: "passive" can't bring the picture back), settingsservice
@@ -28,10 +32,16 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   JSON-RPC on 127.0.0.1:8090, PicCap's capture over its luna service); the list on show is `controlCenter`
   in config.json (editable from the launcher: hold OK in the Control Center). Sign-ins
   are codes/QR codes approved on another device (Stremio's link.stremio.com, Jellyfin Quick Connect,
-  Plex's PIN at plex.tv/link). `tools/native-preview/harness.js` mocks all three (`HOMEPLUS_PREVIEW_MEDIA`)
-  and TMDB (`HOMEPLUS_PREVIEW_TMDB`). LG's generic backgrounds (`*default_background*`, `*_preview.png`)
+  Plex's PIN at plex.tv/link, Google's code at google.com/device). `tools/native-preview/harness.js` mocks all three
+  (`HOMEPLUS_PREVIEW_MEDIA`), TMDB (`HOMEPLUS_PREVIEW_TMDB`) and Google (`HOMEPLUS_PREVIEW_YOUTUBE`, on 47903: 47902 is
+  the stand-in HyperHDR's). LG's generic backgrounds (`*default_background*`, `*_preview.png`)
   don't count as artwork: those apps get the icon glow.
-  Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`).
+  Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`; the start before's is
+  `.1`). What each start-up of the TV did, across restarts: `/var/lib/webosbrew/homeplus-boots.log`
+  (`service/boot-history.js`; the boot script adds its own lines), which tells a start-up whose boot script
+  Homebrew Channel skipped (its failsafe mode, see Known TV quirks): not before the history has a line of the
+  boot script's (a Home+ from before it wrote none), nor in a start-up Home+ was installed or updated in (the
+  script's ctime is after the start-up began).
 - `native/qml/` — the Control Center over other apps: QML that LG's compositor (surface-manager) runs as a
   system UI, as it runs LG's Quick Settings, opened by the service on the Settings key when Home+ isn't in
   front (`systemUIManager/launch` with our own `main` and `windowType: _WEBOS_SYSTEM_UI_TYPE_OVERLAY`; the
@@ -199,10 +209,30 @@ appears in your own SSH command line** — it kills the session. Use:
   package (replacing the copy 0.11.1 and older made): Homebrew Channel's publishing rules want a link,
   so the script goes with the package. The C3's run-parts (busybox 1.35) skips the dead link left
   after a plain uninstall with one stderr line and runs the rest (exit 0; tried on the TV). The
-  script logs the last boot to `/var/lib/webosbrew/homeplus-boot.log` (not /tmp: the rules ask for it
-  there) and stops if Home+'s service isn't installed.
+  script logs the last boot to `/var/lib/webosbrew/homeplus-boot.log` (the one before: `.1`; not /tmp: the
+  rules ask for it there), a line when it starts and one when it's done to `homeplus-boots.log`, and stops
+  if Home+'s service isn't installed.
 - The Home button is left alone (`homeMode` "off") until the launcher has asked
   "Use Home+ as Your Home Screen?" once (`homeAsked` in config.json). Settings has the switch.
+- Home Chooser (`org.webosbrew.homechooser`, webosbrew/apps-repo#330; `service/home-chooser.js`): while its
+  appinfo.json is beside Home+'s folder, `homeMode` is "chooser" and the Home button is Home Chooser's. No watch
+  takeover, no return when an app quits, none after standby, no `startup` launch, no No Flash, no Default Home
+  (refused; on when it came: turned off), and Home+'s LG Input Hook Home bind (773) is dropped (a "Launch App: Home+"
+  made there meanwhile isn't upgraded by `upgradeBinds`: it stays as it was made). A No Flash redirect an earlier run
+  left (an update stops the service without unmounting) is unmounted too: `leftRedirect()` takes the top bind at LG
+  Home's page in `/proc/self/mountinfo` for Home+'s only if its root is Home+'s `home-redirect.html`, so no one else's
+  goes (in tests the harness reads `<dir>/mountinfo` for that table). Home+ is one of its
+  launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
+  first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
+  the owner. Its window opens under the Control Center: Home Button there `closes` the panel once the service has
+  asked (`settings.js`), but on the C3 the panel stayed open over it all the same (see Open items). On webOS 4 and
+  6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it snapshots it and refuses to
+  change one that changed since ("keyFilters changed externally"), so Home+'s key filter stays out
+  (`ownsKeyFilters()`; Settings and Input then need LG Input Hook).
+  Taking it out sets the volatile value to null, LG's list again, which Home Chooser's watcher answers by applying
+  its own with a fresh snapshot. On 5 and 10+ it doesn't touch the list, and the filter may take Settings and Input,
+  never Home. Install order on a TV with Home+'s filter in the list: update Home+ first, then Home Chooser. Tests:
+  `test/home-chooser.test.js`; preview: `HOMEPLUS_PREVIEW_SCENE=remote-chooser`.
 - Once set up, the first open shows the welcome steps (`welcome_page()`, `setup.c`; `PAGE_WELCOME`): Welcome
   (Get Started or Skip), the Home question, the remote's buttons (with the key filter or LG Input Hook), Continue Watching sign-ins
   (apps on the TV), App Tiles, then a tip or two. Their choices are Settings' own actions. Done or skipped, they're
@@ -223,6 +253,14 @@ appears in your own SSH command line** — it kills the session. Use:
   `HOMEPLUS_PREVIEW_OLD=1` (the old Home+'s service answers: "Uninstall the Old Home+").
 
 ## Known TV quirks
+- Homebrew Channel's startup (`/var/lib/webosbrew/startup.sh`, about 25 s into a C3's start-up) sets
+  `/var/luna/preferences/webosbrew_failsafe`, runs init.d (run-parts, one script after another), and removes it
+  10 s after the last one. A start-up cut off in between (a crash, or the TV turned off or restarted in its
+  first minute or so: every power-off is a full shutdown with Quick Start+ off) makes the next one failsafe.
+  That start-up runs no init.d script and starts telnetd. It shows the toast "Failsafe mode!", then, 15 s later
+  and with the flag gone, an alert whose first button, "Reboot now", restarts the TV (`machineReboot`). Slow
+  scripts before `50-homeplus` lengthen the window and hold Home+'s start back. Nothing of this stays after
+  a restart but `homeplus-boots.log`.
 - Drawing on the C3 (Mali-G52 MC3, r46p0; measured with `perf.c`): the screen refreshes at 60 Hz, but after
   50 Hz video (an IPTV channel) it stays at 50 Hz, frames 20 ms apart, and SDL still says 60. `SDL_GL_SwapWindow`
   returns at once and the wait for a refresh is in the frame's first draw to the screen (a free buffer), so
@@ -260,6 +298,25 @@ appears in your own SSH command line** — it kills the session. Use:
   Home+, LG's home never in front, and Settings and Input worked. With LG Input Hook's binds, the hook takes
   those keys before the compositor sees them. LG's Quick Settings and Input picker (`/usr/lib/qt5/qml/QuickSettings`,
   `InputPicker`) are preloaded when the compositor starts, so their QML can't be swapped after boot.
+- Each change to that list makes the compositor rebuild every filter (`StarfishKeyFilter.qml`'s
+  `onKeyFiltersChanged`: its timers cancelled, its filters' luna subscriptions dropped, a new loader and
+  `init()` per file), and LG's `appLaunch.js`, started again, preloads Quick Settings and the Input picker
+  (`systemUIManager/launch` with `"reason": "preload"`, in `initAfterProfile`). Quick Settings closes itself after a
+  preload, so each is a fresh launch, and its view may load before the preload reaches it: then
+  `AdaptationLayer.onReady` and `Containers/RootView.qml`'s `viewLoader.onLoaded` find `isPreload` still false and it
+  shows (`QuickSettingsMain.qml`). On the C3 (2026-11-28) that brought it up when the TV came on and after an
+  update of Home+: the filter held the service's per-start token, so each start put a new file in the list. The
+  filter has its own token now (`key-token` beside config.json, good for `POST /api/key` only), kept across
+  restarts, so a restart leaves the list alone; a reboot empties the volatile value, so the start after one changes
+  it. For 8 s after a change (Home+'s, said before it's made; anyone else's, as configd says it),
+  `service/reload-guard.js` closes Quick Settings or the Input picker if it comes on screen unasked (no key Home+
+  heard in the 3 s before, no launch of its own), once a change; a key LG takes itself in that while is closed too.
+  `systemUIManager/getForegroundAppInfo` (subscribe) lists the system UIs on screen (`{"foregroundAppInfo":
+  [{"appId"}]}`, the visible ones) whenever that changes; a hidden preload isn't in it. The system log has
+  `FRESH_LAUNCH_SYSTEMUI`, `VIEW_CONTAINER_STATE` (created, launching with its payload, close) and `NL_VSC` (on or off
+  screen). configd: `setConfigs` of `null` with `"volatile": true` takes away the volatile value and a persistent one
+  over the layers too (Home Chooser's: its daemon puts it back ~0.16 s later, so two rebuilds); a volatile value
+  under a persistent one changes nothing.
 - When an app quits (its Exit, Back on its first screen, SAM's `closeByAppId`), SAM says `close` and `stop`
   (`getAppLifeEvents`), the foreground goes empty ~80 ms later, the screen is black, and 1.0 s after that SAM's
   last-app handler launches its idle app (settingsservice `general`/`lastAppHandlerPolicy` "idleApp", configd
@@ -339,6 +396,30 @@ appears in your own SSH command line** — it kills the session. Use:
   `time/sleepTimer` setting doesn't start it. With the output on the TV's speakers, webOS reports no
   ARC device (a soundbar asleep, `arcDevice: false`), so Sound always offers HDMI ARC;
   `sound/eArcSupport` says whether it's eARC.
+- Apps' own recommendations are what each publishes for LG's home (`com.webos.service.applicationmanager/
+  getAllContents`, a row per launch point, `<appId>_default`). Home+ takes them only from an app whose
+  `deeplinkingParams` is `{"contentTarget":"$CONTENTID"}`. YouTube's (24.0.4 on the C3) is, so its row shows as
+  "Recommended on YouTube": 5 videos whose pictures are LG's (`eic.imagesvc.lgtvcommon.com/homeprv/
+  youtube.leanback.v4/IT/1/...`), one `parentCsn` in every link (`v=<id>&launch=launcher&...`), music videos for
+  Italy, the store country, on 2026-11-28: they look like a list for the country, not the owner's. The owner's
+  own feed can't be had: YouTube's API deprecated `activities.list`'s `home` (it gives what a signed-out visitor
+  sees), and its TV app's private API is out. The owner's subscriptions can (`youtube.js`): the Data API v3 with a
+  Google Cloud project and "TVs and Limited Input devices" client of the owner's own (pasted on the keys page; the
+  console shows a new client's secret only once), signed in with Google's device flow, `youtube.readonly`. A
+  project left in Testing gets refresh tokens that die after 7 days: it must be published (unverified is fine for
+  one person, past Google's warning). Every call costs 1 unit of 10,000 a day: subscriptions.list (50 a page),
+  one or two playlistItems.list per channel (`UULF`, then `UU`), videos.list (50 ids a call), so a list is kept 30
+  minutes at least, longer as the last one cost more (7,000 units a day at most). A channel's `UULF` + id list is
+  its Videos tab (no Shorts, no live), undocumented: where it's missing, `UU` + id (all uploads) less anything up
+  to 3 minutes. A video opens as the row's links do, `deeplinkingParams` `{target: '$CONTENTID', value: 'v=<id>'}`
+  (their `v=<id>` without the rest), which on the C3 opens YouTube at that video.
 
 ## Open items
 - Confirm the colour keys on a remote that has them.
+- Whether LG's Input picker comes up after a rebuild as Quick Settings does (the guard closes either; only Quick
+  Settings was seen), and whether Home Chooser changes the list at each start-up.
+- The Control Center's Home Button with Home Chooser: on the C3 the panel stayed open over Home Chooser's notice
+  (2026-11-29), though the panel gets the row's `closes` and the request reaches Home Chooser (what the panel does
+  after that isn't logged). Home Chooser is a web app in a transparent overlay window of its
+  own. Next to try: close the panel first, and ask Home Chooser once the panel's `closed` event has come, as the Home
+  and app rows close it without waiting. Not a release blocker (the owner's call).

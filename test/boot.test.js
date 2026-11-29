@@ -19,12 +19,15 @@ for (const ready of [true, false]) {
           'printf "%s\\n" "$*" >> "$CALLS"\n' +
           '[ -t 1 ] || exit 0\n' +
           'printf "%s\\n" "$REPLY"\n', { mode: 0o755 });
-        const script = path.join(dir, 'boot.sh'), log = path.join(dir, 'boot.log');
+        const script = path.join(dir, 'boot.sh'), log = path.join(dir, 'boot.log'), history = path.join(dir, 'boots.log');
         const source = fs.readFileSync(path.join(__dirname, '../init.d/50-homeplus'), 'utf8')
           .replace(/^SVC_DIR=.*$/m, () => 'SVC_DIR=' + quote(svc))
           .replace(/^ELEVATE=.*$/m, () => 'ELEVATE=' + quote(path.join(dir, 'absent')))
-          .replace(/^LOG=.*$/m, () => 'LOG=' + quote(log));
+          .replace(/^LOG=.*$/m, () => 'LOG=' + quote(log))
+          .replace(/^HISTORY=.*$/m, () => 'HISTORY=' + quote(history));
         fs.writeFileSync(script, source);
+        fs.writeFileSync(log, 'the boot before\n');
+        fs.writeFileSync(history, '2026-11-27T08:39:46Z boot 0badc0de up 51s: boot script started\n');
         execFileSync('/bin/sh', ['-c', '. "$1"; wait', 'homeplus-boot', script], {
           env: Object.assign({}, process.env, {
             PATH: bin + path.delimiter + process.env.PATH, CALLS: calls, REPLY: JSON.stringify({ returnValue: ready })
@@ -33,6 +36,15 @@ for (const ready of [true, false]) {
         const lines = fs.readFileSync(calls, 'utf8').trim().split('\n');
         assert.equal(lines.filter((l) => l.includes('/startup ')).length, ready ? 1 : 0);
         assert.equal(lines.filter((l) => l.includes('/ping ')).length, ready ? 1 : 30);
+        assert.equal(fs.readFileSync(log + '.1', 'utf8'), 'the boot before\n', 'the last boot\'s log is kept');
+        /* the start-ups' history, as service/boot-history.js reads it: this start-up's boot id, and the uptime */
+        const boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').slice(0, 8);
+        const said = fs.readFileSync(history, 'utf8').trim().split('\n');
+        assert.equal(said.length, 3, said.join('\n'));
+        assert.match(said[0], / boot 0badc0de /, 'the history is added to');
+        assert.match(said[1], new RegExp(`^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ boot ${boot} up \\d+s: boot script started$`));
+        assert.match(said[2], ready ? / boot script done: the service is up; startup: \{"returnValue":true\}$/
+          : / boot script done: the service didn't answer for a minute$/);
       } finally { remove.rmSync(dir, { recursive: true, force: true }); }
     });
 }

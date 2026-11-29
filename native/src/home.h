@@ -7,7 +7,7 @@
  *   cc.c        the Control Center                          cc_list.c  its lists and gallery
  *   sheet.c     sheets (menus)                              settings.c Settings' pages
  *   actions.c   what sheets' buttons do                     recents.c  Recents (the App Switcher)
- *   setup.c     first run                                   accounts.c signing in (Stremio, Jellyfin, Plex, Trakt)
+ *   setup.c     first run                                   accounts.c signing in (Stremio, Jellyfin, Plex, Trakt, YouTube)
  *   input.c     keys, the pointer, focus                    idle.c     the idle wait, OLED care, offscreen
  *   draw.c      shared drawing, the home screen             tiles.c    an icon's logo and cover
  *   util.c      small helpers                               perf.c     frame timing (off unless asked)
@@ -105,11 +105,13 @@
 enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, TAG_QR, TAG_ICON, TAG_ART, TAG_RAIL_LOGO, TAG_RAIL_BG, TAG_FEATURED, TAG_CONTROL, TAG_LAUNCH, TAG_RESUME, TAG_WAKE,
        TAG_SYSTEM, TAG_TRAKT_LINK, TAG_TRAKT_STATUS, TAG_RUNNING, TAG_CLOSED, TAG_HOME, TAG_HOME_SET, TAG_KEY_SET,
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
-       TAG_PREFS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS };
+       TAG_PREFS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_COUNT };
 #define SRC_FEATURED (SRC_COUNT + 1)   /* a streaming app's popular titles (TMDB); not an index */
+#define ACCOUNT_YOUTUBE (SRC_COUNT + 2) /* Settings -> Accounts: YouTube's sign-in (SRC_COUNT: Trakt's) */
+#define YOUTUBE_APP "youtube.leanback.v4" /* its Top Shelf has your subscriptions, signed in */
 
 /* Control Center, like tvOS's: opened from the clock, its controls float under it on the
  * right, on Apple's grid of four round-button-sized units (91 px, 20 px apart). Which
@@ -178,6 +180,8 @@ typedef struct {
     int icon_state, art_state; /* 0 idle, 1 loading, 2 ready, 3 failed */
     int feat; /* a streaming service with popular titles (TMDB): 0 not asked, 1 asking, 2 yes, 3 no */
     int feat_refresh; /* saved detail preferences need fresh cards, after any request already on its way */
+    int feat_recs;    /* its last carousel was its own recommendations (it publishes some: Hide Recommendations) */
+    int feat_subs;    /* ... or the owner's YouTube subscriptions (nothing to hide: Settings -> Accounts signs out) */
     int removable, deleted; /* it can be deleted from the TV; it was, and the app list hasn't caught up */
     int lw, lh, bw, bh;
     float s, sv; /* focus animation 0..1, and its spring velocity */
@@ -186,12 +190,13 @@ typedef struct {
 /* A title in the Top Shelf carousel: Continue Watching, or popular on a streaming service */
 typedef struct {
     char id[64], type[16], name[200], bg[40], logo[40], genre[64], overview[512];
+    char note[64]; /* what the service says after the rest (a video's length and age: "13 min  ·  3 hours ago") */
     float progress, rating;
     int season, episode, remaining, year;
-    Tex *bg_tex, *logo_tex, *title_tex, *meta_tex, *resume_tex, *overview_tex[OVERVIEW_LINES];
+    Tex *bg_tex, *logo_tex, *title_tex, *title2_tex, *meta_tex, *resume_tex, *overview_tex[OVERVIEW_LINES]; /* title2: a long one's second line */
     int texts_made; /* title and detail textures are made (either can be NULL: a name with nothing to draw) */
     int bg_state, logo_state; /* 0 idle, 1 loading, 2 ready, 3 failed */
-    int tw, th, mw, mh, rw, rh, ow[OVERVIEW_LINES], oh[OVERVIEW_LINES], lw, lh;
+    int tw, th, t2w, t2h, mw, mh, rw, rh, ow[OVERVIEW_LINES], oh[OVERVIEW_LINES], lw, lh;
 } RailItem;
 
 /* A picture the Top Shelf can show: app i's artwork, its glow (its icon blurred, with its
@@ -207,7 +212,8 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_ACCESSIBILITY, ACT_REDUCE_MOTION, ACT_REDUCE_TRANSPARENCY, ACT_CC_BLUR_VIDEO,
                ACT_PAGE, ACT_CLOCK, ACT_DIM, ACT_OFF, ACT_ORBIT, ACT_CALM, ACT_HIDDEN, ACT_SETTINGS_KEY, ACT_INPUT_KEY,
                ACT_ICON_LOOK, ACT_ICON_TINT,
-               ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET } Action;
+               ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
+               ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -225,7 +231,7 @@ typedef struct {
     Action act;
     int arg;
     int destructive;
-    char id[ID_LEN]; /* ACT_LAUNCH_ID's app; the app of ACT_DELETE_ASK, ACT_DELETE and ACT_UNHIDE; ACT_PLAY_START's title */
+    char id[ID_LEN]; /* ACT_LAUNCH_ID's app; the app of ACT_DELETE_ASK, ACT_DELETE, ACT_UNHIDE and ACT_RECS; ACT_PLAY_START's title */
     Tex *tex;
     int w, h;
     Tex *val; /* Settings rows: the current value, drawn on the right */
@@ -260,11 +266,15 @@ typedef struct {
     int norder;
     char hidden[MAX_APPS][ID_LEN];
     int nhidden;
+    char recs_hidden[MAX_APPS][ID_LEN]; /* apps whose own recommendations the owner hid (prefs hiddenRecommendations) */
+    int nrecs_hidden;
+    char recs_app[ID_LEN];              /* the app whose Hide (or Show) Recommendations is being saved */
     int layout_loaded;
 
     RailItem rail[MAX_RAIL];      /* the Top Shelf carousel */
     int nrail, rail_connected, rail_index, rail_generation;
     char rail_app[ID_LEN];        /* SRC_FEATURED: whose popular titles */
+    char rail_says[2 * ID_LEN + 48]; /* its heading and what OK opens, as their texts were made */
     Uint32 rail_next;             /* when it turns to its next title (0: it isn't turning) */
     int feat_req, tmdb_configured; /* the app whose titles are on the way (-1: none); TMDB set up */
     int rail_trending;            /* SRC_FEATURED: what's trending, not what's on the app */
@@ -285,10 +295,11 @@ typedef struct {
     int rail_source, rail_req;        /* whose items the rail holds; the source asked for */
     int src_connected[SRC_COUNT];     /* signed in (Stremio counts Trakt too) */
     int media_poll_src;               /* Jellyfin/Plex sign-in: whose code is on screen */
+    int signin_for;                   /* the sign-in sheet's account: a source, or ACCOUNT_YOUTUBE */
     Uint32 media_poll;                /* and when to ask again whether it was approved */
     Tex *connect_tex[SRC_COUNT];      /* "Connect … to see Continue Watching" */
     int connect_w[SRC_COUNT], connect_h[SRC_COUNT];
-    char home_mode[16]; /* "system", "redirect" (no-flash), "watch" or "off" */
+    char home_mode[16]; /* "system", "redirect" (no-flash), "watch", "off" or "chooser" (Home Chooser sets it) */
     int default_home_enabled, default_home_available, startup_enabled;
     char default_home_reason[256];
     char home_error[400];
@@ -300,6 +311,8 @@ typedef struct {
     int input_key;                    /* ... and its Input key, the Control Center's inputs */
     int cc_blur_video, piccap; /* Settings -> Control Center: Blur Over Video (over other apps, with PicCap installed) */
     Uint32 trakt_poll; /* while showing a Trakt code: next status check */
+    int youtube_configured, youtube_connected; /* YouTube: its Google client is in (the keys page), signed in */
+    Uint32 youtube_poll; /* while showing Google's code: next status check */
     int moving;
     float scroll, scroll_v, scroll_target; /* grid y offset */
     float scrolled;              /* 0 at the top row, 1 below it */
@@ -661,6 +674,9 @@ void rail_request(int src);
 void rail_clear(void);
 void parse_continue(const char *json, int src);
 void parse_featured(const char *json, App *a);
+int is_recs_hidden(const char *id);
+void recs_parse(cJSON *prefs);
+void recs_toggle(App *a);
 int rail_active(void);
 int rail_ready(int i);
 int carousel_coming(const App *a);
@@ -704,6 +720,7 @@ void welcome_finish(void);
 /* accounts.c */
 void on_media_signin(Result *r);
 void on_trakt_signin(Result *r);
+void on_youtube_signin(Result *r);
 void on_keys(Result *r);
 void on_keys_status(Result *r);
 void keys_close(void);

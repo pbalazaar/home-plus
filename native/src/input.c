@@ -85,7 +85,7 @@ static void activate(void)
             char hint[300];
             const RailItem *item = &S.rail[S.rail_index];
             const char *name = item->name;
-            if (S.rail_source == SRC_FEATURED && !strncmp(item->id, "rec:", 4)) {
+            if (S.rail_source == SRC_FEATURED && (!strncmp(item->id, "rec:", 4) || !strncmp(item->id, "yt:", 3))) { /* the title itself */
                 snprintf(hint, sizeof hint, "Search for \xE2\x80\x9C%s\xE2\x80\x9D in %s", name, a->title);
                 launch_recommendation(a->id, item->id, hint);
                 return;

@@ -228,7 +228,7 @@ Item {
             expect(!!s, "Settings' panel is made");
             if (!s) return finish();
             expect(v.listKind === 4 && v.menu() === s, "it takes the controls' place");
-            expect(s.side && s.cat === 0 && s.pages.length === 6, "on its list of pages: " + s.pages.length);
+            expect(s.side && s.cat === 0 && s.pages.length === 7, "on its list of pages: " + s.pages.length);
             expect(s.hint.indexOf("Back closes Settings") >= 0, "the hint says what Back does: " + s.hint);
             s.move(0, 1); expect(s.cat === 1 && s.side, "Down shows the next page");
             s.move(0, -1); expect(s.cat === 0, "Up the one before");
@@ -265,10 +265,11 @@ Item {
         case 39:
             expect(s.rows.length === 3 && s.row.id === "look-tinted" && s.row.on, "picking Tinted ticks it, and its colours come: " + s.rows.length);
             s.move(0, 1); expect(s.row.kind === "tint", "its colours are a row");
-            s.showPage(0); s.change({ id: "refused" }, 1);
+            s.showPage(0); s.change({ id: "refused", closes: true }, 1);
             break;
         case 40:
             expect(s.problem === "The TV didn’t do that", "what the TV refused says so: " + s.problem);
+            expect(!v.closing, "and it stays open, though the row would have closed it");
             s.move(0, 1); expect(s.problem === "", "and that goes with the focus");
             v.keysTakeOver();
             expect(!v.pointerMoved(v, 100, 100), "a pointer lying still takes no focus");
@@ -404,6 +405,28 @@ Item {
             log(function (got) {
                 expect(!got.some(function (g) { return g.body.event === "open" && g.body.app === "youtube"; }), "and asks nothing of the service");
             });
+            relaunch({}); // Home Button, with Home Chooser: its question opens under the panel
+            break;
+        case 73:
+            v.openSettings("remote");
+            break;
+        case 74:
+            expect(s.page.id === "remote" && !s.side && s.row.id === "homeButton", "the Remote page, on Home Button: " + s.row.id);
+            s.ok();
+            expect(!v.closing, "OK on it waits for the service");
+            break;
+        case 75:
+            expect(v.closing, "which has asked Home Chooser: the panel closes");
+            log(function (got) {
+                var asked = got.filter(function (g) { return g.url === "/api/settings" && g.body.row === "homeButton"; });
+                expect(asked.length === 1 && asked[0].body.dir === 1 && !("closes" in asked[0].body), "the panel asks for the row as for any other: " + JSON.stringify(asked));
+            });
+            break;
+        case 76:
+        case 77:
+            break;
+        case 78:
+            expect(w.exited, "closed");
             finish();
             break;
         }

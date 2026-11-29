@@ -1,6 +1,7 @@
 /* Home+ native: the Top Shelf: an app's pictures, and the carousel of Continue Watching or popular titles. */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "home.h"
@@ -13,6 +14,8 @@
 #define CONTINUE_DOTS_Y 748
 #define BACKDROP_IMAGE_OPACITY 0.8f
 #define RAIL_TEXT_MAX_W (W / 2 - LEFT - 5) /* keep the text and its shadow in the left half */
+#define TITLE_PX 66
+#define TITLE_LONG_PX 56 /* a title too long for a line (a video's): two lines, a size down */
 #define SHELF_DETAIL_ALPHA 230 /* readable over bright artwork without a text panel */
 
 static int rail_has_details(const RailItem *it)
@@ -57,8 +60,9 @@ int pic_rail(int i)
     return (S.pic_under.kind == PIC_RAIL && S.pic_under.i == i) || (S.pic_top.kind == PIC_RAIL && S.pic_top.i == i);
 }
 
-/* Wrap the synopsis at the left half of the screen; the fifth line shows an ellipsis if needed. */
-static const char *overview_line(const char *from, char *line, size_t cap, int last)
+/* The next line of text (the synopsis, or a long title) that fits the left half of the screen, cut between words; on
+ * the last line there's room for, an ellipsis if the text goes on. Returns where the next line starts. */
+static const char *wrap_line(Font *f, float px, const char *from, char *line, size_t cap, int last)
 {
     while (*from == ' ') from++;
     const char *best = NULL, *word = from;
@@ -72,7 +76,7 @@ static const char *overview_line(const char *from, char *line, size_t cap, int l
         const char *next = end;
         while (*next == ' ') next++;
         if (last && *next) append(line, cap, "\xE2\x80\xA6");
-        if (text_width(S.f_medium, HINT_PX, line) > RAIL_TEXT_MAX_W) break;
+        if (text_width(f, px, line) > RAIL_TEXT_MAX_W) break;
         best = end;
         if (!*next) break;
         word = next;
@@ -92,6 +96,13 @@ static const char *overview_line(const char *from, char *line, size_t cap, int l
     while (*next == ' ') next++;
     if (last && *next) append(line, cap, "\xE2\x80\xA6");
     return next;
+}
+
+/* a title's text textures go (its pictures stay) */
+static void rail_texts_free(RailItem *it)
+{
+    tex_free(&it->title_tex); tex_free(&it->title2_tex); tex_free(&it->meta_tex); tex_free(&it->resume_tex);
+    for (int l = 0; l < OVERVIEW_LINES; l++) tex_free(&it->overview_tex[l]);
 }
 
 /* the big title and details, made only for the card on show */
@@ -128,6 +139,10 @@ static void ensure_rail_texts(RailItem *it)
         snprintf(rated, sizeof rated, "%sTMDB %.1f/10", meta[0] ? "  \xC2\xB7  " : "", it->rating);
         append(meta, sizeof meta, rated);
     }
+    if (it->note[0]) { /* a video from your subscriptions: "Channel  ·  13 min  ·  3 hours ago" */
+        if (meta[0]) append(meta, sizeof meta, "  \xC2\xB7  ");
+        append(meta, sizeof meta, it->note);
+    }
     char resume[96] = "";
     if (enriched && S.rail_source == SRC_STREMIO && it->episode) {
         if (it->season)
@@ -144,18 +159,25 @@ static void ensure_rail_texts(RailItem *it)
             append(meta, sizeof meta, left);
         }
     }
-    tex_free(&it->title_tex);
-    tex_free(&it->meta_tex);
-    tex_free(&it->resume_tex);
-    for (int l = 0; l < OVERVIEW_LINES; l++) tex_free(&it->overview_tex[l]);
-    it->title_tex = text_render(S.f_bold, 66, it->name, RAIL_TEXT_MAX_W, &it->tw, &it->th);
+    rail_texts_free(it);
+    if (text_width(S.f_bold, TITLE_PX, it->name) <= RAIL_TEXT_MAX_W) {
+        it->title_tex = text_render(S.f_bold, TITLE_PX, it->name, RAIL_TEXT_MAX_W, &it->tw, &it->th);
+    } else {
+        char line[sizeof it->name];
+        const char *next = wrap_line(S.f_bold, TITLE_LONG_PX, it->name, line, sizeof line, 0);
+        it->title_tex = text_render(S.f_bold, TITLE_LONG_PX, line, RAIL_TEXT_MAX_W, &it->tw, &it->th);
+        if (*next) {
+            wrap_line(S.f_bold, TITLE_LONG_PX, next, line, sizeof line, 1);
+            it->title2_tex = text_render(S.f_bold, TITLE_LONG_PX, line, RAIL_TEXT_MAX_W, &it->t2w, &it->t2h);
+        }
+    }
     it->meta_tex = text_render(S.f_medium, 27, meta, RAIL_TEXT_MAX_W, &it->mw, &it->mh);
     if (resume[0]) it->resume_tex = text_render(S.f_medium, HINT_PX, resume, RAIL_TEXT_MAX_W, &it->rw, &it->rh);
     if (S.shelf_details == SHELF_DETAILS_FULL && it->overview[0]) {
         char line[96];
         const char *next = it->overview;
         for (int l = 0; l < OVERVIEW_LINES && *next; l++) {
-            next = overview_line(next, line, sizeof line, l == OVERVIEW_LINES - 1);
+            next = wrap_line(S.f_medium, HINT_PX, next, line, sizeof line, l == OVERVIEW_LINES - 1);
             it->overview_tex[l] = text_render(S.f_medium, HINT_PX, line, RAIL_TEXT_MAX_W, &it->ow[l], &it->oh[l]);
         }
     }
@@ -219,8 +241,8 @@ void rail_clear(void)
     }
     for (int i = 0; i < S.nrail; i++) {
         RailItem *it = &S.rail[i];
-        tex_free(&it->bg_tex); tex_free(&it->logo_tex); tex_free(&it->title_tex); tex_free(&it->meta_tex); tex_free(&it->resume_tex);
-        for (int l = 0; l < OVERVIEW_LINES; l++) tex_free(&it->overview_tex[l]);
+        tex_free(&it->bg_tex); tex_free(&it->logo_tex);
+        rail_texts_free(it);
     }
     S.nrail = 0;
     net_drop(TAG_RAIL_BG, -1, S.rail_generation);
@@ -235,8 +257,7 @@ void shelf_set_details(int mode)
     S.shelf_details = mode;
     for (int i = 0; i < S.nrail; i++) {
         RailItem *it = &S.rail[i];
-        tex_free(&it->title_tex); tex_free(&it->meta_tex); tex_free(&it->resume_tex);
-        for (int l = 0; l < OVERVIEW_LINES; l++) tex_free(&it->overview_tex[l]);
+        rail_texts_free(it);
         it->texts_made = 0;
     }
 }
@@ -245,8 +266,13 @@ void shelf_set_details(int mode)
  * popular titles app's, under a heading. */
 static void rail_fill(cJSON *arr, int src, const char *app, const char *heading, const char *opens)
 {
-    if (src != S.rail_source || strcmp(app, S.rail_app)) { /* another carousel: its heading, from its first title */
+    char says[sizeof S.rail_says];
+    snprintf(says, sizeof says, "%s\n%s", heading, opens);
+    /* another carousel, or another kind for the same app (its own recommendations hidden, TMDB's instead): its
+     * heading, from its first title */
+    if (src != S.rail_source || strcmp(app, S.rail_app) || strcmp(says, S.rail_says)) {
         char hint[160];
+        snprintf(S.rail_says, sizeof S.rail_says, "%s", says);
         tex_free(&S.heading_tex);
         S.heading_tex = text_render(S.f_semi, HEADING_PX, heading, 0, &S.hw, &S.hh); /* as big as the clock's */
         snprintf(hint, sizeof hint, "OK opens %s", opens);
@@ -272,6 +298,8 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
         for (const unsigned char *p = (const unsigned char *)jstr(v, "genre"); *p; p++) hash = (hash ^ *p) * 16777619u;
         hash = (hash ^ 255u) * 16777619u;
         for (const unsigned char *p = (const unsigned char *)jstr(v, "overview"); *p; p++) hash = (hash ^ *p) * 16777619u;
+        hash = (hash ^ 255u) * 16777619u;
+        for (const unsigned char *p = (const unsigned char *)jstr(v, "note"); *p; p++) hash = (hash ^ *p) * 16777619u;
         char part[120];
         snprintf(part, sizeof part, "%s:%.3f:%.1f:%d:%d:%d:%d:%08x,", jstr(v, "id"), jnum(v, "progress"), jnum(v, "rating"),
                  (int)jnum(v, "season"), (int)jnum(v, "episode"), (int)jnum(v, "remainingMin"), (int)jnum(v, "year"), hash);
@@ -299,6 +327,7 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
         snprintf(it->name, sizeof it->name, "%s", jstr(v, "name"));
         snprintf(it->genre, sizeof it->genre, "%s", jstr(v, "genre"));
         snprintf(it->overview, sizeof it->overview, "%s", jstr(v, "overview"));
+        snprintf(it->note, sizeof it->note, "%s", jstr(v, "note"));
         const char *bg = jstr(v, "background");
         snprintf(it->bg, sizeof it->bg, "%s", bg[0] ? bg : jstr(v, "thumbnail"));
         snprintf(it->logo, sizeof it->logo, "%s", jstr(v, "logo"));
@@ -323,8 +352,9 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
             if (it->progress == o->progress && it->remaining == o->remaining && it->rating == o->rating &&
                 it->season == o->season && it->episode == o->episode &&
                 it->year == o->year && !strcmp(it->name, o->name) && !strcmp(it->type, o->type) &&
-                !strcmp(it->genre, o->genre) && !strcmp(it->overview, o->overview)) {
+                !strcmp(it->genre, o->genre) && !strcmp(it->overview, o->overview) && !strcmp(it->note, o->note)) {
                 it->title_tex = o->title_tex, it->tw = o->tw, it->th = o->th, o->title_tex = NULL;
+                it->title2_tex = o->title2_tex, it->t2w = o->t2w, it->t2h = o->t2h, o->title2_tex = NULL;
                 it->meta_tex = o->meta_tex, it->mw = o->mw, it->mh = o->mh, o->meta_tex = NULL;
                 it->resume_tex = o->resume_tex, it->rw = o->rw, it->rh = o->rh, o->resume_tex = NULL;
                 for (int l = 0; l < OVERVIEW_LINES; l++) {
@@ -349,8 +379,8 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
     if (S.prev_rail >= 0) S.prev_rail = S.prev_rail < nold && moved[S.prev_rail] >= 0 ? moved[S.prev_rail] : -2;
     for (int k = 0; k < nold; k++) {
         RailItem *o = &old[k];
-        tex_free(&o->bg_tex); tex_free(&o->logo_tex); tex_free(&o->title_tex); tex_free(&o->meta_tex); tex_free(&o->resume_tex);
-        for (int l = 0; l < OVERVIEW_LINES; l++) tex_free(&o->overview_tex[l]);
+        tex_free(&o->bg_tex); tex_free(&o->logo_tex);
+        rail_texts_free(o);
     }
     rail_focus(at < S.nrail ? at : S.nrail - 1);
     if (!S.nrail && S.zone == ZONE_RAIL) S.zone = ZONE_GRID;
@@ -371,6 +401,9 @@ void parse_continue(const char *json, int src)
         S.trakt_connected = cJSON_IsTrue(cJSON_GetObjectItem(tr, "connected"));
         S.src_connected[SRC_JELLYFIN] = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "jellyfin"), "connected"));
         S.src_connected[SRC_PLEX] = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "plex"), "connected"));
+        cJSON *yt = cJSON_GetObjectItem(o, "youtube");
+        S.youtube_configured = cJSON_IsTrue(cJSON_GetObjectItem(yt, "configured"));
+        S.youtube_connected = cJSON_IsTrue(cJSON_GetObjectItem(yt, "connected"));
         int tmdb = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "tmdb"), "configured"));
         if (tmdb && !S.tmdb_configured) /* just set up: ask again about apps that had nothing */
             for (int i = 0; i < S.napps; i++) if (S.apps[i].feat == 3) S.apps[i].feat = 0;
@@ -390,26 +423,77 @@ void parse_continue(const char *json, int src)
     cJSON_Delete(o);
 }
 
-/* An app's own recommendations, or TMDB's popular/trending fallback. */
+/* An app's own recommendations, YouTube's new videos from your subscriptions, or TMDB's popular/trending fallback. */
 void parse_featured(const char *json, App *a)
 {
     cJSON *o = cJSON_Parse(json);
     cJSON *arr = o ? cJSON_GetObjectItem(o, "items") : NULL;
     int n = cJSON_GetArraySize(arr), trending = o && !strcmp(jstr(o, "kind"), "trending");
     int recommended = o && !strcmp(jstr(o, "kind"), "recommendations");
+    int subscriptions = o && !strcmp(jstr(o, "kind"), "subscriptions");
     a->feat = n > 0 ? 2 : 3;
+    a->feat_recs = recommended && n > 0;
+    a->feat_subs = subscriptions && n > 0;
+    if (n == 0 && rail_for(a)) S.rail_source = SRC_NONE, rail_clear(); /* (asked again, and none now: its own page) */
     if (n > 0 && a == shelf_app()) {
         char heading[ID_LEN + 16], name[ID_LEN];
         short_title(a, name, sizeof name);
         if (trending) snprintf(heading, sizeof heading, "Trending Now");
         else if (recommended) snprintf(heading, sizeof heading, "Recommended on %s", name);
+        else if (subscriptions) snprintf(heading, sizeof heading, "From Your Subscriptions");
         else snprintf(heading, sizeof heading, "Popular on %s", name);
         char opens[ID_LEN + 24];
         if (recommended) snprintf(opens, sizeof opens, "this title in %s", name);
-        rail_fill(arr, SRC_FEATURED, a->id, heading, recommended ? opens : name);
+        else if (subscriptions) snprintf(opens, sizeof opens, "this video in %s", name);
+        rail_fill(arr, SRC_FEATURED, a->id, heading, recommended || subscriptions ? opens : name);
         S.rail_trending = trending;
     }
     cJSON_Delete(o);
+}
+
+/* Hold OK on an app, then Hide Recommendations: its own (the service's kind "recommendations") give way
+ * in its Top Shelf to what Home+ shows for an app that publishes none (what's popular on it, or trending,
+ * from TMDB), and Show Recommendations brings them back. The service keeps the list (prefs
+ * hiddenRecommendations). The app's Top Shelf asks again once that's saved (TAG_RECS), not before: the
+ * service could still answer with the old ones. */
+int is_recs_hidden(const char *id)
+{
+    for (int i = 0; i < S.nrecs_hidden; i++) if (!strcmp(S.recs_hidden[i], id)) return 1;
+    return 0;
+}
+
+void recs_parse(cJSON *prefs)
+{
+    cJSON *v;
+    S.nrecs_hidden = 0;
+    cJSON_ArrayForEach(v, cJSON_GetObjectItem(prefs, "hiddenRecommendations")) /* (none for a NULL prefs) */
+        if (cJSON_IsString(v) && S.nrecs_hidden < MAX_APPS) snprintf(S.recs_hidden[S.nrecs_hidden++], ID_LEN, "%s", v->valuestring);
+}
+
+void recs_toggle(App *a)
+{
+    int at = -1;
+    for (int i = 0; i < S.nrecs_hidden; i++) if (!strcmp(S.recs_hidden[i], a->id)) at = i;
+    if (at >= 0) {
+        memmove(&S.recs_hidden[at], &S.recs_hidden[at + 1], (size_t)(S.nrecs_hidden - at - 1) * ID_LEN);
+        S.nrecs_hidden--;
+    } else if (S.nrecs_hidden < MAX_APPS) {
+        copy_id(S.recs_hidden[S.nrecs_hidden++], a->id);
+    } else {
+        return;
+    }
+    cJSON *o = cJSON_CreateObject(), *ids = cJSON_AddArrayToObject(o, "hiddenRecommendations");
+    for (int i = 0; i < S.nrecs_hidden; i++) cJSON_AddItemToArray(ids, cJSON_CreateString(S.recs_hidden[i]));
+    char *body = cJSON_PrintUnformatted(o);
+    net_post("/api/prefs", body, TAG_RECS);
+    free(body);
+    cJSON_Delete(o);
+    copy_id(S.recs_app, a->id);
+    char name[ID_LEN], msg[ID_LEN + 48];
+    short_title(a, name, sizeof name);
+    if (at >= 0) snprintf(msg, sizeof msg, "%s\xE2\x80\x99s recommendations are back", name);
+    else snprintf(msg, sizeof msg, "%s\xE2\x80\x99s recommendations are hidden", name);
+    toast(msg, 3000);
 }
 
 /* ------------------------------------------------------------------ actions */
@@ -498,10 +582,7 @@ void shelf_load(void)
             if (it->logo_state == 1 && net_drop(TAG_RAIL_LOGO, i, S.rail_generation)) it->logo_state = 0;
             if (it->bg_tex) tex_free(&it->bg_tex), it->bg_state = 0;
             if (it->logo_tex) tex_free(&it->logo_tex), it->logo_state = 0;
-            tex_free(&it->title_tex);
-            tex_free(&it->meta_tex);
-            tex_free(&it->resume_tex);
-            for (int l = 0; l < OVERVIEW_LINES; l++) tex_free(&it->overview_tex[l]);
+            rail_texts_free(it);
             it->texts_made = 0;
         }
     } else {
@@ -667,7 +748,7 @@ static void draw_rail_content(RailItem *cur, Uint8 alpha, float title, float ske
     draw_text(S.heading_tex, S.hw, S.hh, DOCK_X + 24, TOP_Y + (BAR - S.hh) / 2.0f, alpha);
     int logo = cur->logo_tex && cur->lw > 0 && cur->lh > 0, n = S.nrail < MAX_DOTS ? S.nrail : MAX_DOTS;
     float k = logo ? fminf(fminf(560.0f / cur->lw, 190.0f / cur->lh), 1.6f) : 0;
-    float title_h = logo ? cur->lh * k + 18 : cur->th + 8;
+    float title_h = logo ? cur->lh * k + 18 : cur->th + 8 + (cur->title2_tex ? cur->t2h - 8 : 0); /* (lines 8 px closer) */
     int enriched = rail_enriched(cur);
     int full = enriched && S.shelf_details == SHELF_DETAILS_FULL && cur->overview_tex[0];
     float detail_h = S.rail_hint_h + (enriched && S.rail_source == SRC_STREMIO && cur->resume_tex ? cur->rh + 14 : 0);
@@ -686,7 +767,8 @@ static void draw_rail_content(RailItem *cur, Uint8 alpha, float title, float ske
         y += lh + 18;
     } else {
         draw_shelf_text(cur->title_tex, cur->tw, cur->th, LEFT - 3, y, ta);
-        y += cur->th + 8;
+        if (cur->title2_tex) draw_shelf_text(cur->title2_tex, cur->t2w, cur->t2h, LEFT - 3, y + cur->th - 8, ta);
+        y += title_h;
     }
     if (full) y = FEATURED_META_Y;
     draw_shelf_text(cur->meta_tex, cur->mw, cur->mh, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * ta / 255));

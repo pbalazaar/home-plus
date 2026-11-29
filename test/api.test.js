@@ -149,6 +149,26 @@ test('api: recommendation launches open the title without a search hint, or fall
   }
 });
 
+test('api: an app\'s own recommendations the owner hid give way to what\'s popular on it, and come back', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-recommendations-hidden-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  const s = await startService(d, { HOMEPLUS_PREVIEW_RECOMMENDATIONS: '1', HOMEPLUS_PREVIEW_TMDB: '1' });
+  try {
+    assert.equal((await s.call('GET', '/api/featured?app=netflix')).json.kind, 'recommendations');
+    const hid = await s.call('POST', '/api/prefs', { body: { hiddenRecommendations: ['netflix'] } });
+    assert.deepEqual(hid.json.hiddenRecommendations, ['netflix'], 'the launcher keeps the saved list');
+    const popular = (await s.call('GET', '/api/featured?app=netflix')).json;
+    assert.equal(popular.kind, 'popular');
+    assert.equal(popular.provider, 'Netflix');
+    assert.ok(popular.items.length >= 3);
+    await s.call('POST', '/api/prefs', { body: { hiddenRecommendations: [] } });
+    assert.equal((await s.call('GET', '/api/featured?app=netflix')).json.kind, 'recommendations');
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('api: a title\'s picture comes through the service, and is kept for next time', async () => {
   const pic = (await call('GET', '/api/continue')).json.items.find((it) => it.background).background;
   const get = () => new Promise((resolve, reject) => {

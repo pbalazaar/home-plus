@@ -29,13 +29,13 @@
 
 ## What it does
 
-- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin and Plex show what you're partway through; streaming apps show what's popular on them (with a free TMDB key); other apps get a glow taken from their icon.
+- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin and Plex show what you're partway through; streaming apps show what's popular on them (with a free TMDB key), and YouTube new videos from your subscriptions; other apps get a glow taken from their icon.
 - **Liquid Glass:** the dock, clock, buttons and menus bend the light at their edges and blur only what sits behind text. Focused tiles lift, sway and catch a moving light. The Magic Remote pointer steers that light.
 - **App tiles:** like iOS 26's, every app can show its own colours, sit on a dark tile, or turn to glass: clear, or tinted in one of ten colours.
 - **Motion and sound:** everything moves on springs, and menus grow out of the button that opened them. A soft click plays when focus moves, played the way tvOS plays its own: deeper on bigger items, softer when you move fast, and from where the focus is, in stereo. **Settings → General → Sounds** turns it off.
 - **Continue Watching:** what you're partway through in Stremio (with your Trakt progress), Jellyfin or Plex, newest first. It turns to the next title every 10 seconds (or stays still: **Settings → Display & OLED → Top Shelf**); press **Up**, then **Left** and **Right**, to step through them. You sign in with a code or a QR code, so no password is typed on the TV.
 - **Recents:** an App Switcher for the apps you opened that are still running, most recent first. Apps webOS runs by itself (preloaded, or started again in the background) stay out. Open them, close them one by one, or close them all. Press **Back** on the first app to open Recents.
-- **Your layout:** hold **OK** on an app to move it, move it to the front, hide it, or delete it from the TV (like tvOS's Delete App; LG's built-in apps, the Homebrew Channel, LG Input Hook and Home+ itself can't be deleted). Hidden apps collect in a "Hidden" tile at the end.
+- **Your layout:** hold **OK** on an app to move it, move it to the front, hide it or its own recommendations, or delete it from the TV (like tvOS's Delete App; LG's built-in apps, the Homebrew Channel, LG Input Hook and Home+ itself can't be deleted). Hidden apps collect in a "Hidden" tile at the end.
 - **Your home screen, all day:** optionally, the Home button opens Home+ instead of LG's home screen, closing an app comes back to it, and it's what you see after the TV starts.
 - **No ads:** no sponsored rows or tiles. Its network connections are listed in [Privacy and security](#privacy-and-security).
 - **OLED care:** the picture drifts by a pixel every minute, and an idle Home+ dims, then goes black.
@@ -214,7 +214,22 @@ Home+ checks the key with TMDB before keeping it, and `{"key":""}` removes it. T
 
 Apps that publish clickable recommendations show those titles in Top Shelf. **OK** opens a recommendation in its app. Home+ adds TMDB details only when TMDB also lists that title on the app in your TV's country. Unverified matches keep the app's own artwork and title. Availability data comes from [JustWatch](https://www.justwatch.com) through TMDB. Top Shelf Details set to Off skips these title lookups.
 
+Don't want an app's recommendations? Hold **OK** on the app and choose **Hide Recommendations**. Its Top Shelf then shows what Home+ shows for an app that publishes none: what's popular on it, or what's trending. **Show Recommendations**, in the same place, brings them back. YouTube's, for one, look like a list for your TV's LG store country rather than yours; for your own, sign in to YouTube ([below](#youtube-subscriptions)).
+
 For apps without compatible recommendations, Home+ shows the 10 most popular films and series TMDB lists for that service. These are refreshed every 12 hours; **OK** opens the app and names the title to search for.
+
+### YouTube subscriptions
+
+![New videos from your subscriptions in YouTube's Top Shelf](preview/native-youtube-subscriptions.png)
+
+Signed in to YouTube, its Top Shelf shows new videos from the channels you subscribe to, newest first, without Shorts or live streams. **OK** plays one in the YouTube app. YouTube doesn't give other apps your home feed, but it does give your subscriptions, through a free Google Cloud project of your own:
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project. In **APIs & Services → Library**, find **YouTube Data API v3** and enable it.
+2. Open **Google Auth Platform** (the OAuth consent screen) and get started: an app name, your email, and **External** as its audience. Then, in **Audience**, choose **Publish app**. Google signs an app still in Testing out after 7 days, so publish it before you sign in.
+3. In **Clients**, create a client of the type **TVs and Limited Input devices**. Copy its Client ID and Client secret: Google shows the secret only once.
+4. On the TV, go to **Settings → Accounts → YouTube** and scan the QR code with your phone, on the same network as the TV. Paste the Client ID and secret into the page it opens.
+5. Go to **Settings → Accounts → YouTube** again, then enter the code it shows at <https://www.google.com/device>. Your app isn't one Google has reviewed, so it says it hasn't verified it: choose **Advanced**, then **Go to** your app's name.
+
+Home+ asks Google only to view your YouTube account. It takes up to 200 of your subscriptions and each one's three newest videos, and shows the 15 newest. A project may spend 10,000 units a day and each channel costs one or two, so the list is fetched when you focus YouTube, no more than every 30 minutes (less often with many subscriptions). **Settings → Accounts → YouTube** signs out; YouTube's Top Shelf then shows its own recommendations again, or what's trending if you've hidden them.
 
 ## Home button
 
@@ -240,6 +255,14 @@ Home+ turns that keybind into a command that opens Home+ only while it's install
 
 If LG Input Hook already has that keybind, it catches the Home button before Home+'s key filter could, so Settings doesn't offer No Flash: you have it already.
 
+### With Home Chooser
+
+[Home Chooser](https://github.com/webosbrew/home-chooser), from the Homebrew Channel, is one app that sets what the Home button opens, whichever launcher you use. While it's installed, Home+ leaves the Home button to it. Home+ no longer opens itself over LG's home screen, when an app closes, after standby or at startup, and Settings no longer offers No Flash, Default Home App or Open Home+ at Startup. Home+ also undoes what it set up for the button: its LG Input Hook keybind for button 773, Default Home App, No Flash (also when it was left on from before an update), and its key filter on webOS 4 and 6 to 9, where Home Chooser's own Home filter goes in the same list. A keybind for button 773 that you make in LG Input Hook while Home Chooser is installed is yours: Home+ leaves it as you made it.
+
+To make Home+ your Home, pick it in Home Chooser, or press OK on **Settings → Remote → Home Button** (it says **Home Chooser**): Home+ asks Home Chooser, and Home Chooser asks you to confirm. The welcome's Home question asks it the same way.
+
+With LG Input Hook, the Settings and Input buttons work as before. Without it, on webOS 4 and 6 to 9 nothing takes those two buttons for Home+, so they open LG's Quick Settings and Input picker. Remove Home Chooser and Home+'s own **Home Button** setting applies again (add the keybind for button 773 again if you used one).
+
 ## OLED protection
 
 A home screen keeps bright, static things in place for hours, so Home+ adds to LG's own Pixel Refresher and Screen Shift:
@@ -261,24 +284,26 @@ Change the timings, or turn any of these off, in **Settings → Display & OLED**
 **If Home+ won't open,** do the same by hand over SSH:
 
 ```sh
-rm -f /var/lib/webosbrew/init.d/50-homeplus /var/lib/webosbrew/homeplus-boot.log
+rm -f /var/lib/webosbrew/init.d/50-homeplus /var/lib/webosbrew/homeplus-boot.log* /var/lib/webosbrew/homeplus-boots.log
 rm -rf /var/lib/homeplus
 luna-send -n 1 luna://com.webos.appInstallService/dev/remove '{"id":"com.github.pbalazaar.homeplus"}'
 ```
 
 If you added the lginputhook keybinds, delete them in the LG Input Hook app.
 
-**If Home+ is removed another way** (from the Homebrew Channel, say), it can't tidy up after itself, but what it leaves behind does nothing. The boot script is a link into Home+'s package, so it goes with Home+, and the Homebrew Channel skips the link left behind. The Home, Settings and Input keybinds check for Home+ first, and without it open LG's home screen, Quick Settings and Input picker, as the buttons do without Home+. Its key filter stays in LG's compositor until the TV restarts, and does the same. What stays, to delete by hand if you like: those keybinds (in the LG Input Hook app), the link and its log (the first line above), and your settings, sign-ins and pictures (`/var/lib/homeplus`). Keybinds you made yourself for other buttons that open Home+ do nothing once it's gone, so delete those too.
+**If Home+ is removed another way** (from the Homebrew Channel, say), it can't tidy up after itself, but what it leaves behind does nothing. The boot script is a link into Home+'s package, so it goes with Home+, and the Homebrew Channel skips the link left behind. The Home, Settings and Input keybinds check for Home+ first, and without it open LG's home screen, Quick Settings and Input picker, as the buttons do without Home+. Its key filter stays in LG's compositor until the TV restarts, and does the same. What stays, to delete by hand if you like: those keybinds (in the LG Input Hook app), the link and its logs (the first line above), and your settings, sign-ins and pictures (`/var/lib/homeplus`). Keybinds you made yourself for other buttons that open Home+ do nothing once it's gone, so delete those too.
 
-If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot scripts after a crash during start-up, so the TV comes back without Home+'s.
+If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot scripts after a crash during start-up, so the TV comes back without Home+'s. Turning the TV off, or restarting it, in the first minute or so after turning it on counts as such a crash too. The next start-up then runs no boot script at all (not Home+'s, not LG Input Hook's, not anyone else's), the Home button opens LG's home screen, and the Homebrew Channel says "Failsafe mode" and offers to reboot. `/var/lib/webosbrew/homeplus-boots.log` shows those start-ups (see Troubleshooting).
 
 ## Troubleshooting
 
 - **Home+ is stuck on a setup screen:** press Try Again. If that doesn't help, these logs on the TV say why:
-  - `/tmp/homeplus-service.log`: the service.
+  - `/tmp/homeplus-service.log`: the service, since it last started (`homeplus-service.log.1`: the time before). A restart of the TV empties `/tmp`.
   - `homeplus-native.log`: the launcher's own log, inside its app sandbox. Find it with `find / -name homeplus-native.log`.
-  - `/var/lib/webosbrew/homeplus-boot.log`: the boot script, at the last start-up.
+  - `/var/lib/webosbrew/homeplus-boot.log`: the boot script, at the last start-up (`homeplus-boot.log.1`: the one before).
+  - `/var/lib/webosbrew/homeplus-boots.log`: every start-up, kept across restarts: when the boot script started and finished, and when the service started.
 - **The Home button still opens LG's home screen:** check **Settings → Remote → Home Button**. If you use lginputhook, restart the TV after changing its keybinds. With No Flash, `/tmp/homeplus-service.log` has a `key filter:` line, with the buttons it takes, whenever Home+ adds or changes its key filter.
+- **Now and then the TV starts without Home+:** look in `/var/lib/webosbrew/homeplus-boots.log`. A start-up whose line says "Home+'s boot script didn't run in this start-up" is one the Homebrew Channel started in failsafe mode (see above), usually because the TV was turned off within a minute of being turned on. Restart the TV once, and give it a minute before turning it off again.
 - **No Continue Watching:** sign in under **Settings → Accounts**, and make sure the app's tile is in the top row.
 - **A streaming app shows a glow, not what's popular:** check **Settings → Accounts → TMDB**, and that the app's name is one TMDB lists for your TV's country.
 - **"No Jellyfin server found":** the TV and the server must be on the same network, with the server's auto-discovery on (it is by default). Or give Home+ its address (see [Jellyfin](#jellyfin)).
@@ -296,17 +321,18 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 **Why does LG's home screen flash when I press Home?** Without [No Flash](#home-button), Home+ can only replace LG's home screen once it has appeared. With it, the Home button opens Home+ directly.
 
-**Why do I need my own TMDB or Trakt key?** Home+ doesn't come with keys of its own, so each TV uses its own. Both are free, and you paste them on your phone from a QR code, with no typing on the TV. Plex, Jellyfin and Stremio need no key.
+**Why do I need my own TMDB, Trakt or Google keys?** Home+ doesn't come with keys of its own, so each TV uses its own. They're free, and you paste them on your phone from a QR code, with no typing on the TV. Plex, Jellyfin and Stremio need no key.
 
 **Does it work on my TV?** Maybe. Besides the author's LG C3 (webOS 9.2.1), people have tried it on an LG C1 (webOS 6) and an LG C4 (webOS 26); other models and versions are untested. [COMPATIBILITY.md](COMPATIBILITY.md) has the list, and a report from your TV, good or bad, adds to it.
 
 ## Privacy and security
 
-- **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin server, and TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key. With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin and Plex artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start a Jellyfin sign-in.
-- **Signing out:** Settings → Accounts signs out of Stremio and ends Home+'s session on your Jellyfin server. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access.
+- **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin server, TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key, and Google (`oauth2.googleapis.com`, `www.googleapis.com`, and `i.ytimg.com` for the videos' pictures) if you sign in to YouTube. With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin and Plex artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start a Jellyfin sign-in.
+- **Signing out:** Settings → Accounts signs out of Stremio, ends Home+'s session on your Jellyfin server, and ends its access to your YouTube account at Google. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access. Google lists your YouTube app on [its security settings page](https://security.google.com/settings/security/permissions), where you can remove its access too.
+- **YouTube:** Home+ uses YouTube API Services, so signing in to YouTube means you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms), and [Google's Privacy Policy](https://policies.google.com/privacy) applies. The videos' list is kept in memory only.
 - **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, and the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB). Both are readable only by root, and **Remove Home+** deletes them.
 - **The local API:** the service runs as root and answers only on `127.0.0.1`. Every request needs a token the service writes into Home+'s app folder, and requests from web pages and other hosts are refused.
-- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB or Trakt), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key and Trakt's Client ID (and an optional older app's Client Secret), nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes.
+- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt or YouTube), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret) and your Google client's ID and secret, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes.
 - **The Control Center over other apps:** its glass is made from frames of the video, which only exist while it's open. They're kept in memory (`/tmp/homeplus-cc`), readable only by root, and deleted when it closes. Nothing is saved or sent anywhere. LG's compositor runs it from Home+'s app folder.
 
 ## Building from source

@@ -1,5 +1,5 @@
-/* Home+ native: signing in to Stremio, Jellyfin, Plex and Trakt, with a code or a QR code, and TMDB's and Trakt's
- * keys, pasted on a phone. */
+/* Home+ native: signing in to Stremio, Jellyfin, Plex, Trakt and YouTube, with a code or a QR code, and the keys
+ * for TMDB, Trakt and YouTube, pasted on a phone. */
 #include <stdio.h>
 #include <string.h>
 
@@ -19,7 +19,7 @@ void on_media_signin(Result *r)
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     const char *err = o ? jstr(o, "error") : "";
     cJSON *pend = o ? cJSON_GetObjectItem(o, "pending") : NULL;
-    int code_shown = S.sheet.open && S.sheet.page == PAGE_SIGNIN;
+    int code_shown = S.sheet.open && S.sheet.page == PAGE_SIGNIN && S.signin_for == src;
     if (o && cJSON_IsTrue(cJSON_GetObjectItem(o, "connected"))) {
         char msg[64];
         snprintf(msg, sizeof msg, "%s connected", SRC_NAME[src]);
@@ -52,6 +52,7 @@ void on_media_signin(Result *r)
             S.sheet_big = text_render(S.f_bold, 96, jstr(pend, "code"), 0, &S.sheet_big_w, &S.sheet_big_h);
             sheet_add("Cancel", ACT_UP, 0, 0);
             S.sheet.page = PAGE_SIGNIN;
+            S.signin_for = src;
             if (S.at_page == PAGE_ACCOUNTS || S.at_page == PAGE_WELCOME) /* Cancel goes back there; from an app's options it closes */
                 S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
         }
@@ -106,6 +107,50 @@ void on_trakt_signin(Result *r)
     cJSON_Delete(o);
 }
 
+/* YouTube sign-in: Google's code, entered on a phone at google.com/device (Google's device flow; the service
+ * asks Google whether it was, and the launcher asks the service) */
+void on_youtube_signin(Result *r)
+{
+    cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
+    const char *err = o ? jstr(o, "error") : "";
+    cJSON *pend = o ? cJSON_GetObjectItem(o, "pending") : NULL;
+    int code_shown = S.sheet.open && S.sheet.page == PAGE_SIGNIN && S.signin_for == ACCOUNT_YOUTUBE;
+    if (o) {
+        S.youtube_configured = cJSON_IsTrue(cJSON_GetObjectItem(o, "configured"));
+        S.youtube_connected = cJSON_IsTrue(cJSON_GetObjectItem(o, "connected"));
+    }
+    if (o && S.youtube_connected) {
+        S.youtube_poll = 0;
+        if (code_shown) signin_close();
+        toast("YouTube connected", 3000);
+        /* its Top Shelf: your subscriptions, once the service has them (it says so: the "featured" event) */
+        for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
+    } else if (cJSON_IsObject(pend)) {
+        if (r->tag == TAG_YOUTUBE_LINK) { /* the code, big, with where to enter it */
+            sheet_open("Connect YouTube");
+            S.toast_until = SDL_GetTicks(); /* "Asking Google for a code…": the sheet takes over */
+            char body[200];
+            snprintf(body, sizeof body, "On your phone or computer, go to %s\nand enter this code:", jstr(pend, "url"));
+            sheet_body(body);
+            tex_free(&S.sheet_big);
+            S.sheet_big = text_render(S.f_bold, 96, jstr(pend, "code"), 0, &S.sheet_big_w, &S.sheet_big_h);
+            sheet_add("Cancel", ACT_UP, 0, 0);
+            S.sheet.page = PAGE_SIGNIN;
+            S.signin_for = ACCOUNT_YOUTUBE;
+            if (S.at_page == PAGE_ACCOUNTS) /* Cancel goes back there */
+                S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
+        }
+        S.youtube_poll = SDL_GetTicks() + 3000;
+    } else {
+        S.youtube_poll = 0;
+        if (code_shown) signin_close();
+        if (err[0]) toast(err, 7000);
+        else if (r->tag == TAG_YOUTUBE_LINK) toast("Couldn\xE2\x80\x99t start the sign-in. Try again.", 5000);
+        else if (code_shown) toast("The code expired. Try again.", 5000);
+    }
+    cJSON_Delete(o);
+}
+
 int source_installed(int src)
 {
     for (int i = 0; i < S.napps; i++)
@@ -115,7 +160,7 @@ int source_installed(int src)
 
 int stremio_installed(void) { return source_installed(SRC_STREMIO); }
 
-/* TMDB's and Trakt's keys: the service's page for them is open, on the local network. Its link, as a QR code
+/* TMDB's, Trakt's and YouTube's keys: the service's page for them is open, on the local network. Its link, as a QR code
  * (only: the address itself is long and unreadable):
  * the phone pastes them there, and the service says when they're in (the "keys" event). */
 void on_keys(Result *r)
@@ -133,7 +178,7 @@ void on_keys(Result *r)
     int parent = S.at_page == PAGE_ACCOUNTS || S.at_page == PAGE_WELCOME ? S.at_page : 0, parent_index = S.at_index;
     sheet_open("Add Keys on Your Phone");
     sheet_body("Scan this with your phone, on the same network as the TV,\n"
-               "and paste your TMDB key, or Trakt\xE2\x80\x99s Client ID.");
+               "and paste your keys for TMDB, Trakt or YouTube.");
     S.qr_gen++;
     S.sheet_qr_s = 360;
     net_get_image("/api/keys/qr", TAG_QR, 0, S.qr_gen, 0, 0, 0, PRIO_NOW);
@@ -142,17 +187,19 @@ void on_keys(Result *r)
     S.sheet.parent = parent, S.sheet.parent_index = parent_index;
 }
 
-/* the keys are in (or the page closed): TMDB's popular titles and Trakt's sign-in can go ahead */
+/* the keys are in (or the page closed): TMDB's popular titles, and Trakt's and YouTube's sign-ins, can go ahead */
 void on_keys_status(Result *r)
 {
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     if (!o) return;
     int tmdb = cJSON_IsTrue(cJSON_GetObjectItem(o, "tmdb")), trakt = cJSON_IsTrue(cJSON_GetObjectItem(o, "trakt"));
+    int youtube = cJSON_IsTrue(cJSON_GetObjectItem(o, "youtube"));
     cJSON_Delete(o);
     if (tmdb && !S.tmdb_configured) /* just set up: ask again about apps that had nothing */
         for (int i = 0; i < S.napps; i++) if (S.apps[i].feat == 3) S.apps[i].feat = 0;
     S.tmdb_configured = tmdb;
     S.trakt_configured = trakt;
+    S.youtube_configured = youtube;
     if (S.sheet.open && S.sheet.page == PAGE_KEYS) {
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index); /* its row says so now */
         else sheet_dismiss();

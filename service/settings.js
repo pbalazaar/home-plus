@@ -5,7 +5,8 @@
  * codes, Hidden Apps, Remove Home+) opens Home+ on its page.
  *
  * A row's kind: step (OK, Left and Right change it), check (a choice: OK picks it), tint (colours: Left and
- * Right pick one), home (OK opens Home+ on `page`), app (OK opens `app`).
+ * Right pick one), home (OK opens Home+ on `page`), app (OK opens `app`). A row that `closes` closes the
+ * panel once it's done: what it opens comes up under the panel (Home Chooser's question, for Home Button).
  */
 'use strict';
 
@@ -23,10 +24,11 @@ const APPS_MS = 60000; /* how long a look at the TV's apps is good for */
 const CLIENTS = { 'org.litefin.app': 'jellyfin', 'org.moonfin.webos': 'jellyfin', 'com.breezyfin.app': 'jellyfin', 'com.ocenfin.app': 'jellyfin',
   'com.beb.plxnative': 'plex' };
 
-// the sign-in an app's Top Shelf uses, as the launcher works it out (util.c: media_source)
+// the sign-in an app's Top Shelf uses, as the launcher works it out (util.c: media_source; YouTube's by its id, settings.c)
 function source(app) {
   const name = `${app.id} ${app.title}`.toLowerCase();
   if (CLIENTS[app.id]) return CLIENTS[app.id];
+  if (app.id === 'youtube.leanback.v4') return 'youtube'; /* (your subscriptions, in its Top Shelf) */
   return name.includes('stremio') ? 'stremio' : name.includes('jellyfin') ? 'jellyfin' : name.includes('plex') || app.id === 'cdp-30' ? 'plex' : '';
 }
 
@@ -45,22 +47,26 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
   const onOff = (id, label, on, desc, key) => step(id, label, on ? 'On' : 'Off', desc, () => setPrefs({ [key]: !on }));
 
   function remote(h) {
-    const on = h.mode !== 'off', rows = [
-      step('homeButton', 'Home Button', on ? 'Opens Home+' : 'Opens LG Home', 'Home+ in place of LG’s home screen, after apps too.',
-        () => setHome({ mode: on ? 'off' : h.noFlashAvailable ? 'redirect' : 'watch', asked: true }))
-    ];
-    rows.push(step('defaultHome', 'Default Home App', h.defaultHomeEnabled ? 'Home+' : 'LG Home',
-      h.defaultHomeAvailable ? 'Use Home+ as the TV’s default Home app. LG Home stays available.' : h.defaultHomeReason || 'Default Home+ isn’t available on this TV.',
-      () => {
-        if (!h.defaultHomeEnabled && !h.defaultHomeAvailable) throw new Error(h.defaultHomeReason || 'Default Home+ isn’t available on this TV.');
-        return setHome({ defaultHome: !h.defaultHomeEnabled });
-      }));
-    rows.push(step('startupHome', 'Open Home+ at Startup', h.startupEnabled ? 'On' : 'Off',
-      'Open Home+ after the TV starts. Off follows the TV’s own startup behaviour.',
-      () => setHome({ startupEnabled: !h.startupEnabled })));
-    if (on && h.noFlashAvailable && !h.defaultHomeEnabled) {
-      rows.push(step('noFlash', 'No Flash', h.noFlashActive ? 'On' : 'Off', 'LG’s home screen never shows, not even for a moment.',
-        () => setHome({ mode: h.mode === 'watch' ? 'redirect' : 'watch' })));
+    const on = h.mode !== 'off', chooser = h.mode === 'chooser', rows = [];
+    if (chooser) { /* Home Chooser sets what the Home button opens: OK asks it to use Home+ (a check: nothing to step through) */
+      rows.push({ id: 'homeButton', kind: 'check', label: 'Home Button', value: 'Home Chooser', desc: 'Home Chooser sets what it opens. OK asks it to use Home+.',
+        on: false, closes: true, set: () => setHome({ chooser: true }) });
+    } else {
+      rows.push(step('homeButton', 'Home Button', on ? 'Opens Home+' : 'Opens LG Home', 'Home+ in place of LG’s home screen, after apps too.',
+        () => setHome({ mode: on ? 'off' : h.noFlashAvailable ? 'redirect' : 'watch', asked: true })));
+      rows.push(step('defaultHome', 'Default Home App', h.defaultHomeEnabled ? 'Home+' : 'LG Home',
+        h.defaultHomeAvailable ? 'Use Home+ as the TV’s default Home app. LG Home stays available.' : h.defaultHomeReason || 'Default Home+ isn’t available on this TV.',
+        () => {
+          if (!h.defaultHomeEnabled && !h.defaultHomeAvailable) throw new Error(h.defaultHomeReason || 'Default Home+ isn’t available on this TV.');
+          return setHome({ defaultHome: !h.defaultHomeEnabled });
+        }));
+      rows.push(step('startupHome', 'Open Home+ at Startup', h.startupEnabled ? 'On' : 'Off',
+        'Open Home+ after the TV starts. Off follows the TV’s own startup behaviour.',
+        () => setHome({ startupEnabled: !h.startupEnabled })));
+      if (on && h.noFlashAvailable && !h.defaultHomeEnabled) {
+        rows.push(step('noFlash', 'No Flash', h.noFlashActive ? 'On' : 'Off', 'LG’s home screen never shows, not even for a moment.',
+          () => setHome({ mode: h.mode === 'watch' ? 'redirect' : 'watch' })));
+      }
     }
     if (h.settingsKey.available) { /* Home+'s key filter or LG Input Hook catches the keys */
       rows.push(step('settingsButton', 'Settings Button', h.settingsKey.on ? 'Control Center' : 'LG Quick Settings', 'The Control Center, over other apps too.',
@@ -68,8 +74,9 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
       rows.push(step('inputButton', 'Input Button', h.inputKey.on ? 'Home+ Inputs' : 'LG Input Picker', 'The Control Center’s inputs, over other apps too.',
         () => setHome({ inputKey: !h.inputKey.on })));
     }
-    const body = !h.noFlashAvailable && !h.settingsKey.available
-      ? 'On this TV, LG Input Hook from Homebrew Channel opens Home+\nwithout LG’s home screen showing first (see the README).' : '';
+    const body = h.settingsKey.available ? ''
+      : chooser ? 'LG Input Hook from Homebrew Channel lets the Settings and\nInput buttons open Home+’s Control Center (see the README).'
+        : !h.noFlashAvailable ? 'On this TV, LG Input Hook from Homebrew Channel opens Home+\nwithout LG’s home screen showing first (see the README).' : '';
     return { rows, body };
   }
 
@@ -124,6 +131,11 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     for (const [src, label] of [['jellyfin', 'Jellyfin'], ['plex', 'Plex']]) {
       if (has(src)) rows.push(inHome(src, label, a[src].connected ? 'Connected' : 'Not Connected', 'What you’re partway through on your server.', 'accounts'));
     }
+    const yt = a.youtube || {};
+    if (yt.connected || installed.has('youtube')) {
+      rows.push(inHome('youtube', 'YouTube', yt.connected ? 'Connected' : yt.configured ? 'Not Connected' : 'Not Set Up',
+        'New videos from your subscriptions, in YouTube’s Top Shelf.', 'accounts'));
+    }
     rows.push(inHome('tmdb', 'TMDB', a.tmdb.configured ? 'Set Up' : 'Not Set Up', 'What’s popular on your streaming apps.', 'accounts'));
     return { rows, body: 'Each app’s Continue Watching, or what’s popular on it, shows when you focus it in the top row.' };
   }
@@ -131,7 +143,8 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
   const about = () => ({
     rows: [Object.assign(inHome('remove', 'Remove Home+', '', 'Undoes everything Home+ set up, then uninstalls it.', 'about'), { destructive: true })],
     body: `Home+ ${version}, ${elevated() ? 'set up with Homebrew Channel' : 'not set up yet'}\nMIT licence · github.com/pbalazaar/home-plus\n` +
-      'Not affiliated with LG, Apple, Stremio, Trakt, Jellyfin or Plex.\nUses the TMDB API but is not endorsed or certified by TMDB.'
+      'Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\nUses the TMDB API but is not endorsed or certified by TMDB.\n' +
+      'Uses YouTube API Services: youtube.com/t/terms'
   });
 
   // The TV's apps, for Accounts and TV Settings: they don't change while a panel's open, and each key press

@@ -1,4 +1,4 @@
-/* TMDB's and Trakt's keys, pasted on a phone: the launcher opens the keys page and shows its link as a QR code;
+/* TMDB's key, and Trakt's and YouTube's clients, pasted on a phone: the launcher opens the keys page and shows its link as a QR code;
  * the page is on the local network, at a path no one can guess, until the keys are saved. The real service, with a
  * stand-in TMDB that takes any key but "bad". */
 'use strict';
@@ -62,7 +62,7 @@ test('qr: a link becomes a QR code of the right size, as a PNG', () => {
 });
 
 test('keys: closed until the launcher opens it; then a link with 128 random bits, and its QR code', async () => {
-  assert.deepEqual((await call('GET', '/api/keys')).json, { open: false, url: '', tmdb: false, trakt: false });
+  assert.deepEqual((await call('GET', '/api/keys')).json, { open: false, url: '', tmdb: false, trakt: false, youtube: false });
   assert.equal((await call('GET', '/api/keys/qr')).status, 404);
   assert.equal((await call('POST', '/api/keys/open', { auth: false })).status, 403, 'only the launcher opens it');
   const st = (await call('POST', '/api/keys/open')).json;
@@ -76,33 +76,43 @@ test('keys: closed until the launcher opens it; then a link with 128 random bits
   assert.equal(page.status, 200);
   assert.match(page.html, /name="tmdbKey"/);
   assert.match(page.html, /name="traktClientSecret"/);
+  assert.match(page.html, /name="youtubeClientId"/);
+  assert.match(page.html, /name="youtubeClientSecret"/);
 });
 
-test('keys: a key TMDB turns down, or a Trakt Secret without an ID, isn\'t kept, and the page stays open', async () => {
+test('keys: a key TMDB turns down, a Trakt Secret without an ID, or a YouTube client that isn\'t Google\'s or has no secret, isn\'t kept, and the page stays open', async () => {
   const { url } = (await call('GET', '/api/keys')).json;
   let r = await fetchPage(url, { tmdbKey: 'bad' });
   assert.match(r.html, /TMDB didn(&#39;|')t accept that key/);
   r = await fetchPage(url, { traktClientSecret: 'old-secret' });
   assert.match(r.html, /needs a Client ID/);
+  r = await fetchPage(url, { youtubeClientId: 'AIzaSyAnApiKeyInstead', youtubeClientSecret: 'secret' });
+  assert.match(r.html, /YouTube: That isn(&#39;|’)t a Google OAuth Client ID/);
+  r = await fetchPage(url, { youtubeClientId: '123-abc.apps.googleusercontent.com' });
+  assert.match(r.html, /YouTube needs the client(&#39;|’)s secret too/);
   r = await fetchPage(url, {});
   assert.match(r.html, /Nothing to save/);
-  assert.deepEqual((await call('GET', '/api/keys')).json, { open: true, url, tmdb: false, trakt: false });
+  assert.deepEqual((await call('GET', '/api/keys')).json, { open: true, url, tmdb: false, trakt: false, youtube: false });
 });
 
 test('keys: saved, the launcher hears of it, and the link stops working', async () => {
   const { url } = (await call('GET', '/api/keys')).json;
   const waiting = call('GET', '/api/events');
-  const r = await fetchPage(url, { tmdbKey: ' good-key ', traktClientId: 'id<script>' });
+  const r = await fetchPage(url, { tmdbKey: ' good-key ', traktClientId: 'id<script>',
+    youtubeClientId: ' 123-abc.apps.googleusercontent.com ', youtubeClientSecret: ' GOCSPX-secret ' });
   assert.match(r.html, /TMDB key saved/);
   assert.match(r.html, /Trakt saved/);
+  assert.match(r.html, /YouTube saved/);
   assert.ok(!r.html.toLowerCase().includes('<script'), 'what was pasted isn\'t put in the page');
   assert.deepEqual((await waiting).json, { events: ['keys'] });
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config', 'config.json'), 'utf8'));
   assert.equal(cfg.tmdbKey, 'good-key');
   assert.equal(cfg.traktClientId, 'id<script>');
   assert.equal(cfg.traktClientSecret, '');
+  assert.equal(cfg.youtubeClientId, '123-abc.apps.googleusercontent.com');
+  assert.equal(cfg.youtubeClientSecret, 'GOCSPX-secret');
   await new Promise((res) => setTimeout(res, 800));
-  assert.deepEqual((await call('GET', '/api/keys')).json, { open: false, url: '', tmdb: true, trakt: true });
+  assert.deepEqual((await call('GET', '/api/keys')).json, { open: false, url: '', tmdb: true, trakt: true, youtube: true });
   await assert.rejects(fetchPage(url), 'closed');
 });
 

@@ -100,7 +100,8 @@ function logged(file) {
  * call() for requests as the launcher makes them (token, Host 127.0.0.1) unless told otherwise, and stop().
  * Test files run in parallel: another's service or server can take the port freePort() found before
  * this one listens on it. The service then only logs that it couldn't (on the TV, the old Home+'s
- * service has its port), and is started again on another port. */
+ * service has its port), and is started again on another port. env.HOMEPLUS_PORT: that port, as the
+ * TV's is always the same (a service started again on the one an earlier start had). */
 async function startService(dir, env = {}) {
   const logFile = env.HOMEPLUS_LOG || path.join(dir, 'service.log');
   for (let tries = 1; ; tries++) {
@@ -115,7 +116,7 @@ async function startService(dir, env = {}) {
 /* One try at startService. The service is asked whether it's up only once its log says it listens:
  * till then, whoever has its port would answer. */
 async function launch(dir, env, logFile) {
-  const port = await freePort();
+  const port = env.HOMEPLUS_PORT ? Number(env.HOMEPLUS_PORT) : await freePort();
   const child = spawn(process.env.HOMEPLUS_SERVICE_NODE || process.execPath,
     [path.join(ROOT, 'tools/native-preview/harness.js'), dir, path.join(ROOT, 'service')], {
       env: Object.assign({}, process.env, {

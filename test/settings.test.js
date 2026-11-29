@@ -119,6 +119,7 @@ test('settings: the Remote page asks for what the launcher\'s buttons ask for', 
 
   const off = setup({ home: { mode: 'off' } });
   assert.equal((await off.row('remote', 'homeButton')).value, 'Opens LG Home');
+  assert.equal((await off.row('remote', 'homeButton')).closes, undefined, 'it changes here: the panel stays');
   assert.equal(await off.row('remote', 'noFlash'), undefined, 'No Flash is for a Home button that\'s Home+\'s');
   await off.settings.act('homeButton', 1);
   assert.deepEqual(off.homeAsked, [{ mode: 'redirect', asked: true }], 'on, with No Flash where the TV has it');
@@ -133,6 +134,21 @@ test('settings: on a TV where nothing catches the keys, the Remote page says wha
   const remote = await page('remote');
   assert.deepEqual(remote.rows.map((r) => r.id), ['homeButton', 'defaultHome', 'startupHome']);
   assert.match(remote.body, /LG Input Hook/);
+});
+
+test('settings: with Home Chooser, the Remote page asks it for Home+, and has none of Home+\'s own Home rows', async () => {
+  const t = setup({ home: { mode: 'chooser', noFlashAvailable: false, defaultHomeAvailable: true } });
+  const remote = await t.page('remote');
+  assert.deepEqual(remote.rows.map((r) => r.id), ['homeButton', 'settingsButton', 'inputButton']);
+  const button = await t.row('remote', 'homeButton');
+  assert.deepEqual([button.kind, button.value], ['check', 'Home Chooser'], 'OK asks; there\'s nothing to step through');
+  assert.equal(button.closes, true, 'and the panel closes once it has: Home Chooser\'s question opens under it');
+  await t.settings.act('homeButton', 1);
+  assert.deepEqual(t.homeAsked, [{ chooser: true }]);
+  assert.equal(remote.body, '');
+  const bare = await setup({ home: { mode: 'chooser', noFlashAvailable: false, settingsKey: { available: false, on: false } } }).page('remote');
+  assert.deepEqual(bare.rows.map((r) => r.id), ['homeButton']);
+  assert.match(bare.body, /LG Input Hook/, 'the Settings and Input buttons need it there');
 });
 
 test('settings: default Home and startup use separate confirmed actions', async () => {
@@ -191,6 +207,13 @@ test('settings: Accounts lists the sign-ins this TV has apps for, and each opens
   assert.deepEqual(await ids({ apps: [{ id: 'io.strem.tv', title: 'Stremio' }, { id: 'org.moonfin.webos', title: 'Moonfin' }, { id: 'cdp-30', title: 'Plex' }] }),
     ['stremio', 'trakt', 'jellyfin', 'plex', 'tmdb'], 'by name, by id, and the other clients the launcher knows');
   assert.deepEqual(await ids({ accounts: { jellyfin: { connected: true } } }), ['trakt', 'jellyfin', 'tmdb'], 'signed in, it stays with its app gone');
+  const youtube = [{ id: 'youtube.leanback.v4', title: 'YouTube' }];
+  assert.deepEqual(await ids({ apps: youtube }), ['trakt', 'youtube', 'tmdb'], 'YouTube, with its app here');
+  assert.deepEqual(await ids({ accounts: { youtube: { connected: true } } }), ['trakt', 'youtube', 'tmdb'], 'or signed in');
+  assert.deepEqual(await ids({ apps: [{ id: 'com.google.youtube.kids', title: 'YouTube Kids' }] }), ['trakt', 'tmdb'], 'by its id');
+  const yt = async (account) => (await setup({ apps: youtube, accounts: { youtube: account } }).row('accounts', 'youtube')).value;
+  assert.deepEqual([await yt({}), await yt({ configured: true }), await yt({ configured: true, connected: true })],
+    ['Not Set Up', 'Not Connected', 'Connected']);
 
   const { page } = setup({ apps: [{ id: 'io.strem.tv', title: 'Stremio' }], accounts: { stremio: { connected: true }, trakt: { configured: true, connected: false }, tmdb: { configured: true } } });
   const accounts = await page('accounts');
