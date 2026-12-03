@@ -11,7 +11,7 @@
  *   input.c     keys, the pointer, focus                    idle.c     the idle wait, OLED care, offscreen
  *   draw.c      shared drawing, the home screen             tiles.c    an icon's logo and cover
  *   util.c      small helpers                               perf.c     frame timing (off unless asked)
- *   origin.c    Stremio Origin: paired, it plays its titles
+ *   origin.c    Stremio Origin: pairing, for its titles from their start
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -115,7 +115,7 @@ enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_COUNT };
 #define ACCOUNT_YOUTUBE (SRC_COUNT + 2) /* Settings -> Accounts: YouTube's sign-in (SRC_COUNT: Trakt's) */
 #define YOUTUBE_APP "youtube.leanback.v4" /* its Top Shelf has your subscriptions, signed in */
 #define ACCOUNT_STREMIO_ORIGIN (SRC_COUNT + 3) /* Settings -> Accounts: Home+ paired with Stremio Origin */
-#define STREMIO_ORIGIN_APP "tv.stremioorigin.app" /* a Stremio for webOS that plays what Home+ names, paired (origin.c) */
+#define STREMIO_ORIGIN_APP "tv.stremioorigin.app" /* a Stremio for webOS that opens a title Home+ names (origin.c) */
 
 /* Control Center, like tvOS's: opened from the clock, its controls float under it on the
  * right, on Apple's grid of four round-button-sized units (91 px, 20 px apart). Which
@@ -217,7 +217,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_PAGE, ACT_CLOCK, ACT_DIM, ACT_OFF, ACT_ORBIT, ACT_CALM, ACT_HIDDEN, ACT_SETTINGS_KEY, ACT_INPUT_KEY,
                ACT_ICON_LOOK, ACT_ICON_TINT,
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
-               ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_OPEN, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET } Action;
+               ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -321,8 +321,9 @@ typedef struct {
     int youtube_configured, youtube_connected; /* YouTube: its Google client is in (the keys page), signed in */
     Uint32 youtube_poll; /* while showing Google's code: next status check */
     /* Stremio Origin (origin.c): Home+ is paired with it; it was asked for a code (Home+ asks for it when it's back),
-     * at origin_asked_at; the card OK was on, played once they're paired; the code sheet's digits typed, its
-     * focused key (0: "1", 9: "0"), its code on the way; where its Cancel goes (Accounts, or 0: closed) */
+     * at origin_asked_at; the card whose Play From Beginning asked, played from its start once they're paired; the
+     * code sheet's digits typed, its focused key (0: "1", 9: "0"), its code on the way; where its Cancel goes
+     * (Accounts, or 0: closed) */
     int origin_paired, origin_pairing, origin_sending, origin_key, origin_parent, origin_parent_index;
     Uint32 origin_asked_at;
     char origin_title[64], origin_typed[5];
@@ -761,9 +762,8 @@ void run_action(Action act, int arg, const char *id);
 /* origin.c */
 #define CODE_BOX_H 124 /* the code sheet: a digit's box, and the row of keys under the boxes */
 int is_stremio_origin(const App *a);
-void origin_ok(const App *a, const RailItem *it);
+void origin_offer(const char *id);
 void origin_pair(const char *title);
-void origin_open(const char *title);
 void origin_back(void);
 int origin_key(SDL_Keycode k, int digit);
 void origin_type(void);

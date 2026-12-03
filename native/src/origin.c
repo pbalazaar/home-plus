@@ -1,9 +1,10 @@
-/* Home+ native: Stremio Origin (tv.stremioorigin.app, github.com/stremio-origin/webos), a Stremio for webOS whose phone
- * remote can name a title for it to play. Home+ pairs with it as a phone does: the service opens it and asks for a
- * code, which it shows at the top of its screen; once the owner presses Home, Home+ asks for that code, typed on a
- * row of keys like tvOS's (or with the remote's number keys). Paired, OK on a card in its Top Shelf (Stremio's
- * Continue Watching) plays the title there, from where it was left; hold OK: from its start. The service does the
- * talking (service/stremio-origin.js). */
+/* Home+ native: Stremio Origin (tv.stremioorigin.app, github.com/stremio-origin/webos), a Stremio for webOS. OK on a
+ * card in its Top Shelf (Stremio's Continue Watching) opens the title there as the app's own Continue Watching card
+ * does, by a link the app reads at launch: no pairing (resume_title; the service has the app open it). That link can't
+ * say "from the start", but the app's phone remote can: hold OK's Play From Beginning goes through its receiver, once
+ * Home+ is paired with it as a phone is. The service opens it and asks for a code, which it shows at the top of its
+ * screen; once the owner presses Home, Home+ asks for that code, typed on a row of keys like tvOS's (or with the
+ * remote's number keys). The service does the talking (service/stremio-origin.js). */
 #include <stdio.h>
 #include <string.h>
 
@@ -50,26 +51,25 @@ static void code_sheet(const char *note)
     S.sheet.parent_index = S.origin_parent_index;
 }
 
-/* OK on a card in its Top Shelf: paired, the title plays there; else Home+ offers to pair, or just to open it */
-void origin_ok(const App *a, const RailItem *it)
+/* Play From Beginning on a card in its Top Shelf (id: its title), not paired: Home+ offers to pair, and then plays it
+ * from its start (on_origin) */
+void origin_offer(const char *id)
 {
-    if (S.origin_paired) {
-        resume_title(a, it->id, 0);
-        return;
-    }
-    char name[ID_LEN], t[ID_LEN + 8];
-    sheet_open(it->name);
-    sheet_body("Home+ can play it in Stremio Origin from where you left off,\n"
+    const char *name = "Play From Beginning";
+    for (int i = 0; i < S.nrail; i++)
+        if (!strcmp(S.rail[i].id, id)) {
+            name = S.rail[i].name;
+            break;
+        }
+    sheet_open(name);
+    sheet_body("Home+ can play it in Stremio Origin from the beginning,\n"
                "once they\xE2\x80\x99re paired: Stremio Origin shows a code to type here.");
-    sheet_add_app("Pair With Stremio Origin", ACT_SO_PAIR, it->id, 0);
-    short_title(a, name, sizeof name);
-    snprintf(t, sizeof t, "Open %s", name);
-    sheet_add_app(t, ACT_SO_OPEN, it->id, 0);
+    sheet_add_app("Pair With Stremio Origin", ACT_SO_PAIR, id, 0);
     sheet_add("Cancel", ACT_CANCEL, 0, 0);
 }
 
-/* The service opens Stremio Origin and asks it for a code (title: the card to play once paired, "" from Accounts);
- * Home+ asks for that code when it's back in front (origin_back) */
+/* The service opens Stremio Origin and asks it for a code (title: the card to play from its start once paired, ""
+ * from Accounts); Home+ asks for that code when it's back in front (origin_back) */
 void origin_pair(const char *title)
 {
     snprintf(S.origin_title, sizeof S.origin_title, "%s", title ? title : "");
@@ -80,19 +80,6 @@ void origin_pair(const char *title)
     net_post("/api/stremio-origin/pair", "{}", TAG_SO_PAIR);
     S.away = 1;
     toast("Opening Stremio Origin\xE2\x80\xA6", 6000);
-}
-
-/* Not paired, and not pairing: it opens, and says where the title is, as on any Continue Watching card */
-void origin_open(const char *title)
-{
-    App *a = app_by_id(STREMIO_ORIGIN_APP);
-    if (!a) return;
-    for (int i = 0; i < S.nrail; i++)
-        if (!strcmp(S.rail[i].id, title)) {
-            open_at_title(a, S.rail[i].name);
-            return;
-        }
-    launch(a->id, NULL); /* (the title has left the carousel since) */
 }
 
 /* Back in front, a code asked for: the service says whether Stremio Origin shows one (it may still be starting) */
@@ -190,7 +177,7 @@ void on_origin(Result *r)
         S.origin_paired = 1;
         S.origin_pairing = S.origin_sending = 0;
         code_done();
-        if (a && S.origin_title[0]) resume_title(a, S.origin_title, 0); /* the card OK was on, played now */
+        if (a && S.origin_title[0]) resume_title(a, S.origin_title, 1); /* the card's Play From Beginning, now */
         else toast("Stremio Origin paired", 3000);
         S.origin_title[0] = 0;
     } else if (!strcmp(err, "wrong")) { /* it's still asking: typed again */

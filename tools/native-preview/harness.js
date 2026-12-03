@@ -352,6 +352,8 @@ const DESC = {
   hdrDynamicToneMapping: ['on', 'off', 'HGIG']
 };
 let moved = 0; /* frames of moving video so far (capture.json, below) */
+const running = process.env.HOMEPLUS_PREVIEW_RUNNING === undefined ? null : process.env.HOMEPLUS_PREVIEW_RUNNING.split(',').filter(Boolean);
+const versions = JSON.parse(process.env.HOMEPLUS_PREVIEW_APP_VERSIONS || '{}');
 global.__stubLuna = (uri, params) => {
   if (uri.endsWith('/power/getPowerOnReason') && process.env.HOMEPLUS_PREVIEW_POWER_REASON) {
     const answer = { returnValue: true, reason: process.env.HOMEPLUS_PREVIEW_POWER_REASON };
@@ -441,8 +443,17 @@ global.__stubLuna = (uri, params) => {
     const m = /^luna:\/\/org\.webosbrew\.piccap\.service\/(start|stop)$/.exec(uri);
     if (m) { ambient.capture = m[1] === 'start'; return { returnValue: true }; }
   }
-  // Recents: Netflix, YouTube and Spotify were opened; webOS also runs Disney+ in the background
-  if (uri.endsWith('/running')) return { returnValue: true, running: ['netflix', YOUTUBE, 'spotify', 'disney'].map((id) => ({ id })) };
+  // HOMEPLUS_PREVIEW_APP_VERSIONS (tests): {"<app id>": "<version>"}, as getAppInfo gives an app's
+  if (uri.endsWith('/getAppInfo') && versions[params.id]) return { returnValue: true, appInfo: { id: params.id, version: versions[params.id] } };
+  // Recents: Netflix, YouTube and Spotify were opened; webOS also runs Disney+ in the background.
+  // HOMEPLUS_PREVIEW_RUNNING (tests): the apps it runs instead, and one of them closed stops, HOMEPLUS_PREVIEW_QUIT_MS
+  // later (as an app takes a moment to quit), or never ("never": one that won't)
+  if (running && uri === 'luna://com.webos.applicationManager/closeByAppId') {
+    const ms = process.env.HOMEPLUS_PREVIEW_QUIT_MS;
+    if (ms !== 'never') setTimeout(() => { if (running.indexOf(params.id) >= 0) running.splice(running.indexOf(params.id), 1); }, Number(ms) || 0);
+    return { returnValue: true };
+  }
+  if (uri.endsWith('/running')) return { returnValue: true, running: (running || ['netflix', YOUTUBE, 'spotify', 'disney']).map((id) => ({ id })) };
   return null;
 };
 if (HOME_MODEL) {

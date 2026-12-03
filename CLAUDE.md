@@ -19,8 +19,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `keyfilter.js`, with `reload-guard.js` for the Quick Settings a change to the filters' list can bring up, see
   Known TV quirks; and an app that quits brings Home+ at once, see Known TV quirks), settings
   apps, recents, and Continue Watching from
-  Stremio + Trakt (`service.js`, `trakt.js`; OK on a card plays it in Stremio Origin once they're paired,
-  `stremio-origin.js` and the launcher's `origin.c`, see Known TV quirks), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
+  Stremio + Trakt (`service.js`, `trakt.js`; OK on a card opens it in Stremio Origin by its launch link, and Play
+  From Beginning plays it there once they're paired, `stremio-origin.js` and the launcher's `origin.c`, see Known TV
+  quirks), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
   on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`), or an app's own recommendations from LG's
   `getAllContents` (`recommendations.js`; hold OK on the app, Hide Recommendations: prefs
   `hiddenRecommendations`, its ids, and TMDB's are shown instead), or, signed in, new videos from the owner's
@@ -164,7 +165,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
   one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer,
   `HOMEPLUS_PREVIEW_NO_APPS` has webOS list no apps, `HOMEPLUS_PREVIEW_LAUNCH_REFUSED` names an app that won't
-  open, and with `HOMEPLUS_PREVIEW_LAUNCH_FRONT` an app that opens comes to the front.
+  open, and with `HOMEPLUS_PREVIEW_LAUNCH_FRONT` an app that opens comes to the front. `HOMEPLUS_PREVIEW_RUNNING`
+  (ids, comma-separated) is what webOS runs, and one closed stops `HOMEPLUS_PREVIEW_QUIT_MS` later (or "never");
+  `HOMEPLUS_PREVIEW_APP_VERSIONS` (`{"<id>": "<version>"}`) is what `getAppInfo` gives as their versions.
   `tools/native-preview/glass-test.sh <art.jpg> <out.png>` renders a glass test card.
   `tools/native-preview/compare-screens.py <before> <after>` compares two folders of preview shots, for a change
   that should draw the same: it leaves out the clock, and allows the few scenes caught mid-animation the difference two
@@ -352,9 +355,19 @@ appears in your own SSH command line** — it kills the session. Use:
   tested, cold and warm). Its files are encrypted LG Store content; don't try to work around
   that. Continue Watching opens Stremio and the service shows a system toast
   (`com.webos.notification/createToast`) naming the title.
-- Stremio Origin (`tv.stremioorigin.app` 1.1.1, github.com/stremio-origin/webos, native and GPL, from Homebrew
-  Channel; the C3's Stremio since 2026-11, in place of io.strem.tv) reads one launch parameter, `{"cast": 1}` (no
-  trailer behind what plays), but its phone remote can name a title: a WebSocket receiver on 127.0.0.1:8765 while
+- Stremio Origin (`tv.stremioorigin.app`, github.com/stremio-origin/webos, native and GPL, from Homebrew Channel;
+  the C3's Stremio since 2026-11, in place of io.strem.tv). Since 1.2.0 (upstream's answer to issue #129) it opens a
+  title named at its launch, `{"contentTarget": "stremio:///detail/<type>/<id>[/<videoId>]"}` (in `parameters`), as
+  its own Continue Watching card does (`launch_link_tick`, `app_open_item`: the stream it kept, from its place; else
+  its best stream, else the page); a title not in its Continue Watching opens on its page (`app_open_external`). It
+  acts once its Home is up, after Who's watching (two profiles or more) and Welcome. It matches the ids as text (no
+  %-escapes; the link is split at "/" and under 400 characters), so a film goes without its video (its card may
+  keep none). It reads the link from its first argument only: webOS brings a running app back without it, so
+  `stremio-origin.js` closes a running one (`closeByAppId`) and launches it once `running` no longer lists it (8 s
+  at most). OK on a card takes this route, paired or not; an app older than 1.2 (`getAppInfo`'s version) reads no
+  link, and OK goes through the receiver below, paired. The link can't say "from the start". Its other launch
+  parameter, `{"cast": 1}`, skips its trailer behind what plays (and Who's watching: so never with a link).
+  Its phone remote can name a title too: a WebSocket receiver on 127.0.0.1:8765 while
   it runs, in the background too (`src/core/cast.c`, `castlink.c`; UDP 8766 answers discovery). It takes the LAN
   and 127.x, four clients at once, whose frames must be masked; it pings after 20 s of quiet and drops a client
   after 60 (10 for one that never upgraded). `{"t":"pair"}` puts a 4-digit code on a pill at the top of its screen,
@@ -370,7 +383,7 @@ appears in your own SSH command line** — it kills the session. Use:
   typed on the row of keys paired them (the remote's number keys type it too), and a film resumed at its place
   (660 s asked; the app kept 675 s a few seconds in). Its "previews first" (Settings > Playback) holds a film until
   that share of its seek previews is made: 68 s there, with the first frame held; OK starts it at once.
-  github.com/stremio-origin/webos/issues/129 asks for a launch parameter that opens a title as its card does.
+  Home+ uses the receiver for Play From Beginning (hold OK), paired; unpaired, that offers to pair first.
 - Jellyfin's LG app (`org.jellyfin.webos` 1.2.2) reads no launch parameters (it loads the server's jellyfin-web in
   an iframe), but it obeys its server, so OK on a card goes through that (`/api/resume`, `playOnTV` in `jellyfin.js`):
   `POST /Sessions/<id>/Playing?playCommand=PlayNow&itemIds=&startPositionTicks=` played about 2 s later, first time

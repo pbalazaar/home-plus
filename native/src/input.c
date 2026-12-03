@@ -78,12 +78,9 @@ static void activate(void)
     if (S.zone == 1) {
         App *a = item_app(S.focus);
         if (a && S.rail_index < S.nrail) {
-            if (S.rail_source == SRC_JELLYFIN) { /* its server can send its app to a title */
+            /* its server can send Jellyfin's app to a title, and Stremio Origin opens one named at its launch */
+            if (S.rail_source == SRC_JELLYFIN || (S.rail_source == SRC_STREMIO && is_stremio_origin(a))) {
                 resume_title(a, S.rail[S.rail_index].id, 0);
-                return;
-            }
-            if (S.rail_source == SRC_STREMIO && is_stremio_origin(a)) { /* paired, it plays the title itself */
-                origin_ok(a, &S.rail[S.rail_index]);
                 return;
             }
             char hint[300];

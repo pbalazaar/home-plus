@@ -197,9 +197,9 @@ void settings_page(int page, int index)
         if (S.rail_stremio || stremio_installed())
             row("Stremio", S.rail_stremio ? "Signed In" : "Not Signed In", S.rail_stremio ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, SRC_STREMIO, 0,
                 "What you\xE2\x80\x99re partway through, with your Trakt progress.");
-        if (S.origin_paired || app_by_id(STREMIO_ORIGIN_APP)) /* (OK on its cards plays them there) */
+        if (S.origin_paired || app_by_id(STREMIO_ORIGIN_APP)) /* (paired, its titles play from their start too) */
             row("Stremio Origin", S.origin_paired ? "Paired" : "Not Paired", S.origin_paired ? ACT_ACCOUNT_ASK : ACT_SO_PAIR,
-                ACCOUNT_STREMIO_ORIGIN, 0, "OK on a title in its Top Shelf plays it from where you left off.");
+                ACCOUNT_STREMIO_ORIGIN, 0, "Play From Beginning, on a title in its Top Shelf.");
         row("Trakt", S.trakt_connected ? "Connected" : S.trakt_configured ? "Not Connected" : "Not Set Up",
             S.trakt_connected ? ACT_ACCOUNT_ASK : S.trakt_configured ? ACT_TRAKT_LINK : ACT_KEYS, SRC_COUNT, 0, /* SRC_COUNT: Trakt */
             "Paused playback, in Stremio\xE2\x80\x99s Top Shelf.");

@@ -1,6 +1,7 @@
-/* Stremio Origin's receiver, as Home+ uses it (service/stremio-origin.js), against a stand-in for it
- * (tools/native-preview/stremio-origin.js, made from the app's src/core/cast.c): pairing with the code it shows,
- * the token kept, a title played from its place, and the one connection kept while the app runs. */
+/* Stremio Origin, as Home+ uses it (service/stremio-origin.js): the link that opens a title, and the app closed first
+ * when it runs; and its receiver, against a stand-in for it (tools/native-preview/stremio-origin.js, made from the
+ * app's src/core/cast.c): pairing with the code it shows, the token kept, a title played from its place, and the one
+ * connection kept while the app runs. */
 'use strict';
 
 const test = require('node:test');
@@ -171,4 +172,82 @@ test('stremio origin: no app at all: pairing says so', async () => {
   await receiver.close();
   assert.deepEqual(await so.pair(), { error: 'unreachable' });
   assert.equal(so.status().asking, false);
+});
+
+/* the module with only a log, and luna: what the app manager answers */
+const bare = (luna, lines = []) => freshRequire('../service/stremio-origin')({ log: (...a) => lines.push(a.join(' ')),
+  readConfig: () => ({}), writeConfig: () => {}, luna });
+
+/* a stand-in app manager: the apps it runs, and one closed stops quitMs later (null: never); its calls, in order */
+function appManager(running, quitMs) {
+  const calls = [];
+  const luna = async (uri, params) => {
+    const method = uri.slice(uri.lastIndexOf('/') + 1);
+    calls.push({ method, params, t: Date.now() });
+    if (method === 'running') return { returnValue: true, running: running.map((id) => ({ id })) };
+    if (method !== 'closeByAppId') return { returnValue: false, errorText: 'not here' };
+    if (quitMs !== null) setTimeout(() => { if (running.indexOf(params.id) >= 0) running.splice(running.indexOf(params.id), 1); }, quitMs);
+    return { returnValue: true };
+  };
+  return { luna, calls, methods: () => calls.map((c) => c.method) };
+}
+
+test('stremio origin: the link that opens a title, as the app reads it', () => {
+  const so = bare(null);
+  assert.equal(so.link(EPISODE), 'stremio:///detail/series/tt0903747/tt0903747:2:5');
+  assert.equal(so.link(MOVIE), 'stremio:///detail/movie/tt0133093', 'a film is its own video: none in its link');
+  assert.equal(so.link({ id: 'tt0903747', type: 'series', videoId: 'tt0903747' }), 'stremio:///detail/series/tt0903747', 'a series, no episode yet');
+  assert.equal(so.link({ id: 'kitsu:42189', type: 'series', videoId: 'kitsu:42189:1' }), 'stremio:///detail/series/kitsu:42189/kitsu:42189:1',
+    'the ids as Stremio has them: the app reads no escapes');
+  assert.equal(so.link({ id: 'tt0133093' }), 'stremio:///detail/movie/tt0133093', 'no type: a film');
+  assert.equal(so.link({ id: 'a/b', type: 'movie', videoId: 'a/b' }), null, 'a "/" would split it');
+  assert.equal(so.link({ id: 'tt1', type: 'series', videoId: 'tt1:1/2' }), null);
+  assert.equal(so.link({ id: '', type: 'movie' }), null, 'no id');
+  const id = (n) => 'x'.repeat(n);
+  assert.equal(so.link({ id: id(375), type: 'movie' }).length, 399, 'the longest the app keeps');
+  assert.equal(so.link({ id: id(376), type: 'movie' }), null, 'longer, it would be cut');
+});
+
+test('stremio origin: an app from 1.2 on takes a link; an older one doesn\'t; one webOS gives no version for, as if it did', async () => {
+  const versioned = (version) => bare(async (uri, params) => (uri.endsWith('/getAppInfo') && params.id === 'tv.stremioorigin.app'
+    ? { returnValue: true, appInfo: { id: params.id, version } } : { returnValue: false }));
+  for (const [version, takes] of [['1.2.0', true], ['1.2.1', true], ['1.10.0', true], ['2.0.0', true], ['1.1.1', false], ['0.9.0', false], ['', true]])
+    assert.equal(await versioned(version).takesLinks(), takes, version || 'no version');
+  assert.equal(await bare(async () => ({ returnValue: false, errorText: 'no such app' })).takesLinks(), true);
+});
+
+test('stremio origin: before a link, the app is closed if it runs, and waited for till it has stopped', async () => {
+  const idle = appManager(['netflix'], 0);
+  assert.equal(await bare(idle.luna).closed(), true);
+  assert.deepEqual(idle.methods(), ['running'], 'not running: nothing closed');
+  assert.equal(await bare(async () => ({ returnValue: false })).closed(), true, 'no answer: as if not running');
+
+  const am = appManager(['tv.stremioorigin.app', 'netflix'], 300), lines = [];
+  const start = Date.now();
+  assert.equal(await bare(am.luna, lines).closed(), true);
+  assert.ok(Date.now() - start >= 300, 'once it had stopped');
+  assert.deepEqual(am.calls.filter((c) => c.method === 'closeByAppId').map((c) => c.params), [{ id: 'tv.stremioorigin.app' }], 'only it');
+  assert.equal(am.methods()[am.calls.length - 1], 'running', 'asked till it had stopped');
+  assert.match(lines.join('\n'), /closing it/);
+});
+
+test('stremio origin: one that won\'t quit is launched after a while all the same; another OK meanwhile stops the wait', async () => {
+  process.env.HOMEPLUS_STREMIO_ORIGIN_CLOSE_MS = '400';
+  try {
+    const stuck = appManager(['tv.stremioorigin.app'], null), lines = [];
+    const start = Date.now();
+    assert.equal(await bare(stuck.luna, lines).closed(), true, 'to be launched');
+    assert.ok(Date.now() - start >= 400);
+    assert.match(lines.join('\n'), /still running 400 ms after it was closed/);
+
+    const other = appManager(['tv.stremioorigin.app'], null);
+    let wanted = true;
+    setTimeout(() => { wanted = false; }, 100);
+    assert.equal(await bare(other.luna).closed(() => wanted), false, 'nothing to launch');
+    const asked = other.calls.length;
+    await sleep(300);
+    assert.equal(other.calls.length, asked, 'and nothing more asked');
+  } finally {
+    delete process.env.HOMEPLUS_STREMIO_ORIGIN_CLOSE_MS;
+  }
 });

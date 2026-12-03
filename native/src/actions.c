@@ -79,11 +79,11 @@ void run_action(Action act, int arg, const char *id)
     case ACT_CC_RESET:
         cc_post("{\"action\":\"reset\"}");
         break;
-    case ACT_PLAY_START:
-        if (a) resume_title(a, id, 1);
+    case ACT_PLAY_START: /* (Stremio Origin's link can't say "from the start": only its receiver, paired, can) */
+        if (a && is_stremio_origin(a) && !S.origin_paired) origin_offer(id);
+        else if (a) resume_title(a, id, 1);
         break;
     case ACT_SO_PAIR: origin_pair(id); break; /* Stremio Origin (origin.c) */
-    case ACT_SO_OPEN: origin_open(id); break;
     case ACT_SO_DIGIT: origin_type(); break;
     case ACT_SO_CANCEL: origin_cancel(); break;
     case ACT_SO_FORGET: origin_forget(); break;
@@ -248,7 +248,7 @@ void run_action(Action act, int arg, const char *id)
         if (origin) snprintf(title, sizeof title, "Unpair Stremio Origin?");
         else snprintf(title, sizeof title, "Sign Out of %s?", arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
         sheet_open(title);
-        sheet_body(origin ? "OK on a title opens Stremio Origin again, without playing it."
+        sheet_body(origin ? "Its titles still play from where you left off. Play From Beginning asks to pair again."
                    : arg == ACCOUNT_YOUTUBE ? "Your subscriptions leave YouTube\xE2\x80\x99s Top Shelf until you sign in again."
                                             : "Its Continue Watching leaves the Top Shelf until you sign in again.");
         if (origin) sheet_add("Unpair", ACT_SO_FORGET, arg, 1);
