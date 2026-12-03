@@ -142,7 +142,7 @@ Sign in under **Settings → Accounts**, or hold **OK** on the app and choose **
 
 ![Signing in to Plex with a QR code](docs/screenshots/plex-signin.jpg)
 
-Pressing **OK** on a Jellyfin card plays the title in the Jellyfin app ([how](#jellyfin)), and so does a Stremio card in [Stremio Origin](#stremio-origin), once Home+ is paired with it. On other cards it opens the app: apps on LG TVs can't be opened at a specific title from outside, so a notification names the title, ready to pick from the app's own Continue Watching.
+Pressing **OK** on a Jellyfin card plays the title in the Jellyfin app ([how](#jellyfin)), and so does a Stremio card in [Stremio Origin](#stremio-origin). On other cards it opens the app: apps on LG TVs can't be opened at a specific title from outside, so a notification names the title, ready to pick from the app's own Continue Watching.
 
 ### Stremio
 
@@ -159,14 +159,14 @@ The password goes only to `api.strem.io`. Either way, the TV keeps only the sess
 
 ### Stremio Origin
 
-[Stremio Origin](https://github.com/stremio-origin/webos) is a Stremio app for webOS, from Homebrew Channel. Its Top Shelf is Stremio's Continue Watching, and once Home+ is paired with it, **OK** on a title plays it there from where you left off. Hold **OK** on a title for **Play From Beginning** and **Open Stremio Origin**.
+[Stremio Origin](https://github.com/stremio-origin/webos) is a Stremio app for webOS, from Homebrew Channel. Its Top Shelf is Stremio's Continue Watching, and **OK** on a title opens it in Stremio Origin as its own Continue Watching does: from where you left off, with the stream it kept for the title. A title that isn't in its Continue Watching opens on its page. If Stremio Origin is already open, it restarts to take the title. Hold **OK** on a title for **Play From Beginning** and **Open Stremio Origin**.
 
-Home+ pairs with it the way its phone remote does, once:
-1. Press **OK** on a title in its Top Shelf and choose **Pair With Stremio Origin** (or go to **Settings → Accounts → Stremio Origin**).
+**Play From Beginning** needs Home+ paired with Stremio Origin. Home+ pairs with it the way its phone remote does, once:
+1. Hold **OK** on a title in its Top Shelf, choose **Play From Beginning**, then **Pair With Stremio Origin** (or go to **Settings → Accounts → Stremio Origin**).
 2. Stremio Origin opens and shows a four-digit code at the top of its screen. Note it, then press **Home**.
 3. Type the code in Home+: **Left**, **Right** and **OK** on its row of digits, or the remote's number keys.
 
-Stremio Origin picks the stream with its own best-stream rules, as it does for its phone remote; the stream it remembers for a title is only used from its own Continue Watching. Home+ talks to it on the TV itself. **Settings → Accounts → Stremio Origin** unpairs; Stremio Origin keeps its last eight pairings and forgets older ones.
+From the beginning, Stremio Origin picks the stream with its own best-stream rules, as it does for its phone remote. Home+ talks to it on the TV itself. **Settings → Accounts → Stremio Origin** unpairs; Stremio Origin keeps its last eight pairings and forgets older ones. **OK** opens a title in Stremio Origin 1.2 or later; with an older one, **OK** also needs the pairing, and plays the title from where you left off with those rules.
 
 ### Trakt
 

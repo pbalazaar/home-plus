@@ -174,8 +174,8 @@ void open_at_title(const App *a, const char *name)
 }
 
 /* Plays a title in its app (from_start: from its start, else from where it stopped): the service opens the app and
- * has it start the title there, through Jellyfin's server or Stremio Origin's own receiver (origin.c). A title the
- * service doesn't know gets what OK does on any card (results.c). */
+ * has it start the title there, through Jellyfin's server, or Stremio Origin's link (from its start: its receiver,
+ * paired; origin.c). A title the service doesn't know gets what OK does on any card (results.c). */
 void resume_title(const App *a, const char *id, int from_start)
 {
     cJSON *o = cJSON_CreateObject();
@@ -251,8 +251,8 @@ void open_app_sheet(void)
     sheet_add("Cancel", ACT_CANCEL, 0, 0);
 }
 
-/* Hold OK on a Jellyfin card, or on a Stremio one with Stremio Origin paired. Its button keeps the title's id: the
- * carousel can change behind the sheet. */
+/* Hold OK on a Jellyfin card, or on a Stremio one with Stremio Origin. Its button keeps the title's id: the carousel
+ * can change behind the sheet. */
 void open_card_sheet(void)
 {
     App *a = item_app(S.focus);

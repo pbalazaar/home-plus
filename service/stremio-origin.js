@@ -1,25 +1,60 @@
-/* Stremio Origin (tv.stremioorigin.app, github.com/stremio-origin/webos), a native Stremio for webOS, plays what its
- * phone remote names, through a receiver of its own on this TV: a WebSocket on port 8765 while the app runs (it takes
- * the LAN and 127.x, four at once; it pings after 20 s of quiet and lets go after 60). A remote pairs once: {"t":"pair"}
- * has the app show a 4-digit code on its own screen, and that code, sent back on the same connection within two
- * minutes, gets a token ({"t":"paired"}; three wrong codes lock pairing for a minute). Home+ pairs the same way, the
- * code typed in Home+ (config.json: stremioOriginToken). Then OK on a Stremio card opens the app ({"cast":1}: no
- * trailer before the title) and sends {"t":"hello"} with the token and {"t":"playbest"}: the title, its episode and
- * where to start. The app picks the stream by its own best-stream rules: the stream it kept for a title is only its own
- * Continue Watching's. The connection stays open while the app runs, so its "Phone connected" shows once a run, and
- * "Phone disconnected" never over what plays. Its launch parameters say nothing of a title (only "cast"). */
+/* Stremio Origin (tv.stremioorigin.app, github.com/stremio-origin/webos), a native Stremio for webOS.
+ *
+ * OK on a Stremio card: since 1.2 the app opens a title named at its launch, {"contentTarget": "stremio:///detail/
+ * <type>/<id>[/<videoId>]"} (upstream's #129), as its own Continue Watching card does: the stream it kept for the
+ * title, from its place (else its best stream when that's on, else the title's page); a title not in its Continue
+ * Watching, on its page. It acts on it once its Home is up, after Who's watching (shown at start with two profiles or
+ * more). It reads the link only as it starts (its first argument): webOS brings a running app back without it. So one
+ * already running is closed first, and launched with the link once it has stopped (link, closed). An app older than
+ * 1.2 reads no link (takesLinks): paired, its receiver plays the title from its place instead, as below.
+ *
+ * Play From Beginning: the link can't say "from the start", but its phone remote can, through a receiver of its own
+ * on this TV: a WebSocket on port 8765 while the app runs (it takes the LAN and 127.x, four at once; it pings after
+ * 20 s of quiet and lets go after 60). A remote pairs once: {"t":"pair"} has the app show a 4-digit code on its own
+ * screen, and that code, sent back on the same connection within two minutes, gets a token ({"t":"paired"}; three
+ * wrong codes lock pairing for a minute). Home+ pairs the same way, the code typed in Home+ (config.json:
+ * stremioOriginToken). Then Play From Beginning opens the app ({"cast":1}: no trailer before the title) and sends
+ * {"t":"hello"} with the token and {"t":"playbest"}: the title, its episode and where to start. The app picks the
+ * stream by its own best-stream rules there. The connection stays open while the app runs, so its "Phone connected"
+ * shows once a run, and "Phone disconnected" never over what plays. */
 'use strict';
 
 const net = require('net');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const APP = 'tv.stremioorigin.app';
+const APPMGR = 'luna://com.webos.applicationManager';
 const RECEIVER = (process.env.HOMEPLUS_STREMIO_ORIGIN || '127.0.0.1:8765').split(':');
 const HOST = RECEIVER[0], PORT = Number(RECEIVER[1]) || 8765;
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'; /* RFC 6455's, for Sec-WebSocket-Accept */
 const REACH_MS = Number(process.env.HOMEPLUS_STREMIO_ORIGIN_REACH_MS) || 20000; /* the app's start, from closed */
+const CLOSE_MS = Number(process.env.HOMEPLUS_STREMIO_ORIGIN_CLOSE_MS) || 8000; /* how long it may take to quit */
 const CODE_MS = 120000; /* how long the app's code is good for */
+const LINK_MAX = 400; /* the app keeps a link shorter than this (its launchLink) */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* The link that opens item in Stremio Origin, or null for one it can't carry. The ids go as Stremio has them: the app
+ * reads no %-escapes, compares them as text with its Continue Watching's, and splits the link at "/". A film is its
+ * own video, and goes without it: its card there may keep none, and then a video wouldn't match. */
+function titleLink(item) {
+  const vid = item.videoId && item.videoId !== item.id ? item.videoId : '';
+  const parts = [item.type || 'movie', item.id || ''].concat(vid ? [vid] : []);
+  const l = 'stremio:///detail/' + parts.join('/');
+  return parts.every((p) => typeof p === 'string' && p && p.indexOf('/') < 0) && l.length < LINK_MAX ? l : null;
+}
+
+/* the version in an app's own appinfo.json, in its folder; '' when that can't be read */
+function versionOnDisk(folder) {
+  if (typeof folder !== 'string' || !folder) return '';
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(folder, 'appinfo.json'), 'utf8')).version;
+    return typeof v === 'string' ? v : '';
+  } catch (e) {
+    return '';
+  }
+}
 
 /* A client's frame: masked, as a client's must be (RFC 6455 5.1); never longer than 64 KB (the receiver's limit) */
 function frame(op, payload) {
@@ -117,7 +152,7 @@ function wait(c, test, ms) {
   });
 }
 
-module.exports = function createStremioOrigin({ log, readConfig, writeConfig }) {
+module.exports = function createStremioOrigin({ log, readConfig, writeConfig, luna }) {
   let link = null; /* the connection, while the app runs */
   let pairing = null; /* { c, at }: the app shows a code, asked for on c */
   let asking = false; /* pair() is still trying to reach the app */
@@ -258,5 +293,38 @@ module.exports = function createStremioOrigin({ log, readConfig, writeConfig }) 
     return { played: !!m && m.t === 'state' };
   }
 
-  return { APP, status, pair, code, cancel, forget, play };
+  /* Whether the app installed opens a title named at its launch: 1.2 and later (a version nobody says: yes). Its own
+   * appinfo.json says which it is: getAppInfo's version is the one webOS read at its install, so an app updated in
+   * place since (its files copied over) still shows the old one there. */
+  async function takesLinks() {
+    const r = await luna(APPMGR + '/getAppInfo', { id: APP });
+    const info = (r && r.appInfo) || {};
+    const v = /^(\d+)\.(\d+)/.exec(versionOnDisk(info.folderPath) || info.version || '');
+    return !v || Number(v[1]) > 1 || (Number(v[1]) === 1 && Number(v[2]) >= 2);
+  }
+
+  /* whether webOS runs the app (a failed answer: as if not) */
+  async function running() {
+    const r = await luna(APPMGR + '/running', {});
+    return !!r && r.returnValue !== false && (r.running || []).some((x) => x.id === APP);
+  }
+
+  /* Before a launch with a link: the app closed if it runs, and waited for till it has stopped (CLOSE_MS at most: then
+   * it's launched all the same). false when wanted() says no meanwhile: nothing is to be launched. */
+  async function closed(wanted = () => true) {
+    if (!(await running())) return wanted();
+    log('stremio origin: closing it, to open it with the title (it reads one only as it starts)');
+    await luna(APPMGR + '/closeByAppId', { id: APP });
+    const until = Date.now() + CLOSE_MS;
+    while (wanted() && await running()) {
+      if (Date.now() > until) {
+        log('stremio origin: still running', CLOSE_MS, 'ms after it was closed');
+        break;
+      }
+      await sleep(150);
+    }
+    return wanted();
+  }
+
+  return { APP, status, pair, code, cancel, forget, play, link: titleLink, takesLinks, closed };
 };

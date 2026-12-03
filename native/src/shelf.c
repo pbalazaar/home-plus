@@ -279,7 +279,7 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
         snprintf(hint, sizeof hint, "OK opens %s", opens);
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, hint, 0, &S.rail_hint_w, &S.rail_hint_h);
-        /* while you step through them, OK is on the title: Jellyfin's can be played (and a paired Stremio Origin's:
+        /* while you step through them, OK is on the title: Jellyfin's can be played (and Stremio Origin's:
          * browse_hint) */
         if (src == SRC_JELLYFIN) snprintf(hint, sizeof hint, PLAYS_HINT);
         else snprintf(hint, sizeof hint, "Left and right for more  \xC2\xB7  OK opens %s", opens);
@@ -735,11 +735,11 @@ static int pic_has_image(Pic p)
     return p.kind == PIC_ART || p.kind == PIC_RAIL || p.kind == PIC_HELD || ((p.kind == PIC_GLOW || p.kind == PIC_COVER) && S.apps[p.i].cover_tex);
 }
 
-/* The line under the title while you step through them: rail_browse, or "OK plays" on a paired Stremio Origin's (its
- * carousel is Stremio's, shown for the Stremio tile too, so it's chosen as it's drawn) */
+/* The line under the title while you step through them: rail_browse, or "OK plays" on Stremio Origin's (its carousel
+ * is Stremio's, shown for the Stremio tile too, so it's chosen as it's drawn) */
 static Tex *browse_hint(int *w, int *h)
 {
-    if (S.rail_source == SRC_STREMIO && S.origin_paired && is_stremio_origin(item_app(S.focus))) {
+    if (S.rail_source == SRC_STREMIO && is_stremio_origin(item_app(S.focus))) {
         if (!S.rail_plays) S.rail_plays = text_render(S.f_medium, HINT_PX, PLAYS_HINT, 0, &S.rail_plays_w, &S.rail_plays_h);
         if (S.rail_plays) {
             *w = S.rail_plays_w;

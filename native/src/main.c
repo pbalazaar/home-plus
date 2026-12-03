@@ -450,7 +450,7 @@ int main(int argc, char **argv)
                 snd_play(SND_SELECT, focus_x());
                 cc_long_press();
             } else if (!S.sheet.open && !S.recents.open && S.zone == ZONE_RAIL && (S.rail_source == SRC_JELLYFIN ||
-                       (S.rail_source == SRC_STREMIO && S.origin_paired && is_stremio_origin(item_app(S.focus))))) {
+                       (S.rail_source == SRC_STREMIO && is_stremio_origin(item_app(S.focus))))) {
                 snd_play(SND_SELECT, focus_x());
                 open_card_sheet();
             }

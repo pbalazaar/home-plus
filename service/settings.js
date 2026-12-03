@@ -19,7 +19,7 @@ const TINTS = [['Red', '#ff453a'], ['Orange', '#ff9f0a'], ['Yellow', '#ffd60a'],
   ['Blue', '#0a84ff'], ['Indigo', '#5e5ce6'], ['Purple', '#bf5af2'], ['Pink', '#ff375f'], ['Graphite', '#8e8e93']];
 const TINT_DEFAULT = 'Indigo';
 const APPS_MS = 60000; /* how long a look at the TV's apps is good for */
-const STREMIO_ORIGIN = 'tv.stremioorigin.app'; /* paired with Home+, it plays Stremio's titles (stremio-origin.js) */
+const STREMIO_ORIGIN = 'tv.stremioorigin.app'; /* it plays Stremio's titles; paired with Home+, from their start too (stremio-origin.js) */
 
 // Other apps for Jellyfin and Plex, whose names don't say so (the launcher's CLIENTS: util.c)
 const CLIENTS = { 'org.litefin.app': 'jellyfin', 'org.moonfin.webos': 'jellyfin', 'com.breezyfin.app': 'jellyfin', 'com.ocenfin.app': 'jellyfin',
@@ -130,7 +130,7 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     }
     const so = a.stremioOrigin || {};
     if (so.paired || installed.has('stremio-origin')) {
-      rows.push(inHome('stremioOrigin', 'Stremio Origin', so.paired ? 'Paired' : 'Not Paired', 'OK on a title in its Top Shelf plays it from where you left off.', 'accounts'));
+      rows.push(inHome('stremioOrigin', 'Stremio Origin', so.paired ? 'Paired' : 'Not Paired', 'Play From Beginning, on a title in its Top Shelf.', 'accounts'));
     }
     rows.push(inHome('trakt', 'Trakt', a.trakt.connected ? 'Connected' : a.trakt.configured ? 'Not Connected' : 'Not Set Up', 'Paused playback, in Stremio’s Top Shelf.', 'accounts'));
     for (const [src, label] of [['jellyfin', 'Jellyfin'], ['plex', 'Plex']]) {

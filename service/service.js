@@ -1304,11 +1304,12 @@ function homeAfterQuit() {
 }
 
 const stremioServer = require('./stremio-server')({ luna, log });
-const stremioOrigin = require('./stremio-origin')({ log, readConfig, writeConfig });
+const stremioOrigin = require('./stremio-origin')({ log, readConfig, writeConfig, luna });
 
-// OK on a Stremio card with Stremio Origin paired: it plays there (Stremio's LG app can't be told what to play), through
-// its receiver. A title is known by the last Continue Watching list (asked again for a service started since then);
-// Trakt's own ids aren't Stremio's.
+// A Stremio card's title in Stremio Origin (Stremio's LG app can't be told what to play): OK opens it by the app's own
+// link (/api/resume); Play From Beginning, paired, plays it through its receiver (playOnTV), as OK does in an app
+// older than 1.2, which reads no link. A title is known by the last Continue Watching list (asked again for a service
+// started since then); Trakt's own ids aren't Stremio's.
 const stremioPlays = {
   async known(id) {
     if (!continued.has(id)) await apiContinue().catch((e) => log('continue failed', e.message));
@@ -1897,8 +1898,13 @@ function tellInstead(message) {
 async function playInBackground(m, app, item, fromStart, run) {
   const stillWanted = () => run === resumeRun;
   if (await m.playOnTV({ id: item.id, fromStart }, stillWanted) || !stillWanted()) return;
+  tellInstead(await whereItIs(app, item));
+}
+
+// Where a title Home+ couldn't have its app play is: the hint over the app instead
+async function whereItIs(app, item) {
   if (!titles[app]) await listApps();
-  tellInstead(`“${item.name}” is in ${titles[app] || app}’s Continue Watching`);
+  return `“${item.name}” is in ${titles[app] || app}’s Continue Watching`;
 }
 
 // What Settings' Remote page changes: the Home button's mode, and the Settings and Input buttons. cfg is
@@ -2052,8 +2058,16 @@ async function handleApi(req, res) {
       if (!app || !m || !m.playOnTV) return sendJSON(res, 400, { returnValue: false, errorText: 'app and a source that can play are required' });
       const item = await m.known(id);
       if (!item) return sendJSON(res, 404, { returnValue: false, errorText: 'that title isn\'t in the list' });
-      const r = await openApp(app, origin ? { cast: 1 } : null, /* ("cast": no trailer before the title) */
-        `${(item.positionTicks || item.position) && !fromStart ? 'Resuming' : 'Playing'} “${item.name}”`);
+      const hint = `${(item.positionTicks || item.position) && !fromStart ? 'Resuming' : 'Playing'} “${item.name}”`;
+      if (origin && !fromStart && await stremioOrigin.takesLinks()) { /* Stremio Origin opens it by its link, as its own Continue Watching card does */
+        const target = stremioOrigin.link(item), front = lastForeground;
+        if (!target) return sendJSON(res, 404, { returnValue: false, errorText: 'Stremio Origin can\'t be sent to that title' });
+        /* (closed first if it runs; not launched if another OK, or another app, came meanwhile) */
+        if (!(await stremioOrigin.closed(() => run === resumeRun && lastForeground === front))) return sendJSON(res, 200, { returnValue: true, superseded: true });
+        return sendJSON(res, 200, await openApp(app, { contentTarget: target }, hint));
+      }
+      if (origin && !fromStart && !stremioOrigin.status().paired) return sendJSON(res, 200, await openApp(app, null, await whereItIs(app, item))); /* (one before 1.2, unpaired: it only opens) */
+      const r = await openApp(app, origin ? { cast: 1 } : null, hint); /* ("cast": no trailer before the title) */
       if (r && r.returnValue !== false) playInBackground(m, app, item, !!fromStart, run).catch((e) => log('resume failed', e.message));
       return sendJSON(res, 200, r);
     }
