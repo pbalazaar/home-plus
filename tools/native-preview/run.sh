@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry runs just that workflow.
+# HOMEPLUS_PREVIEW_SCENE=updates|updates-installer|updates-preserved|remote|remote-default|remote-startup|remote-chooser|pointer-entry runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
 set -e
@@ -69,6 +69,66 @@ assert.deepStrictEqual(apps, [process.argv[3]], 'the real launcher must open the
 JS
 }
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
+  updates)
+    UPDATE_LOG="$OUT/update-actions.jsonl"
+    : > "$UPDATE_LOG"
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG"
+    shot updates-about "UODDDDRODDDDDDDO" 5600
+    shot updates-ready "UODDDDRODDDDDDDOO" 6500
+    shot updates-kept "UODDDDRODDDDDDDOO.......B" 7600
+    node - "$HOMEPLUS_CONFIG_DIR/config.json" "$UPDATE_LOG" <<'JS'
+const fs = require('fs'), assert = require('assert');
+assert.strictEqual(JSON.parse(fs.readFileSync(process.argv[2])).updates.ignoredVersion, '99.0.0');
+const acts = fs.readFileSync(process.argv[3], 'utf8').trim().split('\n').map(JSON.parse);
+assert(acts.some(a => a.action === 'check'), 'native About must request a real check');
+assert(acts.some(a => a.action === 'keep' && a.version === '99.0.0'), 'Back must persist the displayed version');
+assert(!acts.some(a => a.action === 'install'), 'release notices must never request installation');
+JS
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_KEEP_CONFIG=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_STARTUP=20
+    shot updates-suppressed "" 3200
+    exit 0 ;;
+  updates-installer)
+    UPDATE_LOG="$OUT/update-actions.jsonl"
+    UPDATE_RECEIPT="$OUT/update-receipt.json"
+    UPDATE_MODE=${HOMEPLUS_PREVIEW_UPDATE_MODE:-ready}
+    UPDATE_TARGET=${HOMEPLUS_PREVIEW_UPDATE_TARGET:-upstream}
+    EXPECTED_BACKUP_FILES=6
+    [ "$UPDATE_MODE" != preserved ] || EXPECTED_BACKUP_FILES=7
+    : > "$UPDATE_LOG"; rm -f "$UPDATE_RECEIPT" "$UPDATE_RECEIPT.log"
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_UPDATES="$UPDATE_MODE" HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG" \
+      HOMEPLUS_PREVIEW_UPDATE_REAL_WORKER=1 HOMEPLUS_PREVIEW_UPDATE_RECEIPT="$UPDATE_RECEIPT"
+    shot updates-installer-about "UODDDDRODDDDDDDO" 5600
+    shot updates-installer-ready "UODDDDRODDDDDDDOO" 6500
+    shot updates-installer-confirmed "UODDDDRODDDDDDDOO.......DO" 8200
+    count=0
+    while [ ! -s "$UPDATE_RECEIPT" ] && [ "$count" -lt 300 ]; do sleep 0.1; count=$((count + 1)); done
+    if [ ! -s "$UPDATE_RECEIPT" ]; then cat "$UPDATE_RECEIPT.log" >&2; echo "real update worker produced no receipt" >&2; exit 1; fi
+    node - "$UPDATE_LOG" "$UPDATE_RECEIPT" "$UPDATE_TARGET" "$EXPECTED_BACKUP_FILES" <<'JS'
+const fs = require('fs'), assert = require('assert');
+const rows = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').map(JSON.parse);
+const install = rows.find(row => row.action === 'install');
+assert(install && install.version === '99.0.0' && install.target === process.argv[4] && /^[0-9a-f]{64}$/.test(install.confirmation),
+  'native must submit the exact displayed release confirmation and target');
+const receipt = JSON.parse(fs.readFileSync(process.argv[3]));
+assert.strictEqual(receipt.phase, 'completed'); assert.strictEqual(receipt.active, false);
+assert.strictEqual(receipt.backupHash, receipt.expectedBackupHash); assert.strictEqual(receipt.backupFiles, Number(process.argv[5]));
+assert.strictEqual(receipt.installedVersion, '99.0.0'); assert.deepStrictEqual(receipt.health, ['99.0.0', '99.0.0']);
+assert.deepStrictEqual(receipt.events, ['install-target', 'elevate', 'health-99.0.0', 'health-99.0.0', 'normal-entry', 'live-home-restore']);
+assert.strictEqual(receipt.homeRestored, true);
+JS
+    exit 0 ;;
+  updates-preserved)
+    UPDATE_LOG="$OUT/update-actions.jsonl"
+    : > "$UPDATE_LOG"
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_UPDATES=preserved HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG"
+    shot updates-preserved "UODDDDRODDDDDDDOO" 6500
+    node - "$UPDATE_LOG" <<'JS'
+const fs = require('fs'), assert = require('assert');
+const rows = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').map(JSON.parse);
+assert(rows.some(row => row.action === 'check'), 'preserved preview must request a real check');
+assert(!rows.some(row => row.action === 'install'), 'the unconfirmed preserved preview must not install');
+JS
+    exit 0 ;;
   remote) shot remote "UODDDDROO" 4800; exit 0 ;;
   remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;
   remote-startup) shot remote-startup "UODDDDROODDO" 5600; exit 0 ;;
@@ -99,7 +159,7 @@ shot settings-shelf-details "UODDDDRODODDDDD" 5600
 # Settings: Right on a row changes it in place (Dim After, one step on), and About, at the end of its pages
 shot settings-step "UODDDDRODOR" 4800
 shot settings-about "UODDDDRODDDDDDD" 5200
-shot settings-remove "UODDDDRODDDDDDDOO" 5800
+shot settings-remove "UODDDDRODDDDDDDODDO" 6200
 shot last-row "DD" 3500
 shot move-hint "H.O" 3800
 shot pointer-settings "MCM" 4200 "1790,80 960,600"

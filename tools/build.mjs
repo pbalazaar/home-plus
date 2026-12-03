@@ -5,6 +5,7 @@
 //                             launcher with its service and boot script (one package, as the
 //                             Homebrew Channel lists one). Run `make -C native webos` first.
 import crypto from 'node:crypto';
+import provenance from './update-provenance.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
@@ -82,7 +83,7 @@ function tarGz(dir, executable = new Set()) {
 
 // stage(appDir) fills the data tree; services lists service ids for packageinfo; executable lists
 // the programs in it (paths in the data tree).
-function buildPackage({ appinfo, stage: fill, services = [], executable = [] }) {
+function buildPackage({ appinfo, stage: fill, finalise, services = [], executable = [] }) {
   const { id, version } = appinfo;
   const build = path.join(root, 'build', id);
   const data = path.join(build, 'data');
@@ -98,6 +99,7 @@ function buildPackage({ appinfo, stage: fill, services = [], executable = [] }) 
     app: id, id, loc_name: appinfo.title, package_format_version: 2,
     vendor: appinfo.vendor || 'unknown', version, ...(services.length ? { services } : {})
   }, null, 2));
+  if (finalise) finalise(appDir, data, pkgDir);
 
   fs.mkdirSync(ctrl, { recursive: true });
   fs.writeFileSync(path.join(ctrl, 'control'), [
@@ -127,7 +129,12 @@ if (!fs.existsSync(bin)) throw new Error('native/build/webos/homeplus missing: r
 const svcDir = path.join(root, 'service');
 // never hidden files (.DS_Store), service/data (a local config, maybe with sign-ins) or tests
 const shipped = (src) => !path.basename(src).startsWith('.') &&
+  !['api-token', 'config.json', 'cache'].includes(path.basename(src)) &&
   path.relative(svcDir, src).split(path.sep)[0] !== 'data' && !src.endsWith('.test.js');
+const updateInfo = provenance.validate(process.env.HOMEPLUS_UPDATE_INFO ?
+  JSON.parse(fs.readFileSync(process.env.HOMEPLUS_UPDATE_INFO, 'utf8')) : provenance.capture(root));
+// The capability describes this payload, never an unchecked caller claim.
+updateInfo.updater = fs.existsSync(path.join(svcDir, 'updates.js'));
 const ipk = buildPackage({
   appinfo,
   services: [svc.id],
@@ -150,6 +157,11 @@ const ipk = buildPackage({
     // the boot script travels with the app, so it can be installed on the TV with cp
     fs.cpSync(path.join(root, 'init.d'), path.join(appDir, 'init.d'), { recursive: true, filter: shipped });
     fs.cpSync(svcDir, path.join(data, 'usr/palm/services', svc.id), { recursive: true, filter: shipped });
+  },
+  finalise(appDir, data, packageDir) {
+    const serviceDir = path.join(data, 'usr/palm/services', svc.id);
+    updateInfo.fileHashes = provenance.inventory(appDir, serviceDir, packageDir);
+    fs.writeFileSync(path.join(appDir, 'update-info.json'), JSON.stringify(updateInfo, null, 2) + '\n');
   }
 });
 
