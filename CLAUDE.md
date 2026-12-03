@@ -364,10 +364,12 @@ appears in your own SSH command line** — it kills the session. Use:
   %-escapes; the link is split at "/" and under 400 characters), so a film goes without its video (its card may
   keep none). It reads the link from its first argument only: webOS brings a running app back without it, so
   `stremio-origin.js` closes a running one (`closeByAppId`) and launches it once `running` no longer lists it (8 s
-  at most). OK on a card takes this route, paired or not; an app older than 1.2 (`getAppInfo`'s version) reads no
-  link, and OK goes through the receiver below, paired. The link can't say "from the start". Its other launch
-  parameter, `{"cast": 1}`, skips its trailer behind what plays (and Who's watching: so never with a link).
-  Its phone remote can name a title too: a WebSocket receiver on 127.0.0.1:8765 while
+  at most). OK on a card takes this route, paired or not; an app older than 1.2 reads no link, and OK goes through
+  the receiver below, paired. Its version is the one in its own `appinfo.json` (`getAppInfo`'s `folderPath`):
+  `getAppInfo`'s `version` is what webOS read at its install, so an app updated in place (its files copied over)
+  still shows the old one there (1.1.1 for 1.2.1 on the C3, 2026-12-03). The link can't say "from the start". Its
+  other launch parameter, `{"cast": 1}`, skips its trailer behind what plays (and Who's watching: so never with a
+  link). Its phone remote can name a title too: a WebSocket receiver on 127.0.0.1:8765 while
   it runs, in the background too (`src/core/cast.c`, `castlink.c`; UDP 8766 answers discovery). It takes the LAN
   and 127.x, four clients at once, whose frames must be masked; it pings after 20 s of quiet and drops a client
   after 60 (10 for one that never upgraded). `{"t":"pair"}` puts a 4-digit code on a pill at the top of its screen,

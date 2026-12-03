@@ -6,7 +6,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { configStore, sleep, until, freshRequire } = require('./helpers');
+const { rmSync } = require('../service/remove');
 const standIn = require('../tools/native-preview/stremio-origin');
 
 const EPISODE = { id: 'tt0903747', type: 'series', name: 'Breaking Bad', videoId: 'tt0903747:2:5', season: 2, episode: 5, position: 1234.6,
@@ -214,6 +218,26 @@ test('stremio origin: an app from 1.2 on takes a link; an older one doesn\'t; on
   for (const [version, takes] of [['1.2.0', true], ['1.2.1', true], ['1.10.0', true], ['2.0.0', true], ['1.1.1', false], ['0.9.0', false], ['', true]])
     assert.equal(await versioned(version).takesLinks(), takes, version || 'no version');
   assert.equal(await bare(async () => ({ returnValue: false, errorText: 'no such app' })).takesLinks(), true);
+});
+
+test('stremio origin: the version in the app\'s own appinfo.json counts, not the one webOS read at its install', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-stremio-origin-'));
+  const installed = (version, folderPath) => bare(async (uri, params) => (uri.endsWith('/getAppInfo') && params.id === 'tv.stremioorigin.app'
+    ? { returnValue: true, appInfo: { id: params.id, version, folderPath } } : { returnValue: false }));
+  const onDisk = (text) => fs.writeFileSync(path.join(folder, 'appinfo.json'), text);
+  try {
+    onDisk(JSON.stringify({ id: 'tv.stremioorigin.app', version: '1.2.1' }));
+    assert.equal(await installed('1.1.1', folder).takesLinks(), true, 'updated in place: webOS still says 1.1.1');
+    onDisk(JSON.stringify({ id: 'tv.stremioorigin.app', version: '1.1.1' }));
+    assert.equal(await installed('1.2.0', folder).takesLinks(), false, 'and back');
+    onDisk(JSON.stringify({ id: 'tv.stremioorigin.app' }));
+    assert.equal(await installed('1.1.1', folder).takesLinks(), false, 'no version in it: what webOS says');
+    onDisk('{ not json');
+    assert.equal(await installed('1.1.1', folder).takesLinks(), false, 'unreadable: what webOS says');
+    assert.equal(await installed('1.2.0', path.join(folder, 'gone')).takesLinks(), true, 'no such folder: what webOS says');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('stremio origin: before a link, the app is closed if it runs, and waited for till it has stopped', async () => {

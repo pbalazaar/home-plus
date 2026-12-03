@@ -21,6 +21,8 @@
 
 const net = require('net');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const APP = 'tv.stremioorigin.app';
 const APPMGR = 'luna://com.webos.applicationManager';
@@ -41,6 +43,17 @@ function titleLink(item) {
   const parts = [item.type || 'movie', item.id || ''].concat(vid ? [vid] : []);
   const l = 'stremio:///detail/' + parts.join('/');
   return parts.every((p) => typeof p === 'string' && p && p.indexOf('/') < 0) && l.length < LINK_MAX ? l : null;
+}
+
+/* the version in an app's own appinfo.json, in its folder; '' when that can't be read */
+function versionOnDisk(folder) {
+  if (typeof folder !== 'string' || !folder) return '';
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(folder, 'appinfo.json'), 'utf8')).version;
+    return typeof v === 'string' ? v : '';
+  } catch (e) {
+    return '';
+  }
 }
 
 /* A client's frame: masked, as a client's must be (RFC 6455 5.1); never longer than 64 KB (the receiver's limit) */
@@ -280,10 +293,13 @@ module.exports = function createStremioOrigin({ log, readConfig, writeConfig, lu
     return { played: !!m && m.t === 'state' };
   }
 
-  /* whether the app installed opens a title named at its launch: 1.2 and later (a version webOS doesn't say: yes) */
+  /* Whether the app installed opens a title named at its launch: 1.2 and later (a version nobody says: yes). Its own
+   * appinfo.json says which it is: getAppInfo's version is the one webOS read at its install, so an app updated in
+   * place since (its files copied over) still shows the old one there. */
   async function takesLinks() {
     const r = await luna(APPMGR + '/getAppInfo', { id: APP });
-    const v = /^(\d+)\.(\d+)/.exec((r && r.appInfo && r.appInfo.version) || '');
+    const info = (r && r.appInfo) || {};
+    const v = /^(\d+)\.(\d+)/.exec(versionOnDisk(info.folderPath) || info.version || '');
     return !v || Number(v[1]) > 1 || (Number(v[1]) === 1 && Number(v[2]) >= 2);
   }
 
