@@ -72,11 +72,11 @@ If something stops it, the screen says what and offers **Try Again**:
 | Couldn't Get Permission | The Homebrew Channel refused to give Home+ root access. Check that the TV is rooted and the Homebrew Channel is up to date. |
 | Home+ Couldn't Start | Home+'s background service didn't answer. Restarting the TV usually fixes this. |
 
-**Updating:** open **Home+** in the Homebrew Channel and press **Update**. The button is greyed out when you already have the latest release, and it works whichever way Home+ was installed. The Homebrew Channel doesn't tell you when there's a new release: [Releases](../../releases) lists them, and a new one can take a few hours to show up in the Homebrew Channel. An update resets the service's root access, and Home+ sets it up again the next time it starts.
+**Updating:** open **Home+** in the Homebrew Channel and press **Update**. The button is greyed out when you already have the latest release, and it works whichever way Home+ was installed. The Homebrew Channel doesn't tell you when there's a new release, but Home+ can: see [Release checks](#release-checks). An update resets the service's root access, and Home+ sets it up again the next time it starts.
 
 ### Release checks
 
-**Settings → About → Check for Updates** checks the latest stable release from Home+'s official GitHub repository. **Automatic Update Checks** is off until you turn it on; then Home+ checks daily and shows a notice on the Home+ screen. It never downloads or installs a package.
+**Settings → About → Check for Updates** checks the latest stable release from Home+'s official GitHub repository. **Automatic Update Checks** is off until you turn it on; then Home+ checks daily and shows a notice on the Home+ screen. It never downloads or installs a package: you update in the Homebrew Channel, as above, where a new release can take a few hours to appear.
 
 **Keep Current Version**, including Back on the notice, hides that release across restarts. Only a newer release shows another notice. Manual checks still show a kept release.
 
