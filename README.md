@@ -377,7 +377,7 @@ Every push is built and tested by GitHub Actions. Pushing a `v*` tag does the sa
 
 ## Thanks
 
-Thanks to [MoBluey](https://github.com/MoBluey) for contributing code and testing on an LG C4, [mattokar](https://github.com/mattokar) for the LG C1 report, [idk123guy5-arch](https://github.com/idk123guy5-arch) for the LG QNED report, and [Haxiboy](https://github.com/Haxiboy) for the Magic Remote pointer report. Thanks to everyone who reports an issue, tests Home+ or helps improve it.
+Thanks to [MoBluey](https://github.com/MoBluey) for contributing code and testing on an LG C4, [rp1231](https://github.com/rp1231) for the focused dock icon fix, [mattokar](https://github.com/mattokar) for the LG C1 report, [idk123guy5-arch](https://github.com/idk123guy5-arch) for the LG QNED report, and [Haxiboy](https://github.com/Haxiboy) for the Magic Remote pointer report. Thanks to everyone who reports an issue, tests Home+ or helps improve it.
 
 ## How Home+ is built and tested
 
