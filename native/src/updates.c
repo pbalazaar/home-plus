@@ -1,4 +1,5 @@
-/* Home+ release notices. The service checks releases; this file only shows state. */
+/* Home+ release notices. The service checks releases; this file only shows state, and opens the
+ * Homebrew Channel, where a release is installed. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,11 +7,12 @@
 
 typedef struct {
     char version[48], current[48], phase[24];
-    char title[160], summary[400], notes[600], message[400];
+    char title[160], summary[400], message[400];
     int prompt, automatic;
 } UpdateState;
 
 static UpdateState U;
+/* kept: the release this run shows no more notices for (kept, or the Homebrew Channel opened for it) */
 static char shown_version[48], kept[48];
 static int pending, getting, generation, valid, update_view_dirty, about_view_dirty;
 static int busy(void) { return !strcmp(U.phase, "checking"); }
@@ -30,14 +32,14 @@ static void page(void)
     sheet_open(!strcmp(U.phase, "checking") ? "Checking for Home+ Updates" :
                !strcmp(U.phase, "error") ? "Home+ Update Status" : U.title[0] ? U.title : "Home+ Updates");
     S.sheet.page = PAGE_UPDATES;
-    char body[1600];
+    char body[1000];
     snprintf(body, sizeof body, "Installed %s  >  Available %s\n%s\n%s",
-             U.current[0] ? U.current : S.svc_version, U.version[0] ? U.version : "Not checked",
-             U.summary, !strcmp(U.phase, "ready") && U.notes[0] ? U.notes : U.message[0] ? U.message : U.notes);
+             U.current[0] ? U.current : S.svc_version, U.version[0] ? U.version : "Not checked", U.summary, U.message);
     sheet_body(body);
     snprintf(shown_version, sizeof shown_version, "%s", U.version);
-    sheet_add(!busy() && valid && !strcmp(U.phase, "ready") && shown_version[0] ? "Keep Current Version" : "Close",
-              ACT_UPDATE_KEEP, 0, 0);
+    int ready = !busy() && valid && !strcmp(U.phase, "ready") && shown_version[0];
+    if (ready) sheet_add("Open Homebrew Channel", ACT_UPDATE_OPEN, 0, 0);
+    sheet_add(ready ? "Keep Current Version" : "Close", ACT_UPDATE_KEEP, 0, 0);
     if (!pending && !busy()) sheet_add("Check Again", ACT_UPDATE_CHECK, 0, 0);
     /* A held OK that opened this sheet must never activate its first choice. */
     S.ok_long = 1;
@@ -78,6 +80,15 @@ void updates_keep(void)
     sheet_dismiss();
 }
 
+/* OK on Open Homebrew Channel. It has no link to one app's page, so it opens on its list, and a toast there says
+ * what to press. The release isn't kept: its notice is back the next time Home+ starts, if it's still to install. */
+void updates_channel(void)
+{
+    snprintf(kept, sizeof kept, "%s", shown_version);
+    sheet_dismiss();
+    launch(HBC_APP, "Choose Home+ in the list, then press Update");
+}
+
 void updates_open(int check)
 {
     page();
@@ -116,7 +127,7 @@ void updates_result(Result *result)
         memset(&U, 0, sizeof U);
 #define FIELD(member, key) text(U.member, sizeof U.member, object, key)
         FIELD(version, "upstreamVersion"); FIELD(current, "currentVersion"); FIELD(phase, "phase");
-        FIELD(title, "title"); FIELD(summary, "summary"); FIELD(notes, "notes"); FIELD(message, "message");
+        FIELD(title, "title"); FIELD(summary, "summary"); FIELD(message, "message");
 #undef FIELD
         U.prompt = cJSON_IsTrue(cJSON_GetObjectItem(object, "prompt"));
         U.automatic = cJSON_IsTrue(cJSON_GetObjectItem(object, "automatic"));

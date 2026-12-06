@@ -235,7 +235,7 @@ void settings_page(int page, int index)
         settings_row("Check for Updates", S.svc_version, ACT_UPDATE_CHECK, 0, 1, 0);
         settings_desc("Check for a newer Home+ release.");
         settings_row("Automatic Update Checks", S.updates_automatic ? "On" : "Off", ACT_UPDATE_AUTO, 0, 0, 0);
-        settings_desc("Check daily. New releases are installed manually.");
+        settings_desc("Check daily. Updates are installed in the Homebrew Channel.");
         settings_row("Remove Home+", "", ACT_REMOVE_ASK, 0, 1, 1);
         settings_desc("Undoes everything Home+ set up, then uninstalls it.");
         break;

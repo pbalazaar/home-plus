@@ -1,11 +1,12 @@
-/* Latest stable release from Home+'s official GitHub repository. */
+/* The latest Home+ in the Homebrew Channel's app list: the release its Update button installs.
+ * Asking the list, not GitHub, means a notice never comes before that button works. */
 'use strict';
 const https = require('https');
 const { URL } = require('url');
 const { requestOptions } = require('./net');
 
-const UPSTREAM = 'pbalazaar/home-plus';
-const LATEST = 'https://api.github.com/repos/' + UPSTREAM + '/releases/latest';
+const APP = 'com.github.pbalazaar.homeplus';
+const LATEST = 'https://repo.webosbrew.org/api/apps/' + APP + '/releases/latest.json';
 
 function version(value) {
   if (typeof value !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value) ||
@@ -27,7 +28,7 @@ function fetchRelease() {
   return new Promise((resolve, reject) => {
     const url = new URL(LATEST);
     const req = https.request(requestOptions(url, { method: 'GET', headers: {
-      Accept: 'application/vnd.github+json', 'User-Agent': 'HomePlus-Updater'
+      Accept: 'application/json', 'User-Agent': 'HomePlus-Updater'
     } }), res => {
       if (res.statusCode !== 200) {
         res.resume();
@@ -44,12 +45,12 @@ function fetchRelease() {
       res.on('end', () => {
         if (res.complete === false) return reject(new Error('Incomplete release response'));
         try {
-          const release = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          if (!release || release.draft !== false || release.prerelease !== false ||
-              typeof release.tag_name !== 'string' || release.tag_name[0] !== 'v') throw new Error('No stable upstream release');
-          const v = release.tag_name.slice(1);
-          version(v);
-          resolve({ repository: UPSTREAM, version: v, tag: release.tag_name, notes: plain(release.body) });
+          // Home+'s entry: { id, manifest: { id, version, ipkUrl, ... }, ... }. Only its version is used.
+          const entry = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const manifest = entry && entry.manifest;
+          if (!entry || entry.id !== APP || !manifest || manifest.id !== APP) throw new Error('No Home+ release in the Homebrew Channel');
+          version(manifest.version);
+          resolve({ id: APP, version: manifest.version });
         } catch (e) { reject(e); }
       });
       res.on('error', reject);
@@ -62,4 +63,4 @@ function fetchRelease() {
   });
 }
 
-module.exports = { UPSTREAM, version, compareVersions, plain, fetchRelease };
+module.exports = { APP, version, compareVersions, plain, fetchRelease };

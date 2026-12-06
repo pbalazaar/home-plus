@@ -76,9 +76,9 @@ If something stops it, the screen says what and offers **Try Again**:
 
 ### Release checks
 
-**Settings → About → Check for Updates** checks the latest stable release from Home+'s official GitHub repository. **Automatic Update Checks** is off until you turn it on; then Home+ checks daily and shows a notice on the Home+ screen. It never downloads or installs a package: you update in the Homebrew Channel, as above, where a new release can take a few hours to appear.
+**Settings → About → Check for Updates** asks the Homebrew Channel's app list for the latest Home+ release, so it finds a release once the Homebrew Channel can install it. **Automatic Update Checks** is off until you turn it on; then Home+ checks daily and shows a notice on the Home+ screen. It never downloads or installs a package: the notice's **Open Homebrew Channel** takes you there, where you choose Home+ and press **Update**, as above.
 
-**Keep Current Version**, including Back on the notice, hides that release across restarts. Only a newer release shows another notice. Manual checks still show a kept release.
+**Keep Current Version**, including Back on the notice, hides that release across restarts. Only a newer release shows another notice. Manual checks still show a kept release. **Open Homebrew Channel** doesn't hide it: if you come back without updating, the notice returns the next time Home+ starts up, for instance after the TV restarts.
 
 ## Using Home+
 
@@ -353,7 +353,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 ## Privacy and security
 
 - **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin server, TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key, and Google (`oauth2.googleapis.com`, `www.googleapis.com`, and `i.ytimg.com` for the videos' pictures) if you sign in to YouTube. Paired with Stremio Origin, Home+ talks to it on the TV itself (`127.0.0.1`, port 8765). With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin and Plex artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start a Jellyfin sign-in.
-- **Update checks:** a manual check, or an automatic check after you turn it on, reads the latest release metadata from `api.github.com`. It sends no account configuration and downloads no package.
+- **Update checks:** a manual check, or an automatic check after you turn it on, reads Home+'s entry in the Homebrew Channel's app list from `repo.webosbrew.org`. It sends no account configuration and downloads no package.
 - **Signing out:** Settings → Accounts signs out of Stremio, ends Home+'s session on your Jellyfin server, and ends its access to your YouTube account at Google. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access. Google lists your YouTube app on [its security settings page](https://security.google.com/settings/security/permissions), where you can remove its access too.
 - **YouTube:** Home+ uses YouTube API Services, so signing in to YouTube means you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms), and [Google's Privacy Policy](https://policies.google.com/privacy) applies. The videos' list is kept in memory only.
 - **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, and the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB). Both are readable only by root, and **Remove Home+** deletes them.

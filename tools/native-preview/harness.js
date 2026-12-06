@@ -534,7 +534,8 @@ if (process.env.HOMEPLUS_PREVIEW_REDIRECT) {
 // HOMEPLUS_PREVIEW_OLD: the old Home+'s service on Home+'s port (com.github.pmiraka.homeplus, its id up to
 // 0.14.0, installed beside the new one)
 if (process.env.HOMEPLUS_PREVIEW_OLD) require(path.join(serviceDir, 'package.json')).name = 'com.github.pmiraka.homeplus.service';
-// Release checks use the production controller and HTTP route. The preview replaces only GitHub IO.
+// Release checks use the production controller and HTTP route. The preview replaces only the request to the
+// Homebrew Channel's list.
 {
   const mod = require(path.join(serviceDir, 'updates'));
   const create = mod.createUpdates;
@@ -546,7 +547,7 @@ if (process.env.HOMEPLUS_PREVIEW_OLD) require(path.join(serviceDir, 'package.jso
         if (!mode) throw new Error('Update checks are offline in the default preview.');
         if (mode === 'checking') await new Promise(resolve => setTimeout(resolve, 10000));
         if (mode === 'error') throw new Error('Preview release server unavailable');
-        return { repository: 'pbalazaar/home-plus', version: '99.0.0', tag: 'v99.0.0', notes: 'Preview release notes' };
+        return { id: 'com.github.pbalazaar.homeplus', version: '99.0.0' };
       }
     }));
     const act = controller.act;

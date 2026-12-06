@@ -71,10 +71,20 @@ JS
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
   updates)
     UPDATE_LOG="$OUT/update-actions.jsonl"
+    LUNA_LOG="$OUT/update-luna.jsonl"
     : > "$UPDATE_LOG"
-    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG"
+    : > "$LUNA_LOG"
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG" HOMEPLUS_PREVIEW_LUNA_LOG="$LUNA_LOG"
     shot updates-about "UODDDDRODDDDDDDO" 5600
     shot updates-ready "UODDDDRODDDDDDDOO" 6500
+    shot updates-channel "UODDDDRODDDDDDDOO.......O" 7600
+    node - "$UPDATE_LOG" "$LUNA_LOG" <<'JS'
+const fs = require('fs'), assert = require('assert');
+const lines = (file) => fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+const opened = lines(process.argv[3]).filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params.id);
+assert.deepStrictEqual(opened, ['org.webosbrew.hbchannel'], 'OK on the notice must open the Homebrew Channel');
+assert(!lines(process.argv[2]).some((a) => a.action === 'keep'), 'opening the Homebrew Channel must not keep the release');
+JS
     shot updates-kept "UODDDDRODDDDDDDOO.......B" 7600
     node - "$HOMEPLUS_CONFIG_DIR/config.json" "$UPDATE_LOG" <<'JS'
 const fs = require('fs'), assert = require('assert');
