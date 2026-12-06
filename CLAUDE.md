@@ -114,6 +114,15 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (a light icon's logo on a dark tile kept a rim of it); Default's sizes still come from the plain key.
   Build only against the vendored SDL **2.0.14** headers in `third_party/SDL2` — newer SDL
   functions don't exist on the TV. Design: `docs/plans/2026-10-20-liquid-glass-design.md`.
+- Release checks (`service/updates.js`, `update-release.js`, `/api/updates`; the launcher's `updates.c`):
+  Settings → About → Check for Updates, and Automatic Update Checks (off until asked; then daily, an hour after a
+  failure). The version asked for is the one in the Homebrew Channel's app list
+  (`repo.webosbrew.org/api/apps/<id>/releases/latest.json`; their site looks for new releases every two hours),
+  not GitHub's, so a notice never comes before the Homebrew Channel's Update button works. Nothing is downloaded
+  or installed: the notice's Open Homebrew Channel opens it on its list (it has no link to one app's page) with a
+  toast saying what to press, and shows no more notices in that run; Keep Current Version (Back too) is
+  `ignoredVersion` in config.json's `updates`. Preview: `HOMEPLUS_PREVIEW_UPDATES=ready|checking|error`, and
+  `HOMEPLUS_PREVIEW_SCENE=updates` renders and checks the notice (not part of `tools/test.sh screens`).
 
 ## Building
 - Native for the TV needs the Linux toolchain `openlgtv/buildroot-nc4`

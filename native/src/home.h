@@ -216,7 +216,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_SETUP_RETRY, ACT_HOME_YES, ACT_HOME_NO, ACT_WELCOME_NEXT, ACT_WELCOME_SKIP, ACT_HOME_TOGGLE, ACT_REMOVE_ASK, ACT_REMOVE,
                ACT_ACCESSIBILITY, ACT_REDUCE_MOTION, ACT_REDUCE_TRANSPARENCY, ACT_CC_BLUR_VIDEO,
                ACT_PAGE, ACT_CLOCK, ACT_DIM, ACT_OFF, ACT_ORBIT, ACT_CALM, ACT_HIDDEN, ACT_SETTINGS_KEY, ACT_INPUT_KEY,
-               ACT_ICON_LOOK, ACT_ICON_TINT, ACT_UPDATE_CHECK, ACT_UPDATE_AUTO, ACT_UPDATE_KEEP,
+               ACT_ICON_LOOK, ACT_ICON_TINT, ACT_UPDATE_CHECK, ACT_UPDATE_AUTO, ACT_UPDATE_KEEP, ACT_UPDATE_OPEN,
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET } Action;
 
@@ -227,6 +227,7 @@ enum { SETUP_CHECK, SETUP_STARTING, SETUP_ELEVATING, SETUP_RESTARTING, SETUP_NO_
 /* ...then, the first time, the welcome steps (PAGE_WELCOME): a sheet each, the ones this TV has a use for */
 enum { WELCOME_HELLO, WELCOME_HOME, WELCOME_KEYS, WELCOME_ACCOUNTS, WELCOME_TILES, WELCOME_DONE, WELCOME_COUNT };
 #define HBC_ELEVATE "luna://org.webosbrew.hbchannel.service/elevateService"
+#define HBC_APP "org.webosbrew.hbchannel" /* the Homebrew Channel itself: where a release is installed (updates.c) */
 #define SHEET_BODY_LINES 5
 #define IDLE_DIM_MS (2 * 60 * 1000)  /* defaults; /api/prefs dimMinutes / offMinutes override */
 #define IDLE_OFF_MS (10 * 60 * 1000)
@@ -765,6 +766,7 @@ void updates_open(int check);
 void updates_result(Result *r);
 void updates_action(Action act, int arg);
 void updates_keep(void);
+void updates_channel(void);
 
 /* actions.c */
 void run_action(Action act, int arg, const char *id);

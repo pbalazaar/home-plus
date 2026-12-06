@@ -149,7 +149,7 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     rows: (updates ? [
       inHome('checkUpdates', 'Check for Updates', `Home+ ${version}`, 'Check for a newer Home+ release.', 'updates'),
       step('automaticUpdates', 'Automatic Update Checks', updates.state().automatic ? 'On' : 'Off',
-        'Check daily. New releases are installed manually.', () => updates.act({ action: 'automatic', enabled: !updates.state().automatic }))
+        'Check daily. Updates are installed in the Homebrew Channel.', () => updates.act({ action: 'automatic', enabled: !updates.state().automatic }))
     ] : []).concat([Object.assign(inHome('remove', 'Remove Home+', '', 'Undoes everything Home+ set up, then uninstalls it.', 'about'), { destructive: true })]),
     body: `Home+ ${version}, ${elevated() ? 'set up with Homebrew Channel' : 'not set up yet'}\nMIT licence · github.com/pbalazaar/home-plus\n` +
       'Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\nUses the TMDB API but is not endorsed or certified by TMDB.\n' +

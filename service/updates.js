@@ -1,7 +1,7 @@
-/* Release checks and notices only. Installing a release is a separate feature. */
+/* Release checks and notices only. A release is installed in the Homebrew Channel, never from here. */
 'use strict';
 const release = require('./update-release');
-const { compareVersions, plain, UPSTREAM } = release;
+const { compareVersions, plain, APP } = release;
 
 const DAY = 24 * 60 * 60 * 1000;
 const RETRY = 60 * 60 * 1000;
@@ -11,7 +11,7 @@ function createUpdates(options) {
   const fetchRelease = options.fetchRelease || release.fetchRelease;
   let candidate = null, checking = false, timer = null, closed = false;
   let view = { returnValue: true, currentVersion: options.version, upstreamVersion: '', phase: 'idle',
-    automatic: false, prompt: false, ignoredVersion: '', title: 'Home+ Updates', summary: '', notes: '', message: '' };
+    automatic: false, prompt: false, ignoredVersion: '', title: 'Home+ Updates', summary: '', message: '' };
 
   function prefs() { return options.readConfig().updates || {}; }
   function save(values) {
@@ -30,15 +30,18 @@ function createUpdates(options) {
       prompt: !!candidate && !checking && p.automatic === true &&
         (!ignoredVersion || compareVersions(candidate.version, ignoredVersion) > 0) });
   }
+  // A release kept in config.json by a Home+ that asked GitHub has no id: it doesn't count, and the next check replaces it
   function normalise(value) {
-    if (!value || value.repository !== UPSTREAM || value.tag !== 'v' + value.version) throw new Error('Invalid upstream release');
+    if (!value || value.id !== APP) throw new Error('Invalid Homebrew Channel release');
     release.version(value.version);
-    return { repository: UPSTREAM, version: value.version, tag: value.tag, notes: plain(value.notes) };
+    return { id: APP, version: value.version };
   }
+  // The launcher shows these two lines over its Open Homebrew Channel button: "there" is the app it opens
   function show(value) {
     candidate = value;
     view = Object.assign({}, view, { upstreamVersion: value.version, phase: 'ready', title: 'Home+ Update Available',
-      summary: 'Official Home+ ' + value.version + ' is available.', notes: value.notes, message: '' });
+      summary: 'Home+ ' + value.version + ' is in the Homebrew Channel.',
+      message: 'To update, choose Home+ there and press Update.' });
   }
   async function check() {
     if (checking) return;
@@ -50,12 +53,12 @@ function createUpdates(options) {
       if (compareVersions(value.version, options.version) <= 0) {
         candidate = null;
         view = Object.assign({}, view, { upstreamVersion: value.version, phase: 'idle', title: 'Home+ Updates',
-          summary: '', notes: value.notes, message: 'Home+ is up to date' });
+          summary: '', message: 'Home+ is up to date' });
       } else show(value);
       save({ lastCheck: now(), nextCheck: now() + DAY, cached: value });
     } catch (e) {
       candidate = null;
-      view = Object.assign({}, view, { phase: 'error', title: 'Home+ Update Status', summary: '', notes: '', message: plain(e.message) });
+      view = Object.assign({}, view, { phase: 'error', title: 'Home+ Update Status', summary: '', message: plain(e.message) });
       save({ nextCheck: now() + RETRY });
     }
     checking = false;

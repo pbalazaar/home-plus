@@ -4,15 +4,16 @@ const assert = require('node:assert/strict');
 const { createUpdates } = require('../service/updates');
 const { configStore, until } = require('./helpers');
 
-const upstream = version => ({ repository: 'pbalazaar/home-plus', version, tag: 'v' + version, notes: 'Release notes' });
+// a release as the Homebrew Channel's list gives it (update-release.js)
+const listed = version => ({ id: 'com.github.pbalazaar.homeplus', version });
 function fixture(extra) {
   const store = configStore();
-  let requests = 0, value = upstream('0.27.0');
+  let requests = 0, value = listed('0.27.0');
   const options = Object.assign({
     version: '0.26.0', readConfig: store.readConfig, writeConfig: store.writeConfig, startupDelay: 1,
     fetchRelease: async () => { requests++; return value; }
   }, extra);
-  return { store, options, requests: () => requests, release: next => { value = upstream(next); } };
+  return { store, options, requests: () => requests, release: next => { value = listed(next); } };
 }
 async function check(controller) {
   await controller.act({ action: 'check' });
@@ -74,8 +75,8 @@ test('failed checks retry after one hour and invalid or stale releases never pro
     assert.strictEqual(f.store.readConfig().updates.nextCheck, clock + 60 * 60 * 1000);
   } finally { controller.close(); }
   for (const value of [
-    { repository: 'Other/fork', version: '9.0.0', tag: 'v9.0.0' },
-    upstream('0.25.0')
+    { id: 'org.example.other', version: '9.0.0' },
+    listed('0.25.0')
   ]) {
     const x = fixture({ fetchRelease: async () => value }), c = createUpdates(x.options);
     try {
@@ -84,6 +85,32 @@ test('failed checks retry after one hour and invalid or stale releases never pro
       assert.notEqual(state.phase, 'ready');
     } finally { c.close(); }
   }
+});
+
+test('a newer release says where it is installed, and carries no release notes', async () => {
+  const f = fixture(), controller = createUpdates(f.options);
+  try {
+    const state = await check(controller);
+    assert.strictEqual(state.summary, 'Home+ 0.27.0 is in the Homebrew Channel.');
+    assert.strictEqual(state.message, 'To update, choose Home+ there and press Update.');
+    assert.strictEqual('notes' in state, false);
+    assert.deepStrictEqual(f.store.readConfig().updates.cached, listed('0.27.0'));
+  } finally { controller.close(); }
+});
+
+test('a release an older Home+ cached from GitHub shows no notice, and the next check replaces it', async () => {
+  const f = fixture();
+  f.store.writeConfig({ updates: { automatic: true, nextCheck: Date.now() + 60 * 60 * 1000,
+    cached: { repository: 'pbalazaar/home-plus', version: '0.27.0', tag: 'v0.27.0', notes: 'Release notes' } } });
+  const controller = createUpdates(f.options);
+  try {
+    assert.strictEqual(controller.state().phase, 'idle');
+    assert.strictEqual(controller.state().prompt, false);
+    assert.strictEqual(f.requests(), 0);
+    const state = await check(controller);
+    assert.strictEqual(state.prompt, true);
+    assert.deepStrictEqual(f.store.readConfig().updates.cached, listed('0.27.0'));
+  } finally { controller.close(); }
 });
 
 test('only check, automatic and keep actions exist', async () => {
