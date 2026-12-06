@@ -1057,7 +1057,7 @@ async function overlayOffers(id) {
 
 // What it leaves to Home+: all of a menu if its own panel didn't load, or a page of Settings, for a row
 // that can't be done over an app
-const HOME_TARGETS = ['recents', 'accessibility', 'settings', 'general', 'accounts', 'about'];
+const HOME_TARGETS = ['recents', 'accessibility', 'settings', 'general', 'accounts', 'about', 'updates'];
 
 // What it asks for (POST /api/overlay): {"event": "open", "target": "network" or one of HOME_TARGETS}, or
 // {"event": "open", "app"} for an app it offered; {"event": "recents"}, the apps for its Recents;
@@ -1961,16 +1961,25 @@ function setPrefs(b) {
   return cfg.prefs;
 }
 
+const updates = require('./updates').createUpdates({
+  version: pkg.version, readConfig, writeConfig
+});
+updates.start();
+
 const settings = require('./settings')({
   log, readConfig, setPrefs, home: homeState, setHome, apps: apiApps, tvApps: async () => (await apiSystem()).settings,
   accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(),
     youtube: youtube.status(), stremioOrigin: stremioOrigin.status() }),
-  version: pkg.version, elevated: isRoot
+  version: pkg.version, elevated: isRoot, updates
 });
 
 async function handleApi(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
   try {
+    if (url.pathname === '/api/updates') {
+      if (!['GET', 'POST'].includes(req.method)) return sendJSON(res, 405, { returnValue: false, errorText: 'Method not allowed' });
+      return sendJSON(res, 200, req.method === 'POST' ? await updates.act(await readBody(req)) : updates.state());
+    }
     if (url.pathname === '/api/apps') return sendJSON(res, 200, { apps: await apiApps() });
     if (url.pathname === '/api/stremio' || url.pathname === '/api/continue') {
       const source = url.searchParams.get('source');
