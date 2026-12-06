@@ -97,22 +97,19 @@ function luna(uri, params) {
   });
 }
 function spawnGuard(helper, mode, file) {
-  // Native LS2 sockets may lack CLOEXEC. Close them in the child before Node creates its own FDs.
-  const closeDescriptors = 'descriptorDir=/proc/self/fd\n' +
-    '[ -e "$descriptorDir" ] || descriptorDir=/dev/fd\n' +
-    '[ -d "$descriptorDir" ] && [ -r "$descriptorDir" ] && [ -x "$descriptorDir" ] || exit 1\n' +
-    'for entry in "$descriptorDir"/*; do\n' +
-    '  descriptor=${entry##*/}\n' +
-    '  case "$descriptor" in\n' +
-    '    \'\'|*[!0-9]*) exit 1 ;;\n' +
-    '    0|1|2) continue ;;\n' +
-    '  esac\n' +
-    '  eval "exec $descriptor>&-" || exit 1\n' +
-    'done\nexec "$@"';
+  // Native LS2 sockets may lack CLOEXEC. Close inherited descriptors before spawning the guard.
   const out = fs.openSync(file + '.log', 'a', 0o600);
   try {
-    const child = spawn('/bin/sh', ['-c', closeDescriptors, 'homeplus-guard', process.execPath, helper, mode, file],
-      { detached: true, stdio: ['ignore', out, out] });
+    let descriptorDir = '/proc/self/fd';
+    if (!fs.existsSync(descriptorDir)) descriptorDir = '/dev/fd';
+    if (!fs.existsSync(descriptorDir) || !fs.statSync(descriptorDir).isDirectory()) throw new Error('Descriptor directory unavailable');
+    for (const entry of fs.readdirSync(descriptorDir)) {
+      if (!/^[0-9]+$/.test(entry)) throw new Error('Invalid descriptor entry');
+      const descriptor = Number(entry);
+      if (descriptor <= 2 || descriptor === out) continue;
+      try { fs.closeSync(descriptor); } catch (e) { /* already closed or inaccessible */ }
+    }
+    const child = spawn(process.execPath, [helper, mode, file], { detached: true, stdio: ['ignore', out, out] });
     child.unref();
     return child;
   } finally { fs.closeSync(out); }
