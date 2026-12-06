@@ -17,7 +17,7 @@
 > - It's **tested on an LG C3** with webOS 9.2.1 (firmware 23.20.59), and people have tried it on an **LG C1** (webOS 6), an **LG C4** (webOS 26) and an **LG QNED80** (webOS 25). Other models and webOS versions haven't been tried yet: [COMPATIBILITY.md](COMPATIBILITY.md) has the reports, and one from your TV adds to it.
 > - On the C3, the remote's Home, Settings and Input buttons need no extra app: Home+ adds a key filter of its own to LG's key handling, so the Home button opens Home+ without LG's home screen showing first, and the Settings button can open Home+'s Control Center over any app. On TVs where that isn't possible, the optional [LG Input Hook](https://github.com/Simon34545/lginputhook) app does it. With [Home Chooser](#with-home-chooser) installed, the Home button is Home Chooser's, and on webOS 6 to 9 the Settings and Input buttons need LG Input Hook.
 
-**Install:** download the `.ipk` from the [latest release](https://github.com/pbalazaar/home-plus/releases/latest), install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) (Apps → Install), and open **Home+**. Changed your mind? **Settings → About → Remove Home+** removes its setup and uninstalls it. More in [Install](#install).
+**Install:** on the TV, open the **Homebrew Channel**, choose **Home+** in its list and press **Install**, then open **Home+**. Changed your mind? **Settings → About → Remove Home+** removes its setup and uninstalls it. More in [Install](#install).
 
 ![Home+ on an LG C3: navigating apps, Recents, Control Center, and two-pane Settings, with Prime Video](docs/screenshots/homeplus-demo.gif)
 
@@ -54,9 +54,13 @@
 
 ## Install
 
-1. Download `com.github.pbalazaar.homeplus_<version>_all.ipk` from [Releases](../../releases).
-2. Install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) (Apps → Install), or with `ares-install`.
-3. Open **Home+** from the app list.
+Home+ is in the [Homebrew Channel's app list](https://repo.webosbrew.org/apps/com.github.pbalazaar.homeplus/):
+
+1. On the TV, open the **Homebrew Channel**.
+2. Choose **Home+** in its list, which is in alphabetical order, and press **Install**.
+3. Press **Launch**, or open **Home+** from the TV's app list.
+
+To install a release by hand instead, download `com.github.pbalazaar.homeplus_<version>_all.ipk` from [Releases](../../releases) and install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) (Apps → Install) or `ares-install`.
 
 **What the first start does:** Home+ asks the Homebrew Channel for the root access its background service needs, restarts that service and links its boot script into the Homebrew Channel's startup scripts, so it's ready every time the TV starts. You'll see "Setting Up Home+" for a few seconds. Then Home+ asks whether the Home button should open it. You can change that answer any time in Settings.
 
@@ -68,11 +72,11 @@ If something stops it, the screen says what and offers **Try Again**:
 | Couldn't Get Permission | The Homebrew Channel refused to give Home+ root access. Check that the TV is rooted and the Homebrew Channel is up to date. |
 | Home+ Couldn't Start | Home+'s background service didn't answer. Restarting the TV usually fixes this. |
 
-Updates install the same way. An update resets the service's root access, and Home+ sets it up again the next time it starts.
+**Updating:** open **Home+** in the Homebrew Channel and press **Update**. The button is greyed out when you already have the latest release, and it works whichever way Home+ was installed. The Homebrew Channel doesn't tell you when there's a new release, but Home+ can: see [Release checks](#release-checks). An update resets the service's root access, and Home+ sets it up again the next time it starts.
 
 ### Release checks
 
-**Settings → About → Check for Updates** checks the latest stable release from Home+'s official GitHub repository. **Automatic Update Checks** is off until you turn it on; then Home+ checks daily and shows a notice on the Home+ screen. It never downloads or installs a package.
+**Settings → About → Check for Updates** checks the latest stable release from Home+'s official GitHub repository. **Automatic Update Checks** is off until you turn it on; then Home+ checks daily and shows a notice on the Home+ screen. It never downloads or installs a package: you update in the Homebrew Channel, as above, where a new release can take a few hours to appear.
 
 **Keep Current Version**, including Back on the notice, hides that release across restarts. Only a newer release shows another notice. Manual checks still show a kept release.
 
