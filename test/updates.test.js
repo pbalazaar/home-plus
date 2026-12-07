@@ -65,6 +65,16 @@ test('saved true checks automatically, keeps for that release, and prompts only 
   } finally { controller.close(); }
 });
 
+test('the next check is a day after the last one to the millisecond, on a clock that moves between readings', async () => {
+  let clock = 1000;
+  const f = fixture({ now: () => clock++ }), controller = createUpdates(f.options);
+  try {
+    await check(controller);
+    const saved = f.store.readConfig().updates;
+    assert.strictEqual(saved.nextCheck - saved.lastCheck, 24 * 60 * 60 * 1000);
+  } finally { controller.close(); }
+});
+
 test('failed checks retry after one hour and invalid or stale releases never prompt', async () => {
   let clock = 1000, state;
   const f = fixture({ now: () => clock, fetchRelease: async () => { throw new Error('offline'); } });

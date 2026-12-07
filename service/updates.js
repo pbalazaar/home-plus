@@ -55,7 +55,8 @@ function createUpdates(options) {
         view = Object.assign({}, view, { upstreamVersion: value.version, phase: 'idle', title: 'Home+ Updates',
           summary: '', message: 'Home+ is up to date' });
       } else show(value);
-      save({ lastCheck: now(), nextCheck: now() + DAY, cached: value });
+      const at = now(); // read once: two readings can be a millisecond apart
+      save({ lastCheck: at, nextCheck: at + DAY, cached: value });
     } catch (e) {
       candidate = null;
       view = Object.assign({}, view, { phase: 'error', title: 'Home+ Update Status', summary: '', message: plain(e.message) });
