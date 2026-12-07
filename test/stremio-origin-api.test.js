@@ -86,7 +86,7 @@ describe('OK on a Stremio card, with Stremio Origin', { concurrency: true }, () 
   test('running: it\'s closed first (it reads a link only as it starts), and opened with the link once it has stopped', () => withService({
     env: { HOMEPLUS_PREVIEW_RUNNING: `${ORIGIN},netflix`, HOMEPLUS_PREVIEW_QUIT_MS: '500' }
   }, async (t) => {
-    assert.equal((await t.resume({ id: 'tt0000002' })).json.returnValue, true);
+    assert.deepEqual((await t.resume({ id: 'tt0000002' })).json, { returnValue: true }); /* (and not superseded) */
     const close = t.calls('closeByAppId'), launch = t.calls('launch');
     assert.deepEqual(close.map((l) => l.params), [{ id: ORIGIN }], 'only Stremio Origin');
     assert.deepEqual(launch.map((l) => l.params), [{ id: ORIGIN, params: { contentTarget: 'stremio:///detail/series/tt0000002/tt0000002:3:5' } }]);
@@ -96,7 +96,7 @@ describe('OK on a Stremio card, with Stremio Origin', { concurrency: true }, () 
   test('one that won\'t quit: opened with the link all the same, after the wait', () => withService({
     env: { HOMEPLUS_PREVIEW_RUNNING: ORIGIN, HOMEPLUS_PREVIEW_QUIT_MS: 'never', HOMEPLUS_STREMIO_ORIGIN_CLOSE_MS: '600' }
   }, async (t) => {
-    assert.equal((await t.resume({ id: 'tt0000000' })).json.returnValue, true);
+    assert.deepEqual((await t.resume({ id: 'tt0000000' })).json, { returnValue: true }); /* (and not superseded) */
     const close = t.calls('closeByAppId'), launch = t.calls('launch');
     assert.equal(close.length, 1);
     assert.deepEqual(launch.map((l) => l.params), [{ id: ORIGIN, params: { contentTarget: EPISODE } }]);

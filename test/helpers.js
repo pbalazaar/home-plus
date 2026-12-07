@@ -111,7 +111,8 @@ function logged(file) {
 /* The real service.js on the preview harness's stand-in webOS (tools/native-preview/harness.js;
  * dir holds its apps.txt and pictures), on a port of its own, with its config in dir/config and its
  * log in dir/service.log, so no root is needed; env adds HOMEPLUS_* settings. HOMEPLUS_SERVICE_NODE
- * runs it with another Node, such as webOS 22/23's Node 12 (CI does). Resolves once it answers, with
+ * runs it with another Node, such as webOS 22/23's Node 12 (CI does). Resolves once it answers (and has
+ * heard which app is in front, when env names one: HOMEPLUS_PREVIEW_FOREGROUND), with
  * call() for requests as the launcher makes them (token, Host 127.0.0.1) unless told otherwise, and stop().
  * Test files run in parallel: another's service or server can take the port freePort() found before
  * this one listens on it. The service then only logs that it couldn't (on the TV, the old Home+'s
@@ -129,9 +130,15 @@ async function startService(dir, env = {}) {
 }
 
 /* One try at startService. The service is asked whether it's up only once its log says it listens:
- * till then, whoever has its port would answer. */
+ * till then, whoever has its port would answer. With an app in front (HOMEPLUS_PREVIEW_FOREGROUND), its
+ * log must then say it has heard so too. The stand-in webOS tells it by setImmediate as it starts, and on
+ * Windows a request already waiting on its connection can be read before that runs (libuv's loop there
+ * handles completed reads ahead of setImmediate's callbacks, and a read that finds its bytes waiting is
+ * one): the service then acts on a test's first request as if no app were in front (seen once on CI: an
+ * OK on a Stremio card given up as superseded, when Home+ "came" to the front after it). */
 async function launch(dir, env, logFile) {
   const port = env.HOMEPLUS_PORT ? Number(env.HOMEPLUS_PORT) : await freePort();
+  const front = env.HOMEPLUS_PREVIEW_FOREGROUND;
   const args = [path.join(ROOT, 'tools/native-preview/harness.js'), dir, path.join(ROOT, 'service')];
   if (env.HOMEPLUS_PREVIEW_DEFAULT_HOME) args.unshift('-r', guardShellFixture(dir));
   const child = spawn(process.env.HOMEPLUS_SERVICE_NODE || process.execPath,
@@ -187,7 +194,13 @@ async function launch(dir, env, logFile) {
     }
     if (stopped()) throw new Error(`the service stopped (${child.signalCode || `exit code ${child.exitCode}`})`);
     if (!log.includes(`image server listening on ${port}\n`)) return false;
-    try { return (await svc.call('GET', '/api/status', { auth: false })).status === 200; } catch (e) { return false; }
+    try {
+      if ((await svc.call('GET', '/api/status', { auth: false })).status !== 200) return false;
+    } catch (e) {
+      return false;
+    }
+    /* (its log read again: the service that answered emptied it as it started, so the line is its own) */
+    return !front || logged(logFile).includes(` foreground - -> ${front}\n`);
   }, 15000, 'the service to start').catch(async (e) => {
     await svc.stop();
     const error = new Error(`${e.message}. Its output:\n${output}\nIts log:\n${logged(logFile)}`);
