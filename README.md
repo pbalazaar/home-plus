@@ -44,7 +44,7 @@
 ## Requirements
 
 - A **rooted** LG TV running **webOS 5 (2020) or later**, with the **[Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)** installed. Whether yours can be rooted depends on its firmware: [CanI.RootMy.TV](https://cani.rootmy.tv/) says. webOS 4 and older can be rooted too, but their Node.js (0.12 or older) can't run Home+'s service.
-- **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli), and runs the service's tests on each one's Node. If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not.
+- **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli), and runs the service's tests on each one's Node. If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not: on the TV, **Settings → About → Compatibility Report** shows a QR code for the form.
 - **Optional:**
   - for Continue Watching, any of: a [Stremio](https://www.stremio.com) account and a Stremio app (in [Stremio Origin](#stremio-origin), **OK** plays a title from where you left off); a [Jellyfin](https://jellyfin.org) server and the Jellyfin app; a [Plex](https://www.plex.tv) server and the Plex app;
   - a [Trakt](https://trakt.tv) account;
@@ -132,7 +132,7 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 | **Accessibility** | Reduce Motion, Reduce Transparency |
 | **Accounts** | Stremio, Stremio Origin, Trakt, Jellyfin, Plex, YouTube and TMDB: whether each is connected (Stremio Origin: paired), signing in and signing out |
 | **TV Settings** | LG's own settings apps |
-| **About** | Version, release checks, whether Home+ is set up, the last remote key it ignored, licence, and **Remove Home+** (undoes everything and uninstalls, see below) |
+| **About** | Version, release checks, whether Home+ is set up, the last remote key it ignored, licence, a QR code for this page (**Home+ on GitHub**) and one for the form that says how Home+ runs on your TV (**Compatibility Report**), **Acknowledgements**, and **Remove Home+** (undoes everything and uninstalls, see below) |
 
 ![App tiles: Default, Dark, Clear and Tinted](docs/screenshots/app-icons.jpg)
 

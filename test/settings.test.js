@@ -241,10 +241,11 @@ test('settings: TV Settings opens LG\'s apps', async () => {
   assert.deepEqual([r.kind, r.app, r.label], ['app', 'com.palm.app.settings', 'All Settings']);
 });
 
-test('settings: About says what the launcher says, and Remove Home+ opens in Home+', async () => {
+test('settings: About says what the launcher says, and its QR codes, notices and Remove Home+ open in Home+', async () => {
   const about = await setup().page('about');
-  assert.match(about.body, /^Home\+ 1\.2\.3, set up with Homebrew Channel\n/);
-  assert.deepEqual(about.rows.map((r) => [r.kind, r.page, r.destructive]), [['home', 'about', true]]);
+  assert.equal(about.body, 'Home+ 1.2.3, set up with Homebrew Channel\nMIT licence · github.com/pbalazaar/home-plus');
+  assert.deepEqual(about.rows.map((r) => [r.id, r.kind, r.page, !!r.destructive]), [['github', 'home', 'about', false],
+    ['report', 'home', 'about', false], ['acknowledgements', 'home', 'about', false], ['remove', 'home', 'about', true]]);
 });
 
 test('settings: only what\'s offered can be changed', async () => {

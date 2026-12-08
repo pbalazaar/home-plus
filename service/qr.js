@@ -1,5 +1,5 @@
 // A QR code for a short text (a link), as a PNG: what the TV shows so a phone can open the keys page
-// (keys.js). Byte mode, error correction M, versions 1-10 (up to 213 bytes), after Project Nayuki's
+// (keys.js), or Home+'s own page (about.js). Byte mode, error correction M, versions 1-10 (up to 213 bytes), after Project Nayuki's
 // QR Code generator (MIT). The PNG is greyscale; Node's zlib does the compression.
 'use strict';
 

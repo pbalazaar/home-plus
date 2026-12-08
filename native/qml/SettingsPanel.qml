@@ -344,12 +344,13 @@ Item {
                     property bool chevron: r.kind === "home" || r.kind === "app"
                     property real ry: (index - panel.scroll) * panel.step
                     // rows sliding out of the list fade out; the rows at its edges dim while more lie beyond them
+                    // (not the row in focus: with four rows or fewer on show it can be the one at an edge)
                     property real out: Math.max(-ry, ry + panel.splitRow - pane.height)
                     property real above: Math.max(0, Math.min(1, panel.scroll))
                     property real below: Math.max(0, Math.min(1, panel.rows.length - panel.shown - panel.scroll))
                     property real fromTop: Math.max(0, Math.min(1, ry / panel.step))
                     property real fromBottom: Math.max(0, Math.min(1, (pane.height - ry - panel.splitRow) / panel.step))
-                    property real k: Math.max(0, 1 - Math.max(out, 0) / (panel.splitRow * 0.6)) * (1 - 0.55 * above * (1 - fromTop)) * (1 - 0.55 * below * (1 - fromBottom))
+                    property real k: Math.max(0, 1 - Math.max(out, 0) / (panel.splitRow * 0.6)) * (f ? 1 : (1 - 0.55 * above * (1 - fromTop)) * (1 - 0.55 * below * (1 - fromBottom)))
                     property color labelColor: r.destructive ? (f ? panel.view.redOnWhite : panel.view.red) : f ? panel.view.ink : "white"
                     property real labelOpacity: f ? 1 : panel.view.textStatic / 255
 

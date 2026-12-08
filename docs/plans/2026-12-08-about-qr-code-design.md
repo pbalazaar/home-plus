@@ -32,6 +32,12 @@ where the reports in [COMPATIBILITY.md](../../COMPATIBILITY.md) come from.
 - **Room.** With five lines of text About fits three rows above the hint; with three lines, four (measured
   on the preview: a row is 96 px with a 12 px gap, a line of text about 39 px). The list scrolls, as
   Accounts' does.
+- **The row in focus could be dimmed.** A list dims the rows at its edges while more lie beyond them. With
+  more than four rows on show it moves before the focus reaches an edge; with four or fewer (About's list) it
+  moves only once the focus is there (`keep_in_view()`'s margin), and the row in focus was then drawn at 45%:
+  its white grey, its words too pale to read. That was Compatibility Report, the fourth of About's six rows,
+  and Acknowledgements after it, in the launcher and in Settings over other apps. The row in focus is now
+  always drawn in full, in a Settings page's list, a sheet's and `SettingsPanel.qml`'s.
 - **The form takes a value in its link.** GitHub fills a field of an issue form from a query parameter named
   for the field's `id`. Tried signed in, in a browser: `.../issues/new?template=compatibility.yml&version=0.27.0`
   opens "TV compatibility report" with 0.27.0 in "Home+ version". Nothing was submitted.
@@ -92,15 +98,25 @@ is the version line and the licence line.
 
 - `test/about.test.js`: the two pictures are `qr.png` of exactly those addresses, by the module and over the
   API on the real service; other names, longer paths and names of `Object.prototype` are 404s; a query or a
-  posted body changes nothing; no token, no picture; the form's file and its `version` field exist under
-  those names.
+  posted body changes nothing; no token, no picture; the codes are the versions the cards are sized for; the
+  form's file and its `version` field exist under those names.
 - `test/settings.test.js`: Settings over other apps has the rows, and its text.
-- `test/qml-sizes.test.js`: no sheet's text in the launcher has more lines than a sheet draws.
-- Preview: `about-github`, `about-report` and `about-acknowledgements` (`tools/native-preview/run.sh`), the
-  first two checked for a code on the card (`check-screens.py`).
-- Read back once, by hand: each code as the preview draws it, with macOS's own QR reader.
+- `test/qml-sizes.test.js`: no sheet's words in the launcher are more lines than a sheet draws (on the code
+  before this, it finds About's seven).
+- Preview: `HOMEPLUS_PREVIEW_SCENE=about` renders About, the focus on its last row on show (`about-edge`), its
+  rows scrolled to the last, the three sheets and Remove Home+'s question (`tools/native-preview/run.sh`; in
+  the full run too, where `check-screens.py` looks for a code on each card, and for a white row in focus at
+  the list's edge).
+- `tools/qml-check`: its stand-in About is the page as the service sends it (two lines, six rows): the row at
+  the list's edge dims while more lie below, and not with the focus on it.
+- Read back by hand, with macOS's own QR reader (Vision), from the preview's shots: each code says exactly
+  its address, at full size and shrunk to a quarter (a module about 2 px). Done and Back, tried in the
+  preview, go back to the row.
+- Rendered once by hand (qmlscene, with the pages the real service sends): About in Settings over other
+  apps, on the list of pages, on its first row, on Compatibility Report and on its last row.
 
 ## Not checked without a TV
 
-Whether a phone reads both codes off the panel from where people sit, at the TV's brightness. The report's
-code is as dense as the keys page's, which is the one to compare it with there.
+Nothing here has run on a TV: not the launcher, nor the panel's QML on LG's compositor. And whether a phone
+reads both codes off the panel from where people sit, at the TV's brightness. The report's code is as dense
+as the keys page's, which is the one to compare it with there.

@@ -301,10 +301,17 @@ Item {
             expect(v.solid, "and Reduce Transparency");
             expect(v.cc.reduceMotion === true, "and it's kept for the panel's next answers");
             s.ok(); s.move(0, -1); s.ok(); // and back
+            s.showPage(s.pageOf("about")); s.ok(); // About, a short list (its lines take the room), for the step after: laid out by then
             break;
         case 47:
             expect(!v.still && !v.solid, "turned off again too");
             expect(v.cc.frame !== "", "and frames it opened without start: the glass shows the picture again");
+            var edge = s.shown - 1; // the last row on show, with more below
+            expect(s.page.id === "about" && s.shown < 5 && s.shown < s.rows.length, "About's rows don't all fit: " + s.shown + " of " + s.rows.length);
+            expect(s.rowItems.itemAt(edge).opacity < 0.5, "the row at the list's edge dims while more lie beyond: " + s.rowItems.itemAt(edge).opacity);
+            for (var d = 0; d < edge; d++) s.move(0, 1);
+            expect(s.index === edge && s.first === 0, "the focus reaches it before the list moves: row " + s.index + ", first " + s.first);
+            expect(s.rowItems.itemAt(edge).opacity === 1, "and the row in focus is drawn in full there too: " + s.rowItems.itemAt(edge).opacity);
             s.showPage(3); s.ok();
             expect(s.row.kind === "home" && s.hint.indexOf("OK opens Home+") >= 0, "a row that leaves the video says so: " + s.hint);
             expect(s.page.body.split("\n").length === 2, "the page's words");

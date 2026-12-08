@@ -2,7 +2,7 @@
 
 The TVs Home+ has been tried on, from reports by the people who tried them. A report that something doesn't work is as useful as one that does.
 
-**Tried it on a TV that isn't here, or a different firmware?** [Send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml). It takes a few minutes, and it's added to this list with your name.
+**Tried it on a TV that isn't here, or a different firmware?** [Send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml) (on the TV, **Settings → About → Compatibility Report** shows a QR code for the form). It takes a few minutes, and it's added to this list with your name.
 
 | TV | webOS (firmware) | Home+ | Works | Doesn't work, or not tried | Report |
 |---|---|---|---|---|---|

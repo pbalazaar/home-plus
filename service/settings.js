@@ -2,7 +2,7 @@
  * Center that opens over what's playing (native/qml/SettingsPanel.qml only draws them). The pages, rows and
  * words are the launcher's: test/qml-sizes.test.js keeps them the same. A row's set() is left out of the
  * answer, so all the panel can do is ask for a row by its id. What can't be done over an app (a sign-in's
- * codes, Hidden Apps, Remove Home+) opens Home+ on its page.
+ * codes, Hidden Apps, About's QR codes and notices, Remove Home+) opens Home+ on its page.
  *
  * A row's kind: step (OK, Left and Right change it), check (a choice: OK picks it), tint (colours: Left and
  * Right pick one), home (OK opens Home+ on `page`), app (OK opens `app`). A row that `closes` closes the
@@ -150,10 +150,13 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
       inHome('checkUpdates', 'Check for Updates', `Home+ ${version}`, 'Check for a newer Home+ release.', 'updates'),
       step('automaticUpdates', 'Automatic Update Checks', updates.state().automatic ? 'On' : 'Off',
         'Check daily. Updates are installed in the Homebrew Channel.', () => updates.act({ action: 'automatic', enabled: !updates.state().automatic }))
-    ] : []).concat([Object.assign(inHome('remove', 'Remove Home+', '', 'Undoes everything Home+ set up, then uninstalls it.', 'about'), { destructive: true })]),
-    body: `Home+ ${version}, ${elevated() ? 'set up with Homebrew Channel' : 'not set up yet'}\nMIT licence · github.com/pbalazaar/home-plus\n` +
-      'Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\nUses the TMDB API but is not endorsed or certified by TMDB.\n' +
-      'Uses YouTube API Services: youtube.com/t/terms'
+    ] : []).concat([ /* (a QR code each, and the notices: sheets of Home+'s own) */
+      inHome('github', 'Home+ on GitHub', '', 'The guide, the source and new releases, on your phone.', 'about'),
+      inHome('report', 'Compatibility Report', '', 'Say how Home+ runs on this TV, from your phone.', 'about'),
+      inHome('acknowledgements', 'Acknowledgements', '', 'Notices for the services Home+ works with.', 'about'),
+      Object.assign(inHome('remove', 'Remove Home+', '', 'Undoes everything Home+ set up, then uninstalls it.', 'about'), { destructive: true })
+    ]),
+    body: `Home+ ${version}, ${elevated() ? 'set up with Homebrew Channel' : 'not set up yet'}\nMIT licence · github.com/pbalazaar/home-plus`
   });
 
   // The TV's apps, for Accounts and TV Settings: they don't change while a panel's open, and each key press
