@@ -220,15 +220,11 @@ void settings_page(int page, int index)
             copy_id(S.sheet.it[S.sheet.n - 1].id, S.settings[i].id);
         }
         break;
-    case PAGE_ABOUT: {
+    case PAGE_ABOUT: { /* (its notices are a sheet of their own, Acknowledgements: a page's words are SHEET_BODY_LINES lines at most) */
         char keys[64] = "Every remote key so far is one Home+ knows.";
         if (S.last_unknown_key) snprintf(keys, sizeof keys, "Last remote key Home+ ignored: %d", S.last_unknown_key);
-        char about[700];
-        snprintf(about, sizeof about, "Home+ %s, %s\n%s\nMIT licence \xC2\xB7 github.com/pbalazaar/home-plus\n"
-                 "Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\n"
-                 "Uses the TMDB API but is not endorsed or certified by TMDB.\n"
-                 "Streaming availability data from JustWatch.\n"
-                 "Uses YouTube API Services: youtube.com/t/terms",
+        char about[300];
+        snprintf(about, sizeof about, "Home+ %s, %s\n%s\nMIT licence \xC2\xB7 github.com/pbalazaar/home-plus",
                  S.svc_version[0] ? S.svc_version : "\xE2\x80\x93",
                  S.svc_elevated ? "set up with Homebrew Channel" : "not set up yet", keys);
         sheet_body(about);
@@ -236,6 +232,10 @@ void settings_page(int page, int index)
         settings_desc("Check for a newer Home+ release.");
         settings_row("Automatic Update Checks", S.updates_automatic ? "On" : "Off", ACT_UPDATE_AUTO, 0, 0, 0);
         settings_desc("Check daily. Updates are installed in the Homebrew Channel.");
+        /* for a phone: a QR code each (actions.c), Home+'s page and the form for a report from this TV */
+        row("Home+ on GitHub", "", ACT_ABOUT_CODE, 0, 1, "The guide, the source and new releases, on your phone.");
+        row("Compatibility Report", "", ACT_ABOUT_CODE, 1, 1, "Say how Home+ runs on this TV, from your phone.");
+        row("Acknowledgements", "", ACT_ABOUT_NOTICES, 0, 1, "Notices for the services Home+ works with.");
         settings_row("Remove Home+", "", ACT_REMOVE_ASK, 0, 1, 1);
         settings_desc("Undoes everything Home+ set up, then uninstalls it.");
         break;

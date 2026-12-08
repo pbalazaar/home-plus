@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry runs just that workflow.
+# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
 set -e
@@ -101,6 +101,15 @@ JS
   remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;
   remote-startup) shot remote-startup "UODDDDROODDO" 5600; exit 0 ;;
   remote-chooser) chooser HOMEPLUS_PREVIEW=1; shot remote-chooser "UODDDDROR" 4800; exit 0 ;;
+  about) # Settings -> About: into it, down to the last row on show and to its last row, and its sheets (as in the full run, below)
+    shot settings-about "UODDDDRODDDDDDD" 5200
+    shot about-edge "UODDDDRODDDDDDDODDD" 6000
+    shot about-rows "UODDDDRODDDDDDDODDDDD" 6000
+    shot about-github "UODDDDRODDDDDDDODDO" 6400
+    shot about-report "UODDDDRODDDDDDDODDDO" 6600
+    shot about-acknowledgements "UODDDDRODDDDDDDODDDDO" 6500
+    shot settings-remove "UODDDDRODDDDDDDODDDDDO" 6700
+    exit 0 ;;
   pointer-entry)
     pointer_case pointer-home netflix "......ML.X.YVJC" "500,850 800,850"
     pointer_case pointer-home-move youtube.leanback.v4 "......ML.X.YVJMC" "500,850 800,850 500,850"
@@ -127,7 +136,15 @@ shot settings-shelf-details "UODDDDRODODDDDD" 5600
 # Settings: Right on a row changes it in place (Dim After, one step on), and About, at the end of its pages
 shot settings-step "UODDDDRODOR" 4800
 shot settings-about "UODDDDRODDDDDDD" 5200
-shot settings-remove "UODDDDRODDDDDDDODDO" 6200
+# into About: down to the last row on show, with more below (the row in focus is drawn in full, at the list's edge
+# too), and to its last row (the list scrolls); its QR codes for a phone, Home+'s page on GitHub and the form for a
+# compatibility report; its notices; and Remove Home+'s question
+shot about-edge "UODDDDRODDDDDDDODDD" 6000
+shot about-rows "UODDDDRODDDDDDDODDDDD" 6000
+shot about-github "UODDDDRODDDDDDDODDO" 6400
+shot about-report "UODDDDRODDDDDDDODDDO" 6600
+shot about-acknowledgements "UODDDDRODDDDDDDODDDDO" 6500
+shot settings-remove "UODDDDRODDDDDDDODDDDDO" 6700
 shot last-row "DD" 3500
 shot move-hint "H.O" 3800
 shot pointer-settings "MCM" 4200 "1790,80 960,600"

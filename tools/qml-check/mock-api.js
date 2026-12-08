@@ -35,9 +35,11 @@ const pages = () => [
     rows: [{ id: 'trakt', kind: 'home', page: 'accounts', label: 'Trakt', value: 'Connected', desc: 'Paused playback.' }] },
   { id: 'tv', name: 'TV Settings', about: 'LG’s own settings.', icon: 'tv',
     rows: [{ id: 'tv-settings', kind: 'app', app: 'com.palm.app.settings', label: 'All Settings', value: '', desc: '' }] },
-  { id: 'about', name: 'About', about: 'Home+ itself, and removing it.', icon: 'info', rows: [
-    { id: 'remove', kind: 'home', page: 'about', destructive: true, label: 'Remove Home+', value: '', desc: 'Undoes everything Home+ set up.' }
-  ] },
+  { id: 'about', name: 'About', about: 'Home+ itself, and removing it.', icon: 'info', /* lines, and more rows than fit under them */
+    body: 'Home+ 1.0.0, set up with Homebrew Channel\nMIT licence · github.com/pbalazaar/home-plus',
+    rows: ['Check for Updates', 'Automatic Update Checks', 'Home+ on GitHub', 'Compatibility Report', 'Acknowledgements'].map((label, i) => (
+      { id: `about-${i}`, kind: 'home', page: 'about', label, value: '', desc: `What ${label} is for.` })).concat([
+      { id: 'remove', kind: 'home', page: 'about', destructive: true, label: 'Remove Home+', value: '', desc: 'Undoes everything Home+ set up.' }]) },
   { id: 'remote', name: 'Remote', about: 'What the Home, Settings and Input buttons open.', icon: 'remote', rows: [ /* (with Home Chooser) */
     { id: 'homeButton', kind: 'check', label: 'Home Button', value: 'Home Chooser', desc: 'OK asks it to use Home+.', on: false, closes: true }
   ] }

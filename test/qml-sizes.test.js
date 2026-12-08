@@ -150,6 +150,36 @@ test('qml sizes: the editing hints say the same in both', () => {
   for (const h of hints) assert.ok(QML.includes(`"${h}"`), `the overlay says "${h}"`);
 });
 
+/* The words the launcher writes for sheets, as C has them: each sheet_body() call's string literals, and the formats
+ * of the snprintf()s into a buffer one is given (adjacent literals are one text, each side of a ?: its own). */
+function sheetTexts(src) {
+  const literal = '"(?:[^"\\\\\\n]|\\\\.)*"', texts = [], buffers = new Set();
+  for (const m of src.matchAll(/\bsheet_body\(/g)) {
+    let i = m.index + m[0].length, depth = 1; /* its argument: to the bracket that closes it, strings skipped */
+    const start = i;
+    for (; depth; i++) {
+      if (src[i] === '"') { for (i++; src[i] !== '"'; i++) if (src[i] === '\\') i++; }
+      else if (src[i] === '(') depth++;
+      else if (src[i] === ')') depth--;
+    }
+    const arg = src.slice(start, i - 1);
+    if (/^\w+$/.test(arg)) buffers.add(arg);
+    texts.push(...[...arg.matchAll(new RegExp(`${literal}(?:\\s*${literal})*`, 'g'))].map((t) => t[0]));
+  }
+  for (const b of buffers) {
+    for (const m of src.matchAll(new RegExp(`snprintf\\(${b}, sizeof ${b},\\s*((?:${literal}\\s*)+)`, 'g'))) texts.push(m[1].trim());
+  }
+  return texts;
+}
+
+/* (About had seven lines and showed five: two notices were never on screen) */
+test('copy: a sheet\'s words are no more lines than it draws', () => {
+  const max = define('SHEET_BODY_LINES'), texts = sheetTexts(C);
+  assert.ok(texts.length >= 30, `it found them: ${texts.length}`);
+  assert.ok(texts.some((t) => t.includes('MIT licence')), 'About\'s among them');
+  for (const t of texts) assert.ok(t.split('\\n').length <= max, `${t.split('\\n').length} lines, and a sheet draws ${max}: ${t}`);
+});
+
 /* what's on screen: the string literals of the launcher and the overlay that aren't JSON, paths or formats' innards */
 function onScreen(src) {
   return [...src.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]).filter((t) => /[A-Za-z]{2,} [A-Za-z]/.test(t) && !/[{}\/]|\\"/.test(t));

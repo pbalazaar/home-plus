@@ -34,6 +34,21 @@ for name in scenes:
         card = img.convert('L').crop((820, 360, 1100, 640)).histogram()
         if sum(card[:80]) / sum(card) < 0.2:
             problems.append(f'{name}: the QR code has no dark modules')
+    if name == 'about-edge':
+        # the focus on the last row on show, with more rows below: a row at the list's edge dims as a sign of
+        # those, but not the one in focus, whose white would be grey and its words too pale to read
+        row = img.convert('L').crop((1300, 755, 1640, 827)).histogram()
+        white = sum(row[230:]) / sum(row)
+        if white < 0.9:
+            problems.append(f'{name}: the row in focus is dimmed at the list\'s edge ({white:.0%} of it white)')
+    if name in ('about-github', 'about-report'):
+        # the service's QR code on the sheet's white card: the card's middle is dark modules and light ones,
+        # about half each (a picture that never came leaves the card white; with no sheet, it's the dark glass)
+        box = (840, 452, 1080, 692) if name == 'about-github' else (840, 473, 1080, 713)
+        card = img.convert('L').crop(box).histogram()
+        dark, light = sum(card[:80]) / sum(card), sum(card[200:]) / sum(card)
+        if dark < 0.3 or light < 0.3:
+            problems.append(f'{name}: no QR code on its card ({dark:.0%} dark, {light:.0%} light)')
     if name == 'youtube-signin':
         # Google's code (3-3-4 letters) is wider than a sheet: the sheet grows, so the code keeps clear of the
         # ends of the Cancel button below it (white on the dark glass, both)

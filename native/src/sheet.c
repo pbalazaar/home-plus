@@ -294,10 +294,13 @@ static void draw_split(float px, float py, float pw, float ph, Uint8 ca)
         float k = 1 - fmaxf(out, 0) / (SPLIT_ROW * 0.6f);
         if (k <= 0) continue;
         float top = fminf(fmaxf((ry - y) / step, 0), 1), bottom = fminf(fmaxf((y + list_h - SPLIT_GAP - ry - SPLIT_ROW) / step, 0), 1);
-        k *= 1 - 0.55f * more_above * (1 - top);
-        k *= 1 - 0.55f * more_below * (1 - bottom);
+        int focused = !S.sheet.side && i == S.sheet.index;
+        if (!focused) { /* (as in a sheet's list, below: the row in focus is drawn in full) */
+            k *= 1 - 0.55f * more_above * (1 - top);
+            k *= 1 - 0.55f * more_below * (1 - bottom);
+        }
         const SheetItem *it = &S.sheet.it[i];
-        draw_row(it, !S.sheet.side && i == S.sheet.index, x, ry, w, SPLIT_ROW, 28, k, ca, settings_steps(it->act));
+        draw_row(it, focused, x, ry, w, SPLIT_ROW, 28, k, ca, settings_steps(it->act));
     }
     int hw, hh;
     Tex *hint = split_hint(&hw, &hh);
@@ -363,13 +366,17 @@ void draw_sheet(void)
     for (int i = 0; i < nlist; i++) {
         float ry = y + (i - S.sheet.scroll) * (BH + BGAP);
         /* rows sliding out of the list fade out; the rows at its edges dim while
-         * more lie beyond them */
+         * more lie beyond them. Not the row in focus: with four rows or fewer on show the
+         * list moves only once the focus is at its edge (main.c), and dimmed there its
+         * white is grey and its words too pale to read */
         float out = fmaxf(y - ry, ry + BH - (y + list_h - BGAP));
         float k = 1 - fmaxf(out, 0) / (BH * 0.6f);
         if (k <= 0) continue;
         float top = fminf(fmaxf((ry - y) / (BH + BGAP), 0), 1), bottom = fminf(fmaxf((y + list_h - BGAP - ry - BH) / (BH + BGAP), 0), 1);
-        k *= 1 - 0.55f * more_above * (1 - top);
-        k *= 1 - 0.55f * more_below * (1 - bottom);
+        if (i != S.sheet.index) {
+            k *= 1 - 0.55f * more_above * (1 - top);
+            k *= 1 - 0.55f * more_below * (1 - bottom);
+        }
         draw_sheet_button(&S.sheet.it[i], i == S.sheet.index, bx, ry, bw, k, ca);
     }
     y += list_h;

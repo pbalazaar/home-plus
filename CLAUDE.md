@@ -108,6 +108,17 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   about it, a glyph), `PAGE_MAIN` means the sidebar has focus and its pane shows that section's rows; rows have a
   description, and those in `settings_steps()` change with Left/Right (`settings_keydown()`, `arg` -1 steps back).
   Each move rebuilds the sheet's textures, as a page change always did.
+  A list (a Settings page's, a sheet's, `SettingsPanel.qml`'s) dims the rows at its edges while more lie beyond
+  them, but never the row in focus: with four rows or fewer on show it moves only once the focus is at its edge
+  (`keep_in_view()`'s margin), where a dimmed row in focus was grey with words too pale to read (`about-edge`).
+  A sheet draws `SHEET_BODY_LINES` (5) lines of words and drops the rest without a sign: About had seven, so two
+  notices never showed (`test/qml-sizes.test.js` counts every sheet's now). About's notices are a sheet of their own
+  (Acknowledgements), and Home+ on GitHub and Compatibility Report each open a sheet with a QR code for a phone
+  (`ACT_ABOUT_CODE`, `actions.c`), which the service draws (`service/about.js`, `GET /api/about/qr/project` and
+  `/report`): those two addresses and no other, the report's with the service's version, which GitHub puts in the
+  form's `version` field (`.github/ISSUE_TEMPLATE/compatibility.yml`). The address goes in the sheet's words, not in
+  `S.sheet_big`: a sheet with that is taken for a sign-in. Preview: `HOMEPLUS_PREVIEW_SCENE=about`. Design:
+  `docs/plans/2026-12-08-about-qr-code-design.md`.
   App tile looks (Settings → App Tiles; prefs `iconLook`, `iconTint` from `TINTS`):
   `draw_face()` (`draw.c`) draws every tile (dock, big tile, Recents), `FS_LOGO` the logo in one colour or for a
   dark tile. `make_logo()` (`tiles.c`) cuts a logo out of its icon's background, edge pixels unblended from it

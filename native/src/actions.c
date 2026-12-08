@@ -199,6 +199,28 @@ void run_action(Action act, int arg, const char *id)
         setup_set(SETUP_REMOVING);
         net_post("/api/uninstall", "{}", TAG_UNINSTALL);
         break;
+    case ACT_ABOUT_CODE: /* About, for a phone: a QR code for Home+'s page on GitHub (0) or the form for a compatibility report
+                          * (1). The service draws those two and no other (service/about.js). Done and Back go back to the row */
+        sheet_open(arg ? "Compatibility Report" : "Home+ on GitHub");
+        sheet_body(arg ? "Scan this with your phone to say how Home+ runs on this TV.\n"
+                         "The form is on GitHub, with your Home+ version filled in.\n"
+                         "It needs a GitHub account."
+                       : "Scan this with your phone, or go to\ngithub.com/pbalazaar/home-plus");
+        S.qr_gen++;
+        S.sheet_qr_s = arg ? 420 : 360; /* the form's address is the longer one: more modules, as big on a bigger card */
+        net_get_image(arg ? "/api/about/qr/report" : "/api/about/qr/project", TAG_QR, 0, S.qr_gen, 0, 0, 0, PRIO_NOW);
+        sheet_add("Done", ACT_UP, 0, 0);
+        if (S.at_page) S.sheet.page = PAGE_CONFIRM, S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
+        break;
+    case ACT_ABOUT_NOTICES: /* the notices About's own lines have no room for */
+        sheet_open("Acknowledgements");
+        sheet_body("Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\n"
+                   "Uses the TMDB API but is not endorsed or certified by TMDB.\n"
+                   "Streaming availability data from JustWatch.\n"
+                   "Uses YouTube API Services: youtube.com/t/terms");
+        sheet_add("Done", ACT_UP, 0, 0);
+        if (S.at_page) S.sheet.page = PAGE_CONFIRM, S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
+        break;
     case ACT_MEDIA_LINK: { /* the service gets a code (Jellyfin: after finding the server) */
         char path[48];
         snprintf(path, sizeof path, "/api/%s/link", SRC_ID[arg]);
