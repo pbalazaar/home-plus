@@ -274,7 +274,7 @@ void run_action(Action act, int arg, const char *id)
         if (origin) snprintf(title, sizeof title, "Unpair Stremio Origin?");
         else snprintf(title, sizeof title, "Sign Out of %s?", arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
         sheet_open(title);
-        sheet_body(origin ? "Its titles still play from where you left off. Play From Beginning asks to pair again."
+        sheet_body(origin ? "Its titles still play from where you left off.\nPlay From Beginning asks to pair again."
                    : arg == ACCOUNT_YOUTUBE ? "Your subscriptions leave YouTube\xE2\x80\x99s Top Shelf until you sign in again."
                                             : "Its Continue Watching leaves the Top Shelf until you sign in again.");
         if (origin) sheet_add("Unpair", ACT_SO_FORGET, arg, 1);

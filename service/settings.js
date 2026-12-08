@@ -56,13 +56,13 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
       rows.push(step('homeButton', 'Home Button', on ? 'Opens Home+' : 'Opens LG Home', 'Home+ in place of LG’s home screen, after apps too.',
         () => setHome({ mode: on ? 'off' : h.noFlashAvailable ? 'redirect' : 'watch', asked: true })));
       rows.push(step('defaultHome', 'Default Home App', h.defaultHomeEnabled ? 'Home+' : 'LG Home',
-        h.defaultHomeAvailable ? 'Use Home+ as the TV’s default Home app. LG Home stays available.' : h.defaultHomeReason || 'Default Home+ isn’t available on this TV.',
+        h.defaultHomeAvailable ? 'Home+ as the TV’s default Home app. LG Home stays available.' : h.defaultHomeReason || 'Default Home+ isn’t available on this TV.',
         () => {
           if (!h.defaultHomeEnabled && !h.defaultHomeAvailable) throw new Error(h.defaultHomeReason || 'Default Home+ isn’t available on this TV.');
           return setHome({ defaultHome: !h.defaultHomeEnabled });
         }));
       rows.push(step('startupHome', 'Open Home+ at Startup', h.startupEnabled ? 'On' : 'Off',
-        'Open Home+ after the TV starts. Off follows the TV’s own startup behaviour.',
+        'Open Home+ after the TV starts. Off leaves startup to the TV.',
         () => setHome({ startupEnabled: !h.startupEnabled })));
       if (on && h.noFlashAvailable && !h.defaultHomeEnabled) {
         rows.push(step('noFlash', 'No Flash', h.noFlashActive ? 'On' : 'Off', 'LG’s home screen never shows, not even for a moment.',
@@ -142,7 +142,7 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
         'New videos from your subscriptions, in YouTube’s Top Shelf.', 'accounts'));
     }
     rows.push(inHome('tmdb', 'TMDB', a.tmdb.configured ? 'Set Up' : 'Not Set Up', 'What’s popular on your streaming apps.', 'accounts'));
-    return { rows, body: 'Each app’s Continue Watching, or what’s popular on it, shows when you focus it in the top row.' };
+    return { rows, body: 'Each app’s Continue Watching, or what’s popular on it,\nshows when you focus it in the top row.' };
   }
 
   const about = () => ({
