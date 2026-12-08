@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const zlib = require('zlib');
 const { startService } = require('./helpers');
 const { rmSync } = require('../service/remove');
 const qr = require('../service/qr');
@@ -33,6 +34,23 @@ function ask(p, { method = 'GET', body = '', token = svc.token } = {}) {
     req.on('error', reject);
     req.end(body || undefined);
   });
+}
+
+/* A PNG's picture: its header and its pixels as they were before deflate. What the API sends is compared by these, not
+ * byte for byte: the service's Node packed it, and Node 8 to 16 (zlib 1.2.11) don't pack as Node 18 and later do
+ * (Home+'s page is 3172 bytes from the one and 2978 from the other), while the tests' Node is CI's 22 */
+function picture(png) {
+  assert.equal(png.readUInt32BE(0), 0x89504e47, 'a PNG');
+  const parts = [];
+  let header = null;
+  for (let at = 8; at < png.length;) {
+    const size = png.readUInt32BE(at), type = png.toString('latin1', at + 4, at + 8), data = png.slice(at + 8, at + 8 + size);
+    if (type === 'IHDR') header = data;
+    if (type === 'IDAT') parts.push(data);
+    at += 12 + size;
+  }
+  assert.ok(header && parts.length, 'with a header and pixels');
+  return Buffer.concat([header, zlib.inflateSync(Buffer.concat(parts))]);
 }
 
 test.before(async () => {
@@ -81,20 +99,21 @@ test('about: the report\'s form is the one the link names, with a field for the 
 test('about api: each code is the picture of its address', async () => {
   const project = await ask('/api/about/qr/project');
   assert.deepEqual([project.status, project.type], [200, 'image/png']);
-  assert.ok(project.body.equals(qr.png(PROJECT, 10)));
+  assert.ok(picture(project.body).equals(picture(qr.png(PROJECT, 10))));
   const form = await ask('/api/about/qr/report');
   assert.deepEqual([form.status, form.type], [200, 'image/png']);
-  assert.ok(form.body.equals(qr.png(report(VERSION), 10)), 'with the service\'s own version');
+  assert.ok(picture(form.body).equals(picture(qr.png(report(VERSION), 10))), 'with the service\'s own version');
+  assert.ok(!picture(form.body).equals(picture(project.body)), 'and the two are two pictures');
 });
 
 test('about api: nothing a caller sends is encoded', async () => {
-  const project = qr.png(PROJECT, 10), form = qr.png(report(VERSION), 10);
+  const project = picture(qr.png(PROJECT, 10)), form = picture(qr.png(report(VERSION), 10));
   for (const p of ['/api/about/qr/project?text=https://example.com', '/api/about/qr/project?url=https%3A%2F%2Fexample.com&version=9']) {
-    assert.ok((await ask(p)).body.equals(project), p);
+    assert.ok(picture((await ask(p)).body).equals(project), p);
   }
-  assert.ok((await ask('/api/about/qr/report?version=9.9.9&template=bug_report.yml')).body.equals(form));
+  assert.ok(picture((await ask('/api/about/qr/report?version=9.9.9&template=bug_report.yml')).body).equals(form));
   const posted = await ask('/api/about/qr/project', { method: 'POST', body: JSON.stringify({ text: 'https://example.com', url: 'https://example.com' }) });
-  assert.ok(posted.body.equals(project), 'nor what\'s posted');
+  assert.ok(picture(posted.body).equals(project), 'nor what\'s posted');
 });
 
 test('about api: any other name is not found', async () => {
