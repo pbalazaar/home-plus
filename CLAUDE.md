@@ -178,7 +178,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   groups and `\p{}` (`--check` misses those), and a stable `sort()` past 10 items (`service/sort.js`). The tests
   that load service modules themselves run on that target too (`runtime.test.js`, through `test/target/run.js`,
   a stand-in for the bit of `node:test` they use), so they're written for Node 8 as well (`last()` in helpers,
-  `remove.rmSync`, no global `URL`).
+  `remove.rmSync`, no global `URL`). The tests' Node (CI's 22) isn't the service's: Node 8 to 16 (zlib 1.2.11)
+  deflate differently from Node 18 and later, so a PNG the service made is compared by its pixels, not its bytes
+  (`picture()` in `test/about.test.js`). Node 18 as the service doesn't show that, nor a container with one Node
+  for both.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
   through a link: `service/tmp.js`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
   the image proxy's and luna calls' 15 s. The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
