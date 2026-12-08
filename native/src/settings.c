@@ -124,9 +124,9 @@ void settings_page(int page, int index)
                 "Home+ in place of LG\xE2\x80\x99s home screen, after apps too.");
             row("Default Home App", S.default_home_enabled ? "Home+" : "LG Home", ACT_DEFAULT_HOME, 0, 0,
                 !S.default_home_available ? (S.default_home_reason[0] ? S.default_home_reason :
-                "Default Home+ isn\xE2\x80\x99t available on this TV.") : "Use Home+ as the TV\xE2\x80\x99s default Home app. LG Home stays available.");
+                "Default Home+ isn\xE2\x80\x99t available on this TV.") : "Home+ as the TV\xE2\x80\x99s default Home app. LG Home stays available.");
             row("Open Home+ at Startup", S.startup_enabled ? "On" : "Off", ACT_STARTUP, 0, 0,
-                "Open Home+ after the TV starts. Off follows the TV\xE2\x80\x99s own startup behaviour.");
+                "Open Home+ after the TV starts. Off leaves startup to the TV.");
             if (home_on && S.noflash_available && !S.default_home_enabled)
                 row("No Flash", S.noflash_active ? "On" : "Off", ACT_HOME_MODE, 0, 0, "LG\xE2\x80\x99s home screen never shows, not even for a moment.");
         }
@@ -212,7 +212,7 @@ void settings_page(int page, int index)
                 S.youtube_connected ? ACT_ACCOUNT_ASK : S.youtube_configured ? ACT_YOUTUBE_LINK : ACT_KEYS, ACCOUNT_YOUTUBE, 0,
                 "New videos from your subscriptions, in YouTube\xE2\x80\x99s Top Shelf.");
         row("TMDB", S.tmdb_configured ? "Set Up" : "Not Set Up", ACT_KEYS, 0, 0, "What\xE2\x80\x99s popular on your streaming apps.");
-        sheet_body("Each app\xE2\x80\x99s Continue Watching, or what\xE2\x80\x99s popular on it, shows when you focus it in the top row.");
+        sheet_body("Each app\xE2\x80\x99s Continue Watching, or what\xE2\x80\x99s popular on it,\nshows when you focus it in the top row.");
         break;
     case PAGE_TV:
         for (int i = 0; i < S.nsettings && S.sheet.n < MAX_SHEET - 1; i++) {
