@@ -1655,8 +1655,10 @@ function fetchRemote(url, res, depth = 0, file = '', started = Date.now()) {
 const crypto = require('crypto');
 const TOKEN = crypto.randomBytes(24).toString('hex');
 
-function writeToken() {
-  const files = [path.join(__dirname, '..', '..', 'applications', NATIVE_ID, 'api-token'), process.env.HOMEPLUS_TOKEN_FILE];
+// A file the launcher reads, in its folder (standIn: where the preview and the tests have it instead). True
+// once it's written somewhere.
+function writeForLauncher(name, standIn, text) {
+  const files = [path.join(__dirname, '..', '..', 'applications', NATIVE_ID, name), standIn];
   let written = 0;
   for (const f of files.filter(Boolean)) {
     /* written beside it, then renamed over it: a link put in its place is replaced, never followed (as root) */
@@ -1664,14 +1666,28 @@ function writeToken() {
     try {
       remove.rmSync(part, { force: true });
       const fd = fs.openSync(part, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o644);
-      try { fs.writeSync(fd, TOKEN); fs.fchmodSync(fd, 0o644); } finally { fs.closeSync(fd); } /* (the launcher reads it: not root) */
+      try { fs.writeSync(fd, text); fs.fchmodSync(fd, 0o644); } finally { fs.closeSync(fd); } /* (the launcher reads it: not root) */
       fs.renameSync(part, f);
       written++;
     } catch (e) { remove.rmSync(part, { force: true }); /* not installed there, or not root yet */ }
   }
   return written > 0;
 }
+const writeToken = () => writeForLauncher('api-token', process.env.HOMEPLUS_TOKEN_FILE, TOKEN);
 let tokenWritten = writeToken();
+
+// The language Home+'s texts are in (service/lang.js): `language` in config.json names one of the files in the
+// app's assets/locales (HOMEPLUS_LOCALES_DIR: elsewhere); without it, or with a file that can't be used, they're
+// English. Its tag is written beside the token, as the token is and when it is: the launcher reads it before
+// it makes its first text (lang.c: lang_start), which is before it can ask.
+const LOCALES_DIR = process.env.HOMEPLUS_LOCALES_DIR || path.join(APP_DIR, 'assets', 'locales');
+const writeLanguage = () => writeForLauncher('language', process.env.HOMEPLUS_LANGUAGE_FILE, lang.tag());
+function startLanguage() {
+  const wanted = readConfig().language;
+  if (typeof wanted === 'string' && wanted !== 'auto' && !lang.use(wanted, LOCALES_DIR)) log('language', wanted, 'has no file that can be used: English');
+  writeLanguage();
+}
+startLanguage();
 
 // The key filter's own token (service/keyfilter.js), good for POST /api/key only: the remote's Settings
 // and Input keys. It's in the filter's file, which the compositor reads as root. Kept beside config.json
@@ -2152,6 +2168,7 @@ const imageServer = http.createServer(async (req, res) => {
   /* without the token: only whether Home+ is set up (the launcher asks before it has one) */
   if ((req.url || '') === '/api/status' && !req.headers.origin) {
     tokenWritten = writeToken(); /* again: installing the launcher replaces its folder */
+    writeLanguage();
     const cfg = readConfig();
     return sendJSON(res, 200, {
       id: pkg.name, /* (the launcher checks it's its own: the old Home+'s, still installed, takes the same port) */

@@ -113,9 +113,10 @@ if (!problems.length) {
   wanted.push(...walk('service').filter((f) => !f.startsWith('data/') && !f.endsWith('.test.js')).map((f) => `${SVC}/${f}`));
   for (const f of wanted) check(file(f), `missing: ${f}`);
 
-  // nothing that mustn't ship: a local config (it can hold sign-ins), the API token, tests
+  // nothing that mustn't ship: a local config (it can hold sign-ins), the API token and the language in use
+  // (the service's to write), tests
   for (const p of data.keys()) {
-    check(!p.startsWith(`${SVC}/data`) && !/(^|\/)(config\.json|api-token)$/.test(p) && !p.endsWith('.test.js'), `mustn't ship: ${p}`);
+    check(!p.startsWith(`${SVC}/data`) && !/(^|\/)(config\.json|api-token|language)$/.test(p) && !p.endsWith('.test.js'), `mustn't ship: ${p}`);
   }
 
   // modes: programs 0755, nothing writable by anyone but root (the service runs as root)
