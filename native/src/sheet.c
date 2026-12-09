@@ -64,7 +64,8 @@ void sheet_open(const char *title)
     S.sheet.title = text_render(S.f_semi, SHEET_TITLE_PX, title, 900, &S.sheet.tw, &S.sheet.th);
 }
 
-void sheet_add(const char *label, Action act, int arg, int destructive)
+/* A button, its label within max_w (a row's: what its value leaves, settings.c) */
+void sheet_add_w(const char *label, Action act, int arg, int destructive, int max_w)
 {
     if (S.sheet.n >= MAX_SHEET) return;
     SheetItem *it = &S.sheet.it[S.sheet.n++];
@@ -72,7 +73,25 @@ void sheet_add(const char *label, Action act, int arg, int destructive)
     it->arg = arg;
     it->destructive = destructive;
     it->id[0] = 0; /* (sheet_add_app's, or none: not the last sheet's) */
-    it->tex = text_render(S.f_medium, SHEET_BUTTON_PX, label, 600, &it->w, &it->h);
+    it->tex = text_render(S.f_medium, SHEET_BUTTON_PX, label, max_w, &it->w, &it->h);
+}
+
+void sheet_add(const char *label, Action act, int arg, int destructive)
+{
+    sheet_add_w(label, act, arg, destructive, 600);
+}
+
+/* A choice in a list, ticked on the right if it's the one that's on (id: what it picks, or NULL). Its label is centred
+ * like the rest, in the room the tick leaves on both sides. */
+void sheet_add_choice(const char *label, Action act, int arg, const char *id, int on)
+{
+    static int tick;
+    if (!tick) tick = text_width(S.f_medium, SHEET_BUTTON_PX, "\xE2\x9C\x93");
+    int n = S.sheet.n, room = (S.sheet.wide ? 900 : SHEET_W) - 2 * PAD - 2 * (36 + tick + 12); /* (draw_row) */
+    sheet_add_w(label, act, arg, 0, room < 600 ? room : 600);
+    if (S.sheet.n == n) return;
+    S.sheet.it[n].check = on;
+    if (id) copy_id(S.sheet.it[n].id, id);
 }
 
 /* A button for one app: by its id, not its place in S.apps, which a new app list rebuilds while the
@@ -247,7 +266,7 @@ static Tex *split_hint(int *w, int *h)
     int k = S.sheet.side ? 0 : S.sheet.n && settings_steps(S.sheet.it[S.sheet.index].act) ? 1 : 2;
     if (lang_stale(&seen))
         for (int i = 0; i < 3; i++) tex_free(&t[i]);
-    if (!t[k]) t[k] = text_render(S.f_medium, SPLIT_HINT_PX, T(text[k]), 0, &tw[k], &th[k]);
+    if (!t[k]) t[k] = text_render(S.f_medium, SPLIT_HINT_PX, T(text[k]), SPLIT_W - SPLIT_SIDE - 2 * PAD, &tw[k], &th[k]);
     *w = tw[k], *h = th[k];
     return t[k];
 }

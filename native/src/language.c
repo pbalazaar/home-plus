@@ -97,16 +97,14 @@ void language_list(void)
 {
     int automatic = !strcmp(S.language_picked, "auto") || !S.language_picked[0];
     sheet_open(T("Language"));
-    sheet_add_app(T("Automatic"), ACT_LANGUAGE, "auto", 0);
-    S.sheet.it[0].check = automatic;
+    sheet_add_choice(T("Automatic"), ACT_LANGUAGE, 0, "auto", automatic);
     for (int i = 0; i < S.nlanguages; i++) {
         char label[128];
+        int on = !automatic && !strcmp(S.language_picked, S.languages[i].tag);
         if (S.languages[i].draft) snprintf(label, sizeof label, "%s \xC2\xB7 %s", S.languages[i].name, T("Draft"));
         else snprintf(label, sizeof label, "%s", S.languages[i].name);
-        sheet_add_app(label, ACT_LANGUAGE, S.languages[i].tag, 0);
-        SheetItem *it = &S.sheet.it[S.sheet.n - 1];
-        it->check = !automatic && !strcmp(S.language_picked, S.languages[i].tag);
-        if (it->check) S.sheet.index = S.sheet.n - 1;
+        sheet_add_choice(label, ACT_LANGUAGE, 0, S.languages[i].tag, on);
+        if (on) S.sheet.index = S.sheet.n - 1;
     }
     sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
 }

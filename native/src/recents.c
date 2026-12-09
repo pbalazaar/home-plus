@@ -178,7 +178,7 @@ void draw_switcher(void)
         static const char *const text[2] = { TN("No apps running"), TN("Couldn\xE2\x80\x99t load recent apps") };
         int which = S.recents.failed;
         if (lang_stale(&seen)) tex_free(&cap[0]), tex_free(&cap[1]);
-        if (!cap[which]) cap[which] = text_render(S.f_medium, HINT_PX, T(text[which]), 0, &cw[which], &ch[which]);
+        if (!cap[which]) cap[which] = text_render(S.f_medium, HINT_PX, T(text[which]), 1300, &cw[which], &ch[which]); /* (a toast's) */
         draw_text(cap[which], cw[which], ch[which], (W - cw[which]) / 2.0f, SW_CY - ch[which] / 2.0f, (Uint8)(TEXT_SECONDARY * ca / 255));
         return;
     }
@@ -190,8 +190,8 @@ void draw_switcher(void)
     static int hw, hh, cw, ch;
     static unsigned seen;
     if (lang_stale(&seen)) tex_free(&hint), tex_free(&close_all);
-    if (!hint) hint = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Up closes"), 0, &hw, &hh);
-    if (!close_all) close_all = text_render(S.f_medium, SHEET_BUTTON_PX, T("Close All"), 0, &cw, &ch);
+    if (!hint) hint = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Up closes"), 1300, &hw, &hh);
+    if (!close_all) close_all = text_render(S.f_medium, SHEET_BUTTON_PX, T("Close All"), 360 - 72, &cw, &ch); /* (its button's) */
     draw_text(hint, hw, hh, (W - hw) / 2.0f, SW_CY + SW_H / 2.0f + 48, (Uint8)(TEXT_SECONDARY * ca / 255));
     SheetItem it = { 0 };
     it.tex = close_all;

@@ -12,7 +12,8 @@
 void cc_list_texts(void)
 {
     tex_free(&S.cc.list_title);
-    S.cc.list_title = text_render(S.f_semi, 24, S.cc.list == 1 ? T("Picture Mode") : T("Inputs"), 0, &S.cc.ltw, &S.cc.lth);
+    S.cc.list_title = text_render(S.f_semi, 24, S.cc.list == 1 ? T("Picture Mode") : T("Inputs"), 4 * CC_U + 3 * CC_G - 76, &S.cc.ltw,
+                                   &S.cc.lth); /* (in the grid's place, as far from its ends as a row's words) */
     S.cc.list_n = S.cc.list == 1 ? S.cc.nmodes : S.cc.ninputs;
     if (S.cc.list_n > 24) S.cc.list_n = 24;
     for (int i = 0; i < 24; i++) {
@@ -22,8 +23,12 @@ void cc_list_texts(void)
         const char *name = S.cc.list == 1 ? S.cc.modes[i].name : S.cc.inputs[i].name;
         int tick = S.cc.list == 1 && i == S.cc.mode; /* the mode in use; an input with nothing on it says so, in smaller words */
         const char *val = tick ? "\xE2\x9C\x93" : S.cc.list == 1 || S.cc.inputs[i].plugged ? "" : T("Nothing Connected");
-        S.cc.list_row[i] = text_render(S.f_medium, CC_LIST_PX, name, 300, &S.cc.lrw[i], &S.cc.lrh[i]);
-        if (val[0]) S.cc.list_val[i] = text_render(S.f_medium, tick ? CC_LIST_PX : CC_DETAIL_PX, val, 0, &S.cc.lvw[i], &S.cc.lvh[i]);
+        int room = 4 * CC_U + 3 * CC_G - 28 - 2 * 24; /* (draw_cc_list: the row's, less what its value takes) */
+        if (val[0]) {
+            S.cc.list_val[i] = text_render(S.f_medium, tick ? CC_LIST_PX : CC_DETAIL_PX, val, 200, &S.cc.lvw[i], &S.cc.lvh[i]);
+            room -= S.cc.lvw[i] + 16;
+        }
+        S.cc.list_row[i] = text_render(S.f_medium, CC_LIST_PX, name, room < 300 ? room : 300, &S.cc.lrw[i], &S.cc.lrh[i]);
     }
 }
 
@@ -44,7 +49,7 @@ static void cc_gallery_build(void)
     for (int i = 0; i < MAX_CAT; i++) tex_free(&S.cc.gal_label[i][0]), tex_free(&S.cc.gal_label[i][1]);
     for (int i = 0; i < 6; i++) tex_free(&S.cc.gal_head[i]);
     tex_free(&S.cc.list_title);
-    S.cc.list_title = text_render(S.f_semi, 24, T("Add a Control"), 0, &S.cc.ltw, &S.cc.lth);
+    S.cc.list_title = text_render(S.f_semi, 24, T("Add a Control"), GAL_W - 2 * GAL_PAD, &S.cc.ltw, &S.cc.lth);
     float cw = (GAL_W - 2 * GAL_PAD) / 4.0f, y = GAL_HEAD;
     const char *group = "";
     int col = 0;
@@ -55,7 +60,8 @@ static void cc_gallery_build(void)
         if (strcmp(e->group, group) && S.cc.gal_nhead < 6) { /* a new group: its name, under the last one's controls */
             if (S.cc.gal_n) y += GAL_ROW;
             group = e->group;
-            S.cc.gal_head[S.cc.gal_nhead] = text_render(S.f_semi, 22, group, 0, &S.cc.gal_hw[S.cc.gal_nhead], &S.cc.gal_hh[S.cc.gal_nhead]);
+            S.cc.gal_head[S.cc.gal_nhead] = text_render(S.f_semi, 22, group, GAL_W - 2 * GAL_PAD - 8, &S.cc.gal_hw[S.cc.gal_nhead],
+                                                        &S.cc.gal_hh[S.cc.gal_nhead]);
             S.cc.gal_hy[S.cc.gal_nhead++] = y;
             y += GAL_GROUP;
             col = 0;
@@ -204,7 +210,7 @@ void draw_cc_gallery(float a, float in)
         static int nw, nh;
         static unsigned seen; /* (made again in another language) */
         if (lang_stale(&seen)) tex_free(&none);
-        if (!none) none = text_render(S.f_medium, 20, T("Every control this TV has is placed."), 0, &nw, &nh);
+        if (!none) none = text_render(S.f_medium, 20, T("Every control this TV has is placed."), GAL_W - 2 * GAL_PAD, &nw, &nh);
         draw_text(none, nw, nh, x + (w - nw) / 2, y + GAL_HEAD + 14, (Uint8)(TEXT_SECONDARY * al / 255));
     }
     for (int k = 0; k < S.cc.gal_n; k++) {

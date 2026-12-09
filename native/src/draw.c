@@ -271,7 +271,7 @@ static void draw_tile(int i, int backdrop)
         static unsigned seen; /* (made again in another language) */
         r_shape(x, y, w, h, rad, 70, 70, 82, 34, 0, 1, 1);
         if (lang_stale(&seen)) tex_free(&ht);
-        if (!ht) ht = text_render(S.f_semi, 28, T("\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden"), 0, &hw, &hh);
+        if (!ht) ht = text_render(S.f_semi, 28, T("\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden"), TILE_W - 32, &hw, &hh);
         draw_text(ht, hw, hh, x + (w - hw) / 2, y + (h - hh) / 2, 205);
     } else if (draw_face(a, x, y, w, h, rad, sc, 255, k, backdrop, S.scrolled)) { /* opaque, the icon's own colour (or a look's) */
     } else if (a->icon_state == 1) { /* its icon is on its way: a placeholder */
@@ -358,7 +358,7 @@ static void draw_scene(int backdrop)
         static int hw, hh;
         static unsigned seen;
         if (lang_stale(&seen)) tex_free(&hint);
-        if (!hint) hint = text_render(S.f_medium, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), 0, &hw, &hh);
+        if (!hint) hint = text_render(S.f_medium, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), 1300, &hw, &hh); /* (a toast's) */
         float pw = hw + 56, px = (W - pw) / 2;
         panel(backdrop, px, SAFE_Y, pw, BAR, BAR / 2, 1, 0, 1);
         draw_text(hint, hw, hh, px + 28, SAFE_Y + (BAR - hh) / 2.0f, TEXT_STATIC);

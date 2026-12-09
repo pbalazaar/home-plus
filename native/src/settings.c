@@ -8,13 +8,38 @@
 /* ---- Settings: each row shows its current value under its name's line on what it does; OK or Left
  * and Right change it, › opens another sheet, and Back goes back to the list of pages. */
 
+#define SWATCH_PITCH 50
+
+/* The room a row leaves its name and the line under it: its width, less its margins, what draw_row puts on its right
+ * (its value and arrows, a tick, the colours) and a gap. A Settings page's rows step with Left and Right (stepper). */
+static int row_room(const SheetItem *it, int stepper)
+{
+    static int arrow, tick;
+    if (!arrow) arrow = text_width(S.f_semi, 34, "\xE2\x80\xBA"), tick = text_width(S.f_medium, SHEET_BUTTON_PX, "\xE2\x9C\x93");
+    int w = S.sheet.split ? SPLIT_W - SPLIT_SIDE - 2 * PAD : (S.sheet.wide ? 900 : SHEET_W) - 2 * PAD, right = 0;
+    if (it->swatches) {
+        right = SWATCH_D + (NTINTS - 1) * SWATCH_PITCH + 6; /* (the ring round the one that's on) */
+    } else if (it->check) {
+        right = tick;
+    } else {
+        if (stepper && it->val) right = 2 * arrow + 32;
+        else if (it->chevron) right = arrow + (it->val ? 14 : 0);
+        if (it->val) right += it->vw;
+    }
+    return w - 2 * 36 - (right ? right + 24 : 0);
+}
+
 void settings_row(const char *label, const char *value, Action act, int arg, int chevron, int destructive)
 {
     if (S.sheet.n >= MAX_SHEET) return;
-    sheet_add(label, act, arg, destructive);
+    SheetItem row = { 0 }; /* (its value first: its name has the room that leaves) */
+    row.chevron = chevron;
+    if (value && *value) row.val = text_render(S.f_medium, SHEET_BUTTON_PX, value, 380, &row.vw, &row.vh);
+    int room = row_room(&row, S.sheet.split && settings_steps(act));
+    sheet_add_w(label, act, arg, destructive, room < 600 ? room : 600);
     SheetItem *it = &S.sheet.it[S.sheet.n - 1];
     it->chevron = chevron;
-    if (value && *value) it->val = text_render(S.f_medium, SHEET_BUTTON_PX, value, 380, &it->vw, &it->vh);
+    it->val = row.val, it->vw = row.vw, it->vh = row.vh;
 }
 
 static const char *minutes(Uint32 ms, Uint32 dflt, char *buf, size_t cap)
@@ -54,7 +79,7 @@ static void cats_build(void)
         int c = S.sheet.ncat++;
         S.sheet.cat_page[c] = CATS[i].page;
         S.sheet.cat_icon[c] = CATS[i].icon;
-        S.sheet.cat_tex[c] = text_render(S.f_medium, 29, T(CATS[i].name), 340, &S.sheet.cat_w[c], &S.sheet.cat_h[c]);
+        S.sheet.cat_tex[c] = text_render(S.f_medium, 29, T(CATS[i].name), SPLIT_SIDE - PAD - PAD / 2 - 76 - 24, &S.sheet.cat_w[c], &S.sheet.cat_h[c]);
     }
 }
 
@@ -84,8 +109,9 @@ static void settings_desc(const char *text)
 {
     if (!S.sheet.n) return;
     SheetItem *it = &S.sheet.it[S.sheet.n - 1];
+    int room = row_room(it, S.sheet.split && settings_steps(it->act));
     tex_free(&it->desc);
-    it->desc = text_render(S.f_medium, SPLIT_DESC_PX, text, 760, &it->dw, &it->dh);
+    it->desc = text_render(S.f_medium, SPLIT_DESC_PX, text, room < 760 ? room : 760, &it->dw, &it->dh);
 }
 
 static void row(const char *label, const char *value, Action act, int arg, int chevron, const char *desc)
@@ -105,6 +131,7 @@ void settings_page(int page, int index)
     char v[96], v2[96];
     int home_on = S.home_mode[0] && strcmp(S.home_mode, "off"), chooser = !strcmp(S.home_mode, "chooser");
     sheet_open(T("Settings"));
+    S.sheet.split = 1; /* (before its rows: their room is a page's, row_room) */
     cats_build();
     int side = cat_of(page) < 0, cat = side ? index : cat_of(page);
     if (cat < 0 || cat >= S.sheet.ncat) cat = 0;
@@ -169,7 +196,9 @@ void settings_page(int page, int index)
             settings_desc(T(about[l]));
         }
         if (S.icon_look == LOOK_TINTED) {
-            settings_row(T(TINTS[S.icon_tint].name), "", ACT_ICON_TINT, 0, 0, 0);
+            SheetItem row = { 0 };
+            row.swatches = 1; /* (its name in the room the colours leave) */
+            sheet_add_w(T(TINTS[S.icon_tint].name), ACT_ICON_TINT, 0, 0, row_room(&row, 0));
             S.sheet.it[S.sheet.n - 1].swatches = 1;
             settings_desc(T("Left and Right pick another colour."));
         }
@@ -253,7 +282,6 @@ void settings_page(int page, int index)
         break;
     }
     }
-    S.sheet.split = 1;
     S.sheet.side = side;
     S.sheet.cat = cat;
     S.sheet.page = side ? PAGE_MAIN : page;
@@ -341,7 +369,6 @@ void settings_again(void)
     settings_page(S.at_page, S.at_index);
 }
 
-#define SWATCH_PITCH 50
 float swatch_x(float bx, float bw, int i)
 {
     return bx + bw - 36 - SWATCH_D / 2.0f - (NTINTS - 1 - i) * SWATCH_PITCH;
