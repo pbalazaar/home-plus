@@ -7,12 +7,13 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const url = require('url');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const TOOL = path.join(ROOT, 'tools', 'locales.mjs');
 const lang = require(path.join(ROOT, 'service', 'lang')); /* (by path: this file isn't one of those that run on the TV's Node) */
-const tool = () => import(TOOL);
+const tool = () => import(url.pathToFileURL(TOOL).href); /* (as an address: Windows' loader takes no bare path, "D:" would be its scheme) */
 
 function language(t, name, data) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-locales-'));
