@@ -247,6 +247,7 @@ struct Font {
     unsigned char *data; /* the font file, mapped read-only: pages load as glyphs need them */
     size_t size;
     stbtt_fontinfo info;
+    char name[48]; /* its file's, for the list of where texts are drawn (note_place) */
 };
 
 Font *font_load(const char *path)
@@ -266,6 +267,8 @@ Font *font_load(const char *path)
     }
     f->data = map;
     f->size = (size_t)st.st_size;
+    const char *slash = strrchr(path, '/');
+    snprintf(f->name, sizeof f->name, "%s", slash ? slash + 1 : path);
     return f;
 }
 
@@ -515,6 +518,29 @@ int text_width(Font *f, float px, const char *utf8)
     return (int)ceilf(layout_line(f, px, cps, m, gl, pos)) + 4;
 }
 
+/* The preview's list of where texts are drawn (HOMEPLUS_TEXT_PLACES names its file; on the TV nothing does):
+ * a line for each text drawn with a limit, with its font, size and limit, and whether it had to be cut.
+ * tools/locales.mjs keeps those that are Home+'s own, so a translation can be measured where it'll be drawn. */
+static void note_place(const Font *f, float px, int max_w, int cut, const char *utf8)
+{
+    static char file[512];
+    static int asked;
+    if (!asked) {
+        asked = 1;
+        const char *named = getenv("HOMEPLUS_TEXT_PLACES");
+        if (named) snprintf(file, sizeof file, "%s", named);
+    }
+    FILE *out = *file ? fopen(file, "a") : NULL;
+    if (!out) return;
+    fprintf(out, "%s\t%g\t%d\t%d\t", f->name, px, max_w, cut);
+    for (const char *s = utf8; *s; s++) {
+        if (*s == '\n' || *s == '\t' || *s == '\\') fprintf(out, "\\%c", *s == '\n' ? 'n' : *s == '\t' ? 't' : '\\');
+        else fputc(*s, out);
+    }
+    fputc('\n', out);
+    fclose(out);
+}
+
 Tex *text_render(Font *f, float px, const char *utf8, int max_w,
                  int *out_w, int *out_h)
 {
@@ -532,7 +558,8 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
     static Glyph gl[MAX_CPS + 1];
     static float pos[MAX_CPS + 2];
     int m = shape(src, n, cps);
-    if (max_w > 0 && layout_line(f, px, cps, m, gl, pos) > max_w) {
+    int cut = max_w > 0 && layout_line(f, px, cps, m, gl, pos) > max_w;
+    if (cut) {
         while (n > 1) {
             n--;
             src[n - 1] = 0x2026;
@@ -540,6 +567,7 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
             if (layout_line(f, px, cps, m, gl, pos) <= max_w) break;
         }
     }
+    if (max_w > 0) note_place(f, px, max_w, cut, utf8);
     visual_order(cps, m);
     layout_line(f, px, cps, m, gl, pos);
 
