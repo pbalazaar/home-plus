@@ -41,13 +41,13 @@ int handle_result(Result *r)
         return 0; /* the service exits; setup_retry wakes it and checks again */
     case TAG_UNINSTALL:
         if (r->status == 200) {
-            sheet_open("Home+ Is Being Removed");
-            sheet_body("Press Home to go back to LG\xE2\x80\x99s home screen.");
+            sheet_open(T("Home+ Is Being Removed"));
+            sheet_body(T("Press Home to go back to LG\xE2\x80\x99s home screen."));
             S.sheet.locked = 1;
         } else {
             S.setup = SETUP_DONE;
             sheet_close();
-            toast("Couldn\xE2\x80\x99t remove Home+", 4000);
+            toast(T("Couldn\xE2\x80\x99t remove Home+"), 4000);
         }
         break;
     case TAG_APPS:
@@ -65,7 +65,7 @@ int handle_result(Result *r)
                 S.toast_until = 0;
                 setup_set(SETUP_FAILED);
             } else {
-                toast(S.wake_tries < 10 ? "Starting the Home+ service\xE2\x80\xA6" : "The Home+ service isn\xE2\x80\x99t responding. Restart the TV, or reinstall Home+.", 600000);
+                toast(S.wake_tries < 10 ? T("Starting the Home+ service\xE2\x80\xA6") : T("The Home+ service isn\xE2\x80\x99t responding. Restart the TV, or reinstall Home+."), 600000);
             }
         }
         if (S.service_ok && S.toast_until > SDL_GetTicks() + 100000) S.toast_until = 0;
@@ -79,10 +79,10 @@ int handle_result(Result *r)
             parse_control(r->body);
         } else if (S.cc.ran >= 0 && S.cc.ran < S.cc.n) { /* a control the TV refused shakes, says so, and shows how things are */
             S.cc.it[S.cc.ran].shake = SDL_GetTicks();
-            cc_problem("The TV didn\xE2\x80\x99t do that");
+            cc_problem(T("The TV didn\xE2\x80\x99t do that"));
             net_get_json("/api/control", TAG_CONTROL, 0, 0);
         } else if (r->status && !r->index) { /* (not when nothing asked for it) */
-            toast("The TV didn\xE2\x80\x99t do that", 3000);
+            toast(T("The TV didn\xE2\x80\x99t do that"), 3000);
         }
         S.cc.ran = -1;
         break;
@@ -104,7 +104,9 @@ int handle_result(Result *r)
         if (r->status != 200) {
             cJSON *o = r->body ? cJSON_Parse(r->body) : NULL;
             char msg[300];
-            snprintf(msg, sizeof msg, "Couldn\xE2\x80\x99t delete it: %s", o && jstr(o, "errorText")[0] ? jstr(o, "errorText") : "the TV didn\xE2\x80\x99t answer");
+            const char *why = o ? jstr(o, "errorText") : "";
+            if (why[0]) snprintf(msg, sizeof msg, T("Couldn\xE2\x80\x99t delete it: %s"), why);
+            else snprintf(msg, sizeof msg, "%s", T("Couldn\xE2\x80\x99t delete it: the TV didn\xE2\x80\x99t answer"));
             cJSON_Delete(o);
             for (int i = 0; i < S.napps; i++) S.apps[i].deleted = 0;
             rebuild_items();
@@ -114,7 +116,7 @@ int handle_result(Result *r)
         }
         break;
     case TAG_CLOSED:
-        if (r->status != 200) toast("Couldn\xE2\x80\x99t close that app", 2500);
+        if (r->status != 200) toast(T("Couldn\xE2\x80\x99t close that app"), 2500);
         break;
     case TAG_EVENTS:
         /* SAM is bringing Home+ back (the Home button): LG's SDL finishes that as it pumps, every 100 ms while
@@ -152,15 +154,18 @@ int handle_result(Result *r)
             S.input_key = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "inputKey"), "on"));
             S.piccap = cJSON_IsTrue(cJSON_GetObjectItem(o, "piccap"));
             if (!strcmp(S.home_mode, "redirect") && !S.noflash_active && r->tag == TAG_HOME_SET && r->kind == JOB_POST)
-                toast("No-flash mode isn\xE2\x80\x99t available on this TV; using standard mode", 5000);
+                toast(T("No-flash mode isn\xE2\x80\x99t available on this TV; using standard mode"), 5000);
         }
         cJSON_Delete(o);
         if (r->kind == JOB_POST) {
             S.home_error[0] = 0;
             if (!valid) {
                 o = r->body ? cJSON_Parse(r->body) : NULL;
-                snprintf(S.home_error, sizeof S.home_error, "Couldn\xE2\x80\x99t change the setting: %s",
-                         o && jstr(o, "errorText")[0] ? jstr(o, "errorText") : "the service didn\xE2\x80\x99t answer");
+                const char *why = o ? jstr(o, "errorText") : "";
+                if (why[0]) snprintf(S.home_error, sizeof S.home_error, T("Couldn\xE2\x80\x99t change the setting: %s"), why);
+                else
+                    snprintf(S.home_error, sizeof S.home_error, "%s",
+                             T("Couldn\xE2\x80\x99t change the setting: the service didn\xE2\x80\x99t answer"));
                 cJSON_Delete(o);
                 toast(S.home_error, 6000);
                 S.home_welcome_next = 0;
@@ -172,7 +177,7 @@ int handle_result(Result *r)
             if (!valid) {
                 S.home_welcome_next = 0;
                 toast(S.home_error[0] ? S.home_error :
-                      "Couldn\xE2\x80\x99t refresh Home settings. Open Settings again to retry.", 6000);
+                      T("Couldn\xE2\x80\x99t refresh Home settings. Open Settings again to retry."), 6000);
             } else if (S.home_welcome_next) {
                 S.home_welcome_next = 0;
                 if (S.sheet.open && S.sheet.page == PAGE_WELCOME) welcome_next();
@@ -224,7 +229,7 @@ int handle_result(Result *r)
                 else rail_request(SRC_STREMIO);
             }
         } else if (r->kind == JOB_POST) {
-            toast("Couldn\xE2\x80\x99t save Top Shelf Details", 3500);
+            toast(T("Couldn\xE2\x80\x99t save Top Shelf Details"), 3500);
             net_get_json("/api/prefs", TAG_PREFS, 0, 0);
         }
         break;
@@ -236,7 +241,7 @@ int handle_result(Result *r)
             App *a = app_by_id(S.recs_app);
             if (a) a->feat_refresh = 1;
         } else {
-            toast("Couldn\xE2\x80\x99t save that", 3500);
+            toast(T("Couldn\xE2\x80\x99t save that"), 3500);
             net_get_json("/api/prefs", TAG_PREFS, 0, 0);
         }
         break;
@@ -311,7 +316,7 @@ int handle_result(Result *r)
             S.away = 0;
             S.launching = 0;
             if (S.recents.zooming) sw_reset();
-            toast("Couldn\xE2\x80\x99t open that app", 3500);
+            toast(T("Couldn\xE2\x80\x99t open that app"), 3500);
         }
         break;
     }

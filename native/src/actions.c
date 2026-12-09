@@ -37,7 +37,7 @@ void run_action(Action act, int arg, const char *id)
     App *a = item_app(S.focus);
     App *chosen = act == ACT_DELETE_ASK || act == ACT_DELETE || act == ACT_UNHIDE || act == ACT_RECS ? app_by_id(id) : NULL; /* the button's app, now */
     if (!chosen && (act == ACT_DELETE_ASK || act == ACT_DELETE || act == ACT_UNHIDE)) {
-        toast("That app is gone", 3000);
+        toast(T("That app is gone"), 3000);
         return;
     }
     switch (act) {
@@ -58,10 +58,10 @@ void run_action(Action act, int arg, const char *id)
             CCItem *c = &S.cc.it[S.cc.index];
             const char size[2] = { (char)arg, 0 };
             if (!cc_fit(S.cc.index, size, cc_placed())) { /* it, or one after it, would leave the grid */
-                cc_problem("No room for it at that size");
+                cc_problem(T("No room for it at that size"));
                 break;
             }
-            char title[48];
+            char title[sizeof c->title_s];
             snprintf(title, sizeof title, "%s", c->title_s);
             c->title_s[0] = 0; /* Large has a bigger name */
             cc_texts(c, title, "");
@@ -98,11 +98,11 @@ void run_action(Action act, int arg, const char *id)
     case ACT_FRONT: move_item_to(0); save_layout(); break;
     case ACT_DELETE_ASK: { /* tvOS's question */
         char t[ID_LEN + 32];
-        snprintf(t, sizeof t, "Delete \xE2\x80\x9C%s\xE2\x80\x9D?", chosen->title);
+        snprintf(t, sizeof t, T("Delete \xE2\x80\x9C%s\xE2\x80\x9D?"), chosen->title);
         sheet_open(t);
-        sheet_body("Deleting this app also deletes its data.");
-        sheet_add_app("Delete", ACT_DELETE, chosen->id, 1);
-        sheet_add("Cancel", ACT_CANCEL, 0, 0);
+        sheet_body(T("Deleting this app also deletes its data."));
+        sheet_add_app(T("Delete"), ACT_DELETE, chosen->id, 1);
+        sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
         S.sheet.index = 1; /* Cancel first, so a stray OK keeps the app */
         break;
     }
@@ -117,14 +117,14 @@ void run_action(Action act, int arg, const char *id)
         d->deleted = 1; /* its tile goes now; the app list catches up once the TV has deleted it */
         rebuild_items();
         char msg[ID_LEN + 32];
-        snprintf(msg, sizeof msg, "Deleting %s\xE2\x80\xA6", d->title);
+        snprintf(msg, sizeof msg, T("Deleting %s\xE2\x80\xA6"), d->title);
         toast(msg, 3000);
         break;
     }
     case ACT_HIDE:
         if (a && S.nhidden < MAX_APPS) {
             char msg[200];
-            snprintf(msg, sizeof msg, "%s is now in Hidden, at the end", a->title);
+            snprintf(msg, sizeof msg, T("%s is now in Hidden, at the end"), a->title);
             copy_id(S.hidden[S.nhidden++], a->id);
             save_layout();
             rebuild_items();
@@ -149,7 +149,7 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_DEFAULT_HOME:
         if (!S.default_home_enabled && !S.default_home_available) {
-            toast(S.default_home_reason[0] ? S.default_home_reason : "Default Home+ isn\xE2\x80\x99t available on this TV", 6000);
+            toast(S.default_home_reason[0] ? S.default_home_reason : T("Default Home+ isn\xE2\x80\x99t available on this TV"), 6000);
             break;
         }
         home_post(S.default_home_enabled ? "{\"defaultHome\":false}" : "{\"defaultHome\":true}");
@@ -188,10 +188,10 @@ void run_action(Action act, int arg, const char *id)
         break;
     }
     case ACT_REMOVE_ASK:
-        sheet_open("Remove Home+?");
-        sheet_body("This deletes Home+\xE2\x80\x99s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.");
-        sheet_add("Remove Home+", ACT_REMOVE, 0, 1);
-        sheet_add("Cancel", ACT_UP, 0, 0);
+        sheet_open(T("Remove Home+?"));
+        sheet_body(T("This deletes Home+\xE2\x80\x99s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+."));
+        sheet_add(T("Remove Home+"), ACT_REMOVE, 0, 1);
+        sheet_add(T("Cancel"), ACT_UP, 0, 0);
         S.sheet.index = 1; /* Cancel first, so a stray OK keeps Home+ */
         if (S.at_page) S.sheet.page = PAGE_CONFIRM, S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
         break;
@@ -201,32 +201,32 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_ABOUT_CODE: /* About, for a phone: a QR code for Home+'s page on GitHub (0) or the form for a compatibility report
                           * (1). The service draws those two and no other (service/about.js). Done and Back go back to the row */
-        sheet_open(arg ? "Compatibility Report" : "Home+ on GitHub");
-        sheet_body(arg ? "Scan this with your phone to say how Home+ runs on this TV.\n"
-                         "The form is on GitHub, with your Home+ version filled in.\n"
-                         "It needs a GitHub account."
-                       : "Scan this with your phone, or go to\ngithub.com/pbalazaar/home-plus");
+        sheet_open(arg ? T("Compatibility Report") : T("Home+ on GitHub"));
+        sheet_body(arg ? T("Scan this with your phone to say how Home+ runs on this TV.\n"
+                           "The form is on GitHub, with your Home+ version filled in.\n"
+                           "It needs a GitHub account.")
+                       : T("Scan this with your phone, or go to\ngithub.com/pbalazaar/home-plus"));
         S.qr_gen++;
         S.sheet_qr_s = arg ? 420 : 360; /* the form's address is the longer one: more modules, as big on a bigger card */
         net_get_image(arg ? "/api/about/qr/report" : "/api/about/qr/project", TAG_QR, 0, S.qr_gen, 0, 0, 0, PRIO_NOW);
-        sheet_add("Done", ACT_UP, 0, 0);
+        sheet_add(T("Done"), ACT_UP, 0, 0);
         if (S.at_page) S.sheet.page = PAGE_CONFIRM, S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
         break;
     case ACT_ABOUT_NOTICES: /* the notices About's own lines have no room for */
-        sheet_open("Acknowledgements");
-        sheet_body("Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\n"
-                   "Uses the TMDB API but is not endorsed or certified by TMDB.\n"
-                   "Streaming availability data from JustWatch.\n"
-                   "Uses YouTube API Services: youtube.com/t/terms");
-        sheet_add("Done", ACT_UP, 0, 0);
+        sheet_open(T("Acknowledgements"));
+        sheet_body(T("Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\n"
+                     "Uses the TMDB API but is not endorsed or certified by TMDB.\n"
+                     "Streaming availability data from JustWatch.\n"
+                     "Uses YouTube API Services: youtube.com/t/terms"));
+        sheet_add(T("Done"), ACT_UP, 0, 0);
         if (S.at_page) S.sheet.page = PAGE_CONFIRM, S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
         break;
     case ACT_MEDIA_LINK: { /* the service gets a code (Jellyfin: after finding the server) */
         char path[48];
         snprintf(path, sizeof path, "/api/%s/link", SRC_ID[arg]);
-        char wait[64];
-        if (arg == SRC_JELLYFIN) snprintf(wait, sizeof wait, "Looking for your Jellyfin server\xE2\x80\xA6");
-        else snprintf(wait, sizeof wait, "Asking %s for a code\xE2\x80\xA6", SRC_NAME[arg]);
+        char wait[200];
+        if (arg == SRC_JELLYFIN) snprintf(wait, sizeof wait, T("Looking for your Jellyfin server\xE2\x80\xA6"));
+        else snprintf(wait, sizeof wait, T("Asking %s for a code\xE2\x80\xA6"), SRC_NAME[arg]);
         toast(wait, 6000);
         net_post(path, "{}", TAG_MEDIA_LINK);
         S.media_poll_src = arg;
@@ -245,7 +245,7 @@ void run_action(Action act, int arg, const char *id)
         break;
     }
     case ACT_TRAKT_LINK:
-        toast("Asking Trakt for a code\xE2\x80\xA6", 4000);
+        toast(T("Asking Trakt for a code\xE2\x80\xA6"), 4000);
         net_post("/api/trakt/link", "{}", TAG_TRAKT_LINK);
         break;
     case ACT_TRAKT_UNLINK:
@@ -253,33 +253,33 @@ void run_action(Action act, int arg, const char *id)
         S.trakt_connected = 0;
         S.rail_sig[0] = 0;
         rail_request(SRC_STREMIO);
-        toast("Trakt disconnected", 3000);
+        toast(T("Trakt disconnected"), 3000);
         if (S.at_page == PAGE_CONFIRM) settings_page(PAGE_ACCOUNTS, S.at_parent_index);
         else settings_again();
         break;
     case ACT_YOUTUBE_LINK:
-        toast("Asking Google for a code\xE2\x80\xA6", 6000);
+        toast(T("Asking Google for a code\xE2\x80\xA6"), 6000);
         net_post("/api/youtube/link", "{}", TAG_YOUTUBE_LINK);
         break;
     case ACT_YOUTUBE_UNLINK: /* (the service says YouTube's Top Shelf changed: the "featured" event) */
         net_post("/api/youtube/disconnect", "{}", 0);
         S.youtube_connected = 0;
-        toast("YouTube disconnected", 3000);
+        toast(T("YouTube disconnected"), 3000);
         if (S.at_page == PAGE_CONFIRM) settings_page(PAGE_ACCOUNTS, S.at_parent_index);
         else settings_again();
         break;
     case ACT_ACCOUNT_ASK: { /* signing out (unpairing) asks first; Cancel and Back go back to Accounts */
-        char title[64];
+        char title[120];
         int origin = arg == ACCOUNT_STREMIO_ORIGIN;
-        if (origin) snprintf(title, sizeof title, "Unpair Stremio Origin?");
-        else snprintf(title, sizeof title, "Sign Out of %s?", arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
+        if (origin) snprintf(title, sizeof title, T("Unpair Stremio Origin?"));
+        else snprintf(title, sizeof title, T("Sign Out of %s?"), arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
         sheet_open(title);
-        sheet_body(origin ? "Its titles still play from where you left off.\nPlay From Beginning asks to pair again."
-                   : arg == ACCOUNT_YOUTUBE ? "Your subscriptions leave YouTube\xE2\x80\x99s Top Shelf until you sign in again."
-                                            : "Its Continue Watching leaves the Top Shelf until you sign in again.");
-        if (origin) sheet_add("Unpair", ACT_SO_FORGET, arg, 1);
-        else sheet_add("Sign Out", arg == ACCOUNT_YOUTUBE ? ACT_YOUTUBE_UNLINK : arg == SRC_COUNT ? ACT_TRAKT_UNLINK : ACT_MEDIA_UNLINK, arg, 1);
-        sheet_add("Cancel", ACT_UP, 0, 0);
+        sheet_body(origin ? T("Its titles still play from where you left off.\nPlay From Beginning asks to pair again.")
+                   : arg == ACCOUNT_YOUTUBE ? T("Your subscriptions leave YouTube\xE2\x80\x99s Top Shelf until you sign in again.")
+                                            : T("Its Continue Watching leaves the Top Shelf until you sign in again."));
+        if (origin) sheet_add(T("Unpair"), ACT_SO_FORGET, arg, 1);
+        else sheet_add(T("Sign Out"), arg == ACCOUNT_YOUTUBE ? ACT_YOUTUBE_UNLINK : arg == SRC_COUNT ? ACT_TRAKT_UNLINK : ACT_MEDIA_UNLINK, arg, 1);
+        sheet_add(T("Cancel"), ACT_UP, 0, 0);
         S.sheet.index = 1; /* Cancel first, so a stray OK keeps the sign-in */
         S.sheet.page = PAGE_CONFIRM;
         S.sheet.parent = PAGE_ACCOUNTS;

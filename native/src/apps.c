@@ -167,9 +167,9 @@ void launch(const char *id, const char *hint) { launch_app(id, NULL, hint); }
 void open_at_title(const App *a, const char *name)
 {
     char hint[300];
-    snprintf(hint, sizeof hint, CONTINUE_HINT, name, a->title);
+    snprintf(hint, sizeof hint, T(CONTINUE_HINT), name, a->title);
     launch(a->id, hint);
-    snprintf(hint, sizeof hint, "Opening %s. Look for \xE2\x80\x9C%s\xE2\x80\x9D in Continue Watching.", a->title, name);
+    snprintf(hint, sizeof hint, T("Opening %s. Look for \xE2\x80\x9C%s\xE2\x80\x9D in Continue Watching."), a->title, name);
     toast(hint, 6000);
 }
 
@@ -191,9 +191,9 @@ void resume_title(const App *a, const char *id, int from_start)
     copy_id(S.resume_app, a->id);
     S.resume_hint[0] = 0;
     for (int i = 0; i < S.nrail; i++)
-        if (!strcmp(S.rail[i].id, id)) snprintf(S.resume_hint, sizeof S.resume_hint, CONTINUE_HINT, S.rail[i].name, a->title);
+        if (!strcmp(S.rail[i].id, id)) snprintf(S.resume_hint, sizeof S.resume_hint, T(CONTINUE_HINT), S.rail[i].name, a->title);
     char msg[200];
-    snprintf(msg, sizeof msg, "Opening %s\xE2\x80\xA6", a->title);
+    snprintf(msg, sizeof msg, T("Opening %s\xE2\x80\xA6"), a->title);
     toast(msg, 6000);
 }
 
@@ -234,21 +234,21 @@ void open_app_sheet(void)
     App *a = item_app(S.focus);
     if (!a || S.zone != 0) return;
     sheet_open(a->title);
-    sheet_add("Move", ACT_MOVE, 0, 0);
-    sheet_add("Move to Front", ACT_FRONT, 0, 0);
+    sheet_add(T("Move"), ACT_MOVE, 0, 0);
+    sheet_add(T("Move to Front"), ACT_FRONT, 0, 0);
     int src = media_source(a);
     if (src && !(src == SRC_STREMIO ? S.rail_stremio : S.src_connected[src])) {
-        char t[48];
-        snprintf(t, sizeof t, "Sign In to %s", SRC_NAME[src]);
+        char t[96];
+        snprintf(t, sizeof t, T("Sign In to %s"), SRC_NAME[src]);
         sheet_add(t, ACT_MEDIA_LINK, src, 0);
     }
     if (!a->feat_subs) { /* (your YouTube subscriptions aren't its recommendations: Settings -> Accounts signs out) */
-        if (is_recs_hidden(a->id)) sheet_add_app("Show Recommendations", ACT_RECS, a->id, 0);
-        else if (a->feat_recs) sheet_add_app("Hide Recommendations", ACT_RECS, a->id, 0); /* its own, in its Top Shelf */
+        if (is_recs_hidden(a->id)) sheet_add_app(T("Show Recommendations"), ACT_RECS, a->id, 0);
+        else if (a->feat_recs) sheet_add_app(T("Hide Recommendations"), ACT_RECS, a->id, 0); /* its own, in its Top Shelf */
     }
-    sheet_add("Hide App", ACT_HIDE, 0, 0); /* not red: Hidden gives it back */
-    if (a->removable) sheet_add_app("Delete App", ACT_DELETE_ASK, a->id, 1); /* from the TV, like tvOS's */
-    sheet_add("Cancel", ACT_CANCEL, 0, 0);
+    sheet_add(T("Hide App"), ACT_HIDE, 0, 0); /* not red: Hidden gives it back */
+    if (a->removable) sheet_add_app(T("Delete App"), ACT_DELETE_ASK, a->id, 1); /* from the TV, like tvOS's */
+    sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
 }
 
 /* Hold OK on a Jellyfin card, or on a Stremio one with Stremio Origin. Its button keeps the title's id: the carousel
@@ -258,28 +258,28 @@ void open_card_sheet(void)
     App *a = item_app(S.focus);
     if (!a || S.rail_index >= S.nrail) return;
     const RailItem *it = &S.rail[S.rail_index];
-    char name[ID_LEN], t[ID_LEN + 8];
+    char name[ID_LEN], t[ID_LEN + 48];
     sheet_open(it->name);
-    if (it->progress > 0) sheet_add_app("Play From Beginning", ACT_PLAY_START, it->id, 0); /* (a next episode starts there anyway) */
+    if (it->progress > 0) sheet_add_app(T("Play From Beginning"), ACT_PLAY_START, it->id, 0); /* (a next episode starts there anyway) */
     short_title(a, name, sizeof name);
-    snprintf(t, sizeof t, "Open %s", name);
+    snprintf(t, sizeof t, T("Open %s"), name);
     sheet_add_app(t, ACT_LAUNCH_ID, a->id, 0);
-    sheet_add("Cancel", ACT_CANCEL, 0, 0);
+    sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
 }
 
 void open_hidden_sheet(void)
 {
-    sheet_open("Hidden Apps");
+    sheet_open(T("Hidden Apps"));
     int n = 0;
     for (int i = 0; i < S.napps; i++) {
         if (!is_hidden(S.apps[i].id)) continue;
         char label[200];
-        snprintf(label, sizeof label, "Show \xE2\x80\x9C%s\xE2\x80\x9D", S.apps[i].title);
+        snprintf(label, sizeof label, T("Show \xE2\x80\x9C%s\xE2\x80\x9D"), S.apps[i].title);
         sheet_add_app(label, ACT_UNHIDE, S.apps[i].id, 0);
         n++;
     }
-    if (n > 1) sheet_add("Show All", ACT_UNHIDE_ALL, 0, 0);
-    sheet_add("Cancel", ACT_CANCEL, 0, 0);
+    if (n > 1) sheet_add(T("Show All"), ACT_UNHIDE_ALL, 0, 0);
+    sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
 }
 
 void move_item_to(int to)

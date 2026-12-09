@@ -395,10 +395,10 @@ static void cc_edit_ok(void)
     } else if (S.cc.index == S.cc.n) {
         if (S.cc.plus_row >= 0) cc_list_open(3);
     } else {
-        sheet_open("Reset Control Center?");
-        sheet_body("The controls go back to how they were at first.");
-        sheet_add("Reset", ACT_CC_RESET, 0, 1);
-        sheet_add("Cancel", ACT_CANCEL, 0, 0);
+        sheet_open(T("Reset Control Center?"));
+        sheet_body(T("The controls go back to how they were at first."));
+        sheet_add(T("Reset"), ACT_CC_RESET, 0, 1);
+        sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
         S.sheet.index = 1;
     }
 }
@@ -416,9 +416,9 @@ void cc_long_press(void)
 {
     if (S.cc.list || S.cc.picked >= 0) return;
     if (!S.cc.editing) {
-        sheet_open("Control Center");
-        sheet_add("Edit Controls", ACT_CC_EDIT, 0, 0);
-        sheet_add("Cancel", ACT_CANCEL, 0, 0);
+        sheet_open(T("Control Center"));
+        sheet_add(T("Edit Controls"), ACT_CC_EDIT, 0, 0);
+        sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
         return;
     }
     if (S.cc.index >= S.cc.n) return;
@@ -431,14 +431,14 @@ void cc_long_press(void)
         return;
     }
     sheet_open(c->name_s[0] ? c->name_s : c->title_s);
-    static const char *const NAME[5] = { "", "Small", "Wide", "", "Large" };
+    static const char *const NAME[5] = { "", TN("Small"), TN("Wide"), "", TN("Large") };
     for (int k = 0; sizes && S.cc.cat[e].sizes[k]; k++) {
         int u = S.cc.cat[e].sizes[k];
-        sheet_add(NAME[u], ACT_CC_SIZE, u, 0);
+        sheet_add(T(NAME[u]), ACT_CC_SIZE, u, 0);
         S.sheet.it[S.sheet.n - 1].check = u == c->units; /* in the middle like the rest, ticked on the right */
     }
-    if (removable) sheet_add("Remove", ACT_CC_REMOVE, 0, 1);
-    sheet_add("Cancel", ACT_CANCEL, 0, 0);
+    if (removable) sheet_add(T("Remove"), ACT_CC_REMOVE, 0, 1);
+    sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
     if (!sizes) S.sheet.index = S.sheet.n - 1; /* Remove first: Cancel has the focus, so a stray OK keeps it */
 }
 
@@ -455,8 +455,8 @@ void cc_add(int cat)
     c->icon = S.cc.cat[cat].icon;
     c->available = 1;
     if (!cc_fit(S.cc.n - 1, S.cc.cat[cat].sizes[0] ? S.cc.cat[cat].sizes : "\1", had + 1)) {
-        char t[80];
-        snprintf(t, sizeof t, "No room for %s", S.cc.cat[cat].title);
+        char t[240];
+        snprintf(t, sizeof t, T("No room for %s"), S.cc.cat[cat].title);
         S.cc.n--;
         cc_pack();
         cc_problem(t);
@@ -615,10 +615,10 @@ void draw_control_center(void)
             r_image(cc_glyph(ICON_PLUS, 0), x + (w - 34) / 2, y + (h - 34) / 2, 34, 34, col, col, col, (Uint8)(255 * a), 0);
         }
         if (!S.cc.edit_hint) { /* what OK does, under the grid */
-            S.cc.edit_hint = text_render(S.f_medium, HINT_PX, "OK picks it up  \xC2\xB7  Hold for options", 0, &S.cc.ehw, &S.cc.ehh);
-            S.cc.move_hint = text_render(S.f_medium, HINT_PX, "Arrows move it  \xC2\xB7  OK puts it down", 0, &S.cc.mhw, &S.cc.mhh);
-            S.cc.no_room = text_render(S.f_medium, HINT_PX, "No room  \xC2\xB7  Hold OK on one for options", 0, &S.cc.nrw, &S.cc.nrh);
-            S.cc.reset = text_render(S.f_semi, 24, "Reset", 0, &S.cc.rsw, &S.cc.rsh);
+            S.cc.edit_hint = text_render(S.f_medium, HINT_PX, T("OK picks it up  \xC2\xB7  Hold for options"), 0, &S.cc.ehw, &S.cc.ehh);
+            S.cc.move_hint = text_render(S.f_medium, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), 0, &S.cc.mhw, &S.cc.mhh);
+            S.cc.no_room = text_render(S.f_medium, HINT_PX, T("No room  \xC2\xB7  Hold OK on one for options"), 0, &S.cc.nrw, &S.cc.nrh);
+            S.cc.reset = text_render(S.f_semi, 24, T("Reset"), 0, &S.cc.rsw, &S.cc.rsh);
         }
         Tex *ht = S.cc.picked >= 0 ? S.cc.move_hint : S.cc.plus_row < 0 ? S.cc.no_room : S.cc.edit_hint;
         int hw = ht == S.cc.move_hint ? S.cc.mhw : ht == S.cc.no_room ? S.cc.nrw : S.cc.ehw;

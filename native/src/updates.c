@@ -29,18 +29,20 @@ static void text(char *out, size_t size, cJSON *object, const char *key)
 
 static void page(void)
 {
-    sheet_open(!strcmp(U.phase, "checking") ? "Checking for Home+ Updates" :
-               !strcmp(U.phase, "error") ? "Home+ Update Status" : U.title[0] ? U.title : "Home+ Updates");
+    sheet_open(!strcmp(U.phase, "checking") ? T("Checking for Home+ Updates") :
+               !strcmp(U.phase, "error") ? T("Home+ Update Status") : U.title[0] ? U.title : T("Home+ Updates"));
     S.sheet.page = PAGE_UPDATES;
-    char body[1000];
-    snprintf(body, sizeof body, "Installed %s  >  Available %s\n%s\n%s",
-             U.current[0] ? U.current : S.svc_version, U.version[0] ? U.version : "Not checked", U.summary, U.message);
+    char versions[300], body[1200]; /* three lines: the versions, then what the service says of the release and of its check */
+    const char *current = U.current[0] ? U.current : S.svc_version;
+    if (U.version[0]) snprintf(versions, sizeof versions, T("Installed %s  >  Available %s"), current, U.version);
+    else snprintf(versions, sizeof versions, T("Installed %s  >  Available Not checked"), current);
+    snprintf(body, sizeof body, "%s\n%s\n%s", versions, U.summary, U.message);
     sheet_body(body);
     snprintf(shown_version, sizeof shown_version, "%s", U.version);
     int ready = !busy() && valid && !strcmp(U.phase, "ready") && shown_version[0];
-    if (ready) sheet_add("Open Homebrew Channel", ACT_UPDATE_OPEN, 0, 0);
-    sheet_add(ready ? "Keep Current Version" : "Close", ACT_UPDATE_KEEP, 0, 0);
-    if (!pending && !busy()) sheet_add("Check Again", ACT_UPDATE_CHECK, 0, 0);
+    if (ready) sheet_add(T("Open Homebrew Channel"), ACT_UPDATE_OPEN, 0, 0);
+    sheet_add(ready ? T("Keep Current Version") : T("Close"), ACT_UPDATE_KEEP, 0, 0);
+    if (!pending && !busy()) sheet_add(T("Check Again"), ACT_UPDATE_CHECK, 0, 0);
     /* A held OK that opened this sheet must never activate its first choice. */
     S.ok_long = 1;
 }
@@ -86,7 +88,7 @@ void updates_channel(void)
 {
     snprintf(kept, sizeof kept, "%s", shown_version);
     sheet_dismiss();
-    launch(HBC_APP, "Choose Home+ in the list, then press Update");
+    launch(HBC_APP, T("Choose Home+ in the list, then press Update"));
 }
 
 void updates_open(int check)
@@ -97,7 +99,7 @@ void updates_open(int check)
         cJSON_AddStringToObject(object, "action", "check");
         post(object);
         snprintf(U.phase, sizeof U.phase, "checking");
-        snprintf(U.message, sizeof U.message, "Checking for a newer release...");
+        snprintf(U.message, sizeof U.message, T("Checking for a newer release..."));
         page();
     }
 }
@@ -135,7 +137,7 @@ void updates_result(Result *result)
     } else {
         U.prompt = 0;
         snprintf(U.phase, sizeof U.phase, "error");
-        snprintf(U.message, sizeof U.message, "%s", object && jstr(object, "errorText")[0] ? jstr(object, "errorText") : "The update service did not answer. Check again to retry.");
+        snprintf(U.message, sizeof U.message, "%s", object && jstr(object, "errorText")[0] ? jstr(object, "errorText") : T("The update service did not answer. Check again to retry."));
         if (result->tag == TAG_UPDATE_ACTION) { kept[0] = 0; toast(U.message, 5000); }
     }
     cJSON_Delete(object);

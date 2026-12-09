@@ -73,7 +73,7 @@ test('qml sizes: the overlay\'s lists and sheets are Home+\'s', () => {
     ['textStatic', 'TEXT_STATIC'], ['textSecondary', 'TEXT_SECONDARY'], ['textTertiary', 'TEXT_TERTIARY']]) {
     assert.equal(prop(q), define(c), `${q} is ${c}`);
   }
-  assert.match(C, /"Picture Mode" : "Inputs"/, 'Home+ calls its list Picture Mode');
+  assert.match(C, /T\("Picture Mode"\) : T\("Inputs"\)/, 'Home+ calls its list Picture Mode');
   assert.match(QML, /"Picture Mode" : "Inputs"/, 'and so does the overlay');
 });
 
@@ -83,7 +83,7 @@ test('qml sizes: the overlay\'s Settings is Home+\'s two panes', () => {
     ['swatchD', 'SWATCH_D'], ['swatchPitch', 'SWATCH_PITCH']]) {
     assert.equal(prop(q, {}, SETTINGS), define(c), `${q} is ${c}`);
   }
-  assert.match(C, new RegExp(`text_render\\(S\\.f_medium, ${prop('catPx', {}, SETTINGS)}, CATS\\[i\\]\\.name`), 'its list\'s words');
+  assert.match(C, new RegExp(`text_render\\(S\\.f_medium, ${prop('catPx', {}, SETTINGS)}, T\\(CATS\\[i\\]\\.name\\)`), 'its list\'s words');
 });
 
 test('qml sizes: the pointer takes over as in Home+', () => {
@@ -135,7 +135,7 @@ test('qml sizes: Settings\' choices are the launcher\'s', () => {
   assert.deepEqual(list(PAGES, /OFF = \[([^\]]+)\]/), list(C, /off\[\] = \{ ([^}]+) \}/));
   assert.equal(Number(/DIM_DEFAULT = (\d+)/.exec(PAGES)[1]), Number(/#define IDLE_DIM_MS \((\d+) \*/.exec(C)[1]));
   assert.equal(Number(/OFF_DEFAULT = (\d+)/.exec(PAGES)[1]), Number(/#define IDLE_OFF_MS \((\d+) \*/.exec(C)[1]));
-  const tints = [...C.matchAll(/\{ "(\w+)", \{ (\d+), (\d+), (\d+) \} \}/g)].map((m) => [m[1], '#' + m.slice(2).map((n) => Number(n).toString(16).padStart(2, '0')).join('')]);
+  const tints = [...C.matchAll(/\{ TN\("(\w+)"\), \{ (\d+), (\d+), (\d+) \} \}/g)].map((m) => [m[1], '#' + m.slice(2).map((n) => Number(n).toString(16).padStart(2, '0')).join('')]);
   assert.equal(tints.length, 10, 'Home+ has ten');
   for (const [name, hex] of tints) assert.ok(PAGES.includes(`['${name}', '${hex}']`), `${name} is ${hex}`);
   const clients = [...C.matchAll(/\{ "([\w.]+)", SRC_(JELLYFIN|PLEX) \}/g)].map((m) => [m[1], m[2].toLowerCase()]);
@@ -144,14 +144,15 @@ test('qml sizes: Settings\' choices are the launcher\'s', () => {
 });
 
 test('qml sizes: the editing hints say the same in both', () => {
-  const hints = [...C.matchAll(/S\.cc\.(?:edit_hint|move_hint|no_room) = text_render\(S\.f_medium, HINT_PX, "([^"]+)"/g)]
+  const hints = [...C.matchAll(/S\.cc\.(?:edit_hint|move_hint|no_room) = text_render\(S\.f_medium, HINT_PX, T\("([^"]+)"\)/g)]
     .map((m) => m[1].replace(/\\xC2\\xB7/g, '·'));
   assert.equal(hints.length, 3, 'Home+ has three');
   for (const h of hints) assert.ok(QML.includes(`"${h}"`), `the overlay says "${h}"`);
 });
 
 /* The words the launcher writes for sheets, as C has them: each sheet_body() call's string literals, and the formats
- * of the snprintf()s into a buffer one is given (adjacent literals are one text, each side of a ?: its own). */
+ * of the snprintf()s into a buffer one is given (adjacent literals are one text, each side of a ?: its own; a format
+ * may be looked up, T("...")). */
 function sheetTexts(src) {
   const literal = '"(?:[^"\\\\\\n]|\\\\.)*"', texts = [], buffers = new Set();
   for (const m of src.matchAll(/\bsheet_body\(/g)) {
@@ -167,7 +168,7 @@ function sheetTexts(src) {
     texts.push(...[...arg.matchAll(new RegExp(`${literal}(?:\\s*${literal})*`, 'g'))].map((t) => t[0]));
   }
   for (const b of buffers) {
-    for (const m of src.matchAll(new RegExp(`snprintf\\(${b}, sizeof ${b},\\s*((?:${literal}\\s*)+)`, 'g'))) texts.push(m[1].trim());
+    for (const m of src.matchAll(new RegExp(`snprintf\\(${b}, sizeof ${b},\\s*(?:T\\()?((?:${literal}\\s*)+)`, 'g'))) texts.push(m[1].trim());
   }
   return texts;
 }
@@ -176,7 +177,9 @@ function sheetTexts(src) {
 test('copy: a sheet\'s words are no more lines than it draws', () => {
   const max = define('SHEET_BODY_LINES'), texts = sheetTexts(C);
   assert.ok(texts.length >= 30, `it found them: ${texts.length}`);
-  assert.ok(texts.some((t) => t.includes('MIT licence')), 'About\'s among them');
+  /* (About's is three lines put together, each a text of its own) */
+  assert.ok(/snprintf\(about, sizeof about, "%s\\n%s\\n%s", home, keys, T\("MIT licence/.test(C), 'About is three lines');
+  assert.ok(texts.includes('"%s\\n%s\\n%s"'), 'About\'s among them');
   for (const t of texts) assert.ok(t.split('\\n').length <= max, `${t.split('\\n').length} lines, and a sheet draws ${max}: ${t}`);
 });
 

@@ -97,7 +97,7 @@ void sw_update(float dt, int *anim)
         spring(&S.recents.zoom, &S.recents.zoomv, 1.0f, 0.45f, 0.95f, dt, anim);
         if (now - S.recents.zoom_at > 10000) { /* the app never came up */
             sw_reset();
-            toast("That app is taking a while to open", 3500);
+            toast(T("That app is taking a while to open"), 3500);
         }
     }
     if (S.recents.loading) *anim = 1; /* its placeholders shimmer */
@@ -174,9 +174,9 @@ void draw_switcher(void)
     if (!S.recents.n) {
         static Tex *cap[2];
         static int cw[2], ch[2];
-        static const char *const text[2] = { "No apps running", "Couldn\xE2\x80\x99t load recent apps" };
+        static const char *const text[2] = { TN("No apps running"), TN("Couldn\xE2\x80\x99t load recent apps") };
         int which = S.recents.failed;
-        if (!cap[which]) cap[which] = text_render(S.f_medium, HINT_PX, text[which], 0, &cw[which], &ch[which]);
+        if (!cap[which]) cap[which] = text_render(S.f_medium, HINT_PX, T(text[which]), 0, &cw[which], &ch[which]);
         draw_text(cap[which], cw[which], ch[which], (W - cw[which]) / 2.0f, SW_CY - ch[which] / 2.0f, (Uint8)(TEXT_SECONDARY * ca / 255));
         return;
     }
@@ -186,8 +186,8 @@ void draw_switcher(void)
     if (S.recents.zooming) return;
     static Tex *hint, *close_all;
     static int hw, hh, cw, ch;
-    if (!hint) hint = text_render(S.f_medium, HINT_PX, "OK opens  \xC2\xB7  Up closes", 0, &hw, &hh);
-    if (!close_all) close_all = text_render(S.f_medium, SHEET_BUTTON_PX, "Close All", 0, &cw, &ch);
+    if (!hint) hint = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Up closes"), 0, &hw, &hh);
+    if (!close_all) close_all = text_render(S.f_medium, SHEET_BUTTON_PX, T("Close All"), 0, &cw, &ch);
     draw_text(hint, hw, hh, (W - hw) / 2.0f, SW_CY + SW_H / 2.0f + 48, (Uint8)(TEXT_SECONDARY * ca / 255));
     SheetItem it = { 0 };
     it.tex = close_all;

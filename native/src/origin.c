@@ -16,7 +16,7 @@
 #define KEY_GAP 12
 #define CODE_MS 120000 /* how long its code is good for */
 
-static const char ASK[] = "The four digits at the top of Stremio Origin\xE2\x80\x99s screen.";
+static const char ASK[] = TN("The four digits at the top of Stremio Origin\xE2\x80\x99s screen.");
 
 int is_stremio_origin(const App *a) { return a && !strcmp(a->id, STREMIO_ORIGIN_APP); }
 
@@ -31,9 +31,9 @@ static void code_done(void)
 /* the code sheet: its words (note: what went wrong first), the boxes, the keys under them, and Cancel */
 static void code_sheet(const char *note)
 {
-    char body[200];
-    snprintf(body, sizeof body, "%s%s%s", note ? note : "", note ? "\n" : "", ASK);
-    sheet_open("Enter Stremio Origin\xE2\x80\x99s Code");
+    char body[600];
+    snprintf(body, sizeof body, "%s%s%s", note ? note : "", note ? "\n" : "", T(ASK));
+    sheet_open(T("Enter Stremio Origin\xE2\x80\x99s Code"));
     sheet_body(body);
     S.sheet.wide = 1; /* (room for ten keys) */
     S.sheet.code = 1;
@@ -45,7 +45,7 @@ static void code_sheet(const char *note)
         it->act = ACT_SO_DIGIT;
         it->keypad = 1;
     }
-    sheet_add("Cancel", ACT_SO_CANCEL, 0, 0);
+    sheet_add(T("Cancel"), ACT_SO_CANCEL, 0, 0);
     S.sheet.page = PAGE_SO_CODE;
     S.sheet.parent = S.origin_parent;
     S.sheet.parent_index = S.origin_parent_index;
@@ -55,17 +55,17 @@ static void code_sheet(const char *note)
  * from its start (on_origin) */
 void origin_offer(const char *id)
 {
-    const char *name = "Play From Beginning";
+    const char *name = T("Play From Beginning");
     for (int i = 0; i < S.nrail; i++)
         if (!strcmp(S.rail[i].id, id)) {
             name = S.rail[i].name;
             break;
         }
     sheet_open(name);
-    sheet_body("Home+ can play it in Stremio Origin from the beginning,\n"
-               "once they\xE2\x80\x99re paired: Stremio Origin shows a code to type here.");
-    sheet_add_app("Pair With Stremio Origin", ACT_SO_PAIR, id, 0);
-    sheet_add("Cancel", ACT_CANCEL, 0, 0);
+    sheet_body(T("Home+ can play it in Stremio Origin from the beginning,\n"
+                 "once they\xE2\x80\x99re paired: Stremio Origin shows a code to type here."));
+    sheet_add_app(T("Pair With Stremio Origin"), ACT_SO_PAIR, id, 0);
+    sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
 }
 
 /* The service opens Stremio Origin and asks it for a code (title: the card to play from its start once paired, ""
@@ -79,7 +79,7 @@ void origin_pair(const char *title)
     S.origin_parent_index = S.at_index;
     net_post("/api/stremio-origin/pair", "{}", TAG_SO_PAIR);
     S.away = 1;
-    toast("Opening Stremio Origin\xE2\x80\xA6", 6000);
+    toast(T("Opening Stremio Origin\xE2\x80\xA6"), 6000);
 }
 
 /* Back in front, a code asked for: the service says whether Stremio Origin shows one (it may still be starting) */
@@ -144,7 +144,7 @@ void origin_forget(void)
 {
     net_post("/api/stremio-origin/forget", "{}", 0);
     S.origin_paired = 0;
-    toast("Stremio Origin unpaired", 3000);
+    toast(T("Stremio Origin unpaired"), 3000);
     if (S.at_page == PAGE_CONFIRM) settings_page(PAGE_ACCOUNTS, S.at_parent_index);
     else settings_again();
 }
@@ -159,7 +159,7 @@ void on_origin(Result *r)
         if (!o || err[0]) {
             S.origin_pairing = 0;
             S.away = 0;
-            toast("Couldn\xE2\x80\x99t open Stremio Origin", 3500);
+            toast(T("Couldn\xE2\x80\x99t open Stremio Origin"), 3500);
         }
     } else if (r->tag == TAG_SO_STATUS) {
         if (S.origin_pairing && !shown) {
@@ -168,8 +168,8 @@ void on_origin(Result *r)
             } else {
                 S.origin_pairing = 0;
                 S.origin_title[0] = 0;
-                toast(SDL_GetTicks() - S.origin_asked_at > CODE_MS ? "The code expired. Try again."
-                      : "Stremio Origin didn\xE2\x80\x99t show a code. Try again.", 5000);
+                toast(SDL_GetTicks() - S.origin_asked_at > CODE_MS ? T("The code expired. Try again.")
+                      : T("Stremio Origin didn\xE2\x80\x99t show a code. Try again."), 5000);
             }
         }
     } else if (o && cJSON_IsTrue(cJSON_GetObjectItem(o, "paired"))) { /* TAG_SO_CODE */
@@ -178,17 +178,17 @@ void on_origin(Result *r)
         S.origin_pairing = S.origin_sending = 0;
         code_done();
         if (a && S.origin_title[0]) resume_title(a, S.origin_title, 1); /* the card's Play From Beginning, now */
-        else toast("Stremio Origin paired", 3000);
+        else toast(T("Stremio Origin paired"), 3000);
         S.origin_title[0] = 0;
     } else if (!strcmp(err, "wrong")) { /* it's still asking: typed again */
         S.origin_sending = 0;
-        if (shown) code_sheet("That wasn\xE2\x80\x99t it.");
+        if (shown) code_sheet(T("That wasn\xE2\x80\x99t it."));
     } else { /* three wrong codes, or no code up any more */
         S.origin_pairing = S.origin_sending = 0;
         S.origin_title[0] = 0;
         code_done();
-        toast(!strcmp(err, "locked") ? "Stremio Origin takes no codes for a minute after three wrong ones."
-              : !strcmp(err, "expired") ? "The code expired. Try again." : "Couldn\xE2\x80\x99t pair with Stremio Origin. Try again.", 5000);
+        toast(!strcmp(err, "locked") ? T("Stremio Origin takes no codes for a minute after three wrong ones.")
+              : !strcmp(err, "expired") ? T("The code expired. Try again.") : T("Couldn\xE2\x80\x99t pair with Stremio Origin. Try again."), 5000);
     }
     cJSON_Delete(o);
 }
