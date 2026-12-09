@@ -62,14 +62,14 @@ Item {
         if (c.flying) return;
         cards.setProperty(index, "flying", true);
         view.host.call("close", { id: c.appId }, function (r) {
-            if (r.returnValue === false) problem = "Couldn’t close that app";
+            if (r.returnValue === false) problem = view.tr("Couldn’t close that app");
         });
     }
 
     // Close All, once it's been asked (ControlCenterView.qml: sheetOk)
     function closeEverything() {
         view.host.call("close", { all: true }, function (r) {
-            if (r.returnValue === false) problem = "Couldn’t close that app";
+            if (r.returnValue === false) problem = view.tr("Couldn’t close that app");
         });
         closeAll = false;
         for (var i = 0; i < cards.count; i++) cards.setProperty(i, "flying", true);
@@ -103,8 +103,8 @@ Item {
     function ok() {
         if (!cards.count) return;
         if (closeAll) {
-            view.openSheet("Close All Apps?", "What’s playing closes too.",
-                           [{ label: "Close All", act: "closeAll", destructive: true }, { label: "Cancel", act: "cancel" }], 1);
+            view.openSheet(view.tr("Close All Apps?"), view.tr("What’s playing closes too."),
+                           [{ label: view.tr("Close All"), act: "closeAll", destructive: true }, { label: view.tr("Cancel"), act: "cancel" }], 1);
             return;
         }
         var c = cards.get(index);
@@ -241,7 +241,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: cards.count ? strip.cardY + strip.cardH + 16 : strip.cardY + (strip.cardH - height) / 2
         visible: !strip.loading
-        text: strip.problem || (strip.failed ? "Couldn’t load recent apps" : cards.count ? "OK opens  ·  Up closes" : "No apps running")
+        text: strip.problem || strip.view.tr(strip.failed ? "Couldn’t load recent apps" : cards.count ? "OK opens  ·  Up closes" : "No apps running")
         color: "white"
         opacity: strip.view.textSecondary / 255
         font.family: strip.view.fontMedium
@@ -268,7 +268,7 @@ Item {
         }
         Text {
             anchors.centerIn: parent
-            text: "Close All"
+            text: strip.view.tr("Close All")
             color: strip.closeAll ? strip.view.redOnWhite : strip.view.red
             font.family: strip.view.fontMedium
             font.weight: Font.Medium

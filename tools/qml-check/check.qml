@@ -66,6 +66,7 @@ Item {
             expect(!!v, "the panel is created");
             if (!v) return finish();
             expect(w.windowProperties["_WEBOS_ACCESS_POLICY_KEYS_BACK"] === "true", "Back is the panel's");
+            expect(/^\d{1,2}:\d\d (AM|PM)$/.test(v.clockText()), "the clock, as Home+ writes it: " + v.clockText());
             expect(v.focusIndex === 1, "the focus starts on Wi-Fi: " + v.focusIndex);
             v.move(0, 1); expect(v.focusIndex === 2, "Down: Screen Off");
             v.move(1, 0); expect(v.focusIndex === 2, "Right at the edge: nothing that way");
@@ -433,6 +434,31 @@ Item {
         case 77:
             break;
         case 78:
+            expect(w.exited, "closed");
+            // another language: the service sends the panel its own words with the launch (service.js: overlayWords)
+            relaunch({ words: { "Control Center": "Kontrollzentrum", "Edit Controls": "Steuerelemente bearbeiten", "Cancel": "Abbrechen",
+                                "No room for %s": "Für %1$s ist kein Platz", "AM": "vorm.", "PM": "nachm.",
+                                "OK or → opens  ·  Back closes Settings": "OK oder → öffnet  ·  Zurück schließt die Einstellungen" } });
+            break;
+        case 79:
+            expect(v.tr("Cancel") === "Abbrechen", "a text is said in the language: " + v.tr("Cancel"));
+            expect(v.tr("Reset") === "Reset" && v.tr("toString") === "toString", "and one the language lacks, in English");
+            expect(v.tr("No room for %s", "Sound $& Mode") === "Für Sound $& Mode ist kein Platz", "a name fills the placeholder, as it is: " + v.tr("No room for %s", "Sound $& Mode"));
+            expect(/^\d{1,2}:\d\d (vorm\.|nachm\.)$/.test(v.clockText()), "the clock says AM and PM in the language: " + v.clockText());
+            v.longPress();
+            expect(!!v.sheet && v.sheet.title === "Kontrollzentrum" && v.sheet.items.map(function (i) { return i.label; }).join() === "Steuerelemente bearbeiten,Abbrechen",
+                   "a sheet is in the language: " + (v.sheet ? v.sheet.title : "none"));
+            v.back();
+            v.openSettings("");
+            break;
+        case 80:
+            expect(!!s && s.hint === "OK oder → öffnet  ·  Zurück schließt die Einstellungen", "Settings' hint too: " + (s ? s.hint : "no panel"));
+            v.back(); v.back(); expect(v.closing, "Back closes it");
+            break;
+        case 81:
+        case 82:
+            break;
+        case 83:
             expect(w.exited, "closed");
             finish();
             break;

@@ -65,7 +65,8 @@ StarfishSystemUIWindow {
         }
         var state = params.state || {};
         state.frame = params.frame || ""; // where the service puts frames of the video, for the glass
-        view = c.createObject(root, { "cc": state, "host": root, "listOnly": params.list === "inputs" });
+        // words: the panel's own texts in the language in use (none in English), which stay as the state changes
+        view = c.createObject(root, { "cc": state, "host": root, "listOnly": params.list === "inputs", "words": params.words || ({}) });
         if (!view) {
             failed("couldn't create the panel");
             return;
