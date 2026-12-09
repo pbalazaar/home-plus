@@ -156,7 +156,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
   const CATALOG = [
     { id: 'power', title: tn('Power Off'), kind: 'action', icon: 'power', group: tn('TV'), sizes: ['large', 'small'], available: always },
     { id: 'screenOff', title: tn('Screen Off'), kind: 'action', icon: 'screenOff', group: tn('TV'), sizes: ['wide', 'small'], available: always },
-    { id: 'network', title: 'Wi-Fi', kind: 'opens', icon: 'wifi', group: tn('TV'), sizes: ['wide'], available: always },
+    { id: 'network', title: tn('Wi-Fi'), kind: 'opens', icon: 'wifi', group: tn('TV'), sizes: ['wide'], available: always },
     { id: 'sleepTimer', title: tn('Sleep Timer'), kind: 'stepper', icon: 'timer', group: tn('TV'), sizes: ['wide', 'small'], available: always,
       run: () => act('sleepTimer', 'next') },
     { id: 'inputs', title: tn('Inputs'), kind: 'list', icon: 'input', group: tn('TV'), sizes: ['small'], available: always },
@@ -211,7 +211,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
       Promise.all(CATALOG.map((e) => e.available().catch(() => false)))
     ]);
     const output = sound.soundOutput;
-    const wifi = net && net.wifi && net.wifi.state === 'connected' ? net.wifi.ssid || net.wifi.displayName || 'Wi-Fi' : '';
+    const wifi = net && net.wifi && net.wifi.state === 'connected' ? net.wifi.ssid || net.wifi.displayName || tr('Wi-Fi') : '';
     const wired = !!(net && net.wired && net.wired.state === 'connected');
     remember(output);
     const outputs = [...new Set([...TOGGLE, ...used])];
@@ -226,7 +226,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
     // the built-in controls' lines, from the state above. on: whether what it shows is on
     // (connected, a timer set, a sound system playing), for those that can be off
     const builtin = {
-      network: { title: st.network.kind === 'wired' ? tr('Ethernet') : st.network.kind === 'wifi' ? 'Wi-Fi' : tr('Network'),
+      network: { title: st.network.kind === 'wired' ? tr('Ethernet') : st.network.kind === 'wifi' ? tr('Wi-Fi') : tr('Network'),
         icon: st.network.kind === 'wired' ? 'ethernet' : 'wifi', value: st.network.name, on: st.network.kind !== 'none' },
       sleepTimer: { value: st.sleepTimer === 'off' ? tr('Off') : tr('%d min', st.sleepTimer), on: st.sleepTimer !== 'off' },
       sound: { value: st.sound.label, on: !!output && !output.startsWith('tv_speaker') },

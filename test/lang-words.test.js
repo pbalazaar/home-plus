@@ -22,7 +22,7 @@ const { freshRequire, sleep } = require('./helpers');
 
 const SERVICE = path.join(__dirname, '..', 'service');
 /* never texts: what's another's name, and what the stand-in TV below calls its own things */
-const NAMES = ['Home+', 'Wi-Fi', 'HDMI ARC', 'Stremio', 'Trakt', 'TMDB', 'Jellyfin', 'Plex', 'YouTube'];
+const NAMES = ['Home+', 'HDMI ARC', 'Stremio', 'Trakt', 'TMDB', 'Jellyfin', 'Plex', 'YouTube'];
 const elsewhere = (s) => s === '' || NAMES.indexOf(s) >= 0 || /^(tv:|Home\+ \d)/.test(s) || /^\d+$/.test(s);
 const SHOWN = ['title', 'name', 'value', 'group', 'label', 'about', 'body', 'desc', 'summary', 'message'];
 
