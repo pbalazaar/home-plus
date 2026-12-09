@@ -6,27 +6,31 @@ Inter-Medium.ttf	31	380	2 min
 Inter-Medium.ttf	26	864	35 min left
 Inter-Medium.ttf	31	380	5 min
 Inter-Medium.ttf	26	900	A few quick choices to set up your TV.
-Inter-Medium.ttf	24	760	A new title every 10 seconds, or only when you ask.
+Inter-Medium.ttf	24	703	A new title every 10 seconds, or only when you ask.
+Inter-Medium.ttf	24	745	A new title every 10 seconds, or only when you ask.
 Inter-Medium.ttf	24	760	A soft tick when focus moves.
-Inter-Medium.ttf	29	340	About
+Inter-Medium.ttf	29	300	About
 Inter-SemiBold.ttf	40	900	About
-Inter-Medium.ttf	29	340	Accessibility
+Inter-Medium.ttf	29	300	Accessibility
 Inter-SemiBold.ttf	40	900	Accessibility
-Inter-Medium.ttf	29	340	Accounts
+Inter-Medium.ttf	29	300	Accounts
 Inter-SemiBold.ttf	40	900	Accounts
 Inter-Medium.ttf	31	600	Acknowledgements
 Inter-SemiBold.ttf	30	900	Acknowledgements
 Inter-Medium.ttf	31	380	Add Key
 Inter-Medium.ttf	31	380	Add Keys
 Inter-SemiBold.ttf	30	900	Add Keys on Your Phone
+Inter-SemiBold.ttf	24	632	Add a Control
 Inter-Medium.ttf	31	600	All Settings
-Inter-Medium.ttf	29	340	App Tiles
+Inter-Medium.ttf	29	300	App Tiles
 Inter-SemiBold.ttf	30	900	App Tiles
 Inter-SemiBold.ttf	40	900	App Tiles
+Inter-Medium.ttf	26	912	Arrows move it  ·  OK puts it down
+Inter-Medium.ttf	26	1300	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Asking Google for a code…
 Inter-Medium.ttf	26	1300	Asking Plex for a code…
 Inter-Medium.ttf	31	600	Automatic Update Checks
-Inter-Medium.ttf	31	600	Blue
+Inter-Medium.ttf	31	474	Blue
 Inter-Medium.ttf	31	600	Blur Over Video
 Inter-Medium.ttf	26	900	Blur Over Video pauses PicCap while the Control Center is open,
 Inter-Medium.ttf	20	142	Brightness
@@ -36,29 +40,35 @@ Inter-Medium.ttf	24	760	Check daily. Updates are installed in the Homebrew Chann
 Inter-Medium.ttf	31	600	Check for Updates
 Inter-Medium.ttf	24	760	Check for a newer Home+ release.
 Inter-Medium.ttf	24	300	Cinema
+Inter-Medium.ttf	31	480	Clear
 Inter-Medium.ttf	31	600	Clear
 Inter-Medium.ttf	31	600	Clock
+Inter-Medium.ttf	31	288	Close All
 Inter-Medium.ttf	31	380	Compact
 Inter-Medium.ttf	31	600	Compatibility Report
 Inter-SemiBold.ttf	30	900	Compatibility Report
 Inter-Medium.ttf	31	380	Connect
+Inter-Medium.ttf	26	864	Connect Jellyfin in Settings → Accounts to see Continue Watching
 Inter-SemiBold.ttf	30	900	Connect Plex
+Inter-Medium.ttf	26	864	Connect Plex in Settings → Accounts to see Continue Watching
 Inter-SemiBold.ttf	30	900	Connect YouTube
 Inter-Medium.ttf	31	380	Connected
 Inter-Medium.ttf	31	600	Continue
 Inter-SemiBold.ttf	30	900	Continue Watching
 Inter-Medium.ttf	26	1000	Continue Watching, and what’s popular on your apps.
-Inter-Medium.ttf	29	340	Control Center
+Inter-Medium.ttf	29	300	Control Center
 Inter-SemiBold.ttf	30	900	Control Center
 Inter-SemiBold.ttf	40	900	Control Center
 Inter-Medium.ttf	26	900	Control Center and inputs, over other apps too.
+Inter-Medium.ttf	31	480	Dark
 Inter-Medium.ttf	31	600	Dark
 Inter-Medium.ttf	24	760	Dark app backgrounds, so ambient lights stay calm.
+Inter-Medium.ttf	31	480	Default
 Inter-Medium.ttf	31	600	Default
 Inter-Medium.ttf	31	600	Default Home App
 Inter-Medium.ttf	31	600	Delete App
 Inter-Medium.ttf	31	600	Dim After
-Inter-Medium.ttf	29	340	Display & OLED
+Inter-Medium.ttf	29	300	Display & OLED
 Inter-SemiBold.ttf	40	900	Display & OLED
 Inter-Medium.ttf	31	600	Done
 Inter-Medium.ttf	26	900	Each app’s Continue Watching, or what’s popular on it,
@@ -71,11 +81,12 @@ Inter-Medium.ttf	26	900	Every remote key so far is one Home+ knows.
 Inter-Medium.ttf	24	300	Expert (Bright)
 Inter-Medium.ttf	24	300	Expert (Dark)
 Inter-Medium.ttf	24	300	Filmmaker Mode
+Inter-SemiBold.ttf	27	864	From Your Subscriptions
 Inter-Medium.ttf	24	760	Frosted glass, with white logos.
 Inter-Medium.ttf	31	380	Full
 Inter-Medium.ttf	20	142	Game
 Inter-Medium.ttf	24	300	Game Optimizer
-Inter-Medium.ttf	29	340	General
+Inter-Medium.ttf	29	300	General
 Inter-SemiBold.ttf	40	900	General
 Inter-Medium.ttf	31	600	Get Started
 Inter-Medium.ttf	26	900	Getting Home+ ready. The first time takes a few seconds.
@@ -85,18 +96,19 @@ Inter-Medium.ttf	31	600	Hide App
 Inter-Medium.ttf	31	600	Hide Recommendations
 Inter-Medium.ttf	26	900	Hold OK on an app for its options: move, hide or delete it.
 Inter-Medium.ttf	31	600	Home Button
-Inter-Medium.ttf	24	760	Home Chooser sets what it opens. OK asks it to use Home+.
+Inter-Medium.ttf	24	738	Home Chooser sets what it opens. OK asks it to use Home+.
 Inter-Medium.ttf	26	900	Home Chooser sets what the Home button opens. It will ask
 Inter-Medium.ttf	26	900	Home+ 0.0.0, set up with Homebrew Channel
 Inter-SemiBold.ttf	30	900	Home+ Couldn’t Start
 Inter-Medium.ttf	26	900	Home+ can play it in Stremio Origin from the beginning,
-Inter-Medium.ttf	24	760	Home+ in place of LG’s home screen, after apps too.
+Inter-Medium.ttf	24	677	Home+ in place of LG’s home screen, after apps too.
 Inter-Medium.ttf	26	1000	Home+ itself, and removing it.
 Inter-Medium.ttf	31	600	Home+ on GitHub
 Inter-SemiBold.ttf	30	900	Home+ on GitHub
 Inter-Medium.ttf	26	900	Home+ runs on rooted LG TVs with the Homebrew Channel installed.
 Inter-SemiBold.ttf	30	900	Homebrew Channel Needed
 Inter-Medium.ttf	26	1000	How every app’s tile looks.
+Inter-Medium.ttf	31	494	Input Button
 Inter-Medium.ttf	31	600	Input Button
 Inter-Medium.ttf	26	900	Input buttons open Home+’s Control Center (see the README).
 Inter-Medium.ttf	26	900	Install it, then try again.
@@ -108,7 +120,14 @@ Inter-Medium.ttf	26	900	LG Input Hook from Homebrew Channel lets the Settings an
 Inter-Medium.ttf	31	380	LG Input Picker
 Inter-Medium.ttf	31	380	LG Quick Settings
 Inter-Medium.ttf	26	1000	LG’s own settings.
-Inter-Medium.ttf	24	760	Left and Right pick another colour.
+Inter-Medium.ttf	24	474	Left and Right pick another colour.
+Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Netflix
+Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Plex
+Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Stremio
+Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens YouTube
+Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens this title in Netflix
+Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens this video in YouTube
+Inter-Medium.ttf	26	864	Left and right for more  ·  OK plays  ·  Hold OK for options
 Inter-Medium.ttf	26	1000	Less motion, and less see-through glass.
 Inter-Medium.ttf	26	1000	Looking after the screen while Home+ is on it.
 Inter-Medium.ttf	26	900	MIT licence · github.com/pbalazaar/home-plus
@@ -116,7 +135,9 @@ Inter-Medium.ttf	24	760	Menus appear in place, without growing or sliding.
 Inter-Medium.ttf	31	600	Move
 Inter-Medium.ttf	31	600	Move to Front
 Inter-Medium.ttf	26	1300	Netflix’s recommendations are hidden
+Inter-Medium.ttf	24	736	New videos from your subscriptions, in YouTube’s Top Shelf.
 Inter-Medium.ttf	24	760	New videos from your subscriptions, in YouTube’s Top Shelf.
+Inter-Medium.ttf	26	912	No room  ·  Hold OK on one for options
 Inter-Medium.ttf	31	380	Not Connected
 Inter-Medium.ttf	31	600	Not Now
 Inter-Medium.ttf	31	380	Not Paired
@@ -125,7 +146,22 @@ Inter-Medium.ttf	31	380	Not Signed In
 Inter-Medium.ttf	26	900	Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.
 Inter-Medium.ttf	26	900	Not with its Remove Home+: that deletes your settings and sign-ins.
 Inter-Medium.ttf	24	760	Notices for the services Home+ works with.
+Inter-Medium.ttf	26	864	OK opens  ·  Hold for options
+Inter-Medium.ttf	26	864	OK opens  ·  Hold for options  ·  Back for Recents
+Inter-Medium.ttf	26	1300	OK opens  ·  Up closes
+Inter-Medium.ttf	26	864	OK opens Control Center  ·  Down returns to your apps
+Inter-Medium.ttf	26	864	OK opens Jellyfin
+Inter-Medium.ttf	26	864	OK opens Netflix
+Inter-Medium.ttf	26	864	OK opens Plex
+Inter-Medium.ttf	26	864	OK opens Stremio
+Inter-Medium.ttf	26	864	OK opens YouTube
+Inter-Medium.ttf	26	864	OK opens this title in Netflix
+Inter-Medium.ttf	26	864	OK opens this video in YouTube
+Inter-Medium.ttf	22	1060	OK or → opens  ·  Back closes Settings
+Inter-Medium.ttf	26	912	OK picks it up  ·  Hold for options
+Inter-Medium.ttf	22	1060	OK selects  ·  Back returns to the list
 Inter-Medium.ttf	31	380	Off
+Inter-Medium.ttf	24	755	Off: open hint. Compact: genre and rating. Full: synopsis.
 Inter-Medium.ttf	24	760	Off: open hint. Compact: genre and rating. Full: synopsis.
 Inter-Medium.ttf	31	380	On
 Inter-Medium.ttf	26	900	On this TV, LG Input Hook from Homebrew Channel opens Home+
@@ -146,20 +182,26 @@ Inter-Medium.ttf	24	760	Paused playback, in Stremio’s Top Shelf.
 Inter-Medium.ttf	24	760	Pauses PicCap while the Control Center is open.
 Inter-Medium.ttf	24	300	Personalized
 Inter-Medium.ttf	26	900	Pick a look for your apps: the tiles behind change as you go.
+Inter-SemiBold.ttf	22	624	Picture & Sound
+Inter-SemiBold.ttf	24	348	Picture Mode
 Inter-Medium.ttf	31	600	Pixel Shift
 Inter-Medium.ttf	31	600	Play From Beginning
 Inter-Medium.ttf	26	900	Play From Beginning asks to pair again.
 Inter-Medium.ttf	24	760	Play From Beginning, on a title in its Top Shelf.
+Inter-SemiBold.ttf	27	864	Popular on Netflix
+Inter-SemiBold.ttf	24	170	Power Off
 Inter-Medium.ttf	26	900	Press Up, then OK, for the Control Center and Settings.
 Inter-Medium.ttf	20	142	Recents
+Inter-SemiBold.ttf	27	864	Recommended on Netflix
 Inter-Medium.ttf	31	600	Reduce Motion
 Inter-Medium.ttf	31	600	Reduce Transparency
-Inter-Medium.ttf	29	340	Remote
+Inter-Medium.ttf	29	300	Remote
 Inter-SemiBold.ttf	40	900	Remote
 Inter-SemiBold.ttf	30	900	Remote Buttons
 Inter-Medium.ttf	31	600	Remove
 Inter-Medium.ttf	31	600	Remove Home+
 Inter-SemiBold.ttf	30	900	Remove Home+?
+Inter-SemiBold.ttf	24	352	Reset
 Inter-Medium.ttf	26	900	Restarting the TV usually fixes this.
 Inter-Medium.ttf	24	760	Say how Home+ runs on this TV, from your phone.
 Inter-Medium.ttf	26	900	Scan this with your phone to say how Home+ runs on this TV.
@@ -168,6 +210,7 @@ Inter-Medium.ttf	26	900	Scan this with your phone, or go to
 Inter-Medium.ttf	26	900	Scan this with your phone, or go to plex.tv/link
 Inter-SemiBold.ttf	30	900	Setting Up Home+
 Inter-SemiBold.ttf	30	900	Settings
+Inter-Medium.ttf	31	455	Settings Button
 Inter-Medium.ttf	31	600	Settings Button
 Inter-Medium.ttf	31	600	Show Recommendations
 Inter-Medium.ttf	31	600	Sign Out
@@ -184,13 +227,13 @@ Inter-Medium.ttf	31	600	Start Using Home+
 Inter-Medium.ttf	26	1300	Starting the Home+ service…
 Inter-Medium.ttf	31	380	Stays Still
 Inter-Medium.ttf	26	900	Streaming availability data from JustWatch.
-Inter-Medium.ttf	29	340	TV Settings
+Inter-Medium.ttf	29	300	TV Settings
 Inter-SemiBold.ttf	40	900	TV Settings
-Inter-Medium.ttf	31	600	Teal
+Inter-Medium.ttf	31	474	Teal
 Inter-Medium.ttf	26	900	That wasn’t it.
 Inter-Medium.ttf	26	1000	The Control Center over other apps.
-Inter-Medium.ttf	24	760	The Control Center, over other apps too.
-Inter-Medium.ttf	24	760	The Control Center’s inputs, over other apps too.
+Inter-Medium.ttf	24	625	The Control Center, over other apps too.
+Inter-Medium.ttf	24	664	The Control Center’s inputs, over other apps too.
 Inter-Medium.ttf	26	900	The Home button will open Home+ instead of LG’s home screen.
 Inter-Medium.ttf	26	1300	The Home+ service isn’t responding. Restart the TV, or reinstall Home+.
 Inter-Medium.ttf	26	900	The Settings and Input buttons can open Home+’s
@@ -202,11 +245,13 @@ Inter-Medium.ttf	24	760	The guide, the source and new releases, on your phone.
 Inter-Medium.ttf	24	760	The picture moves a pixel every minute.
 Inter-Medium.ttf	24	760	Then the screen fades to black. A key wakes it.
 Inter-Medium.ttf	26	900	This Home+ has a new app ID, and the one it replaces is still installed.
-Inter-Medium.ttf	24	760	This TV has not reported support for a default Home app
+Inter-Medium.ttf	24	753	This TV has not reported support for a default Home app
 Inter-Medium.ttf	26	900	This deletes Home+’s boot script, settings and sign-ins,
+Inter-Medium.ttf	31	480	Tinted
 Inter-Medium.ttf	31	600	Tinted
 Inter-Medium.ttf	31	600	Top Shelf
 Inter-Medium.ttf	31	600	Top Shelf Details
+Inter-SemiBold.ttf	27	864	Trending Now
 Inter-Medium.ttf	31	600	Try Again
 Inter-Medium.ttf	31	600	Turn Off After
 Inter-Medium.ttf	31	380	Turns Pages
@@ -222,6 +267,7 @@ Inter-Medium.ttf	26	900	Uses the TMDB API but is not endorsed or certified by TM
 Inter-Medium.ttf	24	300	Vivid
 Inter-SemiBold.ttf	30	900	Welcome to Home+
 Inter-Medium.ttf	26	1000	What the Home, Settings and Input buttons open.
+Inter-Medium.ttf	24	736	What you’re partway through on your server.
 Inter-Medium.ttf	24	760	What you’re partway through on your server.
 Inter-Medium.ttf	24	760	What you’re partway through, with your Trakt progress.
 Inter-Medium.ttf	24	760	What’s popular on your streaming apps.
@@ -242,3 +288,4 @@ Inter-Medium.ttf	26	900	turns off the Home button takeover and uninstalls Home+.
 Inter-Medium.ttf	26	900	when you focus the app in the top row. With a TMDB key,
 Inter-Medium.ttf	26	900	without LG’s home screen showing first (see the README).
 Inter-Medium.ttf	26	900	you to confirm Home+, and you can change it there any time.
+Inter-Medium.ttf	22	1060	← → change  ·  Back returns to the list
