@@ -230,12 +230,15 @@ static Tex *split_hint(int *w, int *h)
 {
     static Tex *t[3];
     static int tw[3], th[3];
+    static unsigned seen; /* (made again in another language) */
     static const char *const text[3] = {
         TN("OK or \xE2\x86\x92 opens  \xC2\xB7  Back closes Settings"),
         TN("\xE2\x86\x90 \xE2\x86\x92 change  \xC2\xB7  Back returns to the list"),
         TN("OK selects  \xC2\xB7  Back returns to the list"),
     };
     int k = S.sheet.side ? 0 : S.sheet.n && settings_steps(S.sheet.it[S.sheet.index].act) ? 1 : 2;
+    if (lang_stale(&seen))
+        for (int i = 0; i < 3; i++) tex_free(&t[i]);
     if (!t[k]) t[k] = text_render(S.f_medium, SPLIT_HINT_PX, T(text[k]), 0, &tw[k], &th[k]);
     *w = tw[k], *h = th[k];
     return t[k];

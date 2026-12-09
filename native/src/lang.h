@@ -26,6 +26,13 @@ void lang_clear(void);
 int lang_start(const char *base);
 /* The tag in use: "en", or the file's. */
 const char *lang_tag(void);
+/* While Home+ runs: uses the language a tag names ("en": English), its file in the folder lang_start found.
+ * Returns 1 if the texts changed, 0 if that's the language in use or its file can't be used (the one in use
+ * stays). */
+int lang_use(const char *tag);
+/* 1 the first time it's asked after the texts changed (seen: the asker's own note, 0 at first). Something that
+ * keeps a text it made lets it go then, and makes it again in the language now in use. */
+int lang_stale(unsigned *seen);
 
 /* 1 if a translation may stand in for its English as a printf format: the same conversions in the same
  * order, or every one numbered ("%2$s") with each number used. lang_load's rule, here for the tests. */

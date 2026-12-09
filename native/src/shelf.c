@@ -252,16 +252,32 @@ void rail_clear(void)
     S.rail_generation++; /* pictures on the way are for titles gone */
 }
 
-/* A setting change redraws only the text. Pictures and the current carousel stay in place. */
-void shelf_set_details(int mode)
+/* its titles' texts go, made again as they're next drawn (their pictures stay) */
+static void rail_texts_again(void)
 {
-    if (mode == S.shelf_details) return;
-    S.shelf_details = mode;
     for (int i = 0; i < S.nrail; i++) {
         RailItem *it = &S.rail[i];
         rail_texts_free(it);
         it->texts_made = 0;
     }
+}
+
+/* A setting change redraws only the text. Pictures and the current carousel stay in place. */
+void shelf_set_details(int mode)
+{
+    if (mode == S.shelf_details) return;
+    S.shelf_details = mode;
+    rail_texts_again();
+}
+
+/* Another language: what the Top Shelf says goes. Its titles' lines are made again as they're drawn, and its heading
+ * and hints with its titles, asked for again in that language (language.c), even if they're as they were. */
+void shelf_language(void)
+{
+    rail_texts_again();
+    tex_free(&S.rail_plays);
+    for (int s = 0; s < SRC_COUNT; s++) tex_free(&S.connect_tex[s]);
+    S.rail_says[0] = 0;
 }
 
 /* what OK opens from a carousel: the app, or the title or the video on show, in it (each a sentence of its own) */

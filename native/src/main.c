@@ -27,6 +27,7 @@ void request_data(void)
     net_get_json("/api/home", TAG_HOME, 0, 0);
     net_events(TAG_EVENTS); /* the Settings key, through the service (once) */
     net_get_json("/api/prefs", TAG_PREFS, 0, 0);
+    language_ask(); /* (changed while Home+ was away: what it says is made again in that one) */
     /* the Control Center's controls, quietly (1), so their glyphs are made at rest (cc_warm), not as it opens */
     if (!S.cc.n) net_get_json("/api/control", TAG_CONTROL, 1, 0);
 }
@@ -225,6 +226,31 @@ static float frame_dt(int resting)
 
 /* ------------------------------------------------------------------ setup */
 
+/* The home screen's hints, made at start-up and again in another language. The Top Shelf's heading and hint are
+ * its first ones only until titles come with their own (rail_fill): after that, they come again with its titles. */
+void home_texts(void)
+{
+    if (!S.rail_says[0]) {
+        char words[200];
+        snprintf(words, sizeof words, "%s \xC2\xB7 Stremio", T("Continue Watching"));
+        tex_free(&S.heading_tex);
+        S.heading_tex = text_render(S.f_semi, HEADING_PX, words, 0, &S.hw, &S.hh);
+        snprintf(words, sizeof words, T("OK opens %s"), "Stremio");
+        tex_free(&S.rail_hint);
+        S.rail_hint = text_render(S.f_medium, HINT_PX, words, 0, &S.rail_hint_w, &S.rail_hint_h);
+    }
+    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps") };
+    for (int i = 0; i < TOP_COUNT; i++) {
+        tex_free(&S.top_hint[i]);
+        S.top_hint[i] = text_render(S.f_medium, HINT_PX, T(top_hints[i]), 0, &S.top_hw[i], &S.top_hh[i]);
+    }
+    tex_free(&S.sub_tex);
+    S.sub_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options"), 0, &S.sw, &S.sh);
+    tex_free(&S.sub_first_tex);
+    S.sub_first_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options  \xC2\xB7  Back for Recents"), 0,
+                                  &S.sfw, &S.sfh); /* Back on the first app opens Recents */
+}
+
 static int load_assets(void)
 {
     char *base = SDL_GetBasePath();
@@ -244,17 +270,7 @@ static int load_assets(void)
     S.scrim_v = gfx_gradient(1, 0.0f, 0.6f);
     S.scrim_h = gfx_gradient(0, 0.72f, 0.0f); /* text over daylight artwork stays readable */
     S.scrim_top = gfx_gradient(1, 0.45f, 0.0f);
-    char words[200]; /* (the Top Shelf's, until its first titles come with their own) */
-    snprintf(words, sizeof words, "%s \xC2\xB7 Stremio", T("Continue Watching"));
-    S.heading_tex = text_render(S.f_semi, HEADING_PX, words, 0, &S.hw, &S.hh);
-    snprintf(words, sizeof words, T("OK opens %s"), "Stremio");
-    S.rail_hint = text_render(S.f_medium, HINT_PX, words, 0, &S.rail_hint_w, &S.rail_hint_h);
-    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps") };
-    for (int i = 0; i < TOP_COUNT; i++)
-        S.top_hint[i] = text_render(S.f_medium, HINT_PX, T(top_hints[i]), 0, &S.top_hw[i], &S.top_hh[i]);
-    S.sub_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options"), 0, &S.sw, &S.sh);
-    S.sub_first_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options  \xC2\xB7  Back for Recents"), 0,
-                                  &S.sfw, &S.sfh); /* Back on the first app opens Recents */
+    home_texts();
     S.top_tex[TOP_SETTINGS] = gfx_icon(ICON_CONTROLS, 64); /* the Control Center's glyph: drawn at 30 px, 64 stays sharp */
     S.cc.picked = S.cc.ran = -1; /* the controls come from the service (their glyphs are made when first drawn) */
     S.chevron = gfx_icon(ICON_CHEVRON, 64);

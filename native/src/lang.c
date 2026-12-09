@@ -21,6 +21,8 @@ static cJSON *tree;
 static Entry *table; /* sorted by english */
 static int ntable;
 static char tag[16] = "en";
+static char folder[1024]; /* the languages' files, ending in its slash: lang_start finds it */
+static unsigned changes;  /* how many times the texts have changed (lang_stale) */
 
 typedef struct {
     int n, numbered;
@@ -106,6 +108,7 @@ void lang_clear(void)
     tree = NULL;
     ntable = 0;
     snprintf(tag, sizeof tag, "en");
+    changes++;
 }
 
 /* "de", "pt-BR", "zh-Hans": what a file is named, and nothing that could name another folder */
@@ -164,10 +167,21 @@ int lang_load(const char *path)
     return kept;
 }
 
+/* the file of the language tag names, in the languages' folder */
+static int load_tag(const char *t)
+{
+    char path[sizeof folder + 48]; /* (a tag is under 16 bytes: tag_ok) */
+    snprintf(path, sizeof path, "%s%s.json", folder, t);
+    return lang_load(path);
+}
+
 int lang_start(const char *base)
 {
     char path[1024], t[32];
-    const char *env = getenv("HOMEPLUS_LANGUAGE_FILE");
+    const char *env = getenv("HOMEPLUS_LOCALES_DIR");
+    if (env && *env) snprintf(folder, sizeof folder, "%s/", env);
+    else snprintf(folder, sizeof folder, "%sassets/locales/", base ? base : "");
+    env = getenv("HOMEPLUS_LANGUAGE_FILE");
     if (env && *env) snprintf(path, sizeof path, "%s", env);
     else snprintf(path, sizeof path, "%slanguage", base ? base : "");
     FILE *f = fopen(path, "r");
@@ -177,10 +191,24 @@ int lang_start(const char *base)
     while (n && (t[n - 1] == '\n' || t[n - 1] == '\r' || t[n - 1] == ' ')) n--;
     t[n] = 0;
     if (!tag_ok(t) || !strcmp(t, "en")) return 0;
-    env = getenv("HOMEPLUS_LOCALES_DIR");
-    if (env && *env) snprintf(path, sizeof path, "%s/%s.json", env, t);
-    else snprintf(path, sizeof path, "%sassets/locales/%s.json", base ? base : "", t);
-    return lang_load(path);
+    return load_tag(t);
+}
+
+int lang_use(const char *t)
+{
+    if (!t || !tag_ok(t) || !strcmp(t, tag)) return 0;
+    if (!strcmp(t, "en")) {
+        lang_clear();
+        return 1;
+    }
+    return load_tag(t) >= 0;
+}
+
+int lang_stale(unsigned *seen)
+{
+    if (*seen == changes) return 0;
+    *seen = changes;
+    return 1;
 }
 
 const char *lang_tag(void)
