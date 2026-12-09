@@ -62,7 +62,7 @@ void run_action(Action act, int arg, const char *id)
                 break;
             }
             char title[sizeof c->title_s];
-            snprintf(title, sizeof title, "%s", c->title_s);
+            text_fmt(title, sizeof title, "%s", c->title_s);
             c->title_s[0] = 0; /* Large has a bigger name */
             cc_texts(c, title, "");
             cc_save();
@@ -98,7 +98,7 @@ void run_action(Action act, int arg, const char *id)
     case ACT_FRONT: move_item_to(0); save_layout(); break;
     case ACT_DELETE_ASK: { /* tvOS's question */
         char t[ID_LEN + 32];
-        snprintf(t, sizeof t, T("Delete \xE2\x80\x9C%s\xE2\x80\x9D?"), chosen->title);
+        text_fmt(t, sizeof t, T("Delete \xE2\x80\x9C%s\xE2\x80\x9D?"), chosen->title);
         sheet_open(t);
         sheet_body(T("Deleting this app also deletes its data."));
         sheet_add_app(T("Delete"), ACT_DELETE, chosen->id, 1);
@@ -117,14 +117,14 @@ void run_action(Action act, int arg, const char *id)
         d->deleted = 1; /* its tile goes now; the app list catches up once the TV has deleted it */
         rebuild_items();
         char msg[ID_LEN + 32];
-        snprintf(msg, sizeof msg, T("Deleting %s\xE2\x80\xA6"), d->title);
+        text_fmt(msg, sizeof msg, T("Deleting %s\xE2\x80\xA6"), d->title);
         toast(msg, 3000);
         break;
     }
     case ACT_HIDE:
         if (a && S.nhidden < MAX_APPS) {
             char msg[200];
-            snprintf(msg, sizeof msg, T("%s is now in Hidden, at the end"), a->title);
+            text_fmt(msg, sizeof msg, T("%s is now in Hidden, at the end"), a->title);
             copy_id(S.hidden[S.nhidden++], a->id);
             save_layout();
             rebuild_items();
@@ -225,8 +225,8 @@ void run_action(Action act, int arg, const char *id)
         char path[48];
         snprintf(path, sizeof path, "/api/%s/link", SRC_ID[arg]);
         char wait[200];
-        if (arg == SRC_JELLYFIN) snprintf(wait, sizeof wait, T("Looking for your Jellyfin server\xE2\x80\xA6"));
-        else snprintf(wait, sizeof wait, T("Asking %s for a code\xE2\x80\xA6"), SRC_NAME[arg]);
+        if (arg == SRC_JELLYFIN) text_fmt(wait, sizeof wait, T("Looking for your Jellyfin server\xE2\x80\xA6"));
+        else text_fmt(wait, sizeof wait, T("Asking %s for a code\xE2\x80\xA6"), SRC_NAME[arg]);
         toast(wait, 6000);
         net_post(path, "{}", TAG_MEDIA_LINK);
         S.media_poll_src = arg;
@@ -271,8 +271,8 @@ void run_action(Action act, int arg, const char *id)
     case ACT_ACCOUNT_ASK: { /* signing out (unpairing) asks first; Cancel and Back go back to Accounts */
         char title[120];
         int origin = arg == ACCOUNT_STREMIO_ORIGIN;
-        if (origin) snprintf(title, sizeof title, T("Unpair Stremio Origin?"));
-        else snprintf(title, sizeof title, T("Sign Out of %s?"), arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
+        if (origin) text_fmt(title, sizeof title, T("Unpair Stremio Origin?"));
+        else text_fmt(title, sizeof title, T("Sign Out of %s?"), arg == ACCOUNT_YOUTUBE ? "YouTube" : arg == SRC_COUNT ? "Trakt" : SRC_NAME[arg]);
         sheet_open(title);
         sheet_body(origin ? T("Its titles still play from where you left off.\nPlay From Beginning asks to pair again.")
                    : arg == ACCOUNT_YOUTUBE ? T("Your subscriptions leave YouTube\xE2\x80\x99s Top Shelf until you sign in again.")

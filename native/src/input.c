@@ -87,7 +87,7 @@ static void activate(void)
             const RailItem *item = &S.rail[S.rail_index];
             const char *name = item->name;
             if (S.rail_source == SRC_FEATURED && (!strncmp(item->id, "rec:", 4) || !strncmp(item->id, "yt:", 3))) { /* the title itself */
-                snprintf(hint, sizeof hint, T("Search for \xE2\x80\x9C%s\xE2\x80\x9D in %s"), name, a->title);
+                text_fmt(hint, sizeof hint, T("Search for \xE2\x80\x9C%s\xE2\x80\x9D in %s"), name, a->title);
                 launch_recommendation(a->id, item->id, hint);
                 return;
             }
@@ -99,9 +99,9 @@ static void activate(void)
                 open_at_title(a, name);
                 return;
             }
-            snprintf(hint, sizeof hint, T("Search for \xE2\x80\x9C%s\xE2\x80\x9D in %s"), name, a->title);
+            text_fmt(hint, sizeof hint, T("Search for \xE2\x80\x9C%s\xE2\x80\x9D in %s"), name, a->title);
             launch(a->id, hint);
-            snprintf(hint, sizeof hint, T("Opening %s. Search for \xE2\x80\x9C%s\xE2\x80\x9D."), a->title, name);
+            text_fmt(hint, sizeof hint, T("Opening %s. Search for \xE2\x80\x9C%s\xE2\x80\x9D."), a->title, name);
             toast(hint, 6000);
         }
         return;
@@ -120,7 +120,7 @@ static void activate(void)
     launch(a->id, NULL);
     /* the tile breathes and says so until the app is in front (webOS takes 1-5 s) */
     char msg[200];
-    snprintf(msg, sizeof msg, T("Opening %s\xE2\x80\xA6"), a->title);
+    text_fmt(msg, sizeof msg, T("Opening %s\xE2\x80\xA6"), a->title);
     tex_free(&S.launch_tex);
     S.launch_tex = text_render(S.f_medium, 26, msg, TILE_W + 60, &S.launch_w, &S.launch_h);
     S.launching = 1;

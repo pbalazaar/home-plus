@@ -58,7 +58,7 @@ void on_media_signin(Result *r)
     int code_shown = S.sheet.open && S.sheet.page == PAGE_SIGNIN && S.signin_for == src;
     if (o && cJSON_IsTrue(cJSON_GetObjectItem(o, "connected"))) {
         char msg[64];
-        snprintf(msg, sizeof msg, T("%s connected"), SRC_NAME[src]);
+        text_fmt(msg, sizeof msg, T("%s connected"), SRC_NAME[src]);
         S.media_poll = 0;
         S.src_connected[src] = 1;
         if (code_shown) signin_close();
@@ -69,7 +69,7 @@ void on_media_signin(Result *r)
             int parent, parent_index;
             signin_parent(&parent, &parent_index);
             char title[64];
-            snprintf(title, sizeof title, T("Connect %s"), SRC_NAME[src]);
+            text_fmt(title, sizeof title, T("Connect %s"), SRC_NAME[src]);
             sheet_open(title);
             S.toast_until = SDL_GetTicks(); /* "Asking for a code…": the sheet takes over */
             const char *qr = jstr(pend, "qr");
@@ -78,7 +78,7 @@ void on_media_signin(Result *r)
                              "Settings \xE2\x86\x92 Quick Connect and enter this code:"));
             } else {
                 char body[400];
-                snprintf(body, sizeof body, T("Scan this with your phone, or go to %s\nand enter the code below."), jstr(pend, "url"));
+                text_fmt(body, sizeof body, T("Scan this with your phone, or go to %s\nand enter the code below."), jstr(pend, "url"));
                 sheet_body(body);
             }
             if (qr[0]) { /* room for it now; the picture follows */
@@ -133,7 +133,7 @@ void on_trakt_signin(Result *r)
         if (r->tag == TAG_TRAKT_LINK) {
             /* show the code big, like tvOS sign-in screens */
             char title[160];
-            snprintf(title, sizeof title, T("On your phone, go to %s and enter"), jstr(pend, "url"));
+            text_fmt(title, sizeof title, T("On your phone, go to %s and enter"), jstr(pend, "url"));
             sheet_open(title);
             tex_free(&S.sheet_big);
             S.sheet_big = text_render(S.f_bold, 96, jstr(pend, "code"), 0, &S.sheet_big_w, &S.sheet_big_h);
@@ -175,7 +175,7 @@ void on_youtube_signin(Result *r)
             sheet_open(T("Connect YouTube"));
             S.toast_until = SDL_GetTicks(); /* "Asking Google for a code…": the sheet takes over */
             char body[400];
-            snprintf(body, sizeof body, T("On your phone or computer, go to %s\nand enter this code:"), jstr(pend, "url"));
+            text_fmt(body, sizeof body, T("On your phone or computer, go to %s\nand enter this code:"), jstr(pend, "url"));
             sheet_body(body);
             tex_free(&S.sheet_big);
             S.sheet_big = text_render(S.f_bold, 96, jstr(pend, "code"), 0, &S.sheet_big_w, &S.sheet_big_h);
@@ -214,8 +214,8 @@ void on_keys(Result *r)
     if (!o || !cJSON_IsTrue(cJSON_GetObjectItem(o, "open"))) {
         char msg[400];
         const char *why = o ? jstr(o, "errorText") : "";
-        if (why[0]) snprintf(msg, sizeof msg, T("Couldn\xE2\x80\x99t open the keys page: %s"), why);
-        else snprintf(msg, sizeof msg, "%s", T("Couldn\xE2\x80\x99t open the keys page"));
+        if (why[0]) text_fmt(msg, sizeof msg, T("Couldn\xE2\x80\x99t open the keys page: %s"), why);
+        else text_fmt(msg, sizeof msg, "%s", T("Couldn\xE2\x80\x99t open the keys page"));
         toast(msg, 6000);
         cJSON_Delete(o);
         return;

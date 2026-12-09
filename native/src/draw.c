@@ -19,7 +19,7 @@ void update_clock(void)
     char buf[48];
     int h12 = t->tm_hour % 12 ? t->tm_hour % 12 : 12;
     if (S.clock24) snprintf(buf, sizeof buf, "%02d:%02d", t->tm_hour, t->tm_min);
-    else snprintf(buf, sizeof buf, "%d:%02d %s", h12, t->tm_min, t->tm_hour < 12 ? T("AM") : T("PM"));
+    else text_fmt(buf, sizeof buf, "%d:%02d %s", h12, t->tm_min, t->tm_hour < 12 ? T("AM") : T("PM"));
     tex_free(&S.clock_tex);
     S.clock_tex = text_render(S.f_semi, HEADING_PX, buf, 0, &S.clock_w, &S.clock_h);
     S.clock_min = m;

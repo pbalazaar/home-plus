@@ -123,8 +123,8 @@ int update(float dt)
         if (held > 10000) {
             char msg[200];
             App *la = item_app(S.launch_item);
-            if (la) snprintf(msg, sizeof msg, T("%s is taking a while to open"), la->title);
-            else snprintf(msg, sizeof msg, "%s", T("The app is taking a while to open"));
+            if (la) text_fmt(msg, sizeof msg, T("%s is taking a while to open"), la->title);
+            else text_fmt(msg, sizeof msg, "%s", T("The app is taking a while to open"));
             toast(msg, 3500);
             S.launching = 0;
         }
@@ -232,10 +232,10 @@ void home_texts(void)
 {
     if (!S.rail_says[0]) {
         char words[200];
-        snprintf(words, sizeof words, "%s \xC2\xB7 Stremio", T("Continue Watching"));
+        text_fmt(words, sizeof words, "%s \xC2\xB7 Stremio", T("Continue Watching"));
         tex_free(&S.heading_tex);
         S.heading_tex = text_render(S.f_semi, HEADING_PX, words, RAIL_TEXT_MAX_W, &S.hw, &S.hh);
-        snprintf(words, sizeof words, T("OK opens %s"), "Stremio");
+        text_fmt(words, sizeof words, T("OK opens %s"), "Stremio");
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, words, RAIL_TEXT_MAX_W, &S.rail_hint_w, &S.rail_hint_h);
     }

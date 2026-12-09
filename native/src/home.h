@@ -197,7 +197,7 @@ typedef struct {
 
 /* A title in the Top Shelf carousel: Continue Watching, or popular on a streaming service */
 typedef struct {
-    char id[64], type[16], name[200], bg[40], logo[40], genre[64], overview[512];
+    char id[64], type[16], name[200], bg[40], logo[40], genre[128], overview[512];
     char note[120]; /* what the service says after the rest (a video's length and age: "13 min  ·  3 hours ago") */
     float progress, rating;
     int season, episode, remaining, year;
@@ -583,6 +583,7 @@ int update(float dt);
 void log_remote(const char *fmt, ...);
 void toast(const char *text, int ms);
 int toast_on(void);
+int text_fmt(char *buf, size_t cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 void append(char *dst, size_t cap, const char *src);
 void copy_id(char *dst, const char *src);
 int parse_hex(const char *s, Uint8 out[3]);

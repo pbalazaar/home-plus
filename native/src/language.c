@@ -74,7 +74,7 @@ void on_language(Result *r)
         if (S.nlanguages >= MAX_LANGUAGES) break;
         __typeof__(S.languages[0]) *l = &S.languages[S.nlanguages++];
         snprintf(l->tag, sizeof l->tag, "%s", jstr(v, "tag"));
-        snprintf(l->name, sizeof l->name, "%s", jstr(v, "name"));
+        text_fmt(l->name, sizeof l->name, "%s", jstr(v, "name"));
         l->draft = strcmp(jstr(v, "status"), "checked") != 0; /* (no native speaker has read it) */
     }
     cJSON_Delete(o);
@@ -101,8 +101,8 @@ void language_list(void)
     for (int i = 0; i < S.nlanguages; i++) {
         char label[128];
         int on = !automatic && !strcmp(S.language_picked, S.languages[i].tag);
-        if (S.languages[i].draft) snprintf(label, sizeof label, "%s \xC2\xB7 %s", S.languages[i].name, T("Draft"));
-        else snprintf(label, sizeof label, "%s", S.languages[i].name);
+        if (S.languages[i].draft) text_fmt(label, sizeof label, "%s \xC2\xB7 %s", S.languages[i].name, T("Draft"));
+        else text_fmt(label, sizeof label, "%s", S.languages[i].name);
         sheet_add_choice(label, ACT_LANGUAGE, 0, S.languages[i].tag, on);
         if (on) S.sheet.index = S.sheet.n - 1;
     }
