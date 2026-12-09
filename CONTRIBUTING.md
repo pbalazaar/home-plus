@@ -22,6 +22,14 @@ Response times vary; there is no guaranteed response time.
 - `tools/`: building, packaging and installing, and the desktop preview (`tools/native-preview/`), which runs the real service on a stand-in for webOS and renders the launcher on a Linux desktop.
 - `test/`: the service's tests.
 
+Every text Home+ shows is looked up by its English, so that it can be shown in another language. A new text goes through the lookup where it's written:
+
+- in the launcher, `T("Home Button")`. A text kept in a table or a macro is marked `TN("Remote")` and looked up where it's drawn, `T(CATS[i].name)` (`native/src/lang.h`);
+- in the service, `tr('Home Button')`, with what fills its placeholders after it: `tr('Resuming “%s”', title)`. `tn('Picture Mode')` marks a text in a table, and an error the screen will say is thrown as `problem('Release check returned HTTP %d', status)` (`service/lang.js`);
+- in the Control Center over other apps, `view.tr("Settings")` (`native/qml`).
+
+A sentence is one text, not pieces put together, and a placeholder holds only a name or a number from elsewhere: an app, a title, a version. Names that are the same in every language (Home+, Stremio, Plex) aren't texts. A language is one file, `native/assets/locales/<tag>.json`, with the English text as each entry's key; none ships yet.
+
 What the TV allows:
 
 - **The launcher** is a 32-bit ARM program that uses the TV's own SDL, version 2.0.14. It's compiled against SDL 2.0.14's headers (`native/third_party/SDL2`), and the package check turns away a launcher that calls an SDL function the TV doesn't have. LG's additions to SDL are looked up while running, the way `input.c` finds `SDL_webOSCursorVisibility`.
@@ -64,7 +72,7 @@ The logs are in the README's [Troubleshooting](README.md#troubleshooting).
 
 ```sh
 tools/test.sh               # the service's tests: unit tests and its HTTP API (seconds)
-tools/test.sh native        # the launcher's own tests, as they are and under ASan and UBSan (under a minute)
+tools/test.sh native        # the launcher's own tests, as they are and under ASan and UBSan; translations measured (under a minute)
 tools/test.sh screens       # renders every launcher screen and checks it (about 6 minutes)
 tools/test.sh qml           # loads the Control Center's QML and drives it, as LG's compositor would
 tools/test.sh package       # builds the .ipk and checks it
@@ -76,6 +84,9 @@ tools/test.sh all           # all five
 - **The screens** are rendered on a Linux desktop with Mesa. Elsewhere, `tools/test.sh` renders them in Docker. The check makes sure that every screen was drawn, at 1920×1080, that it isn't blank, and that it isn't just the home screen again. Look at them as well: they're in `build/screens/`.
   - For a new screen, add a `shot` line to `tools/native-preview/run.sh`: the keys to press, and when to take the picture.
   - `tools/native-preview/run.sh` on its own updates the screenshots in `preview/`.
+- **Texts.** `node tools/locales.mjs check` runs with the service's tests. It fails on a text handed to the screen without a lookup, and on a language's file that Home+ couldn't use.
+  - `HOMEPLUS_PREVIEW_LANGUAGE=qps tools/test.sh screens` renders the screens in a test language: every text of Home+'s in brackets, accented and a third longer. A text nobody marked shows without brackets, and one too long for its place shows cut.
+  - A run of the screens in English also writes `native/test/text-places.tsv`: where each text is drawn, with its font, its size and the room it has. The run fails if an English text had to be cut. Commit the file when it changes. `tools/test.sh native` then measures every translation in those places, by the launcher's own layout (`native/test/text_width.c`).
 - **The package check** makes sure that:
   - the `.ipk` has everything the TV needs;
   - the versions agree;
@@ -85,7 +96,7 @@ tools/test.sh all           # all five
 CI runs all of it on every pull request, except the screens:
 
 - the service's tests, on Linux with the service on the Node versions in webOS 5–6 and 22–26, and on Windows;
-- the launcher's own tests (`native/test/`), as they are and under AddressSanitizer and UBSan, and the Control Center's QML, loaded and driven;
+- the launcher's own tests (`native/test/`), as they are and under AddressSanitizer and UBSan, every translation measured where it's drawn, and the Control Center's QML, loaded and driven;
 - the package, and its compatibility: [webOSbrew's checker](https://github.com/webosbrew/dev-toolbox-cli) against LG's firmware from webOS 5 (2020) on, the oldest whose Node runs the service (older webOS can be rooted too, but ships Node 0.12 or older; `VERIFY_FW` in `ci.yml`). Its table is the job's summary.
 
 The screens are rendered on a desktop instead (`tools/test.sh screens`): in CI they took most of the run, and Mesa under Xvfb isn't the TV's GPU.
@@ -97,6 +108,7 @@ The screens are rendered on a desktop instead (`tools/test.sh screens`): in CI t
 - Keep each pull request to one change, and say what it changes and why.
 - Match the code around it: its names and its comments. C is gnu11 and builds without warnings. The service's JavaScript must run on Node 8.12.0 and newer.
 - Add or update the service's tests, or a preview scene for a new screen.
+- A text the screen shows goes through the lookup (see [The pieces](#the-pieces)).
 - For a change you can see, add before and after screenshots.
 - Leave the version alone: it changes when a release is made.
 

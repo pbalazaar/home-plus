@@ -78,6 +78,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   - In a Repeater's delegate, a name is looked up on the delegate's own item before the file's ids, so an id
     such as `right` or a property such as `top` is an anchor line there (a width of undefined, and no error):
     `tools/qml-check` only drives the logic, so render a panel too when its layout changes.
+  - An `id` hides a function of the same name in its file ("Property 'clock' of object [null] is not a
+    function"): the view's clock text is `clockText()`, beside an item with `id: clock`.
   - No logs: to debug, put a `Text` on screen and take a screenshot. `touch /tmp/homeplus-cc-fps` shows its
     frame rate and the last key code. A failure to load is reported to the service (`overlay failed:` in its log).
 - `native/` — the launcher (`com.github.pbalazaar.homeplus`): C, SDL2 + our own GLES2 renderer
@@ -134,6 +136,41 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   toast saying what to press, and shows no more notices in that run; Keep Current Version (Back too) is
   `ignoredVersion` in config.json's `updates`. Preview: `HOMEPLUS_PREVIEW_UPDATES=ready|checking|error`, and
   `HOMEPLUS_PREVIEW_SCENE=updates` renders and checks the notice (not part of `tools/test.sh screens`).
+- Languages (`native/src/lang.c`, `service/lang.js`, `tools/locales.mjs`; design and plan:
+  `docs/plans/2026-12-09-ui-languages-design.md`, `2026-12-09-ui-languages-plan.md`). Every text Home+ shows is
+  looked up by its English: `T("...")` in the launcher (`TN()` marks one in a table or a macro, looked up where
+  it's drawn), `tr('...', args)` in the service (`tn()` marks one in a table; an error the screen will say is
+  thrown with `problem()` and said with `shown(e)`, one for the log stays a plain `Error`), `view.tr("...")` in the
+  overlay, whose words the service reads out of its QML and sends in the launch parameters (`words`, only when a
+  language is in use). A sentence is one text; a placeholder holds only a name or a number from elsewhere.
+  A language is one file, `native/assets/locales/<tag>.json` (`{"name", "status", "strings"}`, each entry's key
+  its English). None ships yet and nothing on a TV can choose one: everything is English. The launcher and the
+  service read a file alike: none over 512 KB, and an entry is skipped if it's empty, over 2,000 bytes, or its
+  placeholders aren't its key's (the same conversions in the same order, or every one numbered, `%1$s`, with each
+  number used: the launcher's are printf formats). `test/fixtures/placeholders.json` holds the C and the JS to the
+  same answers. The service decides the language (`language` in config.json: a tag whose file it can use, else
+  English) and writes the tag in use to a file `language` beside `api-token`, at start and at each `/api/status`;
+  the launcher reads it before it makes its first text (`lang_start()`), which is before it can ask.
+  `node tools/locales.mjs`: `collect` lists the texts, read out of the C, the service and the QML; `check` (in the
+  service's tests, `test/locales.test.js`) fails on a literal handed to one of the launcher's text helpers
+  without `T()` and on a language's file with something wrong; `pseudo <folder>` writes the test language,
+  `qps.json`: every text in brackets, accented, a third longer. `HOMEPLUS_PREVIEW_LANGUAGE=<tag>` renders the
+  scenes in a language (`tools/test.sh screens` passes it on; `run.sh` won't write those into `preview/`): in `qps`
+  a text nobody marked shows without brackets. `HOMEPLUS_LOCALES_DIR` and `HOMEPLUS_LANGUAGE_FILE` stand in for the
+  folder and the file.
+  Where each text is drawn: with `HOMEPLUS_TEXT_PLACES` naming a file (`run.sh` does), `text_render()` notes each
+  text it draws with a limit (`note_place()`, `gfx.c`: the font, the size, the limit, cut or not, the words). A
+  whole English run ends with `tools/locales.mjs places`, which keeps the notes of Home+'s own texts (as they
+  are, or a format filled in) as `native/test/text-places.tsv`, and fails if one was cut. `make -C native test`
+  runs `native/test/text_width.c` (`gfx.c` with a stand-in for the renderer) over that list, and
+  `tools/test.sh native` ends with `tools/locales.mjs check --width native/build/host/text-width`: each
+  translation measured in each place its English is drawn, its placeholders filled as the English's were (one of
+  Home+'s own texts in a placeholder translated too), a Chinese, Japanese or Korean character counted as one
+  full width (the fonts here have none). It says how many of the launcher's texts it can measure nowhere (drawn
+  without a limit, as a piece of a line, or in no scene), and `--unplaced` lists them. The list is of the words
+  as drawn, so a reworded text leaves a place of words Home+ no longer has until the scenes are rendered again
+  (reported, not refused); two scenes differ between two runs of one build and say nothing about a change:
+  `back-focus` (taken 10 ms after the return) and `first-run-add-keys` (its QR code's link is random).
 
 ## Building
 - Native for the TV needs the Linux toolchain `openlgtv/buildroot-nc4`
