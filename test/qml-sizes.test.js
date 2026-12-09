@@ -90,33 +90,44 @@ test('qml sizes: the pointer takes over as in Home+', () => {
   assert.equal(prop('ptrTakePx'), define('PTR_TAKE_PX'));
 });
 
-/* every page, with every row it can have (home: the Remote page's state, Home Chooser's say) */
-async function allPages(home = {}) {
+/* every page, with every row it can have (home: the Remote page's state, Home Chooser's say; language: /api/language's) */
+async function allPages(home = {}, language = undefined) {
   const settings = require(path.join(ROOT, 'service/settings'))({ /* (by path: this file isn't one of those that run on the TV's Node) */
     log: () => {}, readConfig: () => ({ prefs: { iconLook: 'tinted' }, layout: { hidden: ['a'] } }), setPrefs: () => {}, setHome: async () => {},
     home: async () => Object.assign({ mode: 'watch', noFlashActive: false, noFlashAvailable: true, settingsKey: { available: true, on: true }, inputKey: { available: true, on: true }, piccap: true }, home),
     apps: async () => [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' },
       { id: 'youtube.leanback.v4', title: 'YouTube' }, { id: 'tv.stremioorigin.app', title: 'Stremio Origin' }], tvApps: async () => [],
-    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }), version: '1', elevated: () => true
+    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }), version: '1', elevated: () => true,
+    language: language && (() => language)
   });
   return (await settings.state()).pages;
 }
 
+/* Home+'s words: one of its texts as it is, or one whose %s holds a name from elsewhere ("Now: %s.") */
+const FORMATS = [...WORDS.matchAll(/"([^"\n]*%s[^"\n]*)"/g)]
+  .filter(([, f]) => f.replace(/%s/g, '').replace(/[^\p{L}]/gu, '').length >= 3) /* (not "%s", nor "%s · %s": they'd say anything) */
+  .map(([, f]) => new RegExp(`^${f.split('%s').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+')}$`));
+const says = (t) => WORDS.includes(`"${t}"`) || FORMATS.some((f) => f.test(t));
+
 test('copy: Settings over other apps says what Home+ says', async () => {
   let rows = 0;
-  /* (and with Home Chooser installed, whose Remote page says other things) */
-  const pages = [].concat(await allPages(), await allPages({ mode: 'chooser', noFlashAvailable: false, settingsKey: { available: false, on: false } }));
+  /* (and with Home Chooser installed, whose Remote page says other things; and with a language besides English, on Automatic
+   * and picked: its own name is the language file's) */
+  const languages = [{ tag: 'de', name: 'Deutsch', status: 'draft' }, { tag: 'en', name: 'English', status: 'checked' }];
+  const pages = [].concat(await allPages(), await allPages({ mode: 'chooser', noFlashAvailable: false, settingsKey: { available: false, on: false } }),
+    await allPages({}, { language: 'en', choice: 'auto', languages }), await allPages({}, { language: 'de', choice: 'de', languages }));
   for (const page of pages) {
-    for (const t of [page.name, page.about]) assert.ok(WORDS.includes(`"${t}"`), `Home+ says "${t}"`);
+    for (const t of [page.name, page.about]) assert.ok(says(t), `Home+ says "${t}"`);
     for (const line of (page.body || '').split('\n').filter((l) => l && !l.startsWith('Home+ 1,'))) assert.ok(WORDS.includes(line), `Home+ says "${line}"`);
     for (const r of page.rows) {
       rows++;
-      assert.ok(WORDS.includes(`"${r.label}"`), `Home+ says "${r.label}"`);
-      if (r.desc) assert.ok(WORDS.includes(`"${r.desc}"`), `Home+ says "${r.desc}"`);
-      if (r.value && !/\d/.test(r.value)) assert.ok(WORDS.includes(`"${r.value}"`), `Home+ says "${r.value}"`);
+      assert.ok(says(r.label), `Home+ says "${r.label}"`);
+      if (r.desc) assert.ok(says(r.desc), `Home+ says "${r.desc}"`);
+      if (r.value && !/\d/.test(r.value) && !languages.some((l) => l.name === r.value)) assert.ok(says(r.value), `Home+ says "${r.value}"`);
     }
   }
   assert.ok(rows >= 25, `it found the rows: ${rows}`);
+  assert.ok(pages.some((p) => p.rows.some((r) => r.id === 'language')), 'the Language row among them');
 });
 
 test('copy: the keys\' hints and Recents\' words are Home+\'s', () => {

@@ -221,7 +221,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_ICON_LOOK, ACT_ICON_TINT, ACT_UPDATE_CHECK, ACT_UPDATE_AUTO, ACT_UPDATE_KEEP, ACT_UPDATE_OPEN,
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET,
-               ACT_ABOUT_CODE, ACT_ABOUT_NOTICES } Action;
+               ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -784,6 +784,9 @@ void updates_channel(void);
 void language_ask(void);
 void on_language(Result *r);
 void language_use(const char *tag);
+const char *language_name(const char *tag);
+void language_list(void);
+void language_pick(const char *tag);
 
 /* actions.c */
 void run_action(Action act, int arg, const char *id);

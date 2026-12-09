@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const createSettings = require('../service/settings');
 const { configStore } = require('./helpers');
 
-function setup({ config = {}, home = {}, apps = [], tv = [{ id: 'com.palm.app.settings', label: 'All Settings' }], accounts = {} } = {}) {
+function setup({ config = {}, home = {}, apps = [], tv = [{ id: 'com.palm.app.settings', label: 'All Settings' }], accounts = {}, language } = {}) {
   const store = configStore(config), homeAsked = [];
   const setPrefs = (b) => {
     const cfg = store.readConfig();
@@ -27,7 +27,8 @@ function setup({ config = {}, home = {}, apps = [], tv = [{ id: 'com.palm.app.se
     accounts: () => Object.assign({ stremio: { connected: false }, trakt: { configured: false, connected: false }, jellyfin: { connected: false },
       plex: { connected: false }, tmdb: { configured: false } }, accounts),
     version: '1.2.3',
-    elevated: () => true
+    elevated: () => true,
+    language: language && (() => language)
   });
   const pages = async () => (await settings.state()).pages;
   const page = async (id) => (await pages()).find((p) => p.id === id);
@@ -199,6 +200,25 @@ test('settings: Hidden Apps shows how many, and opens in Home+', async () => {
   const r = await setup({ config: { layout: { order: [], hidden: ['a', 'b'] } } }).row('general', 'hidden');
   assert.equal(r.value, '2');
   assert.deepEqual([r.kind, r.page], ['home', 'general']);
+});
+
+test('settings: Language, with a language besides English, says what\'s picked and opens in Home+', async () => {
+  const LANGUAGES = [{ tag: 'de', name: 'Deutsch', status: 'draft' }, { tag: 'en', name: 'English', status: 'checked' }];
+  const general = async (language) => setup({ language }).page('general');
+  for (const none of [undefined, { language: 'en', choice: 'auto', tv: 'de-DE', languages: [LANGUAGES[1]] }]) {
+    const page = await general(none);
+    assert.equal(page.rows.find((r) => r.id === 'language'), undefined, 'English alone: no row');
+    assert.equal(page.about, 'Sounds, the clock and hidden apps.');
+  }
+  let page = await general({ language: 'en', choice: 'auto', tv: 'de-DE', languages: LANGUAGES });
+  assert.equal(page.about, 'Language, sounds, the clock and hidden apps.');
+  assert.deepEqual(page.rows[0], { id: 'language', kind: 'home', label: 'Language', value: 'Automatic',
+    desc: 'Follows the TV’s language. Now: English.', page: 'general' }, 'first, and what Automatic gives (a draft isn\'t followed)');
+  page = await general({ language: 'de', choice: 'de', tv: 'fr-FR', languages: LANGUAGES });
+  assert.deepEqual([page.rows[0].value, page.rows[0].desc], ['Deutsch', 'Home+ stays in this language, whatever the TV’s is.'],
+    'one picked, under its own name');
+  await assert.rejects(setup({ language: { language: 'de', choice: 'de', languages: LANGUAGES } }).settings.act('language'), /not a setting: language/,
+    'its list is Home+\'s: nothing to change over other apps');
 });
 
 test('settings: Accounts lists the sign-ins this TV has apps for, and each opens in Home+', async () => {

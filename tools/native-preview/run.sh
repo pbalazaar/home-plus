@@ -130,6 +130,13 @@ JS
     shot language-home "" 4500
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$(tv 6000)"
     shot language-settings "UODDDDRODDD" 7500
+    # Settings -> General -> Language, the test language a draft again, so Automatic doesn't follow the TV to it: the row,
+    # its list, and the draft picked there
+    node "$ROOT/tools/locales.mjs" pseudo "$LOCALES" >/dev/null
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TV_LANGUAGE=qps
+    shot language-row "UODDDDRODDDR" 5600
+    shot language-list "UODDDDRODDDRO" 6000
+    shot language-picked "UODDDDRODDDRODO" 7000 # (the test language is listed before English: "[" sorts first)
     exit 0 ;;
   remote) shot remote "UODDDDROO" 4800; exit 0 ;;
   remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;

@@ -307,6 +307,15 @@ void run_action(Action act, int arg, const char *id)
         S.sheet.parent = S.at_page;
         S.sheet.parent_index = S.at_index;
         break;
+    case ACT_LANGUAGES: /* the list of languages (language.c): Back returns to its row */
+        language_list();
+        S.sheet.parent = S.at_page;
+        S.sheet.parent_index = S.at_index;
+        break;
+    case ACT_LANGUAGE: /* one picked there: back on the Language row, which says so */
+        language_pick(id);
+        settings_page(PAGE_GENERAL, S.at_parent_index);
+        break;
     case ACT_CLOCK:
         S.clock24 = !S.clock24;
         S.clock_min = -1; /* redraw the clock now */
