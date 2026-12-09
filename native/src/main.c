@@ -122,7 +122,8 @@ int update(float dt)
         if (held > 10000) {
             char msg[200];
             App *la = item_app(S.launch_item);
-            snprintf(msg, sizeof msg, "%s is taking a while to open", la ? la->title : "The app");
+            if (la) snprintf(msg, sizeof msg, T("%s is taking a while to open"), la->title);
+            else snprintf(msg, sizeof msg, "%s", T("The app is taking a while to open"));
             toast(msg, 3500);
             S.launching = 0;
         }
@@ -242,16 +243,16 @@ static int load_assets(void)
     S.scrim_v = gfx_gradient(1, 0.0f, 0.6f);
     S.scrim_h = gfx_gradient(0, 0.72f, 0.0f); /* text over daylight artwork stays readable */
     S.scrim_top = gfx_gradient(1, 0.45f, 0.0f);
-    S.heading_tex = text_render(S.f_semi, HEADING_PX, "Continue Watching \xC2\xB7 Stremio", 0, &S.hw, &S.hh);
-    S.rail_hint = text_render(S.f_medium, HINT_PX, "OK opens Stremio", 0, &S.rail_hint_w, &S.rail_hint_h);
-    static const char *const top_names[TOP_COUNT] = { "Control Center" };
-    for (int i = 0; i < TOP_COUNT; i++) {
-        char hint[96];
-        snprintf(hint, sizeof hint, "OK opens %s  \xC2\xB7  Down returns to your apps", top_names[i]);
-        S.top_hint[i] = text_render(S.f_medium, HINT_PX, hint, 0, &S.top_hw[i], &S.top_hh[i]);
-    }
-    S.sub_tex = text_render(S.f_medium, HINT_PX, "OK opens  \xC2\xB7  Hold for options", 0, &S.sw, &S.sh);
-    S.sub_first_tex = text_render(S.f_medium, HINT_PX, "OK opens  \xC2\xB7  Hold for options  \xC2\xB7  Back for Recents", 0,
+    char words[200]; /* (the Top Shelf's, until its first titles come with their own) */
+    snprintf(words, sizeof words, "%s \xC2\xB7 Stremio", T("Continue Watching"));
+    S.heading_tex = text_render(S.f_semi, HEADING_PX, words, 0, &S.hw, &S.hh);
+    snprintf(words, sizeof words, T("OK opens %s"), "Stremio");
+    S.rail_hint = text_render(S.f_medium, HINT_PX, words, 0, &S.rail_hint_w, &S.rail_hint_h);
+    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps") };
+    for (int i = 0; i < TOP_COUNT; i++)
+        S.top_hint[i] = text_render(S.f_medium, HINT_PX, T(top_hints[i]), 0, &S.top_hw[i], &S.top_hh[i]);
+    S.sub_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options"), 0, &S.sw, &S.sh);
+    S.sub_first_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options  \xC2\xB7  Back for Recents"), 0,
                                   &S.sfw, &S.sfh); /* Back on the first app opens Recents */
     S.top_tex[TOP_SETTINGS] = gfx_icon(ICON_CONTROLS, 64); /* the Control Center's glyph: drawn at 30 px, 64 stays sharp */
     S.cc.picked = S.cc.ran = -1; /* the controls come from the service (their glyphs are made when first drawn) */

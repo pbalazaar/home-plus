@@ -15,36 +15,36 @@ static void setup_screen(void)
     const char *title, *body;
     switch (S.setup) {
     case SETUP_NO_HBC:
-        title = "Homebrew Channel Needed";
-        body = "Home+ runs on rooted LG TVs with the Homebrew Channel installed.\nInstall it, then try again.";
+        title = T("Homebrew Channel Needed");
+        body = T("Home+ runs on rooted LG TVs with the Homebrew Channel installed.\nInstall it, then try again.");
         break;
     case SETUP_DENIED:
-        title = "Couldn\xE2\x80\x99t Get Permission";
-        body = "The Homebrew Channel didn\xE2\x80\x99t give Home+ the access it needs.\nCheck that your TV is rooted and the Homebrew Channel is up to date.";
+        title = T("Couldn\xE2\x80\x99t Get Permission");
+        body = T("The Homebrew Channel didn\xE2\x80\x99t give Home+ the access it needs.\nCheck that your TV is rooted and the Homebrew Channel is up to date.");
         break;
     case SETUP_FAILED:
-        title = "Home+ Couldn\xE2\x80\x99t Start";
-        body = "Part of Home+ that runs in the background didn\xE2\x80\x99t respond.\nRestarting the TV usually fixes this.";
+        title = T("Home+ Couldn\xE2\x80\x99t Start");
+        body = T("Part of Home+ that runs in the background didn\xE2\x80\x99t respond.\nRestarting the TV usually fixes this.");
         break;
     case SETUP_OLD:
-        title = "Uninstall the Old Home+";
-        body = "This Home+ has a new app ID, and the one it replaces is still installed.\n"
-               "Uninstall the old one, com.github.pmiraka.homeplus, then try again.\n"
-               "Not with its Remove Home+: that deletes your settings and sign-ins.";
+        title = T("Uninstall the Old Home+");
+        body = T("This Home+ has a new app ID, and the one it replaces is still installed.\n"
+                 "Uninstall the old one, com.github.pmiraka.homeplus, then try again.\n"
+                 "Not with its Remove Home+: that deletes your settings and sign-ins.");
         break;
     case SETUP_REMOVING:
-        title = "Removing Home+\xE2\x80\xA6";
-        body = "Turning off the Home button takeover and clearing Home+\xE2\x80\x99s settings.";
+        title = T("Removing Home+\xE2\x80\xA6");
+        body = T("Turning off the Home button takeover and clearing Home+\xE2\x80\x99s settings.");
         break;
     default:
-        title = "Setting Up Home+";
-        body = "Getting Home+ ready. The first time takes a few seconds.";
+        title = T("Setting Up Home+");
+        body = T("Getting Home+ ready. The first time takes a few seconds.");
     }
     sheet_open(title);
     sheet_body(body);
     S.sheet.locked = 1;
     if (S.setup == SETUP_NO_HBC || S.setup == SETUP_DENIED || S.setup == SETUP_FAILED || S.setup == SETUP_OLD)
-        sheet_add("Try Again", ACT_SETUP_RETRY, 0, 0);
+        sheet_add(T("Try Again"), ACT_SETUP_RETRY, 0, 0);
 }
 
 void setup_set(int state)
@@ -163,59 +163,59 @@ void welcome_page(int index)
 {
     switch (S.welcome) {
     case WELCOME_HELLO:
-        sheet_open("Welcome to Home+");
-        sheet_body("A few quick choices to set up your TV.\nYou can change any of them later in Settings.");
-        sheet_add("Get Started", ACT_WELCOME_NEXT, 0, 0);
-        sheet_add("Skip", ACT_WELCOME_SKIP, 0, 0);
+        sheet_open(T("Welcome to Home+"));
+        sheet_body(T("A few quick choices to set up your TV.\nYou can change any of them later in Settings."));
+        sheet_add(T("Get Started"), ACT_WELCOME_NEXT, 0, 0);
+        sheet_add(T("Skip"), ACT_WELCOME_SKIP, 0, 0);
         break;
     case WELCOME_HOME:
-        sheet_open("Use Home+ as Your Home Screen?");
+        sheet_open(T("Use Home+ as Your Home Screen?"));
         if (!strcmp(S.home_mode, "chooser")) /* Home Chooser sets what the Home button opens: Use Home+ asks it */
-            sheet_body("Home Chooser sets what the Home button opens. It will ask\nyou to confirm Home+, and you can change it there any time.");
+            sheet_body(T("Home Chooser sets what the Home button opens. It will ask\nyou to confirm Home+, and you can change it there any time."));
         else
-            sheet_body("The Home button will open Home+ instead of LG\xE2\x80\x99s home screen.\nYou can change this any time in Settings.");
-        sheet_add("Use Home+", ACT_HOME_YES, 0, 0);
-        sheet_add("Not Now", ACT_HOME_NO, 0, 0);
+            sheet_body(T("The Home button will open Home+ instead of LG\xE2\x80\x99s home screen.\nYou can change this any time in Settings."));
+        sheet_add(T("Use Home+"), ACT_HOME_YES, 0, 0);
+        sheet_add(T("Not Now"), ACT_HOME_NO, 0, 0);
         break;
     case WELCOME_KEYS:
-        sheet_open("Remote Buttons");
-        sheet_body("The Settings and Input buttons can open Home+\xE2\x80\x99s\nControl Center and inputs, over other apps too.");
-        settings_row("Settings Button", S.settings_key ? "Control Center" : "LG Quick Settings", ACT_SETTINGS_KEY, 0, 0, 0);
-        settings_row("Input Button", S.input_key ? "Home+ Inputs" : "LG Input Picker", ACT_INPUT_KEY, 0, 0, 0);
-        sheet_add("Continue", ACT_WELCOME_NEXT, 0, 0);
+        sheet_open(T("Remote Buttons"));
+        sheet_body(T("The Settings and Input buttons can open Home+\xE2\x80\x99s\nControl Center and inputs, over other apps too."));
+        settings_row(T("Settings Button"), S.settings_key ? T("Control Center") : T("LG Quick Settings"), ACT_SETTINGS_KEY, 0, 0, 0);
+        settings_row(T("Input Button"), S.input_key ? T("Home+ Inputs") : T("LG Input Picker"), ACT_INPUT_KEY, 0, 0, 0);
+        sheet_add(T("Continue"), ACT_WELCOME_NEXT, 0, 0);
         break;
     case WELCOME_ACCOUNTS: {
-        sheet_open("Continue Watching");
-        sheet_body("Sign in, and what you\xE2\x80\x99re watching shows in the Top Shelf\n"
-                   "when you focus the app in the top row. With a TMDB key,\nstreaming apps show what\xE2\x80\x99s popular on them.");
+        sheet_open(T("Continue Watching"));
+        sheet_body(T("Sign in, and what you\xE2\x80\x99re watching shows in the Top Shelf\n"
+                     "when you focus the app in the top row. With a TMDB key,\nstreaming apps show what\xE2\x80\x99s popular on them."));
         int stremio = S.rail_stremio || S.src_connected[SRC_STREMIO];
         if (stremio || stremio_installed())
-            settings_row("Stremio", stremio ? "Signed In" : "Sign In", stremio ? ACT_NONE : ACT_MEDIA_LINK, SRC_STREMIO, 0, 0);
-        settings_row("Trakt", S.trakt_connected ? "Connected" : S.trakt_configured ? "Connect" : "Add Keys",
+            settings_row("Stremio", stremio ? T("Signed In") : T("Sign In"), stremio ? ACT_NONE : ACT_MEDIA_LINK, SRC_STREMIO, 0, 0);
+        settings_row("Trakt", S.trakt_connected ? T("Connected") : S.trakt_configured ? T("Connect") : T("Add Keys"),
                      S.trakt_connected ? ACT_NONE : S.trakt_configured ? ACT_TRAKT_LINK : ACT_KEYS, 0, 0, 0);
         for (int src = SRC_JELLYFIN; src < SRC_COUNT; src++)
             if (S.src_connected[src] || source_installed(src))
-                settings_row(SRC_NAME[src], S.src_connected[src] ? "Connected" : "Connect",
+                settings_row(SRC_NAME[src], S.src_connected[src] ? T("Connected") : T("Connect"),
                              S.src_connected[src] ? ACT_NONE : ACT_MEDIA_LINK, src, 0, 0);
-        settings_row("TMDB", S.tmdb_configured ? "Added" : "Add Key", ACT_KEYS, 0, 0, 0);
-        sheet_add("Continue", ACT_WELCOME_NEXT, 0, 0);
+        settings_row("TMDB", S.tmdb_configured ? T("Added") : T("Add Key"), ACT_KEYS, 0, 0, 0);
+        sheet_add(T("Continue"), ACT_WELCOME_NEXT, 0, 0);
         break;
     }
     case WELCOME_TILES:
-        sheet_open("App Tiles");
-        sheet_body("Pick a look for your apps: the tiles behind change as you go.");
+        sheet_open(T("App Tiles"));
+        sheet_body(T("Pick a look for your apps: the tiles behind change as you go."));
         for (int l = LOOK_DEFAULT; l <= LOOK_TINTED; l++) {
-            sheet_add(LOOK_NAME[l], ACT_ICON_LOOK, l, 0);
+            sheet_add(T(LOOK_NAME[l]), ACT_ICON_LOOK, l, 0);
             S.sheet.it[S.sheet.n - 1].check = S.icon_look == l;
         }
-        sheet_add("Continue", ACT_WELCOME_NEXT, 0, 0);
+        sheet_add(T("Continue"), ACT_WELCOME_NEXT, 0, 0);
         break;
     default:
         S.welcome = WELCOME_DONE;
-        sheet_open("You\xE2\x80\x99re All Set");
-        sheet_body("Hold OK on an app for its options: move, hide or delete it.\n"
-                   "Press Up, then OK, for the Control Center and Settings.");
-        sheet_add("Start Using Home+", ACT_WELCOME_SKIP, 0, 0);
+        sheet_open(T("You\xE2\x80\x99re All Set"));
+        sheet_body(T("Hold OK on an app for its options: move, hide or delete it.\n"
+                     "Press Up, then OK, for the Control Center and Settings."));
+        sheet_add(T("Start Using Home+"), ACT_WELCOME_SKIP, 0, 0);
     }
     S.sheet.page = PAGE_WELCOME;
     S.sheet.locked = 1; /* Back doesn't close it: each step has its way on */

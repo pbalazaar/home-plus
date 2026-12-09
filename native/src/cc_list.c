@@ -12,7 +12,7 @@
 void cc_list_texts(void)
 {
     tex_free(&S.cc.list_title);
-    S.cc.list_title = text_render(S.f_semi, 24, S.cc.list == 1 ? "Picture Mode" : "Inputs", 0, &S.cc.ltw, &S.cc.lth);
+    S.cc.list_title = text_render(S.f_semi, 24, S.cc.list == 1 ? T("Picture Mode") : T("Inputs"), 0, &S.cc.ltw, &S.cc.lth);
     S.cc.list_n = S.cc.list == 1 ? S.cc.nmodes : S.cc.ninputs;
     if (S.cc.list_n > 24) S.cc.list_n = 24;
     for (int i = 0; i < 24; i++) {
@@ -20,9 +20,10 @@ void cc_list_texts(void)
         tex_free(&S.cc.list_val[i]);
         if (i >= S.cc.list_n) continue;
         const char *name = S.cc.list == 1 ? S.cc.modes[i].name : S.cc.inputs[i].name;
-        const char *val = S.cc.list == 1 ? (i == S.cc.mode ? "\xE2\x9C\x93" : "") : S.cc.inputs[i].plugged ? "" : "Nothing Connected";
+        int tick = S.cc.list == 1 && i == S.cc.mode; /* the mode in use; an input with nothing on it says so, in smaller words */
+        const char *val = tick ? "\xE2\x9C\x93" : S.cc.list == 1 || S.cc.inputs[i].plugged ? "" : T("Nothing Connected");
         S.cc.list_row[i] = text_render(S.f_medium, CC_LIST_PX, name, 300, &S.cc.lrw[i], &S.cc.lrh[i]);
-        if (val[0]) S.cc.list_val[i] = text_render(S.f_medium, val[0] == '\xE2' ? CC_LIST_PX : CC_DETAIL_PX, val, 0, &S.cc.lvw[i], &S.cc.lvh[i]);
+        if (val[0]) S.cc.list_val[i] = text_render(S.f_medium, tick ? CC_LIST_PX : CC_DETAIL_PX, val, 0, &S.cc.lvw[i], &S.cc.lvh[i]);
     }
 }
 
@@ -43,7 +44,7 @@ static void cc_gallery_build(void)
     for (int i = 0; i < MAX_CAT; i++) tex_free(&S.cc.gal_label[i][0]), tex_free(&S.cc.gal_label[i][1]);
     for (int i = 0; i < 6; i++) tex_free(&S.cc.gal_head[i]);
     tex_free(&S.cc.list_title);
-    S.cc.list_title = text_render(S.f_semi, 24, "Add a Control", 0, &S.cc.ltw, &S.cc.lth);
+    S.cc.list_title = text_render(S.f_semi, 24, T("Add a Control"), 0, &S.cc.ltw, &S.cc.lth);
     float cw = (GAL_W - 2 * GAL_PAD) / 4.0f, y = GAL_HEAD;
     const char *group = "";
     int col = 0;
@@ -201,7 +202,7 @@ void draw_cc_gallery(float a, float in)
     if (!S.cc.gal_n) { /* nothing left to add */
         static Tex *none;
         static int nw, nh;
-        if (!none) none = text_render(S.f_medium, 20, "Every control this TV has is placed.", 0, &nw, &nh);
+        if (!none) none = text_render(S.f_medium, 20, T("Every control this TV has is placed."), 0, &nw, &nh);
         draw_text(none, nw, nh, x + (w - nw) / 2, y + GAL_HEAD + 14, (Uint8)(TEXT_SECONDARY * al / 255));
     }
     for (int k = 0; k < S.cc.gal_n; k++) {

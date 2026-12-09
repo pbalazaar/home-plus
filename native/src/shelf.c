@@ -17,7 +17,7 @@
 #define TITLE_PX 66
 #define TITLE_LONG_PX 56 /* a title too long for a line (a video's): two lines, a size down */
 #define SHELF_DETAIL_ALPHA 230 /* readable over bright artwork without a text panel */
-#define PLAYS_HINT "Left and right for more  \xC2\xB7  OK plays  \xC2\xB7  Hold OK for options"
+#define PLAYS_HINT TN("Left and right for more  \xC2\xB7  OK plays  \xC2\xB7  Hold OK for options")
 
 static int rail_has_details(const RailItem *it)
 {
@@ -113,19 +113,19 @@ static void ensure_rail_texts(RailItem *it)
     int enriched = rail_enriched(it);
     /* Streaming titles lead with type, genre, year and rating; a paused title
      * keeps its episode and time left on a separate line below the synopsis. */
-    char meta[200] = "";
+    char meta[320] = "";
     if (enriched && S.rail_source == SRC_STREMIO && !strcmp(it->type, "series"))
-        snprintf(meta, sizeof meta, "Series");
+        snprintf(meta, sizeof meta, T("Series"));
     else if (enriched && S.rail_source == SRC_STREMIO && !strcmp(it->type, "movie"))
-        snprintf(meta, sizeof meta, "Movie");
+        snprintf(meta, sizeof meta, T("Movie"));
     else if (!strcmp(it->type, "series") && it->season)
-        snprintf(meta, sizeof meta, "Season %d  \xC2\xB7  Episode %d", it->season, it->episode);
+        snprintf(meta, sizeof meta, T("Season %d  \xC2\xB7  Episode %d"), it->season, it->episode);
     else if (it->episode)
-        snprintf(meta, sizeof meta, "Episode %d", it->episode);
+        snprintf(meta, sizeof meta, T("Episode %d"), it->episode);
     else if (!strcmp(it->type, "movie"))
-        snprintf(meta, sizeof meta, "Movie");
+        snprintf(meta, sizeof meta, T("Movie"));
     else if (!strcmp(it->type, "series"))
-        snprintf(meta, sizeof meta, "Series");
+        snprintf(meta, sizeof meta, T("Series"));
     if (enriched && it->genre[0]) {
         if (meta[0]) append(meta, sizeof meta, "  \xC2\xB7  ");
         append(meta, sizeof meta, it->genre);
@@ -144,19 +144,20 @@ static void ensure_rail_texts(RailItem *it)
         if (meta[0]) append(meta, sizeof meta, "  \xC2\xB7  ");
         append(meta, sizeof meta, it->note);
     }
-    char resume[96] = "";
+    char resume[240] = "";
     if (enriched && S.rail_source == SRC_STREMIO && it->episode) {
         if (it->season)
-            snprintf(resume, sizeof resume, "Season %d  \xC2\xB7  Episode %d", it->season, it->episode);
-        else snprintf(resume, sizeof resume, "Episode %d", it->episode);
+            snprintf(resume, sizeof resume, T("Season %d  \xC2\xB7  Episode %d"), it->season, it->episode);
+        else snprintf(resume, sizeof resume, T("Episode %d"), it->episode);
     }
     if (it->remaining) {
-        char left[48];
+        char left[96];
+        snprintf(left, sizeof left, T("%d min left"), it->remaining);
         if (enriched && S.rail_source == SRC_STREMIO) {
-            snprintf(left, sizeof left, "%s%d min left", resume[0] ? "  \xC2\xB7  " : "", it->remaining);
+            if (resume[0]) append(resume, sizeof resume, "  \xC2\xB7  ");
             append(resume, sizeof resume, left);
         } else {
-            snprintf(left, sizeof left, "%s%d min left", meta[0] ? "  \xC2\xB7  " : "", it->remaining);
+            if (meta[0]) append(meta, sizeof meta, "  \xC2\xB7  ");
             append(meta, sizeof meta, left);
         }
     }
@@ -263,26 +264,33 @@ void shelf_set_details(int mode)
     }
 }
 
+/* what OK opens from a carousel: the app, or the title or the video on show, in it (each a sentence of its own) */
+enum { OPENS_APP, OPENS_TITLE, OPENS_VIDEO };
+
 /* Puts titles (a JSON array) in the Top Shelf carousel: source src's, and for
- * popular titles app's, under a heading. */
-static void rail_fill(cJSON *arr, int src, const char *app, const char *heading, const char *opens)
+ * popular titles app's, under a heading. OK opens the app called opens, or what's on show in it. */
+static void rail_fill(cJSON *arr, int src, const char *app, const char *heading, const char *opens, int what)
 {
     char says[sizeof S.rail_says];
-    snprintf(says, sizeof says, "%s\n%s", heading, opens);
+    snprintf(says, sizeof says, "%s\n%s\n%d", heading, opens, what);
     /* another carousel, or another kind for the same app (its own recommendations hidden, TMDB's instead): its
      * heading, from its first title */
     if (src != S.rail_source || strcmp(app, S.rail_app) || strcmp(says, S.rail_says)) {
-        char hint[160];
+        char hint[ID_LEN + 240];
         snprintf(S.rail_says, sizeof S.rail_says, "%s", says);
         tex_free(&S.heading_tex);
         S.heading_tex = text_render(S.f_semi, HEADING_PX, heading, 0, &S.hw, &S.hh); /* as big as the clock's */
-        snprintf(hint, sizeof hint, "OK opens %s", opens);
+        if (what == OPENS_TITLE) snprintf(hint, sizeof hint, T("OK opens this title in %s"), opens);
+        else if (what == OPENS_VIDEO) snprintf(hint, sizeof hint, T("OK opens this video in %s"), opens);
+        else snprintf(hint, sizeof hint, T("OK opens %s"), opens);
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, hint, 0, &S.rail_hint_w, &S.rail_hint_h);
         /* while you step through them, OK is on the title: Jellyfin's can be played (and Stremio Origin's:
          * browse_hint) */
-        if (src == SRC_JELLYFIN) snprintf(hint, sizeof hint, PLAYS_HINT);
-        else snprintf(hint, sizeof hint, "Left and right for more  \xC2\xB7  OK opens %s", opens);
+        if (src == SRC_JELLYFIN) snprintf(hint, sizeof hint, "%s", T(PLAYS_HINT));
+        else if (what == OPENS_TITLE) snprintf(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens this title in %s"), opens);
+        else if (what == OPENS_VIDEO) snprintf(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens this video in %s"), opens);
+        else snprintf(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens %s"), opens);
         tex_free(&S.rail_browse);
         S.rail_browse = text_render(S.f_medium, HINT_PX, hint, 0, &S.rail_browse_w, &S.rail_browse_h);
         S.rail_source = src;
@@ -416,13 +424,13 @@ void parse_continue(const char *json, int src)
         cJSON_Delete(o);
         return;
     }
-    char heading[96];
+    char heading[200]; /* Continue Watching, and whose: names after a dot, so one text in any language */
     if (src == SRC_STREMIO)
-        snprintf(heading, sizeof heading, "Continue Watching%s%s", S.rail_stremio ? " \xC2\xB7 Stremio" : "",
+        snprintf(heading, sizeof heading, "%s%s%s", T("Continue Watching"), S.rail_stremio ? " \xC2\xB7 Stremio" : "",
                  S.trakt_connected ? " \xC2\xB7 Trakt" : "");
     else
-        snprintf(heading, sizeof heading, "Continue Watching \xC2\xB7 %s", SRC_NAME[src]);
-    rail_fill(cJSON_GetObjectItem(o, "items"), src, "", heading, SRC_NAME[src]);
+        snprintf(heading, sizeof heading, "%s \xC2\xB7 %s", T("Continue Watching"), SRC_NAME[src]);
+    rail_fill(cJSON_GetObjectItem(o, "items"), src, "", heading, SRC_NAME[src], OPENS_APP);
     cJSON_Delete(o);
 }
 
@@ -439,16 +447,13 @@ void parse_featured(const char *json, App *a)
     a->feat_subs = subscriptions && n > 0;
     if (n == 0 && rail_for(a)) S.rail_source = SRC_NONE, rail_clear(); /* (asked again, and none now: its own page) */
     if (n > 0 && a == shelf_app()) {
-        char heading[ID_LEN + 16], name[ID_LEN];
+        char heading[ID_LEN + 96], name[ID_LEN];
         short_title(a, name, sizeof name);
-        if (trending) snprintf(heading, sizeof heading, "Trending Now");
-        else if (recommended) snprintf(heading, sizeof heading, "Recommended on %s", name);
-        else if (subscriptions) snprintf(heading, sizeof heading, "From Your Subscriptions");
-        else snprintf(heading, sizeof heading, "Popular on %s", name);
-        char opens[ID_LEN + 24];
-        if (recommended) snprintf(opens, sizeof opens, "this title in %s", name);
-        else if (subscriptions) snprintf(opens, sizeof opens, "this video in %s", name);
-        rail_fill(arr, SRC_FEATURED, a->id, heading, recommended || subscriptions ? opens : name);
+        if (trending) snprintf(heading, sizeof heading, T("Trending Now"));
+        else if (recommended) snprintf(heading, sizeof heading, T("Recommended on %s"), name);
+        else if (subscriptions) snprintf(heading, sizeof heading, T("From Your Subscriptions"));
+        else snprintf(heading, sizeof heading, T("Popular on %s"), name);
+        rail_fill(arr, SRC_FEATURED, a->id, heading, name, recommended ? OPENS_TITLE : subscriptions ? OPENS_VIDEO : OPENS_APP);
         S.rail_trending = trending;
     }
     cJSON_Delete(o);
@@ -492,10 +497,10 @@ void recs_toggle(App *a)
     free(body);
     cJSON_Delete(o);
     copy_id(S.recs_app, a->id);
-    char name[ID_LEN], msg[ID_LEN + 48];
+    char name[ID_LEN], msg[ID_LEN + 120];
     short_title(a, name, sizeof name);
-    if (at >= 0) snprintf(msg, sizeof msg, "%s\xE2\x80\x99s recommendations are back", name);
-    else snprintf(msg, sizeof msg, "%s\xE2\x80\x99s recommendations are hidden", name);
+    if (at >= 0) snprintf(msg, sizeof msg, T("%s\xE2\x80\x99s recommendations are back"), name);
+    else snprintf(msg, sizeof msg, T("%s\xE2\x80\x99s recommendations are hidden"), name);
     toast(msg, 3000);
 }
 
@@ -698,8 +703,8 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
     int sw = first ? S.sfw : S.sw, sh = first ? S.sfh : S.sh, src = media_source(a);
     if (src && !S.src_connected[src]) { /* a media app: sign in from Settings */
         if (!S.connect_tex[src]) {
-            char t[120];
-            snprintf(t, sizeof t, "Connect %s in Settings \xE2\x86\x92 Accounts to see Continue Watching", SRC_NAME[src]);
+            char t[320];
+            snprintf(t, sizeof t, T("Connect %s in Settings \xE2\x86\x92 Accounts to see Continue Watching"), SRC_NAME[src]);
             S.connect_tex[src] = text_render(S.f_medium, HINT_PX, t, 0, &S.connect_w[src], &S.connect_h[src]);
         }
         sub = S.connect_tex[src], sw = S.connect_w[src], sh = S.connect_h[src];
@@ -740,7 +745,7 @@ static int pic_has_image(Pic p)
 static Tex *browse_hint(int *w, int *h)
 {
     if (S.rail_source == SRC_STREMIO && is_stremio_origin(item_app(S.focus))) {
-        if (!S.rail_plays) S.rail_plays = text_render(S.f_medium, HINT_PX, PLAYS_HINT, 0, &S.rail_plays_w, &S.rail_plays_h);
+        if (!S.rail_plays) S.rail_plays = text_render(S.f_medium, HINT_PX, T(PLAYS_HINT), 0, &S.rail_plays_w, &S.rail_plays_h);
         if (S.rail_plays) {
             *w = S.rail_plays_w;
             *h = S.rail_plays_h;

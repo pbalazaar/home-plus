@@ -16,10 +16,10 @@ void update_clock(void)
     struct tm *t = localtime(&now);
     int m = t->tm_hour * 60 + t->tm_min;
     if (m == S.clock_min && S.clock_tex) return;
-    char buf[16];
+    char buf[48];
     int h12 = t->tm_hour % 12 ? t->tm_hour % 12 : 12;
     if (S.clock24) snprintf(buf, sizeof buf, "%02d:%02d", t->tm_hour, t->tm_min);
-    else snprintf(buf, sizeof buf, "%d:%02d %s", h12, t->tm_min, t->tm_hour < 12 ? "AM" : "PM");
+    else snprintf(buf, sizeof buf, "%d:%02d %s", h12, t->tm_min, t->tm_hour < 12 ? T("AM") : T("PM"));
     tex_free(&S.clock_tex);
     S.clock_tex = text_render(S.f_semi, HEADING_PX, buf, 0, &S.clock_w, &S.clock_h);
     S.clock_min = m;
@@ -269,7 +269,7 @@ static void draw_tile(int i, int backdrop)
         static Tex *ht;
         static int hw, hh;
         r_shape(x, y, w, h, rad, 70, 70, 82, 34, 0, 1, 1);
-        if (!ht) ht = text_render(S.f_semi, 28, "\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden", 0, &hw, &hh);
+        if (!ht) ht = text_render(S.f_semi, 28, T("\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden"), 0, &hw, &hh);
         draw_text(ht, hw, hh, x + (w - hw) / 2, y + (h - hh) / 2, 205);
     } else if (draw_face(a, x, y, w, h, rad, sc, 255, k, backdrop, S.scrolled)) { /* opaque, the icon's own colour (or a look's) */
     } else if (a->icon_state == 1) { /* its icon is on its way: a placeholder */
@@ -354,7 +354,7 @@ static void draw_scene(int backdrop)
     if (S.moving) { /* how to finish, in a capsule at the top while an app is being moved */
         static Tex *hint;
         static int hw, hh;
-        if (!hint) hint = text_render(S.f_medium, HINT_PX, "Arrows move it  \xC2\xB7  OK puts it down", 0, &hw, &hh);
+        if (!hint) hint = text_render(S.f_medium, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), 0, &hw, &hh);
         float pw = hw + 56, px = (W - pw) / 2;
         panel(backdrop, px, SAFE_Y, pw, BAR, BAR / 2, 1, 0, 1);
         draw_text(hint, hw, hh, px + 28, SAFE_Y + (BAR - hh) / 2.0f, TEXT_STATIC);

@@ -19,22 +19,22 @@ void settings_row(const char *label, const char *value, Action act, int arg, int
 
 static const char *minutes(Uint32 ms, Uint32 dflt, char *buf, size_t cap)
 {
-    if (ms == IDLE_NEVER) return "Never";
-    snprintf(buf, cap, "%u min", (unsigned)((ms ? ms : dflt) / 60000));
+    if (ms == IDLE_NEVER) return T("Never");
+    snprintf(buf, cap, T("%d min"), (int)((ms ? ms : dflt) / 60000));
     return buf;
 }
 
 /* Settings' pages, in the list on the left: each with its glyph and a line on what's in it */
 static const struct { int page; const char *name, *about; int icon; } CATS[] = {
-    { PAGE_HOME, "Remote", "What the Home, Settings and Input buttons open.", ICON_REMOTE },
-    { PAGE_DISPLAY, "Display & OLED", "Looking after the screen while Home+ is on it.", ICON_BRIGHTNESS },
-    { PAGE_ICONS, "App Tiles", "How every app\xE2\x80\x99s tile looks.", ICON_TILES },
-    { PAGE_CC, "Control Center", "The Control Center over other apps.", ICON_CONTROLS },
-    { PAGE_GENERAL, "General", "Sounds, the clock and hidden apps.", ICON_SETTINGS },
-    { PAGE_ACCESS, "Accessibility", "Less motion, and less see-through glass.", ICON_ACCESS },
-    { PAGE_ACCOUNTS, "Accounts", "Continue Watching, and what\xE2\x80\x99s popular on your apps.", ICON_PERSON },
-    { PAGE_TV, "TV Settings", "LG\xE2\x80\x99s own settings.", ICON_TV },
-    { PAGE_ABOUT, "About", "Home+ itself, and removing it.", ICON_INFO },
+    { PAGE_HOME, TN("Remote"), TN("What the Home, Settings and Input buttons open."), ICON_REMOTE },
+    { PAGE_DISPLAY, TN("Display & OLED"), TN("Looking after the screen while Home+ is on it."), ICON_BRIGHTNESS },
+    { PAGE_ICONS, TN("App Tiles"), TN("How every app\xE2\x80\x99s tile looks."), ICON_TILES },
+    { PAGE_CC, TN("Control Center"), TN("The Control Center over other apps."), ICON_CONTROLS },
+    { PAGE_GENERAL, TN("General"), TN("Sounds, the clock and hidden apps."), ICON_SETTINGS },
+    { PAGE_ACCESS, TN("Accessibility"), TN("Less motion, and less see-through glass."), ICON_ACCESS },
+    { PAGE_ACCOUNTS, TN("Accounts"), TN("Continue Watching, and what\xE2\x80\x99s popular on your apps."), ICON_PERSON },
+    { PAGE_TV, TN("TV Settings"), TN("LG\xE2\x80\x99s own settings."), ICON_TV },
+    { PAGE_ABOUT, TN("About"), TN("Home+ itself, and removing it."), ICON_INFO },
 };
 #define NCATS ((int)(sizeof CATS / sizeof CATS[0]))
 
@@ -54,7 +54,7 @@ static void cats_build(void)
         int c = S.sheet.ncat++;
         S.sheet.cat_page[c] = CATS[i].page;
         S.sheet.cat_icon[c] = CATS[i].icon;
-        S.sheet.cat_tex[c] = text_render(S.f_medium, 29, CATS[i].name, 340, &S.sheet.cat_w[c], &S.sheet.cat_h[c]);
+        S.sheet.cat_tex[c] = text_render(S.f_medium, 29, T(CATS[i].name), 340, &S.sheet.cat_w[c], &S.sheet.cat_h[c]);
     }
 }
 
@@ -102,9 +102,9 @@ void settings_page(int page, int index)
         welcome_page(index);
         return;
     }
-    char v[96], v2[32];
+    char v[96], v2[96];
     int home_on = S.home_mode[0] && strcmp(S.home_mode, "off"), chooser = !strcmp(S.home_mode, "chooser");
-    sheet_open("Settings");
+    sheet_open(T("Settings"));
     cats_build();
     int side = cat_of(page) < 0, cat = side ? index : cat_of(page);
     if (cat < 0 || cat >= S.sheet.ncat) cat = 0;
@@ -112,107 +112,109 @@ void settings_page(int page, int index)
     if (side) index = 0;
     for (int i = 0; i < NCATS; i++) {
         if (CATS[i].page != page) continue;
-        S.sheet.ptitle = text_render(S.f_semi, SPLIT_TITLE_PX, CATS[i].name, 900, &S.sheet.ptw, &S.sheet.pth);
-        S.sheet.psub = text_render(S.f_medium, SHEET_BODY_PX, CATS[i].about, 1000, &S.sheet.psw, &S.sheet.psh);
+        S.sheet.ptitle = text_render(S.f_semi, SPLIT_TITLE_PX, T(CATS[i].name), 900, &S.sheet.ptw, &S.sheet.pth);
+        S.sheet.psub = text_render(S.f_medium, SHEET_BODY_PX, T(CATS[i].about), 1000, &S.sheet.psw, &S.sheet.psh);
     }
     switch (page) {
     case PAGE_HOME:
         if (chooser) { /* Home Chooser sets what the Home button opens: OK asks it to use Home+ (no Left and Right) */
-            row("Home Button", "Home Chooser", ACT_HOME_CHOOSER, 0, 0, "Home Chooser sets what it opens. OK asks it to use Home+.");
+            row(T("Home Button"), "Home Chooser", ACT_HOME_CHOOSER, 0, 0, T("Home Chooser sets what it opens. OK asks it to use Home+."));
         } else {
-            row("Home Button", home_on ? "Opens Home+" : "Opens LG Home", ACT_HOME_TOGGLE, 0, 0,
-                "Home+ in place of LG\xE2\x80\x99s home screen, after apps too.");
-            row("Default Home App", S.default_home_enabled ? "Home+" : "LG Home", ACT_DEFAULT_HOME, 0, 0,
+            row(T("Home Button"), home_on ? T("Opens Home+") : T("Opens LG Home"), ACT_HOME_TOGGLE, 0, 0,
+                T("Home+ in place of LG\xE2\x80\x99s home screen, after apps too."));
+            row(T("Default Home App"), S.default_home_enabled ? "Home+" : T("LG Home"), ACT_DEFAULT_HOME, 0, 0,
                 !S.default_home_available ? (S.default_home_reason[0] ? S.default_home_reason :
-                "Default Home+ isn\xE2\x80\x99t available on this TV.") : "Home+ as the TV\xE2\x80\x99s default Home app. LG Home stays available.");
-            row("Open Home+ at Startup", S.startup_enabled ? "On" : "Off", ACT_STARTUP, 0, 0,
-                "Open Home+ after the TV starts. Off leaves startup to the TV.");
+                T("Default Home+ isn\xE2\x80\x99t available on this TV.")) :
+                T("Home+ as the TV\xE2\x80\x99s default Home app. LG Home stays available."));
+            row(T("Open Home+ at Startup"), S.startup_enabled ? T("On") : T("Off"), ACT_STARTUP, 0, 0,
+                T("Open Home+ after the TV starts. Off leaves startup to the TV."));
             if (home_on && S.noflash_available && !S.default_home_enabled)
-                row("No Flash", S.noflash_active ? "On" : "Off", ACT_HOME_MODE, 0, 0, "LG\xE2\x80\x99s home screen never shows, not even for a moment.");
+                row(T("No Flash"), S.noflash_active ? T("On") : T("Off"), ACT_HOME_MODE, 0, 0,
+                    T("LG\xE2\x80\x99s home screen never shows, not even for a moment."));
         }
         if (S.settings_key_available) { /* Home+'s key filter or LG Input Hook catches the keys */
-            row("Settings Button", S.settings_key ? "Control Center" : "LG Quick Settings", ACT_SETTINGS_KEY, 0, 0,
-                "The Control Center, over other apps too.");
-            row("Input Button", S.input_key ? "Home+ Inputs" : "LG Input Picker", ACT_INPUT_KEY, 0, 0,
-                "The Control Center\xE2\x80\x99s inputs, over other apps too.");
+            row(T("Settings Button"), S.settings_key ? T("Control Center") : T("LG Quick Settings"), ACT_SETTINGS_KEY, 0, 0,
+                T("The Control Center, over other apps too."));
+            row(T("Input Button"), S.input_key ? T("Home+ Inputs") : T("LG Input Picker"), ACT_INPUT_KEY, 0, 0,
+                T("The Control Center\xE2\x80\x99s inputs, over other apps too."));
         }
         if (chooser && !S.settings_key_available) /* (on webOS 6 to 9 Home+'s key filter stays out of Home Chooser's list) */
-            sheet_body("LG Input Hook from Homebrew Channel lets the Settings and\n"
-                       "Input buttons open Home+\xE2\x80\x99s Control Center (see the README).");
+            sheet_body(T("LG Input Hook from Homebrew Channel lets the Settings and\n"
+                         "Input buttons open Home+\xE2\x80\x99s Control Center (see the README)."));
         else if (!S.noflash_available && !S.settings_key_available)
-            sheet_body("On this TV, LG Input Hook from Homebrew Channel opens Home+\n"
-                       "without LG\xE2\x80\x99s home screen showing first (see the README).");
+            sheet_body(T("On this TV, LG Input Hook from Homebrew Channel opens Home+\n"
+                         "without LG\xE2\x80\x99s home screen showing first (see the README)."));
         break;
     case PAGE_DISPLAY:
-        row("Dim After", minutes(S.idle_dim_ms, IDLE_DIM_MS, v, sizeof v), ACT_DIM, 0, 0,
-            "With no key pressed, all but the focused tile dims.");
-        row("Turn Off After", minutes(S.idle_off_ms, IDLE_OFF_MS, v2, sizeof v2), ACT_OFF, 0, 0,
-            "Then the screen fades to black. A key wakes it.");
-        row("Pixel Shift", S.orbit_off ? "Off" : "On", ACT_ORBIT, 0, 0, "The picture moves a pixel every minute.");
-        row("Calm Colours", S.vivid_covers ? "Off" : "On", ACT_CALM, 0, 0, "Dark app backgrounds, so ambient lights stay calm.");
-        row("Top Shelf", S.shelf_still ? "Stays Still" : "Turns Pages", ACT_SHELF, 0, 0,
-            "A new title every 10 seconds, or only when you ask.");
-        row("Top Shelf Details", S.shelf_details == SHELF_DETAILS_OFF ? "Off" :
-            S.shelf_details == SHELF_DETAILS_COMPACT ? "Compact" : "Full", ACT_SHELF_DETAILS, 0, 0,
-            "Off: open hint. Compact: genre and rating. Full: synopsis.");
+        row(T("Dim After"), minutes(S.idle_dim_ms, IDLE_DIM_MS, v, sizeof v), ACT_DIM, 0, 0,
+            T("With no key pressed, all but the focused tile dims."));
+        row(T("Turn Off After"), minutes(S.idle_off_ms, IDLE_OFF_MS, v2, sizeof v2), ACT_OFF, 0, 0,
+            T("Then the screen fades to black. A key wakes it."));
+        row(T("Pixel Shift"), S.orbit_off ? T("Off") : T("On"), ACT_ORBIT, 0, 0, T("The picture moves a pixel every minute."));
+        row(T("Calm Colours"), S.vivid_covers ? T("Off") : T("On"), ACT_CALM, 0, 0, T("Dark app backgrounds, so ambient lights stay calm."));
+        row(T("Top Shelf"), S.shelf_still ? T("Stays Still") : T("Turns Pages"), ACT_SHELF, 0, 0,
+            T("A new title every 10 seconds, or only when you ask."));
+        row(T("Top Shelf Details"), S.shelf_details == SHELF_DETAILS_OFF ? T("Off") :
+            S.shelf_details == SHELF_DETAILS_COMPACT ? T("Compact") : T("Full"), ACT_SHELF_DETAILS, 0, 0,
+            T("Off: open hint. Compact: genre and rating. Full: synopsis."));
         break;
     case PAGE_ICONS: {
-        static const char *const about[] = { "Each app\xE2\x80\x99s own colours.", "Each logo on a dark tile.",
-                                             "Frosted glass, with white logos.", "Glass in a colour, with the logo in a pale tint of it." };
+        static const char *const about[] = { TN("Each app\xE2\x80\x99s own colours."), TN("Each logo on a dark tile."),
+                                             TN("Frosted glass, with white logos."), TN("Glass in a colour, with the logo in a pale tint of it.") };
         for (int l = LOOK_DEFAULT; l <= LOOK_TINTED; l++) {
-            sheet_add(LOOK_NAME[l], ACT_ICON_LOOK, l, 0);
+            sheet_add(T(LOOK_NAME[l]), ACT_ICON_LOOK, l, 0);
             S.sheet.it[S.sheet.n - 1].check = S.icon_look == l;
-            settings_desc(about[l]);
+            settings_desc(T(about[l]));
         }
         if (S.icon_look == LOOK_TINTED) {
-            settings_row(TINTS[S.icon_tint].name, "", ACT_ICON_TINT, 0, 0, 0);
+            settings_row(T(TINTS[S.icon_tint].name), "", ACT_ICON_TINT, 0, 0, 0);
             S.sheet.it[S.sheet.n - 1].swatches = 1;
-            settings_desc("Left and Right pick another colour.");
+            settings_desc(T("Left and Right pick another colour."));
         }
         break;
     }
     case PAGE_CC:
-        row("Blur Over Video", S.cc_blur_video ? "On" : "Off", ACT_CC_BLUR_VIDEO, 0, 0,
-            "Pauses PicCap while the Control Center is open.");
-        sheet_body("Over other apps, the Control Center\xE2\x80\x99s glass blurs what\xE2\x80\x99s behind it.\n"
-                   "The TV captures video for one app at a time, and PicCap has it:\n"
-                   "Blur Over Video pauses PicCap while the Control Center is open,\n"
-                   "so its glass can blur the video too.");
+        row(T("Blur Over Video"), S.cc_blur_video ? T("On") : T("Off"), ACT_CC_BLUR_VIDEO, 0, 0,
+            T("Pauses PicCap while the Control Center is open."));
+        sheet_body(T("Over other apps, the Control Center\xE2\x80\x99s glass blurs what\xE2\x80\x99s behind it.\n"
+                     "The TV captures video for one app at a time, and PicCap has it:\n"
+                     "Blur Over Video pauses PicCap while the Control Center is open,\n"
+                     "so its glass can blur the video too."));
         break;
     case PAGE_GENERAL:
-        row("Sounds", S.sounds_off ? "Off" : "On", ACT_SOUNDS, 0, 0, "A soft tick when focus moves.");
-        row("Clock", S.clock24 ? "24-Hour" : "12-Hour", ACT_CLOCK, 0, 0, "The clock at the top right.");
+        row(T("Sounds"), S.sounds_off ? T("Off") : T("On"), ACT_SOUNDS, 0, 0, T("A soft tick when focus moves."));
+        row(T("Clock"), S.clock24 ? T("24-Hour") : T("12-Hour"), ACT_CLOCK, 0, 0, T("The clock at the top right."));
         if (S.nhidden) {
             snprintf(v, sizeof v, "%d", S.nhidden);
-            row("Hidden Apps", v, ACT_HIDDEN, 0, 1, "Apps you\xE2\x80\x99ve hidden, to show them again.");
+            row(T("Hidden Apps"), v, ACT_HIDDEN, 0, 1, T("Apps you\xE2\x80\x99ve hidden, to show them again."));
         }
         break;
     case PAGE_ACCESS:
-        row("Reduce Motion", S.reduce_motion ? "On" : "Off", ACT_REDUCE_MOTION, 0, 0,
-            "Menus appear in place, without growing or sliding.");
-        row("Reduce Transparency", S.reduce_transparency ? "On" : "Off", ACT_REDUCE_TRANSPARENCY, 0, 0,
-            "Glass is less see-through, so text stands out.");
+        row(T("Reduce Motion"), S.reduce_motion ? T("On") : T("Off"), ACT_REDUCE_MOTION, 0, 0,
+            T("Menus appear in place, without growing or sliding."));
+        row(T("Reduce Transparency"), S.reduce_transparency ? T("On") : T("Off"), ACT_REDUCE_TRANSPARENCY, 0, 0,
+            T("Glass is less see-through, so text stands out."));
         break;
     case PAGE_ACCOUNTS:
         if (S.rail_stremio || stremio_installed())
-            row("Stremio", S.rail_stremio ? "Signed In" : "Not Signed In", S.rail_stremio ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, SRC_STREMIO, 0,
-                "What you\xE2\x80\x99re partway through, with your Trakt progress.");
+            row("Stremio", S.rail_stremio ? T("Signed In") : T("Not Signed In"), S.rail_stremio ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, SRC_STREMIO, 0,
+                T("What you\xE2\x80\x99re partway through, with your Trakt progress."));
         if (S.origin_paired || app_by_id(STREMIO_ORIGIN_APP)) /* (paired, its titles play from their start too) */
-            row("Stremio Origin", S.origin_paired ? "Paired" : "Not Paired", S.origin_paired ? ACT_ACCOUNT_ASK : ACT_SO_PAIR,
-                ACCOUNT_STREMIO_ORIGIN, 0, "Play From Beginning, on a title in its Top Shelf.");
-        row("Trakt", S.trakt_connected ? "Connected" : S.trakt_configured ? "Not Connected" : "Not Set Up",
+            row("Stremio Origin", S.origin_paired ? T("Paired") : T("Not Paired"), S.origin_paired ? ACT_ACCOUNT_ASK : ACT_SO_PAIR,
+                ACCOUNT_STREMIO_ORIGIN, 0, T("Play From Beginning, on a title in its Top Shelf."));
+        row("Trakt", S.trakt_connected ? T("Connected") : S.trakt_configured ? T("Not Connected") : T("Not Set Up"),
             S.trakt_connected ? ACT_ACCOUNT_ASK : S.trakt_configured ? ACT_TRAKT_LINK : ACT_KEYS, SRC_COUNT, 0, /* SRC_COUNT: Trakt */
-            "Paused playback, in Stremio\xE2\x80\x99s Top Shelf.");
+            T("Paused playback, in Stremio\xE2\x80\x99s Top Shelf."));
         for (int src = SRC_JELLYFIN; src < SRC_COUNT; src++)
             if (S.src_connected[src] || source_installed(src))
-                row(SRC_NAME[src], S.src_connected[src] ? "Connected" : "Not Connected",
-                    S.src_connected[src] ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, src, 0, "What you\xE2\x80\x99re partway through on your server.");
+                row(SRC_NAME[src], S.src_connected[src] ? T("Connected") : T("Not Connected"),
+                    S.src_connected[src] ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, src, 0, T("What you\xE2\x80\x99re partway through on your server."));
         if (S.youtube_connected || app_by_id(YOUTUBE_APP)) /* its Google client first: the keys page */
-            row("YouTube", S.youtube_connected ? "Connected" : S.youtube_configured ? "Not Connected" : "Not Set Up",
+            row("YouTube", S.youtube_connected ? T("Connected") : S.youtube_configured ? T("Not Connected") : T("Not Set Up"),
                 S.youtube_connected ? ACT_ACCOUNT_ASK : S.youtube_configured ? ACT_YOUTUBE_LINK : ACT_KEYS, ACCOUNT_YOUTUBE, 0,
-                "New videos from your subscriptions, in YouTube\xE2\x80\x99s Top Shelf.");
-        row("TMDB", S.tmdb_configured ? "Set Up" : "Not Set Up", ACT_KEYS, 0, 0, "What\xE2\x80\x99s popular on your streaming apps.");
-        sheet_body("Each app\xE2\x80\x99s Continue Watching, or what\xE2\x80\x99s popular on it,\nshows when you focus it in the top row.");
+                T("New videos from your subscriptions, in YouTube\xE2\x80\x99s Top Shelf."));
+        row("TMDB", S.tmdb_configured ? T("Set Up") : T("Not Set Up"), ACT_KEYS, 0, 0, T("What\xE2\x80\x99s popular on your streaming apps."));
+        sheet_body(T("Each app\xE2\x80\x99s Continue Watching, or what\xE2\x80\x99s popular on it,\nshows when you focus it in the top row."));
         break;
     case PAGE_TV:
         for (int i = 0; i < S.nsettings && S.sheet.n < MAX_SHEET - 1; i++) {
@@ -221,23 +223,24 @@ void settings_page(int page, int index)
         }
         break;
     case PAGE_ABOUT: { /* (its notices are a sheet of their own, Acknowledgements: a page's words are SHEET_BODY_LINES lines at most) */
-        char keys[64] = "Every remote key so far is one Home+ knows.";
-        if (S.last_unknown_key) snprintf(keys, sizeof keys, "Last remote key Home+ ignored: %d", S.last_unknown_key);
-        char about[300];
-        snprintf(about, sizeof about, "Home+ %s, %s\n%s\nMIT licence \xC2\xB7 github.com/pbalazaar/home-plus",
-                 S.svc_version[0] ? S.svc_version : "\xE2\x80\x93",
-                 S.svc_elevated ? "set up with Homebrew Channel" : "not set up yet", keys);
+        char home[240], keys[240], about[800]; /* three lines: Home+, the remote, the licence */
+        const char *version = S.svc_version[0] ? S.svc_version : "\xE2\x80\x93";
+        if (S.svc_elevated) snprintf(home, sizeof home, T("Home+ %s, set up with Homebrew Channel"), version);
+        else snprintf(home, sizeof home, T("Home+ %s, not set up yet"), version);
+        if (S.last_unknown_key) snprintf(keys, sizeof keys, T("Last remote key Home+ ignored: %d"), S.last_unknown_key);
+        else snprintf(keys, sizeof keys, "%s", T("Every remote key so far is one Home+ knows."));
+        snprintf(about, sizeof about, "%s\n%s\n%s", home, keys, T("MIT licence \xC2\xB7 github.com/pbalazaar/home-plus"));
         sheet_body(about);
-        settings_row("Check for Updates", S.svc_version, ACT_UPDATE_CHECK, 0, 1, 0);
-        settings_desc("Check for a newer Home+ release.");
-        settings_row("Automatic Update Checks", S.updates_automatic ? "On" : "Off", ACT_UPDATE_AUTO, 0, 0, 0);
-        settings_desc("Check daily. Updates are installed in the Homebrew Channel.");
+        settings_row(T("Check for Updates"), S.svc_version, ACT_UPDATE_CHECK, 0, 1, 0);
+        settings_desc(T("Check for a newer Home+ release."));
+        settings_row(T("Automatic Update Checks"), S.updates_automatic ? T("On") : T("Off"), ACT_UPDATE_AUTO, 0, 0, 0);
+        settings_desc(T("Check daily. Updates are installed in the Homebrew Channel."));
         /* for a phone: a QR code each (actions.c), Home+'s page and the form for a report from this TV */
-        row("Home+ on GitHub", "", ACT_ABOUT_CODE, 0, 1, "The guide, the source and new releases, on your phone.");
-        row("Compatibility Report", "", ACT_ABOUT_CODE, 1, 1, "Say how Home+ runs on this TV, from your phone.");
-        row("Acknowledgements", "", ACT_ABOUT_NOTICES, 0, 1, "Notices for the services Home+ works with.");
-        settings_row("Remove Home+", "", ACT_REMOVE_ASK, 0, 1, 1);
-        settings_desc("Undoes everything Home+ set up, then uninstalls it.");
+        row(T("Home+ on GitHub"), "", ACT_ABOUT_CODE, 0, 1, T("The guide, the source and new releases, on your phone."));
+        row(T("Compatibility Report"), "", ACT_ABOUT_CODE, 1, 1, T("Say how Home+ runs on this TV, from your phone."));
+        row(T("Acknowledgements"), "", ACT_ABOUT_NOTICES, 0, 1, T("Notices for the services Home+ works with."));
+        settings_row(T("Remove Home+"), "", ACT_REMOVE_ASK, 0, 1, 1);
+        settings_desc(T("Undoes everything Home+ set up, then uninstalls it."));
         break;
     }
     }

@@ -22,7 +22,7 @@ void on_media_signin(Result *r)
     int code_shown = S.sheet.open && S.sheet.page == PAGE_SIGNIN && S.signin_for == src;
     if (o && cJSON_IsTrue(cJSON_GetObjectItem(o, "connected"))) {
         char msg[64];
-        snprintf(msg, sizeof msg, "%s connected", SRC_NAME[src]);
+        snprintf(msg, sizeof msg, T("%s connected"), SRC_NAME[src]);
         S.media_poll = 0;
         S.src_connected[src] = 1;
         if (code_shown) signin_close();
@@ -31,16 +31,16 @@ void on_media_signin(Result *r)
     } else if (cJSON_IsObject(pend)) {
         if (r->tag == TAG_MEDIA_LINK) { /* the code, big, with where to enter it */
             char title[64];
-            snprintf(title, sizeof title, "Connect %s", SRC_NAME[src]);
+            snprintf(title, sizeof title, T("Connect %s"), SRC_NAME[src]);
             sheet_open(title);
             S.toast_until = SDL_GetTicks(); /* "Asking for a code…": the sheet takes over */
             const char *qr = jstr(pend, "qr");
             if (src == SRC_JELLYFIN) {
-                sheet_body("In any Jellyfin app you\xE2\x80\x99re signed in to, open\n"
-                           "Settings \xE2\x86\x92 Quick Connect and enter this code:");
+                sheet_body(T("In any Jellyfin app you\xE2\x80\x99re signed in to, open\n"
+                             "Settings \xE2\x86\x92 Quick Connect and enter this code:"));
             } else {
-                char body[200];
-                snprintf(body, sizeof body, "Scan this with your phone, or go to %s\nand enter the code below.", jstr(pend, "url"));
+                char body[400];
+                snprintf(body, sizeof body, T("Scan this with your phone, or go to %s\nand enter the code below."), jstr(pend, "url"));
                 sheet_body(body);
             }
             if (qr[0]) { /* room for it now; the picture follows */
@@ -50,7 +50,7 @@ void on_media_signin(Result *r)
             }
             tex_free(&S.sheet_big);
             S.sheet_big = text_render(S.f_bold, 96, jstr(pend, "code"), 0, &S.sheet_big_w, &S.sheet_big_h);
-            sheet_add("Cancel", ACT_UP, 0, 0);
+            sheet_add(T("Cancel"), ACT_UP, 0, 0);
             S.sheet.page = PAGE_SIGNIN;
             S.signin_for = src;
             if (S.at_page == PAGE_ACCOUNTS || S.at_page == PAGE_WELCOME) /* Cancel goes back there; from an app's options it closes */
@@ -61,8 +61,8 @@ void on_media_signin(Result *r)
         S.media_poll = 0;
         if (code_shown) signin_close();
         if (err[0]) toast(err, 7000);
-        else if (r->tag == TAG_MEDIA_LINK) toast("Couldn\xE2\x80\x99t start the sign-in. Try again.", 5000);
-        else if (code_shown) toast("The code expired. Try again.", 5000);
+        else if (r->tag == TAG_MEDIA_LINK) toast(T("Couldn\xE2\x80\x99t start the sign-in. Try again."), 5000);
+        else if (code_shown) toast(T("The code expired. Try again."), 5000);
     }
     cJSON_Delete(o);
 }
@@ -72,7 +72,7 @@ void on_trakt_signin(Result *r)
 {
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     if (!o) {
-        if (r->tag == TAG_TRAKT_LINK) toast("Trakt isn\xE2\x80\x99t set up yet. The README\xE2\x80\x99s Trakt section says how.", 7000);
+        if (r->tag == TAG_TRAKT_LINK) toast(T("Trakt isn\xE2\x80\x99t set up yet. The README\xE2\x80\x99s Trakt section says how."), 7000);
         S.trakt_poll = 0;
         return;
     }
@@ -82,27 +82,27 @@ void on_trakt_signin(Result *r)
         S.trakt_poll = 0;
         S.trakt_connected = 1;
         if (S.sheet.open && S.sheet_big) signin_close();
-        toast("Trakt connected", 3000);
+        toast(T("Trakt connected"), 3000);
         rail_request(SRC_STREMIO);
     } else if (cJSON_IsObject(pend)) {
         if (r->tag == TAG_TRAKT_LINK) {
             /* show the code big, like tvOS sign-in screens */
             char title[160];
-            snprintf(title, sizeof title, "On your phone, go to %s and enter", jstr(pend, "url"));
+            snprintf(title, sizeof title, T("On your phone, go to %s and enter"), jstr(pend, "url"));
             sheet_open(title);
             tex_free(&S.sheet_big);
             S.sheet_big = text_render(S.f_bold, 96, jstr(pend, "code"), 0, &S.sheet_big_w, &S.sheet_big_h);
             if (S.at_page == PAGE_WELCOME) { /* Cancel and Back go back to the welcome step */
-                sheet_add("Cancel", ACT_UP, 0, 0);
+                sheet_add(T("Cancel"), ACT_UP, 0, 0);
                 S.sheet.page = PAGE_SIGNIN, S.sheet.parent = PAGE_WELCOME, S.sheet.parent_index = S.at_index;
             } else {
-                sheet_add("Cancel", ACT_CANCEL, 0, 0);
+                sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
             }
         }
         S.trakt_poll = SDL_GetTicks() + 3000;
     } else {
         S.trakt_poll = 0;
-        if (r->tag == TAG_TRAKT_LINK) toast("Trakt sign-in didn\xE2\x80\x99t start. Check the Client ID (see README).", 6000);
+        if (r->tag == TAG_TRAKT_LINK) toast(T("Trakt sign-in didn\xE2\x80\x99t start. Check the Client ID (see README)."), 6000);
     }
     cJSON_Delete(o);
 }
@@ -122,19 +122,19 @@ void on_youtube_signin(Result *r)
     if (o && S.youtube_connected) {
         S.youtube_poll = 0;
         if (code_shown) signin_close();
-        toast("YouTube connected", 3000);
+        toast(T("YouTube connected"), 3000);
         /* its Top Shelf: your subscriptions, once the service has them (it says so: the "featured" event) */
         for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
     } else if (cJSON_IsObject(pend)) {
         if (r->tag == TAG_YOUTUBE_LINK) { /* the code, big, with where to enter it */
-            sheet_open("Connect YouTube");
+            sheet_open(T("Connect YouTube"));
             S.toast_until = SDL_GetTicks(); /* "Asking Google for a code…": the sheet takes over */
-            char body[200];
-            snprintf(body, sizeof body, "On your phone or computer, go to %s\nand enter this code:", jstr(pend, "url"));
+            char body[400];
+            snprintf(body, sizeof body, T("On your phone or computer, go to %s\nand enter this code:"), jstr(pend, "url"));
             sheet_body(body);
             tex_free(&S.sheet_big);
             S.sheet_big = text_render(S.f_bold, 96, jstr(pend, "code"), 0, &S.sheet_big_w, &S.sheet_big_h);
-            sheet_add("Cancel", ACT_UP, 0, 0);
+            sheet_add(T("Cancel"), ACT_UP, 0, 0);
             S.sheet.page = PAGE_SIGNIN;
             S.signin_for = ACCOUNT_YOUTUBE;
             if (S.at_page == PAGE_ACCOUNTS) /* Cancel goes back there */
@@ -145,8 +145,8 @@ void on_youtube_signin(Result *r)
         S.youtube_poll = 0;
         if (code_shown) signin_close();
         if (err[0]) toast(err, 7000);
-        else if (r->tag == TAG_YOUTUBE_LINK) toast("Couldn\xE2\x80\x99t start the sign-in. Try again.", 5000);
-        else if (code_shown) toast("The code expired. Try again.", 5000);
+        else if (r->tag == TAG_YOUTUBE_LINK) toast(T("Couldn\xE2\x80\x99t start the sign-in. Try again."), 5000);
+        else if (code_shown) toast(T("The code expired. Try again."), 5000);
     }
     cJSON_Delete(o);
 }
@@ -167,22 +167,23 @@ void on_keys(Result *r)
 {
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     if (!o || !cJSON_IsTrue(cJSON_GetObjectItem(o, "open"))) {
-        char msg[200];
-        snprintf(msg, sizeof msg, "Couldn\xE2\x80\x99t open the keys page%s%s", o && jstr(o, "errorText")[0] ? ": " : "",
-                 o ? jstr(o, "errorText") : "");
+        char msg[400];
+        const char *why = o ? jstr(o, "errorText") : "";
+        if (why[0]) snprintf(msg, sizeof msg, T("Couldn\xE2\x80\x99t open the keys page: %s"), why);
+        else snprintf(msg, sizeof msg, "%s", T("Couldn\xE2\x80\x99t open the keys page"));
         toast(msg, 6000);
         cJSON_Delete(o);
         return;
     }
     cJSON_Delete(o);
     int parent = S.at_page == PAGE_ACCOUNTS || S.at_page == PAGE_WELCOME ? S.at_page : 0, parent_index = S.at_index;
-    sheet_open("Add Keys on Your Phone");
-    sheet_body("Scan this with your phone, on the same network as the TV,\n"
-               "and paste your keys for TMDB, Trakt or YouTube.");
+    sheet_open(T("Add Keys on Your Phone"));
+    sheet_body(T("Scan this with your phone, on the same network as the TV,\n"
+                 "and paste your keys for TMDB, Trakt or YouTube."));
     S.qr_gen++;
     S.sheet_qr_s = 360;
     net_get_image("/api/keys/qr", TAG_QR, 0, S.qr_gen, 0, 0, 0, PRIO_NOW);
-    sheet_add("Cancel", ACT_UP, 0, 0);
+    sheet_add(T("Cancel"), ACT_UP, 0, 0);
     S.sheet.page = PAGE_KEYS; /* Cancel and Back close the page, and go back to where it was opened */
     S.sheet.parent = parent, S.sheet.parent_index = parent_index;
 }
@@ -203,7 +204,7 @@ void on_keys_status(Result *r)
     if (S.sheet.open && S.sheet.page == PAGE_KEYS) {
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index); /* its row says so now */
         else sheet_dismiss();
-        toast("Keys saved", 3000);
+        toast(T("Keys saved"), 3000);
     }
 }
 

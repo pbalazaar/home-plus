@@ -137,7 +137,7 @@ enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_COUNT };
 
 /* A control on show: what the service says it is, and where it's placed (cc_pack) */
 typedef struct {
-    char id[24], kind[8], title_s[48], name_s[48], value_s[72]; /* name: the whole one (the tile's may be short) */
+    char id[24], kind[8], title_s[96], name_s[96], value_s[120]; /* name: the whole one (the tile's may be short) */
     int icon, units, on, stateful, available; /* units: 1 Small, 2 Wide, 4 Large; stateful: it can be off */
     int col, row, w, h;              /* on the grid; row -1: no room for it */
     Tex *title, *value;
@@ -160,12 +160,12 @@ enum { SHELF_DETAILS_OFF, SHELF_DETAILS_COMPACT, SHELF_DETAILS_FULL };
 static const struct {
     const char *name;
     Uint8 rgb[3];
-} TINTS[] = { { "Red", { 255, 69, 58 } },    { "Orange", { 255, 159, 10 } }, { "Yellow", { 255, 214, 10 } },
-              { "Green", { 48, 209, 88 } },  { "Teal", { 64, 200, 224 } },   { "Blue", { 10, 132, 255 } },
-              { "Indigo", { 94, 92, 230 } }, { "Purple", { 191, 90, 242 } }, { "Pink", { 255, 55, 95 } },
-              { "Graphite", { 142, 142, 147 } } };
+} TINTS[] = { { TN("Red"), { 255, 69, 58 } },    { TN("Orange"), { 255, 159, 10 } }, { TN("Yellow"), { 255, 214, 10 } },
+              { TN("Green"), { 48, 209, 88 } },  { TN("Teal"), { 64, 200, 224 } },   { TN("Blue"), { 10, 132, 255 } },
+              { TN("Indigo"), { 94, 92, 230 } }, { TN("Purple"), { 191, 90, 242 } }, { TN("Pink"), { 255, 55, 95 } },
+              { TN("Graphite"), { 142, 142, 147 } } };
 #define NTINTS (int)(sizeof TINTS / sizeof TINTS[0])
-static const char *const LOOK_NAME[] = { "Default", "Dark", "Clear", "Tinted" };
+static const char *const LOOK_NAME[] = { TN("Default"), TN("Dark"), TN("Clear"), TN("Tinted") };
 #define TINT_INDIGO 6
 /* the top bar: the clock capsule, with Settings in the circle at its end (Recents is
  * Back on the first app, or Red; Inputs are the remote's Input key) */
@@ -196,7 +196,7 @@ typedef struct {
 /* A title in the Top Shelf carousel: Continue Watching, or popular on a streaming service */
 typedef struct {
     char id[64], type[16], name[200], bg[40], logo[40], genre[64], overview[512];
-    char note[64]; /* what the service says after the rest (a video's length and age: "13 min  ·  3 hours ago") */
+    char note[120]; /* what the service says after the rest (a video's length and age: "13 min  ·  3 hours ago") */
     float progress, rating;
     int season, episode, remaining, year;
     Tex *bg_tex, *logo_tex, *title_tex, *title2_tex, *meta_tex, *resume_tex, *overview_tex[OVERVIEW_LINES]; /* title2: a long one's second line */
@@ -285,7 +285,7 @@ typedef struct {
     RailItem rail[MAX_RAIL];      /* the Top Shelf carousel */
     int nrail, rail_connected, rail_index, rail_generation;
     char rail_app[ID_LEN];        /* SRC_FEATURED: whose popular titles */
-    char rail_says[2 * ID_LEN + 48]; /* its heading and what OK opens, as their texts were made */
+    char rail_says[2 * ID_LEN + 112]; /* its heading and what OK opens, as their texts were made */
     Uint32 rail_next;             /* when it turns to its next title (0: it isn't turning) */
     int feat_req, tmdb_configured; /* the app whose titles are on the way (-1: none); TMDB set up */
     int rail_trending;            /* SRC_FEATURED: what's trending, not what's on the app */
@@ -459,10 +459,10 @@ typedef struct {
         int n, plus_col, plus_row;   /* the + slot's place (row -1: no room) */
         Tex *glyph[ICON_COUNT], *glyph_big[ICON_COUNT]; /* glyphs, at 64 px, and at 128 for Large */
         float plus_s, plus_v, reset_s, reset_v; /* while editing: the + slot's and Reset's focus */
-        struct { char id[24], title[48], group[24], sizes[4]; int available, placed, pinned, icon; } cat[MAX_CAT];
+        struct { char id[24], title[96], group[64], sizes[4]; int available, placed, pinned, icon; } cat[MAX_CAT];
         int ncat;
         struct { char app[ID_LEN], name[120]; int plugged; } inputs[12];
-        struct { char id[32], name[48]; } modes[24]; /* the picture modes this input offers now */
+        struct { char id[32], name[96]; } modes[24]; /* the picture modes this input offers now */
         int nmodes, mode, marquee;   /* mode: the one on (-1 unknown); marquee: a long value is scrolling */
         Uint32 focus_at;             /* when the focused control got focus: its long value scrolls from then */
         int ran;                     /* the control whose `run` is on its way (-1 none) */
@@ -502,7 +502,7 @@ static const char *const SRC_NAME[SRC_COUNT] = { "", "Stremio", "Jellyfin", "Ple
 enum { OPEN_SETTINGS = 1, OPEN_RECENTS, OPEN_ACCESSIBILITY, OPEN_GENERAL, OPEN_ACCOUNTS, OPEN_ABOUT, OPEN_UPDATES };
 
 /* OK on a card: an app can't be sent to its title, so a toast over it says where the title is (its name, the app's) */
-#define CONTINUE_HINT "\xE2\x80\x9C%s\xE2\x80\x9D is in %s\xE2\x80\x99s Continue Watching"
+#define CONTINUE_HINT TN("\xE2\x80\x9C%s\xE2\x80\x9D is in %s\xE2\x80\x99s Continue Watching")
 
 /* Tinted's colours on their row in App Tiles: swatch i's centre, the row's right end like a value's */
 #define SWATCH_D 34
