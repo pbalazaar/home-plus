@@ -43,6 +43,12 @@ if (process.env.HOMEPLUS_PREVIEW_PREFS) {
   cfg.prefs = JSON.parse(process.env.HOMEPLUS_PREVIEW_PREFS);
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
+// HOMEPLUS_PREVIEW_LANGUAGE: the language Home+ is set to (a tag; its file is in HOMEPLUS_LOCALES_DIR)
+if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  cfg.language = process.env.HOMEPLUS_PREVIEW_LANGUAGE;
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+}
 // The service as it runs on the TV: elevated (root), whoever runs the preview.
 // HOMEPLUS_PREVIEW_CC: a Control Center list to start with, as JSON ([{"id":...,"size":...}])
 if (process.env.HOMEPLUS_PREVIEW_CC) {

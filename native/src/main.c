@@ -229,6 +229,7 @@ static int load_assets(void)
 {
     char *base = SDL_GetBasePath();
     char path[1024];
+    lang_start(base ? base : "./"); /* the language the service last said, before the first text is made */
     snprintf(path, sizeof path, "%sassets/fonts/Inter-Medium.ttf", base ? base : "./");
     S.f_medium = font_load(path);
     snprintf(path, sizeof path, "%sassets/fonts/Inter-SemiBold.ttf", base ? base : "./");

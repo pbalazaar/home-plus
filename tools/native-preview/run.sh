@@ -3,6 +3,8 @@
 # HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
+# HOMEPLUS_PREVIEW_LANGUAGE=<tag>: the screens in that language, into a folder that isn't preview/. qps is the
+#   test language (tools/locales.mjs pseudo): every text of Home+'s in brackets, accented, and a third longer.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -11,8 +13,20 @@ OUT=$(mkdir -p "$OUT" && cd "$OUT" && pwd)
 ASSETS=${TMPDIR:-/tmp}/homeplus-native-preview
 # the service writes its API token here and the launcher reads it (on the TV: the app folder)
 export HOMEPLUS_TOKEN_FILE=${TMPDIR:-/tmp}/homeplus-api-token
+# ...and the language in use, which the launcher reads as it starts
+export HOMEPLUS_LANGUAGE_FILE=${TMPDIR:-/tmp}/homeplus-language
 # ...and its config goes here, so no root is needed
 export HOMEPLUS_CONFIG_DIR=${TMPDIR:-/tmp}/homeplus-preview-config
+if [ -n "${HOMEPLUS_PREVIEW_LANGUAGE:-}" ]; then # the harness puts it in config.json; both read its file from here
+  if [ "$OUT" = "$ROOT/preview" ]; then
+    echo "HOMEPLUS_PREVIEW_LANGUAGE: preview/ keeps the English pictures. Name another folder with HOMEPLUS_PREVIEW_OUT." >&2; exit 1
+  fi
+  export HOMEPLUS_LOCALES_DIR="$ROOT/native/assets/locales"
+  if [ "$HOMEPLUS_PREVIEW_LANGUAGE" = qps ]; then # made here: it's no language to ship
+    export HOMEPLUS_LOCALES_DIR=${TMPDIR:-/tmp}/homeplus-preview-locales
+    node "$ROOT/tools/locales.mjs" pseudo "$HOMEPLUS_LOCALES_DIR" >/dev/null
+  fi
+fi
 python3 "$HERE/make-assets.py" "$ASSETS" "$ROOT/native/assets/fonts/Inter-Bold.ttf" > "$ASSETS.apps" && mv "$ASSETS.apps" "$ASSETS/apps.txt"
 make -s -C "$ROOT/native"
 service() { # start the harness service with the given environment
@@ -27,7 +41,7 @@ chooser() { # the harness service, with Home Chooser installed beside Home+ on a
   echo 'Rockhopper release 9.2.1-1 (preview)' > "$APPS/starfish-release"
   service "$@" HOMEPLUS_APP_DIR="$APPS/com.github.pbalazaar.homeplus" HOMEPLUS_STARFISH_RELEASE="$APPS/starfish-release"
 }
-trap 'kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps"' EXIT
+trap 'kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps" "${TMPDIR:-/tmp}/homeplus-preview-locales"' EXIT
 service HOMEPLUS_PREVIEW=1
 # Prefer a real GLES2 renderer (Mesa under Xvfb) so the glass effects show, like on the TV.
 if command -v xvfb-run >/dev/null; then
