@@ -1,0 +1,76 @@
+/* Home+ native: the language in use. The service decides it (the TV's menu language, or the one picked in
+ * Settings) and says it in /api/status, /api/language and the event "language"; lang.c holds its texts. A change is
+ * taken where Home+ is, without starting again: every text it keeps is let go and made again, and what the service
+ * words is asked for again (docs/plans/2026-12-09-ui-languages-design.md). */
+#include <stdio.h>
+#include <string.h>
+
+#include "home.h"
+
+void language_ask(void) { net_get_json("/api/language", TAG_LANGUAGE, 0, 0); }
+
+/* Everything said in the language before goes: made again now (a sheet on show), or as it's next drawn. */
+static void language_changed(void)
+{
+    home_texts();
+    shelf_language();
+    tex_free(&S.cc.edit_hint), tex_free(&S.cc.move_hint), tex_free(&S.cc.no_room), tex_free(&S.cc.reset); /* (made as drawn) */
+    cc_problem(NULL);
+    if (S.cc.list == 1 || S.cc.list == 2) cc_list_texts();
+    else if (S.cc.list == 3) S.cc.list = 0; /* the gallery's names are the service's: back to the controls */
+    S.clock_min = -1; /* AM and PM */
+    tex_free(&S.toast_tex);
+    tex_free(&S.launch_tex); /* (the tile says its name meanwhile) */
+    if (S.sheet.open) { /* Settings, the welcome steps and the set-up screen are made again where they are; others close */
+        if (S.sheet.page == PAGE_WELCOME) {
+            welcome_page(S.sheet.index);
+        } else if (S.sheet.split) {
+            int parent_index = S.sheet.parent_index;
+            settings_page(S.sheet.page, S.sheet.page == PAGE_MAIN ? S.sheet.cat : S.sheet.index);
+            S.sheet.parent_index = parent_index;
+        } else if (S.sheet.locked) {
+            setup_again();
+        } else {
+            sheet_dismiss();
+        }
+    }
+    if (S.setup != SETUP_DONE) return; /* (set up, Home+ asks for all of it: request_data) */
+    /* what the service words, in this language: the Top Shelf's titles (an app's own as it's next on show), the
+     * Control Center's controls, LG's settings, Home's reasons, the release notice */
+    rail_request(SRC_STREMIO);
+    if (want_source() > SRC_STREMIO) rail_request(want_source());
+    for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
+    net_get_json("/api/control", TAG_CONTROL, 1, 0);
+    net_get_json("/api/system", TAG_SYSTEM, 0, 0);
+    net_get_json("/api/home", TAG_HOME, 0, 0);
+    S.updates_poll = 0;
+}
+
+/* The tag of the language the service is in: Home+ takes it, if it isn't the one in use already. */
+void language_use(const char *tag)
+{
+    if (lang_use(tag)) language_changed();
+}
+
+/* /api/language's answer, to a question or a pick: the language in use, and what Settings lists */
+void on_language(Result *r)
+{
+    cJSON *o = r->status == 200 && r->body ? cJSON_Parse(r->body) : NULL, *v;
+    if (!o) {
+        if (r->kind == JOB_POST) toast(T("Couldn\xE2\x80\x99t save that"), 3500);
+        return;
+    }
+    char tag[16];
+    snprintf(tag, sizeof tag, "%s", jstr(o, "language"));
+    snprintf(S.language_picked, sizeof S.language_picked, "%s", jstr(o, "choice"));
+    S.nlanguages = 0;
+    cJSON_ArrayForEach(v, cJSON_GetObjectItem(o, "languages")) {
+        if (S.nlanguages >= MAX_LANGUAGES) break;
+        __typeof__(S.languages[0]) *l = &S.languages[S.nlanguages++];
+        snprintf(l->tag, sizeof l->tag, "%s", jstr(v, "tag"));
+        snprintf(l->name, sizeof l->name, "%s", jstr(v, "name"));
+        l->draft = strcmp(jstr(v, "status"), "checked") != 0; /* (no native speaker has read it) */
+    }
+    cJSON_Delete(o);
+    language_use(tag);
+}

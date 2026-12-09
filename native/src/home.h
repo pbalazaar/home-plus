@@ -7,7 +7,7 @@
  *   cc.c        the Control Center                          cc_list.c  its lists and gallery
  *   sheet.c     sheets (menus)                              settings.c Settings' pages
  *   actions.c   what sheets' buttons do                     recents.c  Recents (the App Switcher)
- *   updates.c   release notices
+ *   updates.c   release notices                             language.c the language in use, and a change of it
  *   setup.c     first run                                   accounts.c signing in (Stremio, Jellyfin, Plex, Trakt, YouTube)
  *   input.c     keys, the pointer, focus                    idle.c     the idle wait, OLED care, offscreen
  *   draw.c      shared drawing, the home screen             tiles.c    an icon's logo and cover
@@ -103,13 +103,14 @@
 #define MAX_APPS 128
 #define MAX_RAIL 16
 #define MAX_SHEET 64
+#define MAX_LANGUAGES 32
 #define ID_LEN 160
 
 enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, TAG_QR, TAG_ICON, TAG_ART, TAG_RAIL_LOGO, TAG_RAIL_BG, TAG_FEATURED, TAG_CONTROL, TAG_LAUNCH, TAG_RESUME, TAG_WAKE,
        TAG_SYSTEM, TAG_TRAKT_LINK, TAG_TRAKT_STATUS, TAG_RUNNING, TAG_CLOSED, TAG_HOME, TAG_HOME_SET, TAG_KEY_SET,
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
        TAG_PREFS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
-       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION };
+       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_COUNT };
@@ -413,6 +414,11 @@ typedef struct {
     int last_unknown_key;                    /* Settings -> About: what a remote sent that Home+ ignores */
     char svc_version[24];                    /* from /api/status */
     int svc_elevated;
+    /* the languages Home+ has (/api/language): English and each file's, under its own name, drafts marked; and the one
+     * picked in Settings ("auto": the TV's) */
+    struct { char tag[16], name[64]; int draft; } languages[MAX_LANGUAGES];
+    int nlanguages;
+    char language_picked[16];
     int ptr_press, ptr_dismiss;             /* the pointer's OK went down on something / outside a sheet */
     /* Which input is in charge. The remote's keys take over from the pointer: then the
      * pointer doesn't move focus, and its click (what OK sends while the cursor shows)
@@ -568,6 +574,7 @@ static inline float smooth01(float a, float b, float x)
 
 /* main.c */
 void request_data(void);
+void home_texts(void);
 void open_asked(int what);
 int update(float dt);
 
@@ -704,6 +711,7 @@ int rail_ready(int i);
 int carousel_coming(const App *a);
 void shelf_load(void);
 void shelf_set_details(int mode);
+void shelf_language(void);
 int shelf_jump(void);
 int shelf_complete(void);
 void update_page(float dt, int *anim);
@@ -736,6 +744,7 @@ void set_home_mode(const char *mode, int asked);
 void on_status(Result *r);
 void on_elevate(Result *r);
 void setup_retry_now(void);
+void setup_again(void);
 void welcome_page(int index);
 void welcome_next(void);
 void welcome_finish(void);
@@ -770,6 +779,11 @@ void updates_result(Result *r);
 void updates_action(Action act, int arg);
 void updates_keep(void);
 void updates_channel(void);
+
+/* language.c */
+void language_ask(void);
+void on_language(Result *r);
+void language_use(const char *tag);
 
 /* actions.c */
 void run_action(Action act, int arg, const char *id);

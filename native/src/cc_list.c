@@ -202,6 +202,8 @@ void draw_cc_gallery(float a, float in)
     if (!S.cc.gal_n) { /* nothing left to add */
         static Tex *none;
         static int nw, nh;
+        static unsigned seen; /* (made again in another language) */
+        if (lang_stale(&seen)) tex_free(&none);
         if (!none) none = text_render(S.f_medium, 20, T("Every control this TV has is placed."), 0, &nw, &nh);
         draw_text(none, nw, nh, x + (w - nw) / 2, y + GAL_HEAD + 14, (Uint8)(TEXT_SECONDARY * al / 255));
     }

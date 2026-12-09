@@ -139,6 +139,16 @@ int main(int argc, char **argv)
     if (system(locales)) return 2;
     file("language", "de");
     expect(lang_start(base) == 4, "start-up looks in the app's folder");
+
+    /* another language while Home+ runs: by its tag, in the folder start-up found */
+    unsigned seen = 0;
+    expect(lang_stale(&seen) && !lang_stale(&seen), "a text kept since another language is made again, once");
+    expect(!lang_use("de") && !lang_stale(&seen), "the language in use already: nothing changes");
+    expect(lang_use("en") && !strcmp(T("Off"), "Off") && !strcmp(lang_tag(), "en"), "English, by its tag");
+    expect(lang_stale(&seen) && !lang_use("en"), "what was made in German is made again; English again changes nothing");
+    expect(lang_use("de") && !strcmp(T("Off"), "Aus"), "German again, from the app's folder");
+    expect(!lang_use("pl") && !strcmp(T("Off"), "Aus"), "a language with no file: the one in use stays");
+    expect(!lang_use("../de") && !lang_use("") && !lang_use(NULL), "and so does a tag that isn't one");
     lang_clear();
 
     /* the placeholder rule, on the list the service's is tested with */

@@ -96,7 +96,10 @@ void on_status(Result *r)
     S.tmdb_configured = cJSON_IsTrue(cJSON_GetObjectItem(o, "tmdbConfigured"));
     cJSON *ob = cJSON_GetObjectItem(o, "onboarded");
     S.onboarded = ob ? cJSON_IsTrue(ob) : S.home_asked;
+    char language[16]; /* the one the service is in: the file it wrote may be older than this start */
+    snprintf(language, sizeof language, "%s", jstr(o, "language"));
     cJSON_Delete(o);
+    language_use(language);
     if (elevated) {
         setup_set(SETUP_DONE);
         request_data();
@@ -135,6 +138,12 @@ void on_elevate(Result *r)
         setup_set(SETUP_NO_HBC);
     else
         setup_set(SETUP_DENIED);
+}
+
+/* in another language: the set-up screen on show, made again (not while Home+ is being removed) */
+void setup_again(void)
+{
+    if (S.setup != SETUP_DONE && S.setup != SETUP_REMOVING && S.sheet.open && S.sheet.locked) setup_screen();
 }
 
 void setup_retry_now(void)

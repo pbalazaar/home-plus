@@ -1,6 +1,7 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about runs just that workflow.
+# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about|language runs just that
+#   workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
 # HOMEPLUS_PREVIEW_LANGUAGE=<tag>: the screens in that language, into a folder that isn't preview/. qps is the
@@ -114,6 +115,21 @@ assert(!acts.some(a => a.action === 'install'), 'release notices must never requ
 JS
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_KEEP_CONFIG=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_STARTUP=20
     shot updates-suppressed "" 3200
+    exit 0 ;;
+  language) # another language while Home+ runs: the stand-in TV's turns to the test language (marked checked here, so
+            # Automatic follows it), on the home screen and with Settings open on General. Home+ isn't started again.
+    LOCALES=${TMPDIR:-/tmp}/homeplus-preview-locales
+    node "$ROOT/tools/locales.mjs" pseudo "$LOCALES" >/dev/null
+    node -e 'const fs = require("fs"), l = JSON.parse(fs.readFileSync(process.argv[1])); l.status = "checked";
+             fs.writeFileSync(process.argv[1], JSON.stringify(l))' "$LOCALES/qps.json"
+    export HOMEPLUS_LOCALES_DIR="$LOCALES"
+    tv() { # its menu language: English, then the test language $1 ms after the service asked
+      echo "{\"getSystemSettings\":[[0,{\"settings\":{\"localeInfo\":{\"locales\":{\"UI\":\"en-US\"}}}}],[$1,{\"settings\":{\"localeInfo\":{\"locales\":{\"UI\":\"qps\"}}}}]]}"
+    }
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$(tv 3000)"
+    shot language-home "" 4500
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$(tv 6000)"
+    shot language-settings "UODDDDRODDD" 7500
     exit 0 ;;
   remote) shot remote "UODDDDROO" 4800; exit 0 ;;
   remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;
