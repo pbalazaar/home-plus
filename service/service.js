@@ -1727,18 +1727,88 @@ function writeForLauncher(name, standIn, text) {
 const writeToken = () => writeForLauncher('api-token', process.env.HOMEPLUS_TOKEN_FILE, TOKEN);
 let tokenWritten = writeToken();
 
-// The language Home+'s texts are in (service/lang.js): `language` in config.json names one of the files in the
-// app's assets/locales (HOMEPLUS_LOCALES_DIR: elsewhere); without it, or with a file that can't be used, they're
-// English. Its tag is written beside the token, as the token is and when it is: the launcher reads it before
-// it makes its first text (lang.c: lang_start), which is before it can ask.
+// The language Home+'s texts are in (service/lang.js): the one picked in Settings (`language` in config.json: the
+// tag of a file in the app's assets/locales, HOMEPLUS_LOCALES_DIR: elsewhere, or "en"), else the one the TV's menu
+// language gives ("auto", or nothing there), where a native speaker has checked it; else English. Its tag is
+// written beside the token, as the token is and when it is: the launcher reads it before it makes its first text
+// (lang.c: lang_start), which is before it can ask.
 const LOCALES_DIR = process.env.HOMEPLUS_LOCALES_DIR || path.join(APP_DIR, 'assets', 'locales');
 const writeLanguage = () => writeForLauncher('language', process.env.HOMEPLUS_LANGUAGE_FILE, lang.tag());
-function startLanguage() {
-  const wanted = readConfig().language;
-  if (typeof wanted === 'string' && wanted !== 'auto' && !lang.use(wanted, LOCALES_DIR)) log('language', wanted, 'has no file that can be used: English');
-  writeLanguage();
+let tvLanguage = ''; /* the TV's menu language as it says it ("de-DE"): nothing until it has (watchLanguage) */
+let noFileSaid = ''; /* the pick the log last said has no file */
+function languagePicked() {
+  const picked = readConfig().language;
+  return typeof picked === 'string' && picked ? picked : 'auto';
 }
-startLanguage();
+// Uses the language that's due now, and writes it for the launcher. True if it's another than before.
+function useLanguage() {
+  const picked = languagePicked(), before = lang.tag();
+  const wanted = lang.choose(picked, tvLanguage, lang.languages(LOCALES_DIR));
+  if (picked !== 'auto' && picked !== wanted && picked !== noFileSaid) {
+    noFileSaid = picked;
+    log('language', picked, 'has no file that can be used:', wanted === 'en' ? 'English' : wanted);
+  }
+  if (wanted !== before) lang.use(wanted, LOCALES_DIR);
+  writeLanguage();
+  return lang.tag() !== before;
+}
+useLanguage();
+
+// Another language than before (the TV's changed, or the pick in Settings): TMDB's titles are asked for again,
+// and the launcher is told, which then asks again for all it shows (an event it misses is made up when it next
+// asks for its data: /api/language).
+function languageChanged() {
+  log('Home+ is in', lang.tag(), 'now');
+  tmdb.forget();
+  emit('language');
+}
+
+// The TV's menu language, now and whenever it changes: LG's settingsservice says localeInfo.locales.UI, a tag
+// such as "de-DE". A TV that doesn't say leaves Automatic at English.
+let languageRefused = false;
+function watchLanguage() {
+  try {
+    const sub = service.subscribe('luna://com.webos.settingsservice/getSystemSettings', { keys: ['localeInfo'], subscribe: true });
+    sub.on('response', (m) => {
+      const p = m.payload || {};
+      const info = p.settings && p.settings.localeInfo;
+      const ui = info && info.locales && info.locales.UI;
+      if (typeof ui !== 'string' || !ui) {
+        if (p.returnValue === false && !languageRefused) log('the TV didn\'t say which language it\'s in:', p.errorText || 'no reason given');
+        languageRefused = languageRefused || p.returnValue === false; /* (said once) */
+        return;
+      }
+      if (ui === tvLanguage) return;
+      tvLanguage = ui;
+      log('the TV is in', ui);
+      if (useLanguage()) languageChanged();
+    });
+    sub.on('cancel', () => { log('the TV\'s language: subscription cancelled; retrying'); setTimeout(watchLanguage, 3000); });
+  } catch (e) {
+    log('the TV\'s language: watch failed', e.message);
+    setTimeout(watchLanguage, 10000);
+  }
+}
+watchLanguage();
+
+// Settings → General → Language: the language in use, what's picked ("auto": the TV's), the TV's own, and the
+// languages there are, English among them.
+function languageState() {
+  const list = lang.languages(LOCALES_DIR), picked = languagePicked();
+  return {
+    language: lang.tag(), choice: list.some((l) => l.tag === picked) ? picked : 'auto', tv: tvLanguage,
+    languages: list.map((l) => ({ tag: l.tag, name: l.name, status: l.status }))
+  };
+}
+// {"language": "auto"}, or the tag of one of those languages: picked.
+function setLanguage(b) {
+  const picked = b && b.language;
+  if (picked !== 'auto' && !lang.languages(LOCALES_DIR).some((l) => l.tag === picked)) throw new Error('no such language');
+  const cfg = readConfig();
+  cfg.language = picked;
+  writeConfig(cfg);
+  if (useLanguage()) languageChanged();
+}
 
 // The key filter's own token (service/keyfilter.js), good for POST /api/key only: the remote's Settings
 // and Input keys. It's in the filter's file, which the compositor reads as root. Kept beside config.json
@@ -2197,6 +2267,10 @@ async function handleApi(req, res) {
       }
       return sendJSON(res, 200, cfg.layout || { order: [], hidden: [] });
     }
+    if (url.pathname === '/api/language') { /* (the config is read once the body is in, as /api/home's) */
+      if (req.method === 'POST') setLanguage(await readBody(req));
+      return sendJSON(res, 200, languageState());
+    }
     if (url.pathname === '/api/prefs') { // launcher preferences, e.g. {"sounds": false}
       const b = req.method === 'POST' ? await readBody(req) : null;
       return sendJSON(res, 200, b ? setPrefs(b) : readConfig().prefs || {});
@@ -2225,7 +2299,8 @@ const imageServer = http.createServer(async (req, res) => {
       id: pkg.name, /* (the launcher checks it's its own: the old Home+'s, still installed, takes the same port) */
       version: pkg.version, elevated: isRoot(), token: tokenWritten,
       bootScript: fs.existsSync(INITD), homeAsked: !!cfg.homeAsked, homeMode: homeMode(cfg), onboarded: onboarded(cfg),
-      tmdbConfigured: !!cfg.tmdbKey
+      tmdbConfigured: !!cfg.tmdbKey,
+      language: lang.tag() /* (before the launcher asks for anything else: what it shows next is in it) */
     });
   }
   /* the launcher just had Homebrew Channel elevate us: exit so the next start runs as root.

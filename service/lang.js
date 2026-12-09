@@ -102,13 +102,14 @@ function use(wanted, dir) {
   return true;
 }
 
-/* The languages in a folder: [{ tag, name, status, tmdb }] of each file that can be used, by their own
- * names. A file is read again only when it has changed: Settings asks each time it's opened. */
+/* The languages Home+ has: English, and each file in a folder that can be used, [{ tag, name, status, tmdb }]
+ * by their own names. A file is read again only when it has changed: Settings asks each time it's opened. */
+const ENGLISH = { tag: 'en', name: 'English', status: 'checked', tmdb: 'en-US' };
 const listed = Object.create(null); /* a file's path -> { stamp, language } */
 function languages(dir) {
   let files = [];
-  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')); } catch (e) { /* no folder: no languages */ }
-  const list = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'en.json'); } catch (e) { /* no folder: English alone */ }
+  const list = [ENGLISH];
   for (const name of files) {
     const file = path.join(dir, name);
     try {
