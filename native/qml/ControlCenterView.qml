@@ -19,12 +19,13 @@ FocusScope {
 
     // Home+'s texts are looked up by their English, as the launcher's are (lang.c): tr("Settings") is that
     // text in the language in use. This panel can't read a language's file, so the service sends its own
-    // texts' translations when it opens it (words; none in English). A name fills a text's "%s".
+    // texts' translations when it opens it (words; none in English). A name fills a text's "%s", wherever a
+    // translation has it: one may say "%1$s" twice, as the launcher's and the service's may.
     property var words: ({})
     function tr(english, name) {
         var text = words[english];
         if (typeof text !== "string") text = english;
-        return name === undefined ? text : text.replace(/%(?:1\$)?s/, function () { return name; });
+        return name === undefined ? text : text.replace(/%%|%(?:1\$)?s/g, function (m) { return m === "%%" ? "%" : name; });
     }
     // The time as Home+ writes it (draw.c: update_clock), with its own AM and PM: Qt's are the TV's language's
     function clockText() {
