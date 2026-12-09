@@ -9,6 +9,7 @@ const os = require('os');
 const crypto = require('crypto');
 const qr = require('./qr');
 const { sortStable } = require('./sort');
+const { tr, tn, shown } = require('./lang');
 const { URLSearchParams } = require('url');
 
 const TTL_MS = Number(process.env.HOMEPLUS_KEYS_TTL_MS) || 10 * 60 * 1000;
@@ -27,32 +28,42 @@ function lanAddress() {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// A sentence with the page's own links where its placeholders are. The sentence is escaped as any text is, and
+// only then are the links put in: a translation brings no markup of its own.
+function links(text, ...parts) {
+  let next = 0;
+  return esc(text).replace(/%%|%(?:(\d+)\$)?s/g, (m, num) => (m === '%%' ? '%' : parts[num ? num - 1 : next++]));
+}
+
 function page({ tmdbSet, traktSet, youtubeSet, notes = [], done = false }) {
   const note = notes.map((n) => `<p class="${n.ok ? 'ok' : 'err'}">${esc(n.text)}</p>`).join('');
-  const form = done ? '<p>You can close this page.</p>' : `
+  const set = (on) => esc(on ? tr('set up') : tr('not set up'));
+  const form = done ? `<p>${esc(tr('You can close this page.'))}</p>` : `
 <form method="post">
-  <h2>TMDB <span>${tmdbSet ? 'set up' : 'not set up'}</span></h2>
-  <p>What's popular on streaming apps. Make a free account at themoviedb.org, then under
-  <a href="https://www.themoviedb.org/settings/api">Settings &rarr; API</a> copy the API key (or the API Read Access Token).</p>
-  <label>API key or Read Access Token<input name="tmdbKey" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <h2>Trakt <span>${traktSet ? 'set up' : 'not set up'}</span></h2>
-  <p>Your Trakt progress in Continue Watching. Create an app at
-  <a href="https://developer.trakt.tv/apps">developer.trakt.tv/apps</a> with
-  <code>http://localhost</code> as its reply URI, then copy its Client ID.</p>
-  <label>Client ID<input name="traktClientId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <label>Client Secret (optional, for older apps)<input name="traktClientSecret" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <h2>YouTube <span>${youtubeSet ? 'set up' : 'not set up'}</span></h2>
-  <p>New videos from your subscriptions in YouTube's Top Shelf. In the
-  <a href="https://console.cloud.google.com/">Google Cloud console</a>, make a project, turn on the YouTube Data API v3,
-  and create an OAuth client of the type &ldquo;TVs and Limited Input devices&rdquo;. Copy its Client ID and secret.
-  The README's YouTube section has every step.</p>
-  <label>Client ID<input name="youtubeClientId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <label>Client secret<input name="youtubeClientSecret" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <p class="small">Leave a field empty to keep what's there.</p>
-  <button>Save</button>
+  <h2>TMDB <span>${set(tmdbSet)}</span></h2>
+  <p>${esc(tr('What\'s popular on streaming apps.'))}
+  ${links(tr('Make a free account at themoviedb.org, then under %s copy the API key (or the API Read Access Token).'),
+    `<a href="https://www.themoviedb.org/settings/api">${esc(tr('Settings → API'))}</a>`)}</p>
+  <label>${esc(tr('API key or Read Access Token'))}<input name="tmdbKey" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <h2>Trakt <span>${set(traktSet)}</span></h2>
+  <p>${esc(tr('Your Trakt progress in Continue Watching.'))}
+  ${links(tr('Create an app at %s with %s as its reply URI, then copy its Client ID.'),
+    '<a href="https://developer.trakt.tv/apps">developer.trakt.tv/apps</a>', '<code>http://localhost</code>')}</p>
+  <label>${esc(tr('Client ID'))}<input name="traktClientId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>${esc(tr('Client Secret (optional, for older apps)'))}<input name="traktClientSecret" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <h2>YouTube <span>${set(youtubeSet)}</span></h2>
+  <p>${esc(tr('New videos from your subscriptions in YouTube\'s Top Shelf.'))}
+  ${links(tr('In the %s, make a project, turn on the YouTube Data API v3, and create an OAuth client of the type “TVs and Limited Input devices”.'),
+    `<a href="https://console.cloud.google.com/">${esc(tr('Google Cloud console'))}</a>`)}
+  ${esc(tr('Copy its Client ID and secret.'))}
+  ${esc(tr('The README\'s YouTube section has every step.'))}</p>
+  <label>${esc(tr('Client ID'))}<input name="youtubeClientId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>${esc(tr('Client secret'))}<input name="youtubeClientSecret" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <p class="small">${esc(tr('Leave a field empty to keep what\'s there.'))}</p>
+  <button>${esc(tr('Save'))}</button>
 </form>`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Home+ Keys</title><style>
+<title>${esc(tr('Home+ Keys'))}</title><style>
 body{font:16px/1.45 -apple-system,system-ui,sans-serif;background:#111114;color:#eee;margin:0;padding:24px 16px;max-width:560px;margin:auto}
 h1{font-size:24px;margin:0 0 8px}h2{font-size:18px;margin:28px 0 4px}h2 span{font-size:13px;font-weight:400;color:#999;margin-left:6px}
 a{color:#6cb4ff}p{color:#bbb;margin:6px 0;overflow-wrap:anywhere}code{color:#ddd;word-break:break-all}.small{font-size:13px;color:#888}
@@ -109,31 +120,31 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, log, emit }) {
     if (f.tmdbKey) {
       try {
         await tmdb.setKey(f.tmdbKey);
-        notes.push({ ok: true, text: 'TMDB key saved.' });
+        notes.push({ ok: true, text: tr('TMDB key saved.') });
       } catch (e) {
         failed = true;
-        notes.push({ ok: false, text: `TMDB: ${e.message}` });
+        notes.push({ ok: false, text: `TMDB: ${shown(e)}` });
       }
     }
     if (f.traktClientId || f.traktClientSecret) {
       if (!f.traktClientId) {
         failed = true;
-        notes.push({ ok: false, text: 'Trakt needs a Client ID.' });
+        notes.push({ ok: false, text: tr('Trakt needs a Client ID.') });
       } else {
         trakt.setup(f.traktClientId, f.traktClientSecret);
-        notes.push({ ok: true, text: 'Trakt saved. On the TV, sign in from Settings → Accounts → Trakt.' });
+        notes.push({ ok: true, text: tr('Trakt saved. On the TV, sign in from Settings → Accounts → Trakt.') });
       }
     }
     if (f.youtubeClientId || f.youtubeClientSecret) {
       try {
         youtube.setup(f.youtubeClientId, f.youtubeClientSecret);
-        notes.push({ ok: true, text: 'YouTube saved. On the TV, sign in from Settings → Accounts → YouTube.' });
+        notes.push({ ok: true, text: tr('YouTube saved. On the TV, sign in from Settings → Accounts → YouTube.') });
       } catch (e) {
         failed = true;
-        notes.push({ ok: false, text: `YouTube: ${e.message}.` });
+        notes.push({ ok: false, text: `YouTube: ${shown(e)}.` });
       }
     }
-    if (!notes.length) notes.push({ ok: false, text: 'Nothing to save: paste a key first.' });
+    if (!notes.length) notes.push({ ok: false, text: tr('Nothing to save: paste a key first.') });
     const saved = notes.some((n) => n.ok);
     if (saved) {
       log('keys page: saved', notes.filter((n) => n.ok).length);
@@ -149,7 +160,7 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, log, emit }) {
   function open() {
     return new Promise((resolve, reject) => {
       const host = process.env.HOMEPLUS_KEYS_HOST || lanAddress(); /* (tests: 127.0.0.1) */
-      if (!host) return reject(new Error('The TV isn’t on a network'));
+      if (!host) return reject(new Error(tn('The TV isn’t on a network')));
       clearTimeout(timer);
       timer = setTimeout(close, TTL_MS);
       if (server) return resolve(status());

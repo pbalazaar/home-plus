@@ -24,6 +24,7 @@ const remove = require('./remove');
 const { mkdirSync } = require('./mkdir');
 const { sortStable } = require('./sort');
 const { URL } = require('url');
+const { tr, tn, problem, shown: shownError } = require('./lang'); /* (shown: the frame on show, below) */
 
 const service = new Service(pkg.name);
 
@@ -359,7 +360,7 @@ async function mountRedirect() {
 async function unmountRedirect() {
   if (!redirectTarget) return unmountLeftRedirect();
   const r = await run('umount', [redirectTarget]);
-  if (r.err) throw new Error('could not unmount LG Home redirect: ' + (r.out.trim() || r.err.message));
+  if (r.err) throw problem('could not unmount LG Home redirect: %s', r.out.trim() || r.err.message);
   log('no-flash mode off');
   redirectTarget = null;
   await luna(APPMGR + '/closeByAppId', { id: LG_HOME });
@@ -420,7 +421,7 @@ async function applyHomeMode() {
     await unmountRedirect();
   }
   const took = await applyKeyFilter(); /* (No Flash without the redirect: the key filter's) */
-  if (took !== true) throw new Error(`the TV didn't take Home+'s key filter: ${took}`);
+  if (took !== true) throw problem('the TV didn\'t take Home+\'s key filter: %s', took);
 }
 setTimeout(() => applyHomeMode().catch((e) => log('home mode error', e.message)), 1500);
 
@@ -507,7 +508,7 @@ const ourBind = (b, key) => !!b && !!OUR_BINDS[key] &&
 
 function dropHomeBind() {
   const binds = readBinds();
-  if (!binds) throw new Error("LG Input Hook's keybinds.json isn't valid JSON");
+  if (!binds) throw new Error(tn("LG Input Hook's keybinds.json isn't valid JSON"));
   if (ourBind(binds[HOME_KEY], HOME_KEY)) {
     delete binds[HOME_KEY];
     writeBinds(binds);
@@ -715,10 +716,10 @@ const settingsKeyState = () => keyState(SETTINGS_KEY);
 // kept in cfg (written here); then applyKeyFilter()
 function setKeyBind(key, on, cfg = readConfig()) {
   const hook = fs.existsSync(path.dirname(INPUTHOOK_BINDS));
-  if (!hook && !keyFilterUsable()) throw new Error('LG Input Hook isn\'t installed');
+  if (!hook && !keyFilterUsable()) throw new Error(tn('LG Input Hook isn\'t installed'));
   if (hook) { /* its bind too: the hook takes the key before the compositor sees it */
     const binds = readBinds();
-    if (!binds) throw new Error('LG Input Hook\'s keybinds.json isn\'t valid JSON'); /* (Settings says so; the file stays as it is) */
+    if (!binds) throw new Error(tn('LG Input Hook\'s keybinds.json isn\'t valid JSON')); /* (Settings says so; the file stays as it is) */
     if (on) {
       writeKeyScripts();
       binds[key] = OUR_BINDS[key];
@@ -1319,14 +1320,14 @@ const stremioPlays = {
   async playOnTV(q, stillWanted) {
     const r = await stremioOrigin.play(continued.get(q.id), q.fromStart, stillWanted);
     if (!r.unpaired || !stillWanted()) return r.played;
-    tellInstead('Stremio Origin no longer knows Home+. Pair them again in Home+’s Settings → Accounts.');
+    tellInstead(tr('Stremio Origin no longer knows Home+. Pair them again in Home+’s Settings → Accounts.'));
     return true; /* (said) */
   }
 };
-const PAIR_HINT = 'Note the code at the top of the screen, then press Home and type it in Home+';
+const PAIR_HINT = tn('Note the code at the top of the screen, then press Home and type it in Home+');
 const PAIR_FAILED = {
-  unreachable: 'Stremio Origin didn’t answer Home+. Open it once, then try again.',
-  locked: 'Stremio Origin takes no codes for a minute after three wrong ones. Try again then.'
+  unreachable: tn('Stremio Origin didn’t answer Home+. Open it once, then try again.'),
+  locked: tn('Stremio Origin takes no codes for a minute after three wrong ones. Try again then.')
 };
 
 function watchLife() {
@@ -1709,11 +1710,11 @@ const deletable = (a) => a.removable === true && !a.systemApp && !KEEP_APPS.incl
 // it), a developer one with appInstallService's dev/remove. It leaves Recents too.
 async function deleteApp(id) {
   const a = (((await listApps()) || {}).apps || []).find((x) => x.id === id);
-  if (!a || !deletable(a)) throw new Error(`${a ? a.title || id : id} can't be deleted`);
+  if (!a || !deletable(a)) throw problem('%s can\'t be deleted', a ? a.title || id : id);
   const dev = String(a.folderPath || '').startsWith('/media/developer/');
   const r = dev ? await luna('luna://com.webos.appInstallService/dev/remove', { id })
     : await luna(APPMGR + '/removeLaunchPoint', { launchPointId: `${id}_default` });
-  if (!r || r.returnValue === false) throw new Error((r && r.errorText) || 'the TV didn\'t delete it');
+  if (!r || r.returnValue === false) throw new Error((r && r.errorText) || tn('the TV didn\'t delete it'));
   log('deleted', id, dev ? '(developer app)' : '');
   lastUsed.delete(id);
   saveRecents();
@@ -1838,17 +1839,17 @@ async function apiContinue() {
 // ---- settings apps for the native Control Center (no inputs: the remote's Input key has LG's own menu)
 
 const SETTINGS_APPS = [
-  ['com.palm.app.settings', 'All Settings'],
-  ['com.webos.app.quicksettings', 'Quick Settings'],
-  ['com.webos.app.picturesettings', 'Picture'],
-  ['com.webos.app.soundsettings', 'Sound'],
-  ['com.webos.app.inputmgr', 'Input Manager']
+  ['com.palm.app.settings', tn('All Settings')],
+  ['com.webos.app.quicksettings', tn('Quick Settings')],
+  ['com.webos.app.picturesettings', tn('Picture')],
+  ['com.webos.app.soundsettings', tn('Sound')],
+  ['com.webos.app.inputmgr', tn('Input Manager')]
 ];
 
 async function apiSystem() {
   const all = ((await listApps()) || {}).apps || [];
   const ids = new Set(all.map((a) => a.id));
-  const settings = SETTINGS_APPS.filter(([id]) => ids.has(id)).map(([id, label]) => ({ id, label }));
+  const settings = SETTINGS_APPS.filter(([id]) => ids.has(id)).map(([id, label]) => ({ id, label: tr(label) }));
   return { settings };
 }
 
@@ -1905,13 +1906,13 @@ async function playInBackground(m, app, item, fromStart, run) {
 // Where a title Home+ couldn't have its app play is: the hint over the app instead
 async function whereItIs(app, item) {
   if (!titles[app]) await listApps();
-  return `“${item.name}” is in ${titles[app] || app}’s Continue Watching`;
+  return tr('“%s” is in %s’s Continue Watching', item.name, titles[app] || app);
 }
 
 // What Settings' Remote page changes: the Home button's mode, and the Settings and Input buttons. cfg is
 // saved here, and left as it's saved. With Home Chooser, the Home button is asked of it (chooser: true).
 async function setHome(b, cfg = readConfig()) {
-  if (b.defaultHome === true && homeMode(cfg) === 'chooser') throw new Error('Home Chooser sets what the Home button opens');
+  if (b.defaultHome === true && homeMode(cfg) === 'chooser') throw new Error(tn('Home Chooser sets what the Home button opens'));
   if (b.chooser === true) await homeChooser.request(NATIVE_ID); /* (it asks the owner "Use Home+ as Home?") */
   if (typeof b.defaultHome === 'boolean') {
     await systemHome.setEnabled(b.defaultHome); cfg = readConfig();
@@ -1928,7 +1929,7 @@ async function setHome(b, cfg = readConfig()) {
       Object.assign(cfg, was);
       writeConfig(cfg);
       await applyKeyFilter();
-      throw new Error(`the TV didn't take Home+'s key filter: ${took}`); /* (Settings says so) */
+      throw problem('the TV didn\'t take Home+\'s key filter: %s', took); /* (Settings says so) */
     }
   }
   if (typeof b.onboarded === 'boolean') { /* the welcome steps: false while they're on, true once done or skipped */
@@ -2041,7 +2042,7 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/key' && req.method === 'POST') return sendJSON(res, 200, await remoteKey(String((await readBody(req)).key || '')));
     if (url.pathname === '/api/keys') return sendJSON(res, 200, keysPage.status());
     if (url.pathname === '/api/keys/open' && req.method === 'POST') {
-      try { return sendJSON(res, 200, await keysPage.open()); } catch (e) { return sendJSON(res, 200, { open: false, errorText: e.message }); }
+      try { return sendJSON(res, 200, await keysPage.open()); } catch (e) { return sendJSON(res, 200, { open: false, errorText: shownError(e) }); }
     }
     if (url.pathname === '/api/keys/close' && req.method === 'POST') { keysPage.close(); return sendJSON(res, 200, keysPage.status()); }
     if (url.pathname === '/api/keys/qr') {
@@ -2075,7 +2076,7 @@ async function handleApi(req, res) {
       if (!app || !m || !m.playOnTV) return sendJSON(res, 400, { returnValue: false, errorText: 'app and a source that can play are required' });
       const item = await m.known(id);
       if (!item) return sendJSON(res, 404, { returnValue: false, errorText: 'that title isn\'t in the list' });
-      const hint = `${(item.positionTicks || item.position) && !fromStart ? 'Resuming' : 'Playing'} “${item.name}”`;
+      const hint = tr((item.positionTicks || item.position) && !fromStart ? 'Resuming “%s”' : 'Playing “%s”', item.name);
       if (origin && !fromStart && await stremioOrigin.takesLinks()) { /* Stremio Origin opens it by its link, as its own Continue Watching card does */
         const target = stremioOrigin.link(item), front = lastForeground;
         if (!target) return sendJSON(res, 404, { returnValue: false, errorText: 'Stremio Origin can\'t be sent to that title' });
@@ -2093,9 +2094,9 @@ async function handleApi(req, res) {
       if (so[1] === 'status') return sendJSON(res, 200, stremioOrigin.status());
       if (req.method !== 'POST') return sendJSON(res, 405, { returnValue: false, errorText: 'POST' });
       if (so[1] === 'pair') { /* it opens, and shows its code once it's up: the launcher, hidden by then, asks when it's back */
-        const r = await openApp(stremioOrigin.APP, null, PAIR_HINT);
+        const r = await openApp(stremioOrigin.APP, null, tr(PAIR_HINT));
         if (!r || r.returnValue === false) return sendJSON(res, 200, { error: 'unopened' });
-        stremioOrigin.pair().then((p) => { if (PAIR_FAILED[p.error]) tellInstead(PAIR_FAILED[p.error]); })
+        stremioOrigin.pair().then((p) => { if (PAIR_FAILED[p.error]) tellInstead(tr(PAIR_FAILED[p.error])); })
           .catch((e) => log('stremio origin: pairing failed', e.message));
         return sendJSON(res, 200, stremioOrigin.status());
       }
@@ -2127,7 +2128,7 @@ async function handleApi(req, res) {
     sendJSON(res, 404, { returnValue: false, errorText: 'not found' });
   } catch (e) {
     log('api error', url.pathname, e.message);
-    sendJSON(res, 500, { returnValue: false, errorText: e.message });
+    sendJSON(res, 500, { returnValue: false, errorText: shownError(e) }); /* (in the language in use: the launcher says it) */
   }
 }
 
@@ -2297,7 +2298,7 @@ async function stremioStartLink() {
   const r = await requestJSON('GET', `${STREMIO_LINK}/api/v2/create?type=Create`);
   const res = r.json && r.json.result;
   if (r.status !== 200 || !res || !res.code) {
-    stremioLink.error = 'Stremio didn\u2019t give a sign-in code. Try again.';
+    stremioLink.error = tr('Stremio didn\u2019t give a sign-in code. Try again.');
     return stremioStatus();
   }
   stremioLink.pending = { code: res.code, link: res.link, qrcode: res.qrcode, expires_at: Date.now() + 10 * 60 * 1000 };

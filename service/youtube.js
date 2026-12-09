@@ -18,6 +18,7 @@
 'use strict';
 
 const { URLSearchParams } = require('url');
+const { tr, tn } = require('./lang');
 const { requestJSON } = require('./net');
 
 const APP = 'youtube.leanback.v4';
@@ -88,13 +89,19 @@ function blurb(description) {
 
 function playTime(seconds) {
   const m = Math.max(1, Math.round(seconds / 60));
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
+  return m < 60 ? tr('%d min', m) : m % 60 ? tr('%d hr %d min', Math.floor(m / 60), m % 60) : tr('%d hr', Math.floor(m / 60));
 }
 
+// English has a form for one and a form for more, each a text of its own; a translation gives both the form that's
+// right for any number, as the language's file has no plural rules
+const AGO = { minute: [tn('%d minute ago'), tn('%d minutes ago')], hour: [tn('%d hour ago'), tn('%d hours ago')],
+  day: [tn('%d day ago'), tn('%d days ago')], week: [tn('%d week ago'), tn('%d weeks ago')],
+  month: [tn('%d month ago'), tn('%d months ago')], year: [tn('%d year ago'), tn('%d years ago')] };
+
 function age(ms) {
-  const ago = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+  const ago = (n, unit) => tr(AGO[unit][n === 1 ? 0 : 1], n);
   const min = Math.floor(Math.max(0, ms) / 60000), h = Math.floor(min / 60), d = Math.floor(h / 24);
-  if (min < 1) return 'Just now';
+  if (min < 1) return tr('Just now');
   if (min < 60) return ago(min, 'minute');
   if (h < 24) return ago(h, 'hour');
   if (d < 7) return ago(d, 'day');
@@ -150,8 +157,8 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
 
   function setup(clientId, secret) {
     const id = String(clientId || '').trim(), s = String(secret || '').trim();
-    if (!CLIENT_ID.test(id)) throw new Error('That isn’t a Google OAuth Client ID: one ends in .apps.googleusercontent.com');
-    if (!s) throw new Error('YouTube needs the client’s secret too');
+    if (!CLIENT_ID.test(id)) throw new Error(tn('That isn’t a Google OAuth Client ID: one ends in .apps.googleusercontent.com'));
+    if (!s) throw new Error(tn('YouTube needs the client’s secret too'));
     const cfg = readConfig(), was = !!cfg.youtubeAccess;
     if (cfg.youtubeClientId !== id) forget(cfg); /* another client's sign-in is no good with this one */
     cfg.youtubeClientId = id;
@@ -173,10 +180,10 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
   // why Google wouldn't start a sign-in, in words for the TV
   function refusal(r) {
     const j = r.json || {}, why = j.error || j.error_code || '';
-    if (why === 'invalid_client') return 'Google doesn’t know that client. It must be a “TVs and Limited Input devices” client';
-    if (why === 'rate_limit_exceeded') return 'Google has had too many sign-ins from this client. Try again later';
-    if (why === 'invalid_scope' || why === 'unauthorized_client') return 'That client can’t sign in on a TV. Make it a “TVs and Limited Input devices” client';
-    return `Google didn’t start the sign-in (${why || r.status})`;
+    if (why === 'invalid_client') return tr('Google doesn’t know that client. It must be a “TVs and Limited Input devices” client');
+    if (why === 'rate_limit_exceeded') return tr('Google has had too many sign-ins from this client. Try again later');
+    if (why === 'invalid_scope' || why === 'unauthorized_client') return tr('That client can’t sign in on a TV. Make it a “TVs and Limited Input devices” client');
+    return tr('Google didn’t start the sign-in (%s)', why || r.status);
   }
 
   async function startDevice() {
@@ -185,15 +192,15 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
     pending = null;
     error = '';
     if (!clientId || !secret) {
-      error = 'YouTube isn’t set up: add its client on the keys page first';
+      error = tr('YouTube isn’t set up: add its client on the keys page first');
       return status();
     }
     let r;
     try {
       r = await oauth('/device/code', { client_id: clientId, scope: SCOPE });
     } catch (e) {
-      error = `Couldn’t reach Google: ${e.message}`;
-      log('youtube:', error);
+      error = tr('Couldn’t reach Google: %s', e.message);
+      log('youtube: Couldn’t reach Google:', e.message);
       return status();
     }
     const d = r.json || {};
@@ -234,9 +241,9 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
       if (j.error === 'slow_down') p.interval += 5;
       else if (r && j.error !== 'authorization_pending') { /* turned down, expired, or the secret is wrong */
         pending = null;
-        error = j.error === 'access_denied' ? 'You said no on your phone, so YouTube isn’t connected'
-          : j.error === 'invalid_client' ? 'Google didn’t take the client’s secret. Paste it again on the keys page'
-            : j.error === 'expired_token' || j.error === 'invalid_grant' ? '' : `Google stopped the sign-in (${j.error || r.status})`;
+        error = j.error === 'access_denied' ? tr('You said no on your phone, so YouTube isn’t connected')
+          : j.error === 'invalid_client' ? tr('Google didn’t take the client’s secret. Paste it again on the keys page')
+            : j.error === 'expired_token' || j.error === 'invalid_grant' ? '' : tr('Google stopped the sign-in (%s)', j.error || r.status);
         log('youtube: sign-in ended:', r.status, j.error || '');
         return;
       }
@@ -249,7 +256,7 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
     const cfg = readConfig();
     forget(cfg);
     writeConfig(cfg);
-    error = 'Google ended the YouTube sign-in. Sign in again in Settings → Accounts';
+    error = tr('Google ended the YouTube sign-in. Sign in again in Settings → Accounts');
     log('youtube: signed out by Google:', why);
     emit('featured');
   }

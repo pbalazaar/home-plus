@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { tr, tn } = require('./lang');
 const crypto = require('crypto');
 const recovery = require('./default-home-guard');
 const { mkdirSync } = require('./mkdir');
@@ -21,25 +22,25 @@ module.exports = function defaultHome(options) {
     let timer;
     try {
       return await Promise.race([luna(uri, params), new Promise((resolve) => {
-        timer = setTimeout(() => resolve({ returnValue: false, errorText: 'The TV did not answer its Home compatibility check' }), 2000);
+        timer = setTimeout(() => resolve({ returnValue: false, errorText: tn('The TV did not answer its Home compatibility check') }), 2000);
       })]);
     } finally { clearTimeout(timer); }
   }
   async function preflight() {
-    if (!isRoot()) throw new Error('Homebrew Channel root access is needed');
+    if (!isRoot()) throw new Error(tn('Homebrew Channel root access is needed'));
     const profile = await recovery.accepted(inspect, 'luna://com.webos.service.systemprofile/getProfiles', { names: ['defaultApps'], subscribe: false });
     const support = profile.profiles && profile.profiles.defaultApps;
     if (!support || support.support !== true || !support.categories || !support.categories.home)
-      throw new Error('This TV has not reported support for a default Home app');
+      throw new Error(tn('This TV has not reported support for a default Home app'));
     const stockHome = support.categories.home;
-    if (typeof stockHome !== 'string' || !/^[a-zA-Z0-9._-]+$/.exec(stockHome) || stockHome === APP) throw new Error('The TV did not report a recoverable LG Home app');
+    if (typeof stockHome !== 'string' || !/^[a-zA-Z0-9._-]+$/.exec(stockHome) || stockHome === APP) throw new Error(tn('The TV did not report a recoverable LG Home app'));
     const own = await recovery.accepted(inspect, MANAGER + 'getAppInfo', { id: APP });
     if (!own.appInfo || !Array.isArray(own.appInfo.appCategory) || own.appInfo.appCategory.indexOf('home') === -1)
-      throw new Error('Home+ is not registered as a Home app');
+      throw new Error(tn('Home+ is not registered as a Home app'));
     const stock = await recovery.accepted(inspect, MANAGER + 'getAppInfo', { id: stockHome });
-    if (!stock.appInfo || stock.appInfo.id !== stockHome) throw new Error('LG Home is not available for recovery');
+    if (!stock.appInfo || stock.appInfo.id !== stockHome) throw new Error(tn('LG Home is not available for recovery'));
     const before = await recovery.readDefaults(inspect);
-    if (before.home === APP && !readConfig().defaultHomeEnabled) throw new Error('Home+ is already default without a recovery snapshot');
+    if (before.home === APP && !readConfig().defaultHomeEnabled) throw new Error(tn('Home+ is already default without a recovery snapshot'));
     return { before, stockHome };
   }
   async function status() {
@@ -49,7 +50,7 @@ module.exports = function defaultHome(options) {
       checkedAt = Date.now();
     }
     return { defaultHomeEnabled: readConfig().defaultHomeEnabled === true,
-      defaultHomeAvailable: capability.available, defaultHomeReason: capability.reason,
+      defaultHomeAvailable: capability.available, defaultHomeReason: tr(capability.reason),
       startupEnabled: readConfig().startupEnabled === true };
   }
   function state() {
@@ -76,13 +77,13 @@ module.exports = function defaultHome(options) {
       } catch (e) { /* starting */ }
       await wait(50);
     }
-    throw new Error('Independent Home recovery did not start');
+    throw new Error(tn('Independent Home recovery did not start'));
   }
   function stage(s) {
     mkdirSync(stateDir, 0o700); fs.chmodSync(stateDir, 0o700); mkdirSync(initDir);
     let linked = false;
     try {
-      if (fs.readlinkSync(hook) !== boot) throw new Error('Home recovery startup path is already in use');
+      if (fs.readlinkSync(hook) !== boot) throw new Error(tn('Home recovery startup path is already in use'));
       linked = true;
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
@@ -106,7 +107,7 @@ module.exports = function defaultHome(options) {
   async function disable() {
     const s = state();
     if (!s) {
-      if (readConfig().defaultHomeEnabled) throw new Error('Original Home snapshot is missing; recovery is required');
+      if (readConfig().defaultHomeEnabled) throw new Error(tn('Original Home snapshot is missing; recovery is required'));
       return;
     }
     if (s.active || readConfig().defaultHomeEnabled) await restore(s);
@@ -120,10 +121,10 @@ module.exports = function defaultHome(options) {
       if (app === id) return;
       await wait(75);
     } while (Date.now() < end);
-    throw new Error('The TV did not open the requested Home app');
+    throw new Error(tn('The TV did not open the requested Home app'));
   }
   async function setEnabled(enabled) {
-    if (busy) throw new Error('A Home change is already in progress');
+    if (busy) throw new Error(tn('A Home change is already in progress'));
     busy = true;
     let s;
     try {
@@ -132,7 +133,7 @@ module.exports = function defaultHome(options) {
       if (readConfig().defaultHomeEnabled) {
         const current = await recovery.readDefaults(luna);
         if (current.home === APP) return;
-        throw new Error('The default Home app changed outside Home+');
+        throw new Error(tn('The default Home app changed outside Home+'));
       }
       const probe = await preflight(), cfg = readConfig(), previous = {};
       for (const key of ['homeMode', 'homeOverride', 'defaultHomeEnabled']) if (Object.prototype.hasOwnProperty.call(cfg, key)) previous[key] = cfg[key];
@@ -142,15 +143,15 @@ module.exports = function defaultHome(options) {
       await suspend();
       // Observing another app first prevents an already-visible Home+ from passing the check.
       await call(MANAGER + 'launch', { id: s.stockHome }); await foreground(s.stockHome);
-      if (!state().active || Date.now() + 5000 >= s.deadline) throw new Error('The Home check exceeded its recovery window');
+      if (!state().active || Date.now() + 5000 >= s.deadline) throw new Error(tn('The Home check exceeded its recovery window'));
       await call(MANAGER + 'setDefaultApp', { category: 'home', appId: APP });
-      if ((await recovery.readDefaults(luna)).home !== APP) throw new Error('The TV did not retain the default Home setting');
-      if (!state().active || Date.now() + 5000 >= s.deadline) throw new Error('The Home check exceeded its recovery window');
+      if ((await recovery.readDefaults(luna)).home !== APP) throw new Error(tn('The TV did not retain the default Home setting'));
+      if (!state().active || Date.now() + 5000 >= s.deadline) throw new Error(tn('The Home check exceeded its recovery window'));
       await call(MANAGER + 'launchDefaultApp', { category: 'home' }); await foreground(APP);
-      if ((await recovery.readDefaults(luna)).home !== APP) throw new Error('The default Home app changed during the check');
+      if ((await recovery.readDefaults(luna)).home !== APP) throw new Error(tn('The default Home app changed during the check'));
       const fresh = state();
       if (!fresh.active || fresh.transaction !== s.transaction || Date.now() + 5000 >= fresh.deadline)
-        throw new Error('The compatibility check exceeded its recovery window');
+        throw new Error(tn('The compatibility check exceeded its recovery window'));
       const next = readConfig(); next.defaultHomeEnabled = true; next.homeOverride = true; next.homeMode = 'watch';
       writeConfig(next);
       fresh.deadline = null; recovery.atomic(file, fresh); await resume();
@@ -222,7 +223,7 @@ module.exports = function defaultHome(options) {
     } finally { busy = false; }
   }
   async function remove() {
-    if (busy) throw new Error('A Home change is already in progress');
+    if (busy) throw new Error(tn('A Home change is already in progress'));
     busy = true;
     try {
       await disable();
