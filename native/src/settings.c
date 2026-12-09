@@ -110,10 +110,12 @@ void settings_page(int page, int index)
     if (cat < 0 || cat >= S.sheet.ncat) cat = 0;
     page = S.sheet.cat_page[cat];
     if (side) index = 0;
+    int languages = S.nlanguages > 1; /* (English and another: General has a Language row) */
     for (int i = 0; i < NCATS; i++) {
         if (CATS[i].page != page) continue;
+        const char *about = page == PAGE_GENERAL && languages ? T("Language, sounds, the clock and hidden apps.") : T(CATS[i].about);
         S.sheet.ptitle = text_render(S.f_semi, SPLIT_TITLE_PX, T(CATS[i].name), 900, &S.sheet.ptw, &S.sheet.pth);
-        S.sheet.psub = text_render(S.f_medium, SHEET_BODY_PX, T(CATS[i].about), 1000, &S.sheet.psw, &S.sheet.psh);
+        S.sheet.psub = text_render(S.f_medium, SHEET_BODY_PX, about, 1000, &S.sheet.psw, &S.sheet.psh);
     }
     switch (page) {
     case PAGE_HOME:
@@ -182,6 +184,13 @@ void settings_page(int page, int index)
                      "so its glass can blur the video too."));
         break;
     case PAGE_GENERAL:
+        if (languages) { /* Automatic and what it gives, or the one picked: OK opens the list (language.c) */
+            char now[256];
+            int automatic = !strcmp(S.language_picked, "auto") || !S.language_picked[0];
+            snprintf(now, sizeof now, T("Follows the TV\xE2\x80\x99s language. Now: %s."), language_name(lang_tag()));
+            row(T("Language"), automatic ? T("Automatic") : language_name(S.language_picked), ACT_LANGUAGES, 0, 1,
+                automatic ? now : T("Home+ stays in this language, whatever the TV\xE2\x80\x99s is."));
+        }
         row(T("Sounds"), S.sounds_off ? T("Off") : T("On"), ACT_SOUNDS, 0, 0, T("A soft tick when focus moves."));
         row(T("Clock"), S.clock24 ? T("24-Hour") : T("12-Hour"), ACT_CLOCK, 0, 0, T("The clock at the top right."));
         if (S.nhidden) {

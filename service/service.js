@@ -2125,7 +2125,7 @@ const settings = require('./settings')({
   log, readConfig, setPrefs, home: homeState, setHome, apps: apiApps, tvApps: async () => (await apiSystem()).settings,
   accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(),
     youtube: youtube.status(), stremioOrigin: stremioOrigin.status() }),
-  version: pkg.version, elevated: isRoot, updates
+  version: pkg.version, elevated: isRoot, updates, language: languageState
 });
 
 async function handleApi(req, res) {

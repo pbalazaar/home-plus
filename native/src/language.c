@@ -9,6 +9,14 @@
 
 void language_ask(void) { net_get_json("/api/language", TAG_LANGUAGE, 0, 0); }
 
+/* Settings, made again where it is (on the row or the page in focus) */
+static void settings_in_place(void)
+{
+    int parent_index = S.sheet.parent_index;
+    settings_page(S.sheet.page, S.sheet.page == PAGE_MAIN ? S.sheet.cat : S.sheet.index);
+    S.sheet.parent_index = parent_index;
+}
+
 /* Everything said in the language before goes: made again now (a sheet on show), or as it's next drawn. */
 static void language_changed(void)
 {
@@ -22,17 +30,10 @@ static void language_changed(void)
     tex_free(&S.toast_tex);
     tex_free(&S.launch_tex); /* (the tile says its name meanwhile) */
     if (S.sheet.open) { /* Settings, the welcome steps and the set-up screen are made again where they are; others close */
-        if (S.sheet.page == PAGE_WELCOME) {
-            welcome_page(S.sheet.index);
-        } else if (S.sheet.split) {
-            int parent_index = S.sheet.parent_index;
-            settings_page(S.sheet.page, S.sheet.page == PAGE_MAIN ? S.sheet.cat : S.sheet.index);
-            S.sheet.parent_index = parent_index;
-        } else if (S.sheet.locked) {
-            setup_again();
-        } else {
-            sheet_dismiss();
-        }
+        if (S.sheet.page == PAGE_WELCOME) welcome_page(S.sheet.index);
+        else if (S.sheet.split) settings_in_place();
+        else if (S.sheet.locked) setup_again();
+        else sheet_dismiss();
     }
     if (S.setup != SETUP_DONE) return; /* (set up, Home+ asks for all of it: request_data) */
     /* what the service words, in this language: the Top Shelf's titles (an app's own as it's next on show), the
@@ -57,11 +58,16 @@ void on_language(Result *r)
 {
     cJSON *o = r->status == 200 && r->body ? cJSON_Parse(r->body) : NULL, *v;
     if (!o) {
-        if (r->kind == JOB_POST) toast(T("Couldn\xE2\x80\x99t save that"), 3500);
+        if (r->kind == JOB_POST) {
+            toast(T("Couldn\xE2\x80\x99t save that"), 3500);
+            language_ask(); /* (the Language row said it was picked: it says what is) */
+        }
         return;
     }
-    char tag[16];
+    char tag[16], was[16];
+    int listed = S.nlanguages > 1;
     snprintf(tag, sizeof tag, "%s", jstr(o, "language"));
+    snprintf(was, sizeof was, "%s", S.language_picked);
     snprintf(S.language_picked, sizeof S.language_picked, "%s", jstr(o, "choice"));
     S.nlanguages = 0;
     cJSON_ArrayForEach(v, cJSON_GetObjectItem(o, "languages")) {
@@ -72,5 +78,44 @@ void on_language(Result *r)
         l->draft = strcmp(jstr(v, "status"), "checked") != 0; /* (no native speaker has read it) */
     }
     cJSON_Delete(o);
-    language_use(tag);
+    if (lang_use(tag)) language_changed();
+    else if (S.sheet.open && S.sheet.split && (strcmp(was, S.language_picked) || listed != (S.nlanguages > 1)))
+        settings_in_place(); /* General: its Language row, and its line */
+}
+
+/* A language's own name ("Deutsch"), by its tag; English for one Home+ doesn't list */
+const char *language_name(const char *tag)
+{
+    for (int i = 0; i < S.nlanguages; i++)
+        if (!strcmp(S.languages[i].tag, tag)) return S.languages[i].name;
+    return "English";
+}
+
+/* Settings -> General -> Language: Automatic (the TV's), then each language under its own name, a draft marked as one,
+ * a tick on the one picked, which has the focus. Back returns to the row (actions.c). */
+void language_list(void)
+{
+    int automatic = !strcmp(S.language_picked, "auto") || !S.language_picked[0];
+    sheet_open(T("Language"));
+    sheet_add_app(T("Automatic"), ACT_LANGUAGE, "auto", 0);
+    S.sheet.it[0].check = automatic;
+    for (int i = 0; i < S.nlanguages; i++) {
+        char label[128];
+        if (S.languages[i].draft) snprintf(label, sizeof label, "%s \xC2\xB7 %s", S.languages[i].name, T("Draft"));
+        else snprintf(label, sizeof label, "%s", S.languages[i].name);
+        sheet_add_app(label, ACT_LANGUAGE, S.languages[i].tag, 0);
+        SheetItem *it = &S.sheet.it[S.sheet.n - 1];
+        it->check = !automatic && !strcmp(S.language_picked, S.languages[i].tag);
+        if (it->check) S.sheet.index = S.sheet.n - 1;
+    }
+    sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
+}
+
+/* One picked in that list ("auto": Automatic). The row says so at once; the language comes with the answer. */
+void language_pick(const char *tag)
+{
+    char body[48];
+    snprintf(body, sizeof body, "{\"language\":\"%s\"}", tag);
+    net_post("/api/language", body, TAG_LANGUAGE);
+    snprintf(S.language_picked, sizeof S.language_picked, "%s", tag);
 }

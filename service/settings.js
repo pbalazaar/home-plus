@@ -43,7 +43,8 @@ function along(list, cur, dir) {
 
 const minutes = (v, dflt) => (v < 0 ? tr('Never') : tr('%d min', v > 0 ? v : dflt));
 
-module.exports = function createSettings({ log, readConfig, setPrefs, home, setHome, apps, tvApps, accounts, version, elevated, updates }) {
+module.exports = function createSettings({ log, readConfig, setPrefs, home, setHome, apps, tvApps, accounts, version, elevated, updates,
+  language = () => ({ languages: [] }) }) { /* (/api/language's answer: English alone, without) */
   const step = (id, label, value, desc, set) => ({ id, kind: 'step', label, value, desc, set });
   const inHome = (id, label, value, desc, page) => ({ id, kind: 'home', label, value, desc, page });
   // a pref that's on or off
@@ -116,11 +117,21 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     return { rows };
   }
 
-  function general(p, hidden) {
-    const rows = [
+  // Language, with a language besides English: Automatic and what it gives, or the one picked. Its list is Home+'s: the
+  // row opens Home+ on General.
+  function languageRow() {
+    const l = language(), name = (t) => (l.languages.find((x) => x.tag === t) || { name: 'English' }).name;
+    if (l.languages.length < 2) return null;
+    return l.choice === 'auto'
+      ? inHome('language', tr('Language'), tr('Automatic'), tr('Follows the TV’s language. Now: %s.', name(l.language)), 'general')
+      : inHome('language', tr('Language'), name(l.choice), tr('Home+ stays in this language, whatever the TV’s is.'), 'general');
+  }
+
+  function general(p, hidden, lang) {
+    const rows = (lang ? [lang] : []).concat([
       step('sounds', tr('Sounds'), p.sounds === false ? tr('Off') : tr('On'), tr('A soft tick when focus moves.'), () => setPrefs({ sounds: p.sounds === false })),
       step('clock', tr('Clock'), p.clock24 ? tr('24-Hour') : tr('12-Hour'), tr('The clock at the top right.'), () => setPrefs({ clock24: !p.clock24 }))
-    ];
+    ]);
     if (hidden) rows.push(inHome('hidden', tr('Hidden Apps'), String(hidden), tr('Apps you’ve hidden, to show them again.'), 'general'));
     return { rows };
   }
@@ -191,8 +202,10 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
         body: tr('Over other apps, the Control Center’s glass blurs what’s behind it.\nThe TV captures video for one app at a time, and PicCap has it:\n' +
           'Blur Over Video pauses PicCap while the Control Center is open,\nso its glass can blur the video too.') });
     }
-    list.push(Object.assign({ id: 'general', name: tr('General'), about: tr('Sounds, the clock and hidden apps.'), icon: 'settings' },
-      general(p, ((cfg.layout || {}).hidden || []).length)));
+    const lang = languageRow();
+    list.push(Object.assign({ id: 'general', name: tr('General'), icon: 'settings',
+      about: lang ? tr('Language, sounds, the clock and hidden apps.') : tr('Sounds, the clock and hidden apps.') },
+    general(p, ((cfg.layout || {}).hidden || []).length, lang)));
     list.push({ id: 'accessibility', name: tr('Accessibility'), about: tr('Less motion, and less see-through glass.'), icon: 'access', rows: [
       onOff('reduceMotion', tr('Reduce Motion'), !!p.reduceMotion, tr('Menus appear in place, without growing or sliding.'), 'reduceMotion'),
       onOff('reduceTransparency', tr('Reduce Transparency'), !!p.reduceTransparency, tr('Glass is less see-through, so text stands out.'), 'reduceTransparency')
