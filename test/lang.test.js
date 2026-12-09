@@ -225,7 +225,7 @@ test('lang: a language picked by hand stays, whatever the TV says', () => {
   for (const picked of ['', 42, null, {}, '../de', 'DE']) assert.equal(lang.choose(picked, 'de-DE', HAS), 'de', `${JSON.stringify(picked)} is no choice: Automatic`);
 });
 
-test('lang: the languages in a folder, by their own names', (t) => {
+test('lang: the languages Home+ has: English and a folder\'s, by their own names', (t) => {
   const lang = freshRequire('../service/lang');
   const dir = folder(t, {
     'de.json': Object.assign({}, GERMAN, { tmdb: 'de-DE' }),
@@ -234,20 +234,25 @@ test('lang: the languages in a folder, by their own names', (t) => {
     'zh-Hant.json': { name: '繁體中文', strings: {} },
     'fr.json': '{"name":"Français","strings":[',
     'notes.txt': 'not a language',
-    'x.json': { name: 'X', strings: {} }
+    'x.json': { name: 'X', strings: {} },
+    'en.json': { name: 'English (other)', strings: { On: 'on' } } /* English is the texts themselves: no file is it */
   });
   assert.deepEqual(lang.languages(dir), [
     { tag: 'ca', name: 'Català', status: 'draft', tmdb: 'en-US' },
     { tag: 'cs', name: 'Čeština', status: 'checked', tmdb: 'cs-CZ' },
     { tag: 'de', name: 'Deutsch', status: 'draft', tmdb: 'de-DE' },
+    { tag: 'en', name: 'English', status: 'checked', tmdb: 'en-US' },
     { tag: 'zh-Hant', name: '繁體中文', status: 'draft', tmdb: 'en-US' }
-  ], 'the files that can be used; TMDB is asked in English where a file names no tag');
-  assert.deepEqual(lang.languages(path.join(dir, 'none')), [], 'no folder: no languages');
+  ], 'English, and the files that can be used; TMDB is asked in English where a file names no tag');
+  assert.deepEqual(lang.languages(path.join(dir, 'none')).map((l) => l.tag), ['en'], 'no folder: English alone');
+  assert.equal(lang.choose('auto', 'cs-CZ', lang.languages(dir)), 'cs');
+  assert.equal(lang.choose('auto', 'en-GB', lang.languages(dir)), 'en');
+  assert.equal(lang.choose('en', 'cs-CZ', lang.languages(dir)), 'en');
   /* a file that changes is read again, one that goes is gone, one that comes is there */
   fs.writeFileSync(path.join(dir, 'de.json'), JSON.stringify(Object.assign({}, GERMAN, { status: 'checked', name: 'Deutsch (neu)' })));
   fs.unlinkSync(path.join(dir, 'cs.json'));
   fs.writeFileSync(path.join(dir, 'fr.json'), JSON.stringify({ name: 'Français', strings: {} }));
-  assert.deepEqual(lang.languages(dir).map((l) => `${l.tag} ${l.name} ${l.status}`), ['ca Català draft', 'de Deutsch (neu) checked', 'fr Français draft', 'zh-Hant 繁體中文 draft']);
+  assert.deepEqual(lang.languages(dir).map((l) => `${l.tag} ${l.name} ${l.status}`), ['ca Català draft', 'de Deutsch (neu) checked', 'en English checked', 'fr Français draft', 'zh-Hant 繁體中文 draft']);
   /* what TMDB is asked in goes with the language in use */
   assert.equal(lang.tmdb(), 'en-US');
   fs.writeFileSync(path.join(dir, 'de.json'), JSON.stringify(Object.assign({}, GERMAN, { tmdb: 'de-DE' })));

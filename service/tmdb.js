@@ -7,11 +7,13 @@
  * An app is a streaming service when its name is one TMDB lists for the TV's
  * store country. Lists are kept for 12 hours; when TMDB doesn't answer, the old
  * list is served.
+ * Titles, synopses and genres are asked in the language Home+ is in (lang.js: the
+ * tag its file names, "de-DE"), and what's kept is kept under it.
  */
 'use strict';
 
 const { requestJSON } = require('./net');
-const { tn, problem } = require('./lang');
+const { tn, problem, tmdb: language } = require('./lang');
 const { sortStable } = require('./sort');
 const { URLSearchParams } = require('url');
 
@@ -31,14 +33,16 @@ function norm(s) {
 module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvRegion }) {
   let providers = { at: 0, region: '', list: [] }; // [{ id, name, key, priority }]
   let providersBuilding = null;
+  // (each of these by the language it was asked in, first: one on its way when the language changes is
+  // kept under its own, where nothing asks for it)
   const lists = new Map(); // provider id (or 'trending') -> { at, items }
   const building = new Map(); // provider id -> Promise, so one list is fetched once at a time
   const details = new Map(); // IMDb id and type -> { at, value }
   const detailsBuilding = new Map();
   const titleDetails = new Map(); // provider recommendation title -> { at, value }
   const titleBuilding = new Map();
-  let genreLists = { until: 0, tv: new Map(), movie: new Map() };
-  let genreBuilding = null;
+  const genreLists = new Map(); // -> { until, tv, movie }
+  const genreBuilding = new Map();
 
   function key() {
     return readConfig().tmdbKey || '';
@@ -95,12 +99,16 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
     return [...sortStable(exact, byPriority), ...sortStable(within, byPriority)].slice(0, 3);
   }
 
-  // the title's logo: English or language-free, the best voted
-  async function logoFor(kind, id) {
+  // the title's logo: in the language asked in, else English, else language-free; the best voted of those.
+  // (TMDB's reference gives a logo a language and no country. Where one has a country all the same, the
+  // language's own comes first: "zh" is Simplified and Traditional alike.)
+  async function logoFor(kind, id, asks) {
+    const own = asks.split('-')[0], country = asks.split('-')[1];
+    const rank = (l) => (l.iso_639_1 === own ? (l.iso_3166_1 === country ? 3 : 2) : l.iso_639_1 === 'en' ? 1 : 0);
     try {
-      const r = await get(`/${kind}/${id}/images`, { include_image_language: 'en,null' });
+      const r = await get(`/${kind}/${id}/images`, { include_image_language: own === 'en' ? 'en,null' : `${own},en,null` });
       const logos = sortStable(((r.json && r.json.logos) || []).slice(), (a, b) =>
-        (b.iso_639_1 === 'en') - (a.iso_639_1 === 'en') || (b.vote_average || 0) - (a.vote_average || 0));
+        rank(b) - rank(a) || (b.vote_average || 0) - (a.vote_average || 0));
       return logos.length ? `${IMG}/w500${logos[0].file_path}` : '';
     } catch (e) {
       return '';
@@ -108,30 +116,30 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
   }
 
   // Shared with Continue Watching, so every caller starts it with the same short timeout.
-  async function genres() {
-    if (Date.now() < genreLists.until) return genreLists;
-    if (!genreBuilding) {
-      genreBuilding = Promise.all(['tv', 'movie'].map(async (kind) => {
-        const r = await get(`/genre/${kind}/list`, { language: 'en-US' }, key(), 2500);
+  async function genres(asks) {
+    const kept = genreLists.get(asks);
+    if (kept && Date.now() < kept.until) return kept;
+    if (!genreBuilding.has(asks)) {
+      genreBuilding.set(asks, Promise.all(['tv', 'movie'].map(async (kind) => {
+        const r = await get(`/genre/${kind}/list`, { language: asks }, key(), 2500);
         if (r.status !== 200 || !r.json) throw new Error(`TMDB genres failed (${r.status})`);
         return new Map((r.json.genres || []).map((g) => [g.id, g.name]));
-      })).then(([tv, movie]) => {
-        genreLists = { until: Date.now() + PROVIDERS_MS, tv, movie };
-        return genreLists;
-      }, (e) => {
+      })).then(([tv, movie]) => ({ until: Date.now() + PROVIDERS_MS, tv, movie }), (e) => {
         log('tmdb:', e.message);
-        genreLists.until = Date.now() + GENRE_RETRY_MS;
-        return genreLists;
-      });
+        return Object.assign(kept || { tv: new Map(), movie: new Map() }, { until: Date.now() + GENRE_RETRY_MS });
+      }).then((found) => {
+        genreLists.set(asks, found);
+        return found;
+      }));
     }
-    const result = await genreBuilding;
-    genreBuilding = null;
+    const result = await genreBuilding.get(asks);
+    genreBuilding.delete(asks);
     return result;
   }
 
   // the 10 most popular titles on a service (series and films by popularity), or
   // trending overall (p null), with backdrops
-  async function build(p) {
+  async function build(p, asks) {
     const found = [];
     if (p) {
       // what's current, like "What to Watch": series from the last four years and films from
@@ -148,7 +156,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
         for (const kind of ['tv', 'movie']) {
           const r = await get(`/discover/${kind}`, Object.assign({
             watch_region: providers.region, with_watch_providers: String(p.id), with_watch_monetization_types: 'flatrate',
-            sort_by: 'popularity.desc', include_adult: 'false', language: 'en-US', page: '1', 'vote_count.gte': '20'
+            sort_by: 'popularity.desc', include_adult: 'false', language: asks, page: '1', 'vote_count.gte': '20'
           }, t[kind]));
           if (r.status !== 200 || !r.json) throw new Error(`TMDB discover failed (${r.status})`);
           for (const m of r.json.results || []) if (m.backdrop_path) found.push({ kind, m });
@@ -157,13 +165,13 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
       }
       sortStable(found, (a, b) => (b.m.popularity || 0) - (a.m.popularity || 0));
     } else {
-      const r = await get('/trending/all/day', { language: 'en-US' });
+      const r = await get('/trending/all/day', { language: asks });
       if (r.status !== 200 || !r.json) throw new Error(`TMDB trending failed (${r.status})`);
       for (const m of r.json.results || []) if (m.backdrop_path && (m.media_type === 'tv' || m.media_type === 'movie')) found.push({ kind: m.media_type, m });
     }
     const top = found.slice(0, 10);
-    const names = await genres();
-    const logos = await Promise.all(top.map(({ kind, m }) => logoFor(kind, m.id)));
+    const names = await genres(asks);
+    const logos = await Promise.all(top.map(({ kind, m }) => logoFor(kind, m.id, asks)));
     return top.map(({ kind, m }, i) => ({
       id: `${kind}:${m.id}`,
       type: kind === 'tv' ? 'series' : 'movie',
@@ -178,11 +186,11 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
   }
 
   async function list(p) {
-    const id = p ? p.id : 'trending';
+    const asks = language(), id = `${asks}:${p ? p.id : 'trending'}`;
     const c = lists.get(id);
     if (c && Date.now() - c.at < LIST_MS) return c.items;
     if (!building.has(id)) {
-      building.set(id, build(p).then((items) => {
+      building.set(id, build(p, asks).then((items) => {
         lists.set(id, { at: Date.now(), items });
         building.delete(id);
         return items;
@@ -220,15 +228,15 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
   // The find response has the same genre ids, date, rating and overview as discover.
   async function detailsByImdb(id, type) {
     if (!key() || !/^tt\d+$/.test(id) || (type !== 'movie' && type !== 'series')) return null;
-    const cacheId = `${type}:${id}`;
+    const asks = language(), cacheId = `${asks}:${type}:${id}`;
     const c = details.get(cacheId);
     if (c && Date.now() - c.at < LIST_MS) return c.value;
     if (!detailsBuilding.has(cacheId)) {
       detailsBuilding.set(cacheId, (async () => {
         const kind = type === 'series' ? 'tv' : 'movie';
         const [r, names] = await Promise.all([
-          get(`/find/${id}`, { external_source: 'imdb_id', language: 'en-US' }, key(), 2500),
-          genres()
+          get(`/find/${id}`, { external_source: 'imdb_id', language: asks }, key(), 2500),
+          genres(asks)
         ]);
         if (r.status !== 200 || !r.json) throw new Error(`TMDB find failed (${r.status})`);
         const m = (r.json[`${kind}_results`] || [])[0];
@@ -308,13 +316,13 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
     const titleKey = norm(title);
     if (!key() || titleKey.length < 2) return null;
     const reg = providerTitle ? await region() : '';
-    const cacheId = `${norm(providerTitle)}:${reg}:${titleKey}:${dated ? dated[1] : ''}`;
+    const asks = language(), cacheId = `${asks}:${norm(providerTitle)}:${reg}:${titleKey}:${dated ? dated[1] : ''}`;
     const c = titleDetails.get(cacheId);
     if (c && Date.now() - c.at < LIST_MS) return c.value;
     if (!titleBuilding.has(cacheId)) {
       titleBuilding.set(cacheId, (async () => {
         if (providerTitle) loadProviders().catch(() => {}); /* warm in parallel with search so availability fits DETAIL_WAIT_MS */
-        const r = await get('/search/multi', { query: title, include_adult: 'false', language: 'en-US', page: 1 });
+        const r = await get('/search/multi', { query: title, include_adult: 'false', language: asks, page: 1 });
         if (r.status !== 200 || !r.json) throw new Error(`TMDB search failed (${r.status})`);
         const choices = (r.json.results || []).filter((m) => (m.media_type === 'tv' || m.media_type === 'movie') &&
           (!dated || parseInt(String(m.first_air_date || m.release_date || '').slice(0, 4), 10) === Number(dated[1])));
@@ -331,7 +339,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
         }
         if (!m) return null;
         const kind = m.media_type;
-        const [names, logo] = await Promise.all([genres(), logoFor(kind, m.id)]);
+        const [names, logo] = await Promise.all([genres(asks), logoFor(kind, m.id, asks)]);
         return {
           type: kind === 'tv' ? 'series' : 'movie',
           genre: (Array.isArray(m.genre_ids) ? m.genre_ids : []).map((g) => names[kind].get(g)).filter(Boolean)[0] || '',
@@ -357,6 +365,14 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
 
   function status() {
     return { configured: !!key(), region: readConfig().tmdbRegion || providers.region };
+  }
+
+  // Home+ is in another language now: nothing asked in the old one is kept
+  function forget() {
+    lists.clear();
+    details.clear();
+    titleDetails.clear();
+    genreLists.clear();
   }
 
   // the country whose catalogs to show, when it isn't the TV's store country; "" goes back to that
@@ -394,5 +410,5 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
     return status();
   }
 
-  return { featured, detailsByImdb, detailsByTitle, status, setKey, setRegion };
+  return { featured, detailsByImdb, detailsByTitle, status, setKey, setRegion, forget };
 };

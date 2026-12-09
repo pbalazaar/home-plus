@@ -30,7 +30,7 @@ module.exports = class Service {
       } });
     }, 25).unref();
   }
-  subscribe(uri) { // the app in front: HOMEPLUS_PREVIEW_FOREGROUND, once the service asks
+  subscribe(uri, params) { // the app in front: HOMEPLUS_PREVIEW_FOREGROUND, once the service asks
     const sub = new EventEmitter();
     const app = process.env.HOMEPLUS_PREVIEW_FOREGROUND;
     const sysui = uri.startsWith('luna://com.webos.service.systemUIManager/'); // (LG's system UIs on screen, not the app in front)
@@ -47,6 +47,10 @@ module.exports = class Service {
       process.nextTick(startTogether);
     }
     for (const [ms, payload] of script) together.push({ ms, uri, sub, payload, n: together.length });
+    // the TV's settings (its menu language): what the harness's stand-in TV says, once, unless a test scripts them
+    if (!script.length && uri.endsWith('/getSystemSettings') && global.__stubLuna) {
+      setImmediate(() => Promise.resolve(global.__stubLuna(uri, params || {})).then((payload) => { if (payload) sub.emit('response', { payload }); }));
+    }
     return sub;
   }
   call(uri, params, cb) {

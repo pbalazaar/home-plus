@@ -2,6 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const remove = require('../service/remove');
 const { mockServer, configStore, quiet, last, freshRequire, until } = require('./helpers');
 
 /* A stand-in TMDB: a few streaming services, their popular titles, trending, logos and keys. */
@@ -46,6 +50,10 @@ test.before(async () => {
         { id: 5, name: 'A Person', media_type: 'person', backdrop_path: '/p.jpg' }] } };
     }
     if (/^\/3\/(tv|movie)\/\d+\/images$/.test(url.pathname)) {
+      if (url.searchParams.get('include_image_language').startsWith('zh,')) { /* (a logo's country isn't in TMDB's reference; some may have one) */
+        return { json: { logos: [{ file_path: '/zh-cn.png', iso_639_1: 'zh', iso_3166_1: 'CN', vote_average: 9 },
+          { file_path: '/zh-tw.png', iso_639_1: 'zh', iso_3166_1: 'TW', vote_average: 2 }, { file_path: '/en.png', iso_639_1: 'en', vote_average: 5 }] } };
+      }
       return { json: { logos: [{ file_path: '/fr.png', iso_639_1: 'fr', vote_average: 9 }, { file_path: '/en.png', iso_639_1: 'en', vote_average: 5 }] } };
     }
     const watch = /^\/3\/(tv|movie)\/(\d+)\/watch\/providers$/.exec(url.pathname);
@@ -338,4 +346,64 @@ test('tmdb: the region is a two-letter country code', () => {
   assert.throws(() => tmdb.setRegion('ALB'), /two-letter/);
   tmdb.setRegion('');
   assert.equal(store.get().tmdbRegion, undefined);
+});
+
+test('tmdb: asks in the language Home+ is in, and serves nothing it asked in another', async (t) => {
+  const lang = require('../service/lang'); /* (the one tmdb.js has) */
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-tmdb-'));
+  t.after(() => { lang.use('en', dir); remove.rmSync(dir, { recursive: true, force: true }); });
+  fs.writeFileSync(path.join(dir, 'fr.json'), JSON.stringify({ name: 'Français', tmdb: 'fr-FR', strings: {} }));
+  fs.writeFileSync(path.join(dir, 'de.json'), JSON.stringify({ name: 'Deutsch', tmdb: 'de-DE', strings: {} }));
+  fs.writeFileSync(path.join(dir, 'zh-Hant.json'), JSON.stringify({ name: '繁體中文', tmdb: 'zh-TW', strings: {} }));
+  fs.writeFileSync(path.join(dir, 'ca.json'), JSON.stringify({ name: 'Català', strings: {} })); /* names no tag for TMDB */
+  const { tmdb } = makeTmdb();
+  const netflix = { id: 'netflix', title: 'Netflix' };
+  const asked = (start) => last(tmdbServer.hits.filter((h) => h.path.startsWith(start))).query;
+  const logo = (name) => `${tmdbServer.base}/img/w500/${name}.png`;
+
+  assert.equal((await tmdb.featured(netflix, false)).items[0].logo, logo('en'));
+  assert.equal(asked('/3/discover/').get('language'), 'en-US');
+  assert.equal(asked('/3/genre/').get('language'), 'en-US');
+
+  assert.equal(lang.use('fr', dir), true);
+  let before = discovered().length;
+  const french = await tmdb.featured(netflix, false); /* (nothing was forgotten: the English list is still kept) */
+  assert.equal(discovered().length, before + 2, 'a list kept in one language isn\'t another\'s');
+  assert.equal(asked('/3/discover/').get('language'), 'fr-FR');
+  assert.equal(asked('/3/genre/').get('language'), 'fr-FR', 'the genres\' names too');
+  assert.equal(last(tmdbServer.hits).query.get('include_image_language'), 'fr,en,null');
+  assert.equal(french.items[0].logo, logo('fr'), 'a title\'s logo in the language');
+  await tmdb.detailsByImdb('tt1234567', 'movie');
+  assert.equal(asked('/3/find/').get('language'), 'fr-FR');
+  await tmdb.detailsByTitle('Just Add Magic');
+  assert.equal(asked('/3/search/multi').get('language'), 'fr-FR');
+  assert.equal((await tmdb.featured({ id: 'youtube', title: 'YouTube' }, false)).kind, 'trending');
+  assert.equal(asked('/3/trending/').get('language'), 'fr-FR');
+  before = tmdbServer.hits.length;
+  await tmdb.featured(netflix, false);
+  await tmdb.detailsByImdb('tt1234567', 'movie');
+  await tmdb.detailsByTitle('Just Add Magic');
+  assert.equal(tmdbServer.hits.length, before, 'and kept, in the language');
+
+  lang.use('de', dir);
+  assert.equal((await tmdb.featured(netflix, false)).items[0].logo, logo('en'), 'no logo in the language: the English one');
+  assert.equal(last(tmdbServer.hits).query.get('include_image_language'), 'de,en,null');
+  lang.use('zh-Hant', dir);
+  assert.equal((await tmdb.featured(netflix, false)).items[0].logo, logo('zh-tw'), 'where logos say their country, the language\'s own before a better-voted other');
+  assert.equal(asked('/3/discover/').get('language'), 'zh-TW');
+  lang.use('ca', dir);
+  before = tmdbServer.hits.length;
+  assert.equal((await tmdb.featured(netflix, false)).items[0].logo, logo('en'));
+  assert.equal(tmdbServer.hits.length, before, 'a language whose file names no tag for TMDB: what was asked in English');
+
+  lang.use('fr', dir);
+  before = tmdbServer.hits.length;
+  await tmdb.featured(netflix, false);
+  assert.equal(tmdbServer.hits.length, before, 'back in a language: what was kept in it is still there');
+  tmdb.forget(); /* (what the service does when the language changes) */
+  await tmdb.featured(netflix, false);
+  await tmdb.detailsByImdb('tt1234567', 'movie');
+  await tmdb.detailsByTitle('Just Add Magic');
+  const again = tmdbServer.hits.slice(before).map((h) => h.path.split('/')[2]);
+  for (const what of ['discover', 'genre', 'find', 'search']) assert.ok(again.includes(what), `forgotten, ${what} is asked again`);
 });

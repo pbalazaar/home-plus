@@ -43,7 +43,8 @@ if (process.env.HOMEPLUS_PREVIEW_PREFS) {
   cfg.prefs = JSON.parse(process.env.HOMEPLUS_PREVIEW_PREFS);
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
-// HOMEPLUS_PREVIEW_LANGUAGE: the language Home+ is set to (a tag; its file is in HOMEPLUS_LOCALES_DIR)
+// HOMEPLUS_PREVIEW_LANGUAGE: the language picked in Home+ (a tag; its file is in HOMEPLUS_LOCALES_DIR).
+// HOMEPLUS_PREVIEW_TV_LANGUAGE: the TV's own menu language ("de-DE"), which Automatic follows (below: tv.localeInfo)
 if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
   const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
   cfg.language = process.env.HOMEPLUS_PREVIEW_LANGUAGE;
@@ -348,6 +349,7 @@ if (process.env.HOMEPLUS_PREVIEW_AMBIENT) {
 // HOMEPLUS_PREVIEW_REFUSE=1: the TV refuses changes.
 const tv = { soundOutput: 'external_arc', eArcSupport: 'on', sleepMinutes: 0, pictureMode: 'filmMaker', eyeComfortMode: 'off',
   soundMode: 'movie', backlight: 80, energySaving: 'off', gameOptimization: 'off', hdrDynamicToneMapping: 'on' };
+if (process.env.HOMEPLUS_PREVIEW_TV_LANGUAGE) tv.localeInfo = { locales: { UI: process.env.HOMEPLUS_PREVIEW_TV_LANGUAGE } }; // (as settingsservice has it)
 // the settings as the C3 describes them (getSystemSettingDesc), playing SDR (so HDR's are inactive)
 const DESC = {
   pictureMode: ['personalized', 'vivid', 'normal', 'eco', 'cinema', 'sports', 'game', 'filmMaker', 'expert1', 'expert2'],
