@@ -1,7 +1,8 @@
 /* Home+'s texts in another language. The English text is the key: tr('Home Button') gives that text in the
  * language in use, or the English itself where the language has none. A language is one file in the app's
  * assets/locales, <tag>.json: {"name", "status", "strings": {English: translation}}; the launcher reads the
- * same files (native/src/lang.c). Design: docs/plans/2026-12-09-ui-languages-design.md.
+ * same files (native/src/lang.c). Which one is in use: the one picked in Settings, else the one the TV's menu
+ * language gives (choose). Design: docs/plans/2026-12-09-ui-languages-design.md.
  * A language's file is somebody else's text and is read as such: no file over MAX_FILE, and no entry that's
  * empty, over MAX_TEXT, or whose placeholders aren't its English's, since the launcher's are printf formats.
  * That rule is written here and in lang.c, and test/fixtures/placeholders.json holds both to it. */
@@ -18,8 +19,11 @@ const TAG = /^[A-Za-z]{2}(?:[A-Za-z0-9-]{0,12}[A-Za-z0-9])?$/; /* "de", "pt-BR",
 const SPEC = /%(?:(\d+)\$)?([-+ #0-9.hlzjtL]{0,10})([diouxXeEfgGcs])/y;
 const FILL = /%%|%(?:(\d+)\$)?[sd]/g;
 
+const TMDB = /^[a-z]{2}-[A-Z]{2}$/; /* the tag TMDB is asked in: a language and a country */
+
 let strings = null; /* English -> the text in the language in use; null: English */
 let tag = 'en';
+let asks = 'en-US'; /* what TMDB is asked in */
 
 /* A format's conversions, in order; null if it has a "%" that starts none ("%%" is a percent sign), or
  * more of them than any text of Home+'s. */
@@ -53,8 +57,9 @@ function sameFormat(english, translation) {
   return used.every(Boolean); /* printf can't step over an argument nobody names */
 }
 
-/* Reads a language's file: { tag, name, status, strings, dropped }. strings holds the entries that can be
- * used and dropped the others, each with why. Throws for a file that can't be used at all. */
+/* Reads a language's file: { tag, name, status, tmdb, strings, dropped }. strings holds the entries that can
+ * be used and dropped the others, each with why; tmdb is the tag TMDB is asked in for it ("de-DE"), English's
+ * if the file names none. Throws for a file that can't be used at all. */
 function read(file) {
   const name = path.basename(file, '.json');
   if (!TAG.test(name)) throw new Error(`${name} isn't a language's tag`);
@@ -75,6 +80,7 @@ function read(file) {
     tag: name,
     name: typeof data.name === 'string' && data.name ? data.name : name,
     status: data.status === 'checked' ? 'checked' : 'draft', /* (a draft is never used unasked: the safe reading) */
+    tmdb: typeof data.tmdb === 'string' && TMDB.test(data.tmdb) ? data.tmdb : 'en-US',
     strings: taken,
     dropped
   };
@@ -85,13 +91,65 @@ function read(file) {
 function use(wanted, dir) {
   strings = null;
   tag = 'en';
+  asks = 'en-US';
   if (!wanted || wanted === 'en') return true;
   if (typeof wanted !== 'string' || !TAG.test(wanted)) return false;
   let language;
   try { language = read(path.join(dir, `${wanted}.json`)); } catch (e) { return false; }
   strings = language.strings;
   tag = language.tag;
+  asks = language.tmdb;
   return true;
+}
+
+/* The languages in a folder: [{ tag, name, status, tmdb }] of each file that can be used, by their own
+ * names. A file is read again only when it has changed: Settings asks each time it's opened. */
+const listed = Object.create(null); /* a file's path -> { stamp, language } */
+function languages(dir) {
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')); } catch (e) { /* no folder: no languages */ }
+  const list = [];
+  for (const name of files) {
+    const file = path.join(dir, name);
+    try {
+      const stat = fs.statSync(file), stamp = `${stat.mtimeMs}:${stat.size}`;
+      if (!listed[file] || listed[file].stamp !== stamp) {
+        const l = read(file);
+        listed[file] = { stamp, language: { tag: l.tag, name: l.name, status: l.status, tmdb: l.tmdb } };
+      }
+      list.push(listed[file].language);
+    } catch (e) { delete listed[file]; /* not a language Home+ can use */ }
+  }
+  const plain = (l) => l.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); /* Čeština beside Català */
+  return list.sort((a, b) => (plain(a) < plain(b) ? -1 : plain(a) > plain(b) ? 1 : a.tag < b.tag ? -1 : 1));
+}
+
+/* The language the TV's menu language goes with, of those listed: the same language whatever the region
+ * ("de-AT" is German, "pt-PT" Brazilian Portuguese while that's the only Portuguese), and Chinese by its
+ * script ("zh-TW", "zh-HK", "zh-MO" and any "zh-Hant" are Traditional, other Chinese Simplified). Undefined
+ * if Home+ doesn't have it. */
+function forTv(tv, list) {
+  if (typeof tv !== 'string') return undefined;
+  const parts = tv.toLowerCase().split(/[-_]/).filter(Boolean), language = parts[0], rest = parts.slice(1);
+  if (!language) return undefined;
+  const of = (l) => l.tag.toLowerCase();
+  const whole = list.find((l) => of(l) === parts.join('-'));
+  if (whole) return whole;
+  if (language === 'zh') {
+    const traditional = rest.indexOf('hant') >= 0 || (rest.indexOf('hans') < 0 && rest.some((p) => p === 'tw' || p === 'hk' || p === 'mo'));
+    return list.find((l) => of(l) === (traditional ? 'zh-hant' : 'zh-hans'));
+  }
+  const same = list.filter((l) => of(l).split('-')[0] === language);
+  return same.find((l) => of(l) === language) || same.find((l) => rest.indexOf(of(l).split('-')[1]) >= 0) || same[0];
+}
+
+/* The language to use, "en" for English: the one picked by hand, a draft too, whatever the TV says; picked
+ * "auto" (or nothing, or a language whose file can't be used), the one the TV's language goes with if a
+ * native speaker has checked it. A draft is never used unasked. */
+function choose(picked, tv, list) {
+  if (picked === 'en' || (typeof picked === 'string' && list.some((l) => l.tag === picked))) return picked;
+  const follows = forTv(tv, list);
+  return follows && follows.status === 'checked' ? follows.tag : 'en';
 }
 
 /* The text in the language in use, else the one given; with more arguments, they fill its placeholders
@@ -228,4 +286,7 @@ function words(texts) {
   return out;
 }
 
-module.exports = { tr, tn, problem, shown, use, read, sameFormat, specs, textsIn, qmlTexts, words, tag: () => tag, MAX_TEXT };
+module.exports = {
+  tr, tn, problem, shown, use, read, languages, forTv, choose, sameFormat, specs, textsIn, qmlTexts, words,
+  tag: () => tag, tmdb: () => asks, MAX_TEXT
+};
