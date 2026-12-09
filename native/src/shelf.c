@@ -61,44 +61,6 @@ int pic_rail(int i)
     return (S.pic_under.kind == PIC_RAIL && S.pic_under.i == i) || (S.pic_top.kind == PIC_RAIL && S.pic_top.i == i);
 }
 
-/* The next line of text (the synopsis, or a long title) that fits the left half of the screen, cut between words; on
- * the last line there's room for, an ellipsis if the text goes on. Returns where the next line starts. */
-static const char *wrap_line(Font *f, float px, const char *from, char *line, size_t cap, int last)
-{
-    while (*from == ' ') from++;
-    const char *best = NULL, *word = from;
-    while (*word) {
-        const char *end = strchr(word, ' ');
-        if (!end) end = word + strlen(word);
-        size_t n = (size_t)(end - from);
-        if (n > cap - 4) break; /* leave room for an ellipsis */
-        memcpy(line, from, n);
-        line[n] = 0;
-        const char *next = end;
-        while (*next == ' ') next++;
-        if (last && *next) append(line, cap, "\xE2\x80\xA6");
-        if (text_width(f, px, line) > RAIL_TEXT_MAX_W) break;
-        best = end;
-        if (!*next) break;
-        word = next;
-    }
-    if (!best) { /* a single word may need text_render's own ellipsis */
-        best = strchr(from, ' ');
-        if (!best) best = from + strlen(from);
-    }
-    size_t n = (size_t)(best - from);
-    if (n > cap - 4) {
-        n = cap - 4;
-        while (n && ((unsigned char)from[n] & 0xc0) == 0x80) n--;
-    }
-    memcpy(line, from, n);
-    line[n] = 0;
-    const char *next = best;
-    while (*next == ' ') next++;
-    if (last && *next) append(line, cap, "\xE2\x80\xA6");
-    return next;
-}
-
 /* a title's text textures go (its pictures stay) */
 static void rail_texts_free(RailItem *it)
 {
@@ -165,21 +127,21 @@ static void ensure_rail_texts(RailItem *it)
     if (text_width(S.f_bold, TITLE_PX, it->name) <= RAIL_TEXT_MAX_W) {
         it->title_tex = text_render(S.f_bold, TITLE_PX, it->name, RAIL_TEXT_MAX_W, &it->tw, &it->th);
     } else {
-        char line[sizeof it->name];
-        const char *next = wrap_line(S.f_bold, TITLE_LONG_PX, it->name, line, sizeof line, 0);
+        char line[sizeof it->name]; /* (the synopsis and a long title: lines in the left half of the screen) */
+        const char *next = text_wrap(S.f_bold, TITLE_LONG_PX, RAIL_TEXT_MAX_W, it->name, line, sizeof line, 0);
         it->title_tex = text_render(S.f_bold, TITLE_LONG_PX, line, RAIL_TEXT_MAX_W, &it->tw, &it->th);
         if (*next) {
-            wrap_line(S.f_bold, TITLE_LONG_PX, next, line, sizeof line, 1);
+            text_wrap(S.f_bold, TITLE_LONG_PX, RAIL_TEXT_MAX_W, next, line, sizeof line, 1);
             it->title2_tex = text_render(S.f_bold, TITLE_LONG_PX, line, RAIL_TEXT_MAX_W, &it->t2w, &it->t2h);
         }
     }
     it->meta_tex = text_render(S.f_medium, 27, meta, RAIL_TEXT_MAX_W, &it->mw, &it->mh);
     if (resume[0]) it->resume_tex = text_render(S.f_medium, HINT_PX, resume, RAIL_TEXT_MAX_W, &it->rw, &it->rh);
     if (S.shelf_details == SHELF_DETAILS_FULL && it->overview[0]) {
-        char line[96];
+        char line[256]; /* (a line of Chinese, three bytes a character) */
         const char *next = it->overview;
         for (int l = 0; l < OVERVIEW_LINES && *next; l++) {
-            next = wrap_line(S.f_medium, HINT_PX, next, line, sizeof line, l == OVERVIEW_LINES - 1);
+            next = text_wrap(S.f_medium, HINT_PX, RAIL_TEXT_MAX_W, next, line, sizeof line, l == OVERVIEW_LINES - 1);
             it->overview_tex[l] = text_render(S.f_medium, HINT_PX, line, RAIL_TEXT_MAX_W, &it->ow[l], &it->oh[l]);
         }
     }

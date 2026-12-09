@@ -315,8 +315,8 @@ Item {
             Repeater {
                 model: panel.page.body ? panel.page.body.split("\n") : []
                 Text {
-                    width: pane.width
-                    wrapMode: Text.WordWrap
+                    width: Math.min(pane.width, 900) // (as Home+ wraps it: sheet_body())
+                    wrapMode: Text.Wrap
                     text: modelData
                     color: "white"
                     opacity: panel.view.textSecondary / 255

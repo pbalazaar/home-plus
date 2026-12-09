@@ -1413,7 +1413,7 @@ FocusScope {
             y: sheetTitle.y + sheetTitle.height + 24
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 6
-            Repeater {
+            Repeater { // (a paragraph a line of Home+'s, wrapped at 900 as Home+ wraps it: sheet_body())
                 model: sheetBox.s.body ? sheetBox.s.body.split("\n") : []
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -1424,6 +1424,9 @@ FocusScope {
                     font.family: medium.name
                     font.weight: Font.Medium
                     font.pixelSize: view.sheetBodyPx
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 8
                     elide: Text.ElideRight
                 }
             }

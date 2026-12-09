@@ -34,4 +34,10 @@ void font_free(Font *f);
 Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int *out_h);
 int text_width(Font *f, float px, const char *utf8);
 
+/* The next line of a text that fits w px: from, cut between words or, in Chinese and Japanese, between two characters
+ * (not before closing punctuation, nor after opening). If its first word alone is wider, that's the line (text_render
+ * cuts it). With last set, the line ends in an ellipsis if the text goes on. Written to line (cap bytes: a longer line is
+ * cut between two characters); returns where the next line starts. */
+const char *text_wrap(Font *f, float px, int w, const char *from, char *line, size_t cap, int last);
+
 #endif
