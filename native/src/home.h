@@ -1,5 +1,5 @@
 /* Home+ native: the launcher's shared layout, types and state (S, its one global), and what each of its files
- * offers the others. render.h, gfx.h, net.h and sound.h are the libraries under it.
+ * offers the others. render.h, gfx.h, net.h, sound.h and lang.h are the libraries under it.
  *
  * Its files, each with a feature's data, logic and drawing:
  *   main.c      start-up, the frame loop, update()          results.c  the service's answers
@@ -23,6 +23,7 @@
 
 #include "cJSON.h"
 #include "gfx.h"
+#include "lang.h"
 #include "net.h"
 #include "sound.h"
 

@@ -8,5 +8,5 @@ The launcher (`native/src`) is a file per feature, each with that feature's data
 
 - Put new code in its feature's file, not in `main.c`. A feature big enough for its own file gets one, added to `SRC` in `native/Makefile` and to `home.h`'s list.
 - A function stays `static` unless another file calls it; then its prototype goes in `home.h`, under its file's name.
-- `render.c`, `gfx.c`, `net.c`, `sound.c` and `luna.c` are libraries under the launcher, with their own headers: they don't include `home.h` or touch `S`.
+- `render.c`, `gfx.c`, `net.c`, `sound.c`, `luna.c` and `lang.c` are libraries under the launcher, with their own headers: they don't include `home.h` or touch `S`.
 - When a change should draw the same, render the screens before and after it and compare them with `tools/native-preview/compare-screens.py` (see CLAUDE.md).
