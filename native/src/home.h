@@ -231,7 +231,7 @@ enum { SETUP_CHECK, SETUP_STARTING, SETUP_ELEVATING, SETUP_RESTARTING, SETUP_NO_
 enum { WELCOME_HELLO, WELCOME_HOME, WELCOME_KEYS, WELCOME_ACCOUNTS, WELCOME_TILES, WELCOME_DONE, WELCOME_COUNT };
 #define HBC_ELEVATE "luna://org.webosbrew.hbchannel.service/elevateService"
 #define HBC_APP "org.webosbrew.hbchannel" /* the Homebrew Channel itself: where a release is installed (updates.c) */
-#define SHEET_BODY_LINES 5
+#define SHEET_BODY_LINES 8 /* a sheet's words: lines at most, its paragraphs wrapped (sheet_body) */
 #define IDLE_DIM_MS (2 * 60 * 1000)  /* defaults; /api/prefs dimMinutes / offMinutes override */
 #define IDLE_OFF_MS (10 * 60 * 1000)
 #define IDLE_NEVER 0xFFFFFFFFu /* Settings: never dim / never turn off */

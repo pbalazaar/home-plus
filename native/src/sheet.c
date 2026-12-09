@@ -84,20 +84,28 @@ void sheet_add_app(const char *label, Action act, const char *id, int destructiv
     if (S.sheet.n > n) copy_id(S.sheet.it[n].id, id);
 }
 
-/* A few lines of explanation under the sheet's title; lines are split on '\n'. */
+/* A few lines of explanation under the sheet's title: each paragraph (they're split at '\n') wrapped at 900 px, in
+ * SHEET_BODY_LINES lines at most, the last with an ellipsis if its paragraph goes on. */
 void sheet_body(const char *text)
 {
-    char line[300];
+    char para[2048], line[300];
     const char *p = text;
     while (*p && S.sheet.nbody < SHEET_BODY_LINES) {
         const char *e = strchr(p, '\n');
         size_t n = e ? (size_t)(e - p) : strlen(p);
-        if (n >= sizeof line) n = sizeof line - 1;
-        memcpy(line, p, n);
-        line[n] = 0;
-        int i = S.sheet.nbody++;
-        S.sheet.body[i] = text_render(S.f_medium, SHEET_BODY_PX, line, 900, &S.sheet.bw[i], &S.sheet.bh[i]);
-        p = e ? e + 1 : p + n;
+        if (n >= sizeof para) { /* (cut between two characters) */
+            n = sizeof para - 1;
+            while (n && ((unsigned char)p[n] & 0xC0) == 0x80) n--;
+        }
+        memcpy(para, p, n);
+        para[n] = 0;
+        const char *q = para;
+        do {
+            int i = S.sheet.nbody++;
+            q = text_wrap(S.f_medium, SHEET_BODY_PX, 900, q, line, sizeof line, i == SHEET_BODY_LINES - 1);
+            S.sheet.body[i] = text_render(S.f_medium, SHEET_BODY_PX, line, 900, &S.sheet.bw[i], &S.sheet.bh[i]);
+        } while (*q && S.sheet.nbody < SHEET_BODY_LINES);
+        p = e ? e + 1 : p + strlen(p);
     }
 }
 

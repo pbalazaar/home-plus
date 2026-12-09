@@ -518,6 +518,78 @@ int text_width(Font *f, float px, const char *utf8)
     return (int)ceilf(layout_line(f, px, cps, m, gl, pos)) + 4;
 }
 
+/* ---- lines: a text too long for one is broken between words, or in Chinese and Japanese (written without spaces)
+ * between two characters, but never before closing punctuation nor after opening (a line doesn't start with "。") */
+
+static int in_list(int c, const int *list)
+{
+    for (; *list; list++)
+        if (*list == c) return 1;
+    return 0;
+}
+
+/* Chinese and Japanese: their punctuation and symbols, kana, ideographs, and full-width forms */
+static int cjk(int c)
+{
+    return (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE30 && c <= 0xFE4F) ||
+           (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x3FFFF);
+}
+
+static const int CLOSING[] = { ',', '.', ';', ':', '!', '?', ')', ']', '}', '%', 0x2019, 0x201D, 0x2026, 0x00BB, 0x203A,
+    0x3001, 0x3002, 0x3009, 0x300B, 0x300D, 0x300F, 0x3011, 0x3015, 0x3017, 0x30FB, 0x30FC, 0xFF01, 0xFF09, 0xFF0C, 0xFF0E,
+    0xFF1A, 0xFF1B, 0xFF1F, 0xFF3D, 0xFF5D, 0 };
+static const int OPENING[] = { '(', '[', '{', 0x2018, 0x201C, 0x00AB, 0x2039, 0x3008, 0x300A, 0x300C, 0x300E, 0x3010, 0x3014,
+    0x3016, 0xFF08, 0xFF3B, 0xFF5B, 0 };
+
+/* a line may end between a and b (two characters, a first) */
+static int may_break(int a, int b)
+{
+    if (b == ' ') return a != ' '; /* (before a space: the next line starts after it) */
+    return a != ' ' && (cjk(a) || cjk(b)) && !in_list(b, CLOSING) && !in_list(a, OPENING);
+}
+
+/* the line from..end (end - from bytes, under cap), with an ellipsis if more of the text is left */
+static void line_of(const char *from, const char *end, char *line, size_t cap, int more)
+{
+    size_t n = (size_t)(end - from);
+    memcpy(line, from, n);
+    line[n] = 0;
+    if (more && n + 4 <= cap) memcpy(line + n, "\xE2\x80\xA6", 4);
+}
+
+const char *text_wrap(Font *f, float px, int w, const char *from, char *line, size_t cap, int last)
+{
+    while (*from == ' ') from++;
+    const char *best = NULL, *first = NULL;
+    int prev = 0;
+    for (const char *p = from;;) {
+        const char *q = p;
+        int c = *p ? utf8_next(&q) : 0;
+        if (p > from && (!c || may_break(prev, c))) { /* a place this line may end */
+            const char *next = p;
+            while (*next == ' ') next++;
+            if ((size_t)(p - from) > cap - 4) break; /* (room for an ellipsis) */
+            line_of(from, p, line, cap, last && *next);
+            if (!first) first = p;
+            if (text_width(f, px, line) > w) break;
+            best = p;
+            if (!*next) break;
+        }
+        if (!c) break;
+        prev = c;
+        p = q;
+    }
+    if (!best) best = first ? first : from + strlen(from); /* a single word may need text_render's own ellipsis */
+    if ((size_t)(best - from) > cap - 4) { /* (cut between two characters) */
+        best = from + cap - 4;
+        while (best > from && ((unsigned char)*best & 0xC0) == 0x80) best--;
+    }
+    const char *next = best;
+    while (*next == ' ') next++;
+    line_of(from, best, line, cap, last && *next);
+    return next;
+}
+
 /* The preview's list of where texts are drawn (HOMEPLUS_TEXT_PLACES names its file; on the TV nothing does):
  * a line for each text drawn with a limit, with its font, size and limit, and whether it had to be cut.
  * tools/locales.mjs keeps those that are Home+'s own, so a translation can be measured where it'll be drawn. */
