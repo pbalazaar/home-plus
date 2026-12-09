@@ -27,6 +27,10 @@ if [ -n "${HOMEPLUS_PREVIEW_LANGUAGE:-}" ]; then # the harness puts it in config
     node "$ROOT/tools/locales.mjs" pseudo "$HOMEPLUS_LOCALES_DIR" >/dev/null
   fi
 fi
+# the launcher notes here each text it draws with a limit (gfx.c: note_place); of a whole run in English, the
+# notes of Home+'s own texts become the list of where they're drawn (the end of this file)
+export HOMEPLUS_TEXT_PLACES=${HOMEPLUS_TEXT_PLACES:-${TMPDIR:-/tmp}/homeplus-text-places}
+: > "$HOMEPLUS_TEXT_PLACES"
 python3 "$HERE/make-assets.py" "$ASSETS" "$ROOT/native/assets/fonts/Inter-Bold.ttf" > "$ASSETS.apps" && mv "$ASSETS.apps" "$ASSETS/apps.txt"
 make -s -C "$ROOT/native"
 service() { # start the harness service with the given environment
@@ -290,3 +294,6 @@ shot first-run-no-hbc "" 6000
 # the old Home+ (com.github.pmiraka.homeplus, Home+'s id up to 0.14.0) still installed: its service answers
 service HOMEPLUS_PREVIEW_OLD=1
 shot old-home-plus "" 3000
+# where each of Home+'s texts was drawn, for measuring a translation there (native/test/text-places.tsv): of
+# the English only, and it fails if one of them had to be cut
+[ -n "${HOMEPLUS_PREVIEW_LANGUAGE:-}" ] || node "$ROOT/tools/locales.mjs" places "$HOMEPLUS_TEXT_PLACES"

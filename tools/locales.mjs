@@ -7,9 +7,17 @@
 //                                             no translation could stand in for) and every language's file in
 //                                             native/assets/locales: exits 1 on a problem; a text without a
 //                                             translation, or a translation without a text, is only reported
+//   node tools/locales.mjs check --width <program>   and each translation measured where its English is drawn
+//                                             (native/test/text-places.tsv), by the launcher's own layout: the
+//                                             program is native/build/host/text-width (make -C native test).
+//                                             --unplaced lists the launcher's texts it can measure nowhere
 //   node tools/locales.mjs pseudo <folder>    writes qps.json there: every text in brackets, accented and a third
 //                                             longer (HOMEPLUS_PREVIEW_LANGUAGE=qps renders the screens with it)
+//   node tools/locales.mjs places <notes>     writes native/test/text-places.tsv from what the launcher noted in
+//                                             a whole run of the scenes (tools/native-preview/run.sh does it);
+//                                             exits 1, and writes nothing, if an English text had to be cut
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import url from 'node:url';
 import { createRequire } from 'node:module';
@@ -202,6 +210,155 @@ export function pseudo(texts) {
   return { name: '[Tést Lánguágé]', status: 'draft', strings };
 }
 
+// ---- Where texts are drawn, and whether a translation fits there. Asked to (HOMEPLUS_TEXT_PLACES), the
+// launcher notes each text it draws with a limit (gfx.c: note_place): the font, the size, the limit in
+// pixels, whether it had to be cut, the words. Of a whole run of the scenes, `places` keeps the lines whose
+// words are Home+'s own, and `check --width` measures each translation where its English is drawn.
+
+const PLACES = 'native/test/text-places.tsv';
+const PLACEHOLDER = /%%|%(?:(\d+)\$)?[-+ #0-9.hlzjtL]*[diouxXeEfgGcs]/g;
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303F\uFF00-\uFFEF]/gu; /* a full width each */
+const escaped = (s) => s.replace(/[\\\n\t]/g, (c) => (c === '\n' ? '\\n' : c === '\t' ? '\\t' : '\\\\'));
+const unescaped = (s) => s.replace(/\\(.)/g, (m, c) => (c === 'n' ? '\n' : c === 't' ? '\t' : c));
+const quoted = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); /* for a regular expression */
+const holders = (text) => [...text.matchAll(PLACEHOLDER)].filter((m) => m[0] !== '%%');
+
+// A places file's lines, or the launcher's notes (which also say whether the text was cut).
+export function placeLines(text) {
+  return text.split('\n').filter((l) => l && !l.startsWith('#')).map((l) => {
+    const f = l.split('\t');
+    return { font: f[0], size: Number(f[1]), limit: Number(f[2]), cut: f.length > 4 && f[3] === '1', words: unescaped(f[f.length - 1]) };
+  });
+}
+
+// Tells which of Home+'s texts a drawn line is: the text, one of its lines (a sheet draws a text line by
+// line), or either with its placeholders filled in: { english, line, args, first }, first being how many
+// placeholders the lines before it have. Null for what isn't Home+'s: an app's name, a title.
+export function matcher(texts) {
+  const plain = new Map(), formats = [];
+  for (const whole of [true, false]) { // a text of its own, before the same words as a line of another
+    for (const english of texts.keys()) {
+      const lines = english.split('\n');
+      if ((lines.length === 1) !== whole) continue;
+      let first = 0;
+      lines.forEach((text, line) => {
+        const found = holders(text);
+        if (!found.length) {
+          if (text && !plain.has(text)) plain.set(text, { english, line, first });
+        } else if ((text.replace(PLACEHOLDER, '').match(/\p{L}/gu) || []).length >= 2) { // (fewer: nothing to tell it by)
+          let pattern = '', last = 0;
+          for (const m of text.matchAll(PLACEHOLDER)) {
+            pattern += quoted(text.slice(last, m.index)) + (m[0] === '%%' ? '%' : /[diouxX]$/.test(m[0]) ? '(-?\\d+)' : '(.+?)');
+            last = m.index + m[0].length;
+          }
+          formats.push({ english, line, first, says: text.replace(PLACEHOLDER, '').length, pattern: new RegExp(`^${pattern}${quoted(text.slice(last))}$`, 's') });
+        }
+        first += found.length;
+      });
+    }
+  }
+  formats.sort((a, b) => b.says - a.says); // the one that says the most first: "Open %s" comes late
+  return (words) => {
+    const same = plain.get(words);
+    if (same) return Object.assign({ args: [] }, same);
+    for (const f of formats) {
+      const m = f.pattern.exec(words);
+      if (m) return { english: f.english, line: f.line, first: f.first, args: m.slice(1) };
+    }
+    return null;
+  };
+}
+
+// The places file for a run's notes: each of Home+'s texts where it was drawn, once, in order; and those
+// that had to be cut there, which no English text may be. A version in a text is written 0.0.0, so a
+// release doesn't change the file.
+export function places(notes, texts, version) {
+  const find = matcher(texts), rows = new Map(), cut = new Set();
+  for (const d of placeLines(notes)) {
+    const m = find(d.words);
+    if (!m) continue;
+    if (d.cut) cut.add(`"${d.words}" is cut where it's drawn: ${d.font} at ${d.size} px has ${d.limit} px there`);
+    const words = version && m.args.includes(version) ? d.words.split(version).join('0.0.0') : d.words;
+    const line = [d.font, d.size, d.limit, escaped(words)].join('\t');
+    rows.set(line, [words, d.font, d.size, d.limit]);
+  }
+  const order = (a, b) => { for (let i = 0; i < 4; i++) if (a[1][i] !== b[1][i]) return a[1][i] < b[1][i] ? -1 : 1; return 0; };
+  return { lines: [...rows].sort(order).map(([line]) => line), cut: [...cut] };
+}
+
+// A translation's line as it'll be drawn in place of an English one: the same line of the text, its
+// placeholders filled with what the English had there, which is said in the language too when it's one of
+// Home+'s own texts. known: what's been seen in the text's placeholders, for those on its other lines.
+function drawnLine(translation, m, known, strings) {
+  let next = 0;
+  const said = (arg) => (strings[arg] !== undefined ? strings[arg] : arg);
+  const filled = translation.replace(PLACEHOLDER, (all, num) => {
+    if (all === '%%') return '%';
+    const at = num ? num - 1 : next++, arg = at >= m.first && at < m.first + m.args.length ? m.args[at - m.first] : known[at];
+    return arg === undefined ? all : said(arg);
+  });
+  return filled.split('\n')[m.line];
+}
+
+// Whether each of a language's texts fits where its English is drawn. measure(lines) answers the width in
+// pixels of each { font, size, limit, words } as the launcher lays it out, with its 4 px of margin
+// (native/test/text_width.c). A Chinese, Japanese or Korean character counts as one full width: the fonts
+// here have none, and the TV's are that wide.
+export function checkWidths(placesText, texts, language, measure) {
+  const find = matcher(texts), problems = [], known = new Map(), rows = [];
+  for (const place of placeLines(placesText)) {
+    const m = find(place.words);
+    if (!m) continue; /* (a text that has changed since: stalePlaces) */
+    if (!known.has(m.english)) known.set(m.english, []);
+    m.args.forEach((arg, i) => { if (known.get(m.english)[m.first + i] === undefined) known.get(m.english)[m.first + i] = arg; });
+    rows.push({ place, m });
+  }
+  const asked = [];
+  for (const { place, m } of rows) {
+    const translation = language.strings[m.english];
+    if (translation === undefined && !m.args.some((arg) => language.strings[arg] !== undefined)) continue; // as the English is, which fits
+    const words = drawnLine(translation === undefined ? m.english : translation, m, known.get(m.english), language.strings);
+    if (!words) continue;
+    asked.push({ place, english: m.english, words, wide: (words.match(WIDE) || []).length });
+  }
+  const widths = asked.length ? measure(asked.map((a) => ({ font: a.place.font, size: a.place.size, limit: a.place.limit, words: a.words.replace(WIDE, '') }))) : [];
+  const seen = new Set();
+  asked.forEach((a, i) => {
+    const width = Math.max(0, widths[i] - 4) + Math.ceil(a.wide * a.place.size), where = `${a.place.font} at ${a.place.size} px`;
+    const problem = `${language.tag}.json: ${JSON.stringify(a.english)}: ${JSON.stringify(a.words)} is ${width} px wide where there's room for ${a.place.limit} (${where})`;
+    if (width > a.place.limit && !seen.has(problem)) problems.push(problem);
+    seen.add(problem);
+  });
+  return { problems, measured: asked.length };
+}
+
+// How many of the places are of words Home+ no longer has: a text reworded since the scenes were rendered.
+export function stalePlaces(placesText, texts) {
+  const find = matcher(texts);
+  return placeLines(placesText).filter((p) => !find(p.words)).length;
+}
+
+// The launcher's texts that no place is known for, so no translation of them is measured: drawn without a
+// limit, or as a piece of a line, or in no scene.
+export function unplaced(placesText, texts) {
+  const find = matcher(texts), placed = new Set();
+  for (const p of placeLines(placesText)) {
+    const m = find(p.words);
+    if (m) placed.add(m.english);
+  }
+  return [...texts].filter(([english, t]) => t.parts.includes('launcher') && !placed.has(english)).map(([english]) => english).sort();
+}
+
+// Measures with the launcher's own layout: native/test/text_width.c, built by `make -C native test`.
+function measureWith(program) {
+  return (lines) => {
+    const input = `${lines.map((l) => [l.font, l.size, l.limit, escaped(l.words)].join('\t')).join('\n')}\n`;
+    const widths = execFileSync(program, [path.join(root, 'native', 'assets', 'fonts')], { input, encoding: 'utf8', maxBuffer: 16 << 20 }).trim().split('\n').map(Number);
+    if (widths.length !== lines.length || widths.some(Number.isNaN)) throw new Error(`${program} gave ${widths.length} widths for ${lines.length} texts`);
+    return widths;
+  };
+}
+
 function main(args) {
   const { texts, problems } = collect();
   const count = (part) => [...texts.values()].filter((t) => t.parts.includes(part)).length;
@@ -212,12 +369,40 @@ function main(args) {
   } else if (args[0] === 'check') {
     const dir = path.join(root, 'native', 'assets', 'locales');
     const languages = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort() : [];
+    const program = args.includes('--width') ? args[args.indexOf('--width') + 1] : null;
+    const known = fs.existsSync(path.join(root, PLACES)) ? read(PLACES) : null;
+    if (args.includes('--width') && (!program || known === null)) problems.push(program ? `${PLACES} is missing: render the scenes (tools/test.sh screens)` : '--width takes the program that measures: native/build/host/text-width');
+    const fit = program && known !== null;
+    let measured = 0;
     for (const file of languages) {
       const result = checkLanguage(path.join(dir, file), texts);
       problems.push(...result.problems);
       for (const note of result.notes) console.log(`  ${note}`);
+      let language = null;
+      try { language = fit ? lang.read(path.join(dir, file)) : null; } catch (e) { /* said above */ }
+      if (!language) continue;
+      const widths = checkWidths(known, texts, language, measureWith(path.resolve(program)));
+      problems.push(...widths.problems);
+      measured += widths.measured;
     }
-    if (!problems.length) console.log(`${summary}; ${languages.length} language${languages.length === 1 ? '' : 's'}: ok`);
+    const stale = fit ? stalePlaces(known, texts) : 0;
+    if (stale) console.log(`  ${stale} of the places in ${PLACES} are of words Home+ no longer has: render the scenes again (tools/test.sh screens)`);
+    const nowhere = fit ? unplaced(known, texts) : [];
+    if (nowhere.length) console.log(`  ${nowhere.length} of the launcher's texts are measured nowhere: no scene draws them with a limit${args.includes('--unplaced') ? ':' : ' (--unplaced lists them)'}`);
+    if (args.includes('--unplaced')) for (const english of nowhere) console.log(`    ${JSON.stringify(english)}`);
+    if (!problems.length) {
+      console.log(`${summary}; ${languages.length} language${languages.length === 1 ? '' : 's'}${fit ? `, ${measured} of their texts measured in ${placeLines(known).length} places` : ''}: ok`);
+    }
+  } else if (args[0] === 'places' && args[1]) {
+    const result = places(fs.readFileSync(args[1], 'utf8'), texts, JSON.parse(read('native/appinfo.json')).version);
+    problems.push(...result.cut);
+    if (!result.cut.length) { // (the list stays as it was until English fits everywhere)
+      fs.writeFileSync(path.join(root, PLACES), [
+        '# Where each of Home+\'s texts is drawn with a limit: the font, its size, the limit in pixels, the words.',
+        '# Written by tools/locales.mjs places at the end of a whole run of the scenes (tools/test.sh screens).'
+      ].concat(result.lines).join('\n') + '\n');
+      console.log(`${PLACES}: ${result.lines.length} places`);
+    }
   } else if (args[0] === 'pseudo' && args[1]) {
     fs.mkdirSync(args[1], { recursive: true });
     fs.writeFileSync(path.join(args[1], 'qps.json'), `${JSON.stringify(pseudo(texts), null, 1)}\n`);

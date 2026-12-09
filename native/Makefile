@@ -38,7 +38,7 @@ build/webos/homeplus: $(SRC) src/*.h
 	@rm -rf $(@D)/assets && cp -r assets $(@D)/assets
 
 test: $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/util-test $(TEST_OUT)/input-test $(TEST_OUT)/input-sdl-test \
-      $(TEST_OUT)/sound-test $(TEST_OUT)/lang-test
+      $(TEST_OUT)/sound-test $(TEST_OUT)/lang-test $(TEST_OUT)/text-width
 	@python3 test/make-fixtures.py build/test
 	$(TEST_OUT)/net-test build/test
 	$(TEST_OUT)/icon-test
@@ -47,6 +47,7 @@ test: $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/util-test $(TEST_OU
 	$(TEST_OUT)/input-sdl-test
 	$(TEST_OUT)/sound-test qml/sounds
 	$(TEST_OUT)/lang-test ../test/fixtures/placeholders.json
+	$(TEST_OUT)/text-width assets/fonts --fit < test/text-places.tsv
 
 $(TEST_OUT)/net-test: test/net_test.c src/net.c src/luna.c src/*.h
 	@mkdir -p $(@D)
@@ -77,6 +78,10 @@ $(TEST_OUT)/sound-test: test/sound_test.c src/sound.c src/sound.h
 $(TEST_OUT)/lang-test: test/lang_test.c src/lang.c src/lang.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(TEST_FLAGS) -Isrc -o $@ test/lang_test.c src/lang.c third_party/cJSON.c -lm
+
+$(TEST_OUT)/text-width: test/text_width.c src/gfx.c src/*.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(TEST_FLAGS) -Isrc -o $@ test/text_width.c src/gfx.c -lm
 
 sanitize:
 	@UBSAN_OPTIONS=print_stacktrace=1 $(MAKE) test TEST_OUT=build/sanitize \

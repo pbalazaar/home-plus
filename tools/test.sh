@@ -2,10 +2,12 @@
 # Runs Home+'s checks; CI runs all of them but the screens on every pull request.
 #   tools/test.sh            the service's tests: unit tests and its HTTP API (seconds; Node 18+)
 #   tools/test.sh native     the launcher's own tests (native/test/: its requests, pictures and media sources), as they are
-#                            and under ASan and UBSan; on Linux with the preview packages, else in Docker (under a minute)
+#                            and under ASan and UBSan, then each language's texts measured where they're drawn; on
+#                            Linux with the preview packages, else in Docker (under a minute)
 #   tools/test.sh screens    renders every launcher screen and checks them; they land in build/screens/
 #                            (on Linux with the preview packages, else in Docker; about 6 minutes). Not in
-#                            CI: run it when a change touches what the launcher draws
+#                            CI: run it when a change touches what the launcher draws. With
+#                            HOMEPLUS_PREVIEW_LANGUAGE=qps, in the test language (tools/locales.mjs pseudo)
 #   tools/test.sh qml        loads the Control Center's QML (native/qml) and drives it, as LG's
 #                            compositor would (on Linux with the preview packages, else in Docker)
 #   tools/test.sh package    builds the .ipk for the TV and checks it (WEBOS_SDK, else Docker)
@@ -21,7 +23,7 @@ service() {
 
 native() {
   echo "== the launcher's own tests"
-  run='make -s -C native test sanitize'
+  run='make -s -C native test sanitize && node tools/locales.mjs check --width native/build/host/text-width'
   if [ "$(uname)" = Linux ] && [ -f /usr/include/SDL2/SDL.h ] && python3 -c 'import PIL' 2>/dev/null; then
     sh -c "$run"
   elif command -v docker >/dev/null; then
@@ -42,7 +44,7 @@ screens() {
     HOMEPLUS_PREVIEW_OUT=build/screens sh -c "$run"
   elif command -v docker >/dev/null; then
     docker build -q -t homeplus-preview tools/native-preview >/dev/null
-    docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -e HOMEPLUS_PREVIEW_OUT=build/screens homeplus-preview sh -c "$run"
+    docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src -e HOMEPLUS_PREVIEW_OUT=build/screens -e HOMEPLUS_PREVIEW_LANGUAGE homeplus-preview sh -c "$run"
   else
     echo "needs Docker, or Linux with: libsdl2-dev xvfb xauth libgles2 libegl1 libgl1-mesa-dri python3-pil nodejs" >&2
     exit 1
@@ -72,5 +74,5 @@ package() {
 case ${1:-service} in # (not "a && b": sh ignores set -e inside functions run that way)
   service | native | screens | qml | package) "${1:-service}" ;;
   all) service; native; screens; qml; package ;;
-  *) sed -n '2,12p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,14p' "$0" >&2; exit 2 ;;
 esac

@@ -115,6 +115,83 @@ test('locales: the made-up language keeps what a text is filled with', async () 
   }
 });
 
+const DRAWN = new Map(['Off', 'Settings', 'Home Button', 'Open %s', 'Open Home+ at Startup', 'Sign Out of %s?', 'Season %d  ·  Episode %d',
+  'Home+ %s, set up', 'Go to %s\nand enter the code', 'Two lines\nof words', 'of words', '%s · %d'].map((t) => [t, {}]));
+
+test('locales: which of Home+\'s texts a drawn line is', async () => {
+  const { matcher } = await tool();
+  const find = matcher(DRAWN);
+  assert.deepEqual(find('Off'), { english: 'Off', line: 0, first: 0, args: [] });
+  assert.deepEqual(find('Open Netflix'), { english: 'Open %s', line: 0, first: 0, args: ['Netflix'] }, 'a format, with what filled it');
+  assert.equal(find('Open Home+ at Startup').english, 'Open Home+ at Startup', 'a text of its own isn\'t another\'s format filled in');
+  assert.deepEqual(find('Season 2  ·  Episode 10').args, ['2', '10']);
+  assert.equal(find('Season two  ·  Episode 10'), null, 'a number\'s place takes a number');
+  assert.deepEqual(find('Go to plex.tv/link'), { english: 'Go to %s\nand enter the code', line: 0, first: 0, args: ['plex.tv/link'] }, 'a sheet draws a text line by line');
+  assert.deepEqual(find('and enter the code'), { english: 'Go to %s\nand enter the code', line: 1, first: 1, args: [] }, 'the second line: one placeholder comes before it');
+  assert.equal(find('Two lines').english, 'Two lines\nof words');
+  assert.deepEqual(find('of words'), { english: 'of words', line: 0, first: 0, args: [] }, 'a text of its own before the same words as another\'s line');
+  assert.equal(find('Netflix'), null, 'an app\'s name is nobody\'s text');
+  assert.equal(find('Glass City · 4'), null, 'a format that says nothing can\'t be told from anything');
+});
+
+test('locales: the places file keeps Home+\'s texts where they were drawn, and refuses a cut one', async () => {
+  const { places, placeLines } = await tool();
+  const notes = [
+    'Inter-Medium.ttf\t31\t600\t0\tSign Out of Jellyfin?',
+    'Inter-Medium.ttf\t31\t600\t0\tHome Button',
+    'Inter-Medium.ttf\t31\t600\t0\tHome Button', /* drawn again */
+    'Inter-Medium.ttf\t24.5\t760\t0\tHome Button',
+    'Inter-Bold.ttf\t66\t864\t1\tSevered Signals: The Long Orbit', /* a title, cut: not Home+\'s */
+    'Inter-Medium.ttf\t26\t900\t0\tHome+ 1.2.3, set up',
+    'Inter-Medium.ttf\t26\t900\t0\tand enter the code',
+    ''
+  ].join('\n');
+  const made = places(notes, DRAWN, '1.2.3');
+  assert.deepEqual(made.cut, []);
+  assert.deepEqual(made.lines, [
+    'Inter-Medium.ttf\t24.5\t760\tHome Button',
+    'Inter-Medium.ttf\t31\t600\tHome Button',
+    'Inter-Medium.ttf\t26\t900\tHome+ 0.0.0, set up', /* (a release doesn't change the file) */
+    'Inter-Medium.ttf\t31\t600\tSign Out of Jellyfin?',
+    'Inter-Medium.ttf\t26\t900\tand enter the code'
+  ], 'each once, by its words');
+  assert.deepEqual(placeLines(`# about the file\n${made.lines.join('\n')}\n`)[0], { font: 'Inter-Medium.ttf', size: 24.5, limit: 760, cut: false, words: 'Home Button' });
+  const cut = places('Inter-Medium.ttf\t31\t380\t1\tOpen Home+ at Startup\nInter-Medium.ttf\t31\t380\t0\tOff\n', DRAWN, '1.2.3');
+  assert.equal(cut.cut.length, 1);
+  assert.match(cut.cut[0], /"Open Home\+ at Startup" is cut where it's drawn: Inter-Medium\.ttf at 31 px has 380 px there/);
+});
+
+test('locales: a translation is measured where its English is drawn', async () => {
+  const { checkWidths, stalePlaces, unplaced } = await tool();
+  const measure = (lines) => lines.map((l) => (l.words ? [...l.words].length * 10 + 4 : 0)); /* 10 px a character, and the margin */
+  const where = [
+    'Inter-Medium.ttf\t31\t120\tHome Button',
+    'Inter-Medium.ttf\t31\t250\tSign Out of Jellyfin?',
+    'Inter-Medium.ttf\t31\t150\tOpen Settings',
+    'Inter-Medium.ttf\t26\t260\tSeason 2  ·  Episode 10',
+    'Inter-Medium.ttf\t26\t300\tGo to plex.tv/link',
+    'Inter-Medium.ttf\t26\t300\tand enter the code',
+    'Inter-Medium.ttf\t26\t50\tOff',
+    'Inter-Medium.ttf\t26\t900\tA Text Home+ Had Once'
+  ].join('\n');
+  const check = (strings) => checkWidths(where, DRAWN, { tag: 'xx', strings }, measure).problems;
+  assert.deepEqual(check({}), [], 'nothing translated: as the English is, which fit when it was drawn');
+  assert.deepEqual(check({ 'Home Button': 'Home-Taste', 'Sign Out of %s?': 'Von %s abmelden?', Off: 'Aus' }), [], 'these fit');
+  assert.deepEqual(check({ 'Home Button': 'Startbildschirmtaste' }),
+    ['xx.json: "Home Button": "Startbildschirmtaste" is 200 px wide where there\'s room for 120 (Inter-Medium.ttf at 31 px)']);
+  assert.match(check({ 'Sign Out of %s?': 'Möchtest du dich von %s abmelden?' })[0], /"Möchtest du dich von Jellyfin abmelden\?" is 390 px wide where there's room for 250/, 'with what the English had in its placeholder');
+  assert.match(check({ Settings: 'Einstellungen' })[0], /"Open %s": "Open Einstellungen" is 180 px wide/, 'a text of Home+\'s in a placeholder is said in the language too');
+  assert.match(check({ 'Season %d  ·  Episode %d': 'Die %2$d. Folge der %1$d. Staffel' })[0], /"Die 10\. Folge der 2\. Staffel" is 280 px wide/, 'numbered placeholders take theirs');
+  assert.match(check({ 'Go to %s\nand enter the code': 'Auf dem Telefon\n%s öffnen und den Code eingeben' })[0],
+    /"plex\.tv\/link öffnen und den Code eingeben" is 410 px wide where there's room for 300/, 'line by line, a placeholder moved to another line filled all the same');
+  assert.match(check({ 'Home Button': '主畫面按鈕' })[0], /is 155 px wide where there's room for 120/, 'a Chinese character counts as one full width: 5 at 31 px');
+  assert.deepEqual(check({ 'Home Button': 'Home 按鈕' }), [], '50 px of letters and two characters of 31');
+  assert.equal(stalePlaces(where, DRAWN), 1, 'a place of words Home+ no longer has');
+  const parts = new Map([...DRAWN.keys()].map((text) => [text, { parts: text === 'Settings' ? ['service'] : ['launcher', 'service'] }]));
+  assert.deepEqual(unplaced(where, parts), ['%s · %d', 'Home+ %s, set up', 'Open Home+ at Startup', 'Two lines\nof words', 'of words'],
+    'the launcher\'s texts drawn in none of the places (Settings is in one only as a name, and is the service\'s)');
+});
+
 test('locales: the command checks the sources, and writes the made-up language where it\'s told', (t) => {
   const run = (...args) => spawnSync(process.execPath, [TOOL, ...args], { encoding: 'utf8' });
   const check = run('check');
@@ -126,6 +203,9 @@ test('locales: the command checks the sources, and writes the made-up language w
   const made = lang.read(path.join(dir, 'qps.json'));
   assert.equal(made.tag, 'qps');
   assert.deepEqual(made.dropped, [], 'every entry of it can be used');
+  const width = run('check', '--width');
+  assert.equal(width.status, 1, 'measuring takes the program that does it');
+  assert.match(width.stderr, /--width takes the program that measures/);
   assert.equal(run().status, 2, 'no command: how to use it');
   assert.match(run().stderr, /node tools\/locales\.mjs check/);
 });
