@@ -174,3 +174,88 @@ test('lang: the overlay\'s own texts are the ones its QML looks up', (t) => {
   const real = lang.qmlTexts(path.join(__dirname, '..', 'native', 'qml'));
   assert.ok(real.length === new Set(real).size, 'each text once');
 });
+
+const HAS = [
+  { tag: 'de', name: 'Deutsch', status: 'checked' },
+  { tag: 'it', name: 'Italiano', status: 'draft' },
+  { tag: 'pt-BR', name: 'Português (Brasil)', status: 'checked' },
+  { tag: 'zh-Hans', name: '简体中文', status: 'checked' },
+  { tag: 'zh-Hant', name: '繁體中文', status: 'checked' }
+];
+
+test('lang: the language a TV\'s menu language gives', () => {
+  const lang = freshRequire('../service/lang');
+  const gives = (tv) => lang.choose('auto', tv, HAS);
+  /* the design's table */
+  assert.equal(gives('de-AT'), 'de', 'a language whatever its region');
+  assert.equal(gives('pt-PT'), 'pt-BR', 'the one Portuguese there is');
+  assert.equal(gives('zh-TW'), 'zh-Hant');
+  assert.equal(gives('zh-HK'), 'zh-Hant');
+  assert.equal(gives('zh-CN'), 'zh-Hans');
+  assert.equal(gives('zh-SG'), 'zh-Hans');
+  assert.equal(gives('nb-NO'), 'en', 'a language Home+ doesn\'t have');
+  assert.equal(gives('it-IT'), 'en', 'a draft is never used unasked');
+  /* and around it */
+  assert.equal(gives('de'), 'de');
+  assert.equal(gives('DE_de'), 'de', 'however it\'s written');
+  assert.equal(gives('pt-BR'), 'pt-BR');
+  assert.equal(gives('zh-MO'), 'zh-Hant');
+  assert.equal(gives('zh-Hant-CN'), 'zh-Hant', 'the script says, before the region');
+  assert.equal(gives('zh-Hans-TW'), 'zh-Hans');
+  assert.equal(gives('zh'), 'zh-Hans');
+  assert.equal(gives('en-US'), 'en');
+  for (const tv of ['', '-', undefined, null, 42, {}, 'dex', 'd']) assert.equal(gives(tv), 'en', `${JSON.stringify(tv)}: English`);
+  assert.equal(lang.choose(undefined, 'de-DE', HAS), 'de', 'nothing picked is Automatic');
+  assert.equal(lang.choose('auto', 'de-DE', []), 'en', 'no languages: English');
+  assert.equal(lang.forTv('it-CH', HAS).tag, 'it', 'the language a TV\'s goes with, a draft too (for offering it)');
+  assert.equal(lang.forTv('nb-NO', HAS), undefined);
+  /* two files of one language: the region's, else the first */
+  const two = HAS.concat([{ tag: 'pt-PT', name: 'Português (Portugal)', status: 'checked' }]);
+  assert.equal(lang.choose('auto', 'pt-PT', two), 'pt-PT');
+  assert.equal(lang.choose('auto', 'pt-AO', two), 'pt-BR');
+});
+
+test('lang: a language picked by hand stays, whatever the TV says', () => {
+  const lang = freshRequire('../service/lang');
+  assert.equal(lang.choose('it', 'de-DE', HAS), 'it', 'a draft can be picked');
+  assert.equal(lang.choose('de', 'nb-NO', HAS), 'de');
+  assert.equal(lang.choose('en', 'de-DE', HAS), 'en', 'English can be picked too');
+  assert.equal(lang.choose('fr', 'de-DE', HAS), 'de', 'one whose file is gone: as Automatic');
+  assert.equal(lang.choose('fr', 'it-IT', HAS), 'en');
+  for (const picked of ['', 42, null, {}, '../de', 'DE']) assert.equal(lang.choose(picked, 'de-DE', HAS), 'de', `${JSON.stringify(picked)} is no choice: Automatic`);
+});
+
+test('lang: the languages in a folder, by their own names', (t) => {
+  const lang = freshRequire('../service/lang');
+  const dir = folder(t, {
+    'de.json': Object.assign({}, GERMAN, { tmdb: 'de-DE' }),
+    'cs.json': { name: 'Čeština', status: 'checked', tmdb: 'cs-CZ', strings: { On: 'Zap.' } },
+    'ca.json': { name: 'Català', tmdb: 'catalan', strings: {} },
+    'zh-Hant.json': { name: '繁體中文', strings: {} },
+    'fr.json': '{"name":"Français","strings":[',
+    'notes.txt': 'not a language',
+    'x.json': { name: 'X', strings: {} }
+  });
+  assert.deepEqual(lang.languages(dir), [
+    { tag: 'ca', name: 'Català', status: 'draft', tmdb: 'en-US' },
+    { tag: 'cs', name: 'Čeština', status: 'checked', tmdb: 'cs-CZ' },
+    { tag: 'de', name: 'Deutsch', status: 'draft', tmdb: 'de-DE' },
+    { tag: 'zh-Hant', name: '繁體中文', status: 'draft', tmdb: 'en-US' }
+  ], 'the files that can be used; TMDB is asked in English where a file names no tag');
+  assert.deepEqual(lang.languages(path.join(dir, 'none')), [], 'no folder: no languages');
+  /* a file that changes is read again, one that goes is gone, one that comes is there */
+  fs.writeFileSync(path.join(dir, 'de.json'), JSON.stringify(Object.assign({}, GERMAN, { status: 'checked', name: 'Deutsch (neu)' })));
+  fs.unlinkSync(path.join(dir, 'cs.json'));
+  fs.writeFileSync(path.join(dir, 'fr.json'), JSON.stringify({ name: 'Français', strings: {} }));
+  assert.deepEqual(lang.languages(dir).map((l) => `${l.tag} ${l.name} ${l.status}`), ['ca Català draft', 'de Deutsch (neu) checked', 'fr Français draft', 'zh-Hant 繁體中文 draft']);
+  /* what TMDB is asked in goes with the language in use */
+  assert.equal(lang.tmdb(), 'en-US');
+  fs.writeFileSync(path.join(dir, 'de.json'), JSON.stringify(Object.assign({}, GERMAN, { tmdb: 'de-DE' })));
+  assert.equal(lang.use('de', dir), true);
+  assert.equal(lang.tmdb(), 'de-DE');
+  lang.use('ca', dir);
+  assert.equal(lang.tmdb(), 'en-US');
+  lang.use('de', dir);
+  lang.use('en', dir);
+  assert.equal(lang.tmdb(), 'en-US');
+});
