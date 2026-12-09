@@ -1,8 +1,10 @@
 # Home+ in other languages: the plan
 
-Not carried out yet. The design is [2026-12-09-ui-languages-design.md](2026-12-09-ui-languages-design.md),
-approved by the owner on 2026-12-08 and 2026-12-09. This is how it gets built: where the texts are today,
-what's added, the steps of each of its three pull requests, and what each step is checked with.
+The first of its three pull requests is built (the branch `languages-plumbing`); section 9 says what it did
+otherwise than written here. The design is
+[2026-12-09-ui-languages-design.md](2026-12-09-ui-languages-design.md), approved by the owner on 2026-12-08
+and 2026-12-09. This is how it gets built: where the texts are today, what's added, the steps of each of its
+three pull requests, and what each step is checked with.
 
 ## Goal
 
@@ -426,3 +428,46 @@ design of its own.
   that may hold `null`. It doesn't say what comes back for a title with no translation.
 - Not done: no code, no build and no test for this plan. Nothing was asked of the TV. The line numbers are
   0fb2215's and will move.
+
+## 9. The first pull request, as built
+
+It did what section 3 says, on 58d4527 (which has #88), with the four cut texts' fix as its first commit.
+What differs:
+
+- **The count.** 481 texts, not some 700: 317 in the launcher, 291 in the service, 35 in the overlay (33 were
+  counted), many of them in two of the three.
+- **A choice is marked literal by literal** (`on ? T("On") : T("Off")`): that's what `collect` reads.
+- **The Top Shelf's heading** is `T("Continue Watching")` joined to the apps' names with a dot, in any
+  language, not three texts.
+- **`rail_fill()`** takes the app and which of three hints it is (`OPENS_APP`, `OPENS_TITLE`, `OPENS_VIDEO`),
+  and makes the hint itself.
+- **An error the screen says** is thrown with `problem()`, whose message stays English for the log, and sent
+  with `shown(e)`. `tn()` and `tr()` alone couldn't carry a name or a number.
+- **`updates.js`** keeps its texts in English and says them in `state()`. **`keys.js`**: a link's words are a
+  text of their own, put into their sentence's placeholder. **`settings.js`** asks the TV for TV Settings'
+  names again when the language isn't the one they were asked in.
+- **The overlay's words** are read out of its QML only when a language is in use. Its clock's function is
+  `clockText()`: an item there has `id: clock`, which hides a function of that name.
+- **A translation may have no more lines than its English**, and no "%%" where the English has no "%":
+  `check` refuses both.
+- **Wi-Fi is a text**, not a name: German menus say WLAN.
+- **The language file** is written at start and at each `/api/status` by `writeForLauncher()`, which writes
+  the token too. `auto` is English until the second pull request. A `language` file in a package fails
+  `tools/check-package.mjs`.
+- **Buffers** that were close to their English were enlarged here, not left to the second pull request's
+  `text_fmt()`, and so were those that keep what the service names.
+- **The places file** holds the words as drawn, not which text they are: `check --width` works that out
+  again, so the file can be read. A version in a text is written `0.0.0`. `places` writes nothing while an
+  English text is cut. `make test` draws every line of the file, under the sanitizers too.
+- **What the places don't cover.** 242 places, and 139 of the launcher's 317 texts in none
+  (`check --width <program> --unplaced` lists them): hints and the Control Center's names, drawn without a
+  limit (the second pull request's step 7); the gallery's two-line names, which the launcher wraps (its
+  step 9); "Movie", "Season %d", "%d min left" and the like, joined into one line of a title's details;
+  toasts and failures no scene shows. Every toast is drawn in one place (Medium 26, 1,300 px), every colour
+  where Blue is: the check could be told so, if it turns out to matter.
+- **Two scenes differ between two runs of one build**: `back-focus` (taken 10 ms after the return) and
+  `first-run-add-keys` (its QR code's link is random). Every other scene is what it was on 58d4527.
+- **Seen in the test language, for the second pull request**: a row's description runs under its value; the
+  Control Center's names fade out at their tile's edge with no ellipsis; its editing hint is wider than the
+  panel; `shelf.c`'s synopsis is wrapped by bytes into `char line[96]`.
+- **Not done**: nothing was tried on a TV, and the two looks at it (section 3) are still to ask for.
