@@ -13,7 +13,6 @@
 #define CONTINUE_PROGRESS_Y 710
 #define CONTINUE_DOTS_Y 748
 #define BACKDROP_IMAGE_OPACITY 0.8f
-#define RAIL_TEXT_MAX_W (W / 2 - LEFT - 5) /* keep the text and its shadow in the left half */
 #define TITLE_PX 66
 #define TITLE_LONG_PX 56 /* a title too long for a line (a video's): two lines, a size down */
 #define SHELF_DETAIL_ALPHA 230 /* readable over bright artwork without a text panel */
@@ -257,12 +256,12 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
         char hint[ID_LEN + 240];
         snprintf(S.rail_says, sizeof S.rail_says, "%s", says);
         tex_free(&S.heading_tex);
-        S.heading_tex = text_render(S.f_semi, HEADING_PX, heading, 0, &S.hw, &S.hh); /* as big as the clock's */
+        S.heading_tex = text_render(S.f_semi, HEADING_PX, heading, RAIL_TEXT_MAX_W, &S.hw, &S.hh); /* as big as the clock's */
         if (what == OPENS_TITLE) snprintf(hint, sizeof hint, T("OK opens this title in %s"), opens);
         else if (what == OPENS_VIDEO) snprintf(hint, sizeof hint, T("OK opens this video in %s"), opens);
         else snprintf(hint, sizeof hint, T("OK opens %s"), opens);
         tex_free(&S.rail_hint);
-        S.rail_hint = text_render(S.f_medium, HINT_PX, hint, 0, &S.rail_hint_w, &S.rail_hint_h);
+        S.rail_hint = text_render(S.f_medium, HINT_PX, hint, RAIL_TEXT_MAX_W, &S.rail_hint_w, &S.rail_hint_h);
         /* while you step through them, OK is on the title: Jellyfin's can be played (and Stremio Origin's:
          * browse_hint) */
         if (src == SRC_JELLYFIN) snprintf(hint, sizeof hint, "%s", T(PLAYS_HINT));
@@ -270,7 +269,7 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
         else if (what == OPENS_VIDEO) snprintf(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens this video in %s"), opens);
         else snprintf(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens %s"), opens);
         tex_free(&S.rail_browse);
-        S.rail_browse = text_render(S.f_medium, HINT_PX, hint, 0, &S.rail_browse_w, &S.rail_browse_h);
+        S.rail_browse = text_render(S.f_medium, HINT_PX, hint, RAIL_TEXT_MAX_W, &S.rail_browse_w, &S.rail_browse_h);
         S.rail_source = src;
         snprintf(S.rail_app, sizeof S.rail_app, "%s", app);
         S.rail_sig[0] = 0;
@@ -683,7 +682,7 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
         if (!S.connect_tex[src]) {
             char t[320];
             snprintf(t, sizeof t, T("Connect %s in Settings \xE2\x86\x92 Accounts to see Continue Watching"), SRC_NAME[src]);
-            S.connect_tex[src] = text_render(S.f_medium, HINT_PX, t, 0, &S.connect_w[src], &S.connect_h[src]);
+            S.connect_tex[src] = text_render(S.f_medium, HINT_PX, t, RAIL_TEXT_MAX_W, &S.connect_w[src], &S.connect_h[src]);
         }
         sub = S.connect_tex[src], sw = S.connect_w[src], sh = S.connect_h[src];
     }
@@ -723,7 +722,7 @@ static int pic_has_image(Pic p)
 static Tex *browse_hint(int *w, int *h)
 {
     if (S.rail_source == SRC_STREMIO && is_stremio_origin(item_app(S.focus))) {
-        if (!S.rail_plays) S.rail_plays = text_render(S.f_medium, HINT_PX, T(PLAYS_HINT), 0, &S.rail_plays_w, &S.rail_plays_h);
+        if (!S.rail_plays) S.rail_plays = text_render(S.f_medium, HINT_PX, T(PLAYS_HINT), RAIL_TEXT_MAX_W, &S.rail_plays_w, &S.rail_plays_h);
         if (S.rail_plays) {
             *w = S.rail_plays_w;
             *h = S.rail_plays_h;

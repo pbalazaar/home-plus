@@ -264,6 +264,8 @@ Item {
                 Text {
                     x: 24 + 34 + 18
                     anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, parent.width - x - 24) // (in its pill, as Home+'s: settings.c)
+                    elide: Text.ElideRight
                     text: parent.p.name || ""
                     color: parent.f ? panel.view.ink : "white"
                     opacity: parent.f ? 1 : panel.view.textStatic / 255
@@ -353,6 +355,11 @@ Item {
                     property real k: Math.max(0, 1 - Math.max(out, 0) / (panel.splitRow * 0.6)) * (f ? 1 : (1 - 0.55 * above * (1 - fromTop)) * (1 - 0.55 * below * (1 - fromBottom)))
                     property color labelColor: r.destructive ? (f ? panel.view.redOnWhite : panel.view.red) : f ? panel.view.ink : "white"
                     property real labelOpacity: f ? 1 : panel.view.textStatic / 255
+                    // where what's on its right begins (a tick, the colours, its value and arrows): its name and the line
+                    // under it end 24 px before that, as Home+'s (settings.c: row_room)
+                    property real ends: checkMark.visible ? checkMark.x
+                        : r.kind === "tint" ? width - 36 - panel.swatchD - (r.colours.length - 1) * panel.swatchPitch - 6
+                        : backArrow.visible ? backArrow.x : value.visible ? value.x : forward.visible ? forward.x : width - 36
 
                     y: ry
                     width: pane.width
@@ -379,6 +386,8 @@ Item {
                         id: label
                         x: 36
                         y: (rowItem.height - height - (rowItem.r.desc ? desc.height : 0)) / 2
+                        width: Math.min(implicitWidth, 600, rowItem.ends - 24 - x)
+                        elide: Text.ElideRight
                         text: rowItem.r.label || ""
                         color: rowItem.labelColor
                         opacity: rowItem.labelOpacity
@@ -390,6 +399,8 @@ Item {
                         id: desc
                         x: 36
                         y: label.y + label.height
+                        width: Math.min(implicitWidth, 760, rowItem.ends - 24 - x)
+                        elide: Text.ElideRight
                         visible: !!rowItem.r.desc
                         text: rowItem.r.desc || ""
                         color: rowItem.f ? "#58585e" : "white"
@@ -399,6 +410,7 @@ Item {
                         font.pixelSize: panel.splitDescPx
                     }
                     Text { // the choice that's on: a tick, in its label's colour
+                        id: checkMark
                         visible: !!rowItem.r.on && rowItem.r.kind === "check"
                         anchors.right: parent.right
                         anchors.rightMargin: 36
@@ -459,6 +471,7 @@ Item {
                         font.pixelSize: panel.view.sheetButtonPx
                     }
                     Text {
+                        id: backArrow
                         visible: rowItem.stepper
                         anchors.right: value.left
                         anchors.rightMargin: 16

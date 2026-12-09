@@ -20,7 +20,8 @@ void cc_texts(CCItem *c, const char *title, const char *value)
     if (!c->title || strcmp(c->title_s, title)) {
         snprintf(c->title_s, sizeof c->title_s, "%s", title);
         tex_free(&c->title);
-        c->title = text_render(S.f_semi, c->units == 4 ? 24 : CC_TITLE_PX, title, 0, &c->tw, &c->th);
+        c->title = text_render(S.f_semi, c->units == 4 ? 24 : CC_TITLE_PX, title, c->units == 4 ? 2 * CC_U + CC_G - 32 : 0, &c->tw,
+                               &c->th); /* (Large: under its glyph, in its width; Wide: whole, as it scrolls) */
     }
     if (strcmp(c->value_s, value)) {
         snprintf(c->value_s, sizeof c->value_s, "%s", value);
@@ -434,8 +435,7 @@ void cc_long_press(void)
     static const char *const NAME[5] = { "", TN("Small"), TN("Wide"), "", TN("Large") };
     for (int k = 0; sizes && S.cc.cat[e].sizes[k]; k++) {
         int u = S.cc.cat[e].sizes[k];
-        sheet_add(T(NAME[u]), ACT_CC_SIZE, u, 0);
-        S.sheet.it[S.sheet.n - 1].check = u == c->units; /* in the middle like the rest, ticked on the right */
+        sheet_add_choice(T(NAME[u]), ACT_CC_SIZE, u, NULL, u == c->units); /* in the middle like the rest, ticked on the right */
     }
     if (removable) sheet_add(T("Remove"), ACT_CC_REMOVE, 0, 1);
     sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
@@ -614,11 +614,12 @@ void draw_control_center(void)
             Uint8 col = (Uint8)(255 - 227 * g);
             r_image(cc_glyph(ICON_PLUS, 0), x + (w - 34) / 2, y + (h - 34) / 2, 34, 34, col, col, col, (Uint8)(255 * a), 0);
         }
-        if (!S.cc.edit_hint) { /* what OK does, under the grid */
-            S.cc.edit_hint = text_render(S.f_medium, HINT_PX, T("OK picks it up  \xC2\xB7  Hold for options"), 0, &S.cc.ehw, &S.cc.ehh);
-            S.cc.move_hint = text_render(S.f_medium, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), 0, &S.cc.mhw, &S.cc.mhh);
-            S.cc.no_room = text_render(S.f_medium, HINT_PX, T("No room  \xC2\xB7  Hold OK on one for options"), 0, &S.cc.nrw, &S.cc.nrh);
-            S.cc.reset = text_render(S.f_semi, 24, T("Reset"), 0, &S.cc.rsw, &S.cc.rsh);
+        if (!S.cc.edit_hint) { /* what OK does, under the grid (from its right edge, up to the screen's middle), and Reset */
+            const int room = RIGHT - W / 2;
+            S.cc.edit_hint = text_render(S.f_medium, HINT_PX, T("OK picks it up  \xC2\xB7  Hold for options"), room, &S.cc.ehw, &S.cc.ehh);
+            S.cc.move_hint = text_render(S.f_medium, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), room, &S.cc.mhw, &S.cc.mhh);
+            S.cc.no_room = text_render(S.f_medium, HINT_PX, T("No room  \xC2\xB7  Hold OK on one for options"), room, &S.cc.nrw, &S.cc.nrh);
+            S.cc.reset = text_render(S.f_semi, 24, T("Reset"), 4 * CC_U + 3 * CC_G - 72, &S.cc.rsw, &S.cc.rsh);
         }
         Tex *ht = S.cc.picked >= 0 ? S.cc.move_hint : S.cc.plus_row < 0 ? S.cc.no_room : S.cc.edit_hint;
         int hw = ht == S.cc.move_hint ? S.cc.mhw : ht == S.cc.no_room ? S.cc.nrw : S.cc.ehw;

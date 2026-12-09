@@ -98,6 +98,7 @@
 #define TEXT_TERTIARY 140              /* 55%: group names, a row's âº, Settings' values */
 #define HINT_PX 26                     /* a hint: what the remote's keys do here */
 #define HEADING_PX 27                  /* the clock, and the Top Shelf's heading as big */
+#define RAIL_TEXT_MAX_W (W / 2 - LEFT - 5) /* the Top Shelf's words: in the left half, with their shadow */
 #define BLUR_DIM 110                   /* the blurred picture behind the grid and Recents, dimmed (of 255) */
 
 #define MAX_APPS 128
@@ -634,6 +635,8 @@ void sheet_close(void);
 void sheet_dismiss(void);
 void sheet_open(const char *title);
 void sheet_add(const char *label, Action act, int arg, int destructive);
+void sheet_add_w(const char *label, Action act, int arg, int destructive, int max_w);
+void sheet_add_choice(const char *label, Action act, int arg, const char *id, int on);
 void sheet_add_app(const char *label, Action act, const char *id, int destructive);
 void sheet_body(const char *text);
 int sheet_footer(void);

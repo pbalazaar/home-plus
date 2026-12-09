@@ -188,6 +188,7 @@ void welcome_page(int index)
         break;
     case WELCOME_KEYS:
         sheet_open(T("Remote Buttons"));
+        S.sheet.wide = 1; /* (a name and its value: before the rows, whose room it is) */
         sheet_body(T("The Settings and Input buttons can open Home+\xE2\x80\x99s\nControl Center and inputs, over other apps too."));
         settings_row(T("Settings Button"), S.settings_key ? T("Control Center") : T("LG Quick Settings"), ACT_SETTINGS_KEY, 0, 0, 0);
         settings_row(T("Input Button"), S.input_key ? T("Home+ Inputs") : T("LG Input Picker"), ACT_INPUT_KEY, 0, 0, 0);
@@ -195,6 +196,7 @@ void welcome_page(int index)
         break;
     case WELCOME_ACCOUNTS: {
         sheet_open(T("Continue Watching"));
+        S.sheet.wide = 1;
         sheet_body(T("Sign in, and what you\xE2\x80\x99re watching shows in the Top Shelf\n"
                      "when you focus the app in the top row. With a TMDB key,\nstreaming apps show what\xE2\x80\x99s popular on them."));
         int stremio = S.rail_stremio || S.src_connected[SRC_STREMIO];
@@ -213,10 +215,7 @@ void welcome_page(int index)
     case WELCOME_TILES:
         sheet_open(T("App Tiles"));
         sheet_body(T("Pick a look for your apps: the tiles behind change as you go."));
-        for (int l = LOOK_DEFAULT; l <= LOOK_TINTED; l++) {
-            sheet_add(T(LOOK_NAME[l]), ACT_ICON_LOOK, l, 0);
-            S.sheet.it[S.sheet.n - 1].check = S.icon_look == l;
-        }
+        for (int l = LOOK_DEFAULT; l <= LOOK_TINTED; l++) sheet_add_choice(T(LOOK_NAME[l]), ACT_ICON_LOOK, l, NULL, S.icon_look == l);
         sheet_add(T("Continue"), ACT_WELCOME_NEXT, 0, 0);
         break;
     default:
@@ -228,7 +227,6 @@ void welcome_page(int index)
     }
     S.sheet.page = PAGE_WELCOME;
     S.sheet.locked = 1; /* Back doesn't close it: each step has its way on */
-    S.sheet.wide = S.welcome == WELCOME_KEYS || S.welcome == WELCOME_ACCOUNTS;
     S.sheet.index = index > 0 && index < S.sheet.n ? index : 0;
 }
 

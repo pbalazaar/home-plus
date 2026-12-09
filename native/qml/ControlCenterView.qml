@@ -1459,6 +1459,10 @@ FocusScope {
                 }
                 Text {
                     anchors.centerIn: parent
+                    // 600 at most, as Home+'s; in a list of choices, clear of the tick on both sides (sheet.c: sheet_add_choice)
+                    width: Math.min(implicitWidth, 600, parent.it.check === undefined ? 600 : parent.width - 2 * (36 + checkMark.implicitWidth + 12))
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
                     text: parent.it.label
                     color: parent.labelColor
                     opacity: parent.labelOpacity
@@ -1467,6 +1471,7 @@ FocusScope {
                     font.pixelSize: view.sheetButtonPx
                 }
                 Text { // the choice that's on
+                    id: checkMark
                     visible: !!parent.it.check
                     anchors.right: parent.right
                     anchors.rightMargin: 36
