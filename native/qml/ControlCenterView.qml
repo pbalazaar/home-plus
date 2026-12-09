@@ -16,6 +16,22 @@ FocusScope {
 
     property var cc: ({})   // the service's Control Center state (control.js: state())
     property var host       // ControlCenter.qml: call()
+
+    // Home+'s texts are looked up by their English, as the launcher's are (lang.c): tr("Settings") is that
+    // text in the language in use. This panel can't read a language's file, so the service sends its own
+    // texts' translations when it opens it (words; none in English). A name fills a text's "%s".
+    property var words: ({})
+    function tr(english, name) {
+        var text = words[english];
+        if (typeof text !== "string") text = english;
+        return name === undefined ? text : text.replace(/%(?:1\$)?s/, function () { return name; });
+    }
+    // The time as Home+ writes it (draw.c: update_clock), with its own AM and PM: Qt's are the TV's language's
+    function clockText() {
+        var d = new Date(), h = d.getHours(), m = d.getMinutes(), mm = (m < 10 ? "0" : "") + m;
+        if (cc.clock24) return (h < 10 ? "0" : "") + h + ":" + mm;
+        return (h % 12 || 12) + ":" + mm + " " + tr(h < 12 ? "AM" : "PM");
+    }
     signal closed()
 
     // Home+'s grid and clock (home.h: CC_U, CC_G, RIGHT, TOP_Y, BAR; cc.c: cc_grid_x/y)
@@ -294,7 +310,7 @@ FocusScope {
         c.reduceTransparency = !!p.reduceTransparency;
         if (frame) c.frame = frame;
         cc = c;
-        time.text = Qt.formatTime(new Date(), cc.clock24 ? "hh:mm" : "h:mm AP");
+        time.text = clockText();
         soundsOn(p.sounds !== false);
     }
 
@@ -324,7 +340,7 @@ FocusScope {
         var asked = edits;
         host.call("control", body, function (r) {
             if (r.returnValue === false) {
-                problem = "The TV didn’t do that"; // as Home+ says it (the service's log has why)
+                problem = tr("The TV didn’t do that"); // as Home+ says it (the service's log has why)
                 var t = grid.itemAt(focusIndex);
                 if (t) t.shake();
                 return;
@@ -397,8 +413,8 @@ FocusScope {
         } else if (focusIndex === n) {
             if (plusRow >= 0) openGallery();
         } else {
-            openSheet("Reset Control Center?", "The controls go back to how they were at first.",
-                      [{ label: "Reset", act: "reset", destructive: true }, { label: "Cancel", act: "cancel" }], 1);
+            openSheet(tr("Reset Control Center?"), tr("The controls go back to how they were at first."),
+                      [{ label: tr("Reset"), act: "reset", destructive: true }, { label: tr("Cancel"), act: "cancel" }], 1);
         }
     }
 
@@ -406,22 +422,22 @@ FocusScope {
     function longPress() {
         if (sheet || listKind || picked >= 0 || closing) return;
         if (!editing) {
-            openSheet("Control Center", "", [{ label: "Edit Controls", act: "edit" }, { label: "Cancel", act: "cancel" }], 0);
+            openSheet(tr("Control Center"), "", [{ label: tr("Edit Controls"), act: "edit" }, { label: tr("Cancel"), act: "cancel" }], 0);
             return;
         }
         if (focusIndex >= tiles.count) return;
         var t = tiles.get(focusIndex), e = catalogEntry(t.cid), items = [];
-        var names = { small: "Small", wide: "Wide", large: "Large" }, sizes = e ? e.sizes : [t.size];
+        var names = { small: tr("Small"), wide: tr("Wide"), large: tr("Large") }, sizes = e ? e.sizes : [t.size];
         if (sizes.length > 1) // a choice of size only when there are two or more
             for (var k = 0; k < sizes.length; k++)
                 items.push({ label: names[sizes[k]] || sizes[k], act: "size", arg: sizes[k], check: sizes[k] === t.size });
-        if (!e || !e.pinned) items.push({ label: "Remove", act: "remove", destructive: true }); // not Settings: the only way in
+        if (!e || !e.pinned) items.push({ label: tr("Remove"), act: "remove", destructive: true }); // not Settings: the only way in
         if (!items.length) { // nothing to change about it (cc.c: cc_long_press)
             var item = grid.itemAt(focusIndex);
             if (item) item.shake();
             return;
         }
-        items.push({ label: "Cancel", act: "cancel" });
+        items.push({ label: tr("Cancel"), act: "cancel" });
         openSheet(t.name, "", items, sizes.length > 1 ? 0 : items.length - 1, t.cid); // only Remove: Cancel has the focus
     }
 
@@ -466,7 +482,7 @@ FocusScope {
         if (!fit(tiles.count - 1, e.sizes, had + 1)) {
             tiles.remove(tiles.count - 1, 1);
             relayout();
-            problem = "No room for " + e.title;
+            problem = tr("No room for %s", e.title);
             return;
         }
         focusIndex = tiles.count - 1;
@@ -512,7 +528,7 @@ FocusScope {
         } else if (it.act === "size") {
             edits++;
             if (!fit(at, [it.arg], placed())) { // it, or one after it, would leave the grid
-                problem = "No room for it at that size";
+                problem = tr("No room for it at that size");
                 return;
             }
             save();
@@ -541,7 +557,7 @@ FocusScope {
             var inputs = cc.inputs || [];
             for (i = 0; i < inputs.length; i++) // named as Home+ names them: "Soundbar · PS5"
                 items.push({ id: inputs[i].appId, label: inputs[i].device ? inputs[i].label + " · " + inputs[i].device : inputs[i].label,
-                             detail: inputs[i].plugged ? "" : "Nothing Connected", ticked: false });
+                             detail: inputs[i].plugged ? "" : tr("Nothing Connected"), ticked: false });
         }
         listItems = items;
         listIndex = 0;
@@ -843,9 +859,9 @@ FocusScope {
             font.family: semi.name
             font.weight: Font.DemiBold
             font.pixelSize: 27
-            text: Qt.formatTime(new Date(), view.cc.clock24 ? "hh:mm" : "h:mm AP")
+            text: view.clockText()
             Timer { interval: 5000; running: true; repeat: true
-                onTriggered: time.text = Qt.formatTime(new Date(), view.cc.clock24 ? "hh:mm" : "h:mm AP") }
+                onTriggered: time.text = view.clockText() }
         }
         DropShadow {
             anchors.fill: time
@@ -1102,8 +1118,8 @@ FocusScope {
         visible: view.editing && !view.listKind && view.problem === ""
         x: view.rightEdge - width + view.slideX(view.underIn, view.gridX)
         y: view.gridY + view.rows * (view.unit + view.gap) + 4
-        text: view.picked >= 0 ? "Arrows move it  ·  OK puts it down"
-            : view.plusRow < 0 ? "No room  ·  Hold OK on one for options" : "OK picks it up  ·  Hold for options"
+        text: view.tr(view.picked >= 0 ? "Arrows move it  ·  OK puts it down"
+            : view.plusRow < 0 ? "No room  ·  Hold OK on one for options" : "OK picks it up  ·  Hold for options")
         color: "white"
         opacity: view.textSecondary / 255 * view.fadeIn(view.underIn)
         font.family: medium.name
@@ -1131,7 +1147,7 @@ FocusScope {
         Rectangle { anchors.fill: parent; radius: height / 2; color: view.white; visible: reset.focused }
         Text {
             anchors.centerIn: parent
-            text: "Reset"
+            text: view.tr("Reset")
             color: reset.focused ? view.redOnWhite : view.red
             font.family: semi.name
             font.weight: Font.DemiBold
@@ -1189,7 +1205,7 @@ FocusScope {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             y: (list.head - height) / 2 + 3
-            text: view.listKind === 1 ? "Picture Mode" : "Inputs"
+            text: view.tr(view.listKind === 1 ? "Picture Mode" : "Inputs")
             color: "white"
             font.family: semi.name
             font.weight: Font.DemiBold
@@ -1266,7 +1282,7 @@ FocusScope {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             y: (view.galHead - height) / 2 + 3
-            text: "Add a Control"
+            text: view.tr("Add a Control")
             color: "white"
             font.family: semi.name
             font.weight: Font.DemiBold
@@ -1276,7 +1292,7 @@ FocusScope {
             visible: !view.gallery.length
             anchors.horizontalCenter: parent.horizontalCenter
             y: view.galHead + 14
-            text: "Every control this TV has is placed."
+            text: view.tr("Every control this TV has is placed.")
             color: "white"
             opacity: view.textSecondary / 255
             font.family: medium.name

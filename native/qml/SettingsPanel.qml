@@ -41,9 +41,9 @@ Item {
     readonly property var page: pages[cat] || ({ id: "", name: "", about: "", body: "", rows: [] })
     readonly property var rows: page.rows
     readonly property var row: rows[index] || ({})
-    readonly property string hint: side ? "OK or → opens  ·  Back closes Settings"
-        : row.kind === "step" ? "← → change  ·  Back returns to the list"
-        : row.kind === "home" ? "OK opens Home+  ·  Back returns to the list" : "OK selects  ·  Back returns to the list"
+    readonly property string hint: side ? view.tr("OK or → opens  ·  Back closes Settings")
+        : row.kind === "step" ? view.tr("← → change  ·  Back returns to the list")
+        : row.kind === "home" ? view.tr("OK opens Home+  ·  Back returns to the list") : view.tr("OK selects  ·  Back returns to the list")
 
     // as many rows as fit above the hint (sheet.c: split_rows)
     readonly property real listTop: pageAbout.y + pageAbout.height + 28 + (body.visible ? body.height + 6 + 18 : 0)
@@ -65,7 +65,7 @@ Item {
         view.host.call("settings", {}, function (a) {
             if (view.closing) return;
             if (a.returnValue === false) {
-                view.problem = "The TV didn’t do that";
+                view.problem = view.tr("The TV didn’t do that");
                 return;
             }
             pages = a.pages;
@@ -109,7 +109,7 @@ Item {
         var c = changes[0];
         view.host.call("settings", { row: c.row, dir: c.dir }, function (a) {
             changes.shift();
-            if (a.returnValue === false) problem = "The TV didn’t do that"; // (as it was: nothing has changed)
+            if (a.returnValue === false) problem = view.tr("The TV didn’t do that"); // (as it was: nothing has changed)
             else if (c.closes) return view.close(); // (what it opened is under the panel; what's still to send goes with it)
             else load(a);
             if (changes.length) sendChange();
@@ -218,7 +218,7 @@ Item {
             id: title
             x: panel.pad + 24
             y: panel.pad
-            text: "Settings"
+            text: panel.view.tr("Settings")
             color: "white"
             opacity: panel.view.textStatic / 255
             font.family: panel.view.fontSemi

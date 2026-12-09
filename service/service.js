@@ -24,7 +24,8 @@ const remove = require('./remove');
 const { mkdirSync } = require('./mkdir');
 const { sortStable } = require('./sort');
 const { URL } = require('url');
-const { tr, tn, problem, shown: shownError } = require('./lang'); /* (shown: the frame on show, below) */
+const lang = require('./lang');
+const { tr, tn, problem } = lang;
 
 const service = new Service(pkg.name);
 
@@ -813,9 +814,11 @@ async function openOverlay(list = '') {
       sounds: prefs.sounds !== false });
     if (fs.existsSync('/tmp/homeplus-cc-fps')) state.debugFps = true; /* its frame rate, on screen */
     asked = true;
+    const main = overlayMain(), words = overlayWords(main);
     const r = await luna(SYSUI + '/launch', {
-      appId: OVERLAY_ID, main: overlayMain(), windowType: '_WEBOS_SYSTEM_UI_TYPE_OVERLAY', defaultWindowType: 'overlay',
-      params: { state, port: IMAGE_PORT, token: TOKEN, frame: frameFile(frames), list } /* the API: the compositor may only call LG's services over luna */
+      appId: OVERLAY_ID, main, windowType: '_WEBOS_SYSTEM_UI_TYPE_OVERLAY', defaultWindowType: 'overlay',
+      /* the API: the compositor may only call LG's services over luna */
+      params: Object.assign({ state, port: IMAGE_PORT, token: TOKEN, frame: frameFile(frames), list }, words && { words })
     });
     if (!r || r.returnValue === false) throw new Error((r && r.errorText) || "the TV didn't open it");
     if (gen !== overlayGen) { /* another app came to the front while it opened */
@@ -1021,6 +1024,19 @@ function overlayMain() {
   }
   try { fs.symlinkSync('qml', path.join(APP_DIR, name)); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   return `file://${path.join(APP_DIR, name, 'ControlCenter.qml')}`;
+}
+
+// The panel's own words in the language in use (none in English): it can't read a language's file, so they
+// go with each launch. Which texts are its own is read out of its QML, again when the files change (main
+// names them by their time).
+let overlayTexts = [], overlayTextsOf = '';
+function overlayWords(main) {
+  if (lang.tag() === 'en') return null;
+  if (overlayTextsOf !== main) {
+    overlayTexts = lang.qmlTexts(path.dirname(OVERLAY_QML));
+    overlayTextsOf = main;
+  }
+  return lang.words(overlayTexts);
 }
 
 // LG's compositor compiles a system UI's QML the first time it opens (~250 ms more): when the Settings
@@ -2042,7 +2058,7 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/key' && req.method === 'POST') return sendJSON(res, 200, await remoteKey(String((await readBody(req)).key || '')));
     if (url.pathname === '/api/keys') return sendJSON(res, 200, keysPage.status());
     if (url.pathname === '/api/keys/open' && req.method === 'POST') {
-      try { return sendJSON(res, 200, await keysPage.open()); } catch (e) { return sendJSON(res, 200, { open: false, errorText: shownError(e) }); }
+      try { return sendJSON(res, 200, await keysPage.open()); } catch (e) { return sendJSON(res, 200, { open: false, errorText: lang.shown(e) }); }
     }
     if (url.pathname === '/api/keys/close' && req.method === 'POST') { keysPage.close(); return sendJSON(res, 200, keysPage.status()); }
     if (url.pathname === '/api/keys/qr') {
@@ -2128,7 +2144,7 @@ async function handleApi(req, res) {
     sendJSON(res, 404, { returnValue: false, errorText: 'not found' });
   } catch (e) {
     log('api error', url.pathname, e.message);
-    sendJSON(res, 500, { returnValue: false, errorText: shownError(e) }); /* (in the language in use: the launcher says it) */
+    sendJSON(res, 500, { returnValue: false, errorText: lang.shown(e) }); /* (in the language in use: the launcher says it) */
   }
 }
 
