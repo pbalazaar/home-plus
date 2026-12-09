@@ -3,6 +3,7 @@
 'use strict';
 const https = require('https');
 const { URL } = require('url');
+const { tn, problem } = require('./lang');
 const { requestOptions } = require('./net');
 
 const APP = 'com.github.pbalazaar.homeplus';
@@ -10,7 +11,7 @@ const LATEST = 'https://repo.webosbrew.org/api/apps/' + APP + '/releases/latest.
 
 function version(value) {
   if (typeof value !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value) ||
-      value.split('.').some(n => Number(n) > 999999)) throw new Error('Invalid stable version');
+      value.split('.').some(n => Number(n) > 999999)) throw new Error(tn('Invalid stable version'));
   return value.split('.').map(Number);
 }
 
@@ -32,31 +33,31 @@ function fetchRelease() {
     } }), res => {
       if (res.statusCode !== 200) {
         res.resume();
-        reject(new Error('Release check returned HTTP ' + res.statusCode));
+        reject(problem('Release check returned HTTP %d', res.statusCode));
         return;
       }
       const chunks = [];
       let bytes = 0;
       res.on('data', chunk => {
         bytes += chunk.length;
-        if (bytes > 1024 * 1024) req.destroy(new Error('Release response exceeds size limit'));
+        if (bytes > 1024 * 1024) req.destroy(new Error(tn('Release response exceeds size limit')));
         else chunks.push(chunk);
       });
       res.on('end', () => {
-        if (res.complete === false) return reject(new Error('Incomplete release response'));
+        if (res.complete === false) return reject(new Error(tn('Incomplete release response')));
         try {
           // Home+'s entry: { id, manifest: { id, version, ipkUrl, ... }, ... }. Only its version is used.
           const entry = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           const manifest = entry && entry.manifest;
-          if (!entry || entry.id !== APP || !manifest || manifest.id !== APP) throw new Error('No Home+ release in the Homebrew Channel');
+          if (!entry || entry.id !== APP || !manifest || manifest.id !== APP) throw new Error(tn('No Home+ release in the Homebrew Channel'));
           version(manifest.version);
           resolve({ id: APP, version: manifest.version });
         } catch (e) { reject(e); }
       });
       res.on('error', reject);
-      res.on('close', () => { if (res.complete === false) reject(new Error('Incomplete release response')); });
+      res.on('close', () => { if (res.complete === false) reject(new Error(tn('Incomplete release response'))); });
     });
-    const timer = setTimeout(() => req.destroy(new Error('Update request timed out')), 30000);
+    const timer = setTimeout(() => req.destroy(new Error(tn('Update request timed out'))), 30000);
     req.on('error', e => { clearTimeout(timer); reject(e); });
     req.on('close', () => clearTimeout(timer));
     req.end();

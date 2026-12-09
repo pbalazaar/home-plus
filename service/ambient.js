@@ -7,6 +7,7 @@
 'use strict';
 
 const fs = require('fs');
+const { tr, tn } = require('./lang');
 const { requestJSON } = require('./net');
 const tmp = require('./tmp');
 const remove = require('./remove');
@@ -42,7 +43,7 @@ module.exports = function createAmbient({ luna, log }) {
     if (!r || r.returnValue === false) throw new Error(`PicCap: ${(r && r.errorText) || "it didn't answer"}`);
     return !!r.isRunning;
   };
-  const onOff = (on) => ({ on, value: on ? 'On' : 'Off' });
+  const onOff = (on) => ({ on, value: on ? tr('On') : tr('Off') });
 
   // Blur Over Video: PicCap keeps the TV's one video capture while it captures, so the Control
   // Center over other apps gets no frames of the video to blur. With that setting on, it pauses
@@ -71,7 +72,7 @@ module.exports = function createAmbient({ luna, log }) {
 
   return [
     {
-      id: 'ambientLight', title: 'Ambient Light', short: 'Ambient', kind: 'switch', icon: 'ambient', group: 'Ambient Light', sizes: ['wide', 'small'],
+      id: 'ambientLight', title: tn('Ambient Light'), short: tn('Ambient'), kind: 'switch', icon: 'ambient', group: tn('Ambient Light'), sizes: ['wide', 'small'],
       available: installed(HYPERHDR_DIR),
       read: async () => onOff((await leds()).on),
       run: async () => {
@@ -87,7 +88,7 @@ module.exports = function createAmbient({ luna, log }) {
       }
     },
     {
-      id: 'screenCapture', title: 'Screen Capture', short: 'Capture', kind: 'switch', icon: 'capture', group: 'Ambient Light', sizes: ['wide', 'small'],
+      id: 'screenCapture', title: tn('Screen Capture'), short: tn('Capture'), kind: 'switch', icon: 'capture', group: tn('Ambient Light'), sizes: ['wide', 'small'],
       available: installed(PICCAP_DIR),
       read: async () => onOff(paused || await capture()),
       run: async () => {

@@ -9,6 +9,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { tr } = require('./lang');
 const { requestJSON } = require('./net');
 const { sortStable } = require('./sort');
 
@@ -78,7 +79,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
   async function finish(token) {
     const server = await pickServer(token);
     if (!server) {
-      error = 'Signed in, but none of your Plex servers answered from this TV.';
+      error = tr('Signed in, but none of your Plex servers answered from this TV.');
       return;
     }
     let user = '';
@@ -97,7 +98,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
     error = '';
     const r = await requestJSON('POST', `${PLEX_TV}/api/v2/pins`, { headers: headers() });
     if ((r.status !== 200 && r.status !== 201) || !r.json || !r.json.code) {
-      error = `Plex didn't give a code (${r.status}).`;
+      error = tr('Plex didn\'t give a code (%d).', r.status);
       return status();
     }
     const pin = r.json;
@@ -115,7 +116,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
           return;
         }
         if (c.status === 404) {
-          error = 'The code expired. Try again.';
+          error = tr('The code expired. Try again.');
           pending = null;
           return;
         }

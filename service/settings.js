@@ -10,13 +10,15 @@
  */
 'use strict';
 
+const { tr, tn, tag } = require('./lang');
+
 const DIM = [1, 2, 5, 10, -1], OFF = [5, 10, 20, 30, 60, -1]; /* minutes; -1: never */
 const DIM_DEFAULT = 2, OFF_DEFAULT = 10; /* home.h: IDLE_DIM_MS, IDLE_OFF_MS */
-const DETAILS = [['off', 'Off'], ['compact', 'Compact'], ['full', 'Full']];
-const LOOKS = [['default', 'Default', 'Each app’s own colours.'], ['dark', 'Dark', 'Each logo on a dark tile.'],
-  ['clear', 'Clear', 'Frosted glass, with white logos.'], ['tinted', 'Tinted', 'Glass in a colour, with the logo in a pale tint of it.']];
-const TINTS = [['Red', '#ff453a'], ['Orange', '#ff9f0a'], ['Yellow', '#ffd60a'], ['Green', '#30d158'], ['Teal', '#40c8e0'],
-  ['Blue', '#0a84ff'], ['Indigo', '#5e5ce6'], ['Purple', '#bf5af2'], ['Pink', '#ff375f'], ['Graphite', '#8e8e93']];
+const DETAILS = [['off', tn('Off')], ['compact', tn('Compact')], ['full', tn('Full')]];
+const LOOKS = [['default', tn('Default'), tn('Each app’s own colours.')], ['dark', tn('Dark'), tn('Each logo on a dark tile.')],
+  ['clear', tn('Clear'), tn('Frosted glass, with white logos.')], ['tinted', tn('Tinted'), tn('Glass in a colour, with the logo in a pale tint of it.')]];
+const TINTS = [[tn('Red'), '#ff453a'], [tn('Orange'), '#ff9f0a'], [tn('Yellow'), '#ffd60a'], [tn('Green'), '#30d158'], [tn('Teal'), '#40c8e0'],
+  [tn('Blue'), '#0a84ff'], [tn('Indigo'), '#5e5ce6'], [tn('Purple'), '#bf5af2'], [tn('Pink'), '#ff375f'], [tn('Graphite'), '#8e8e93']];
 const TINT_DEFAULT = 'Indigo';
 const APPS_MS = 60000; /* how long a look at the TV's apps is good for */
 const STREMIO_ORIGIN = 'tv.stremioorigin.app'; /* it plays Stremio's titles; paired with Home+, from their start too (stremio-origin.js) */
@@ -39,45 +41,45 @@ function along(list, cur, dir) {
   return list[((i < 0 ? list.length : i) + (dir < 0 ? list.length - 1 : 1)) % list.length];
 }
 
-const minutes = (v, dflt) => (v < 0 ? 'Never' : `${v > 0 ? v : dflt} min`);
+const minutes = (v, dflt) => (v < 0 ? tr('Never') : tr('%d min', v > 0 ? v : dflt));
 
 module.exports = function createSettings({ log, readConfig, setPrefs, home, setHome, apps, tvApps, accounts, version, elevated, updates }) {
   const step = (id, label, value, desc, set) => ({ id, kind: 'step', label, value, desc, set });
   const inHome = (id, label, value, desc, page) => ({ id, kind: 'home', label, value, desc, page });
   // a pref that's on or off
-  const onOff = (id, label, on, desc, key) => step(id, label, on ? 'On' : 'Off', desc, () => setPrefs({ [key]: !on }));
+  const onOff = (id, label, on, desc, key) => step(id, label, on ? tr('On') : tr('Off'), desc, () => setPrefs({ [key]: !on }));
 
   function remote(h) {
     const on = h.mode !== 'off', chooser = h.mode === 'chooser', rows = [];
     if (chooser) { /* Home Chooser sets what the Home button opens: OK asks it to use Home+ (a check: nothing to step through) */
-      rows.push({ id: 'homeButton', kind: 'check', label: 'Home Button', value: 'Home Chooser', desc: 'Home Chooser sets what it opens. OK asks it to use Home+.',
+      rows.push({ id: 'homeButton', kind: 'check', label: tr('Home Button'), value: 'Home Chooser', desc: tr('Home Chooser sets what it opens. OK asks it to use Home+.'),
         on: false, closes: true, set: () => setHome({ chooser: true }) });
     } else {
-      rows.push(step('homeButton', 'Home Button', on ? 'Opens Home+' : 'Opens LG Home', 'Home+ in place of LG’s home screen, after apps too.',
+      rows.push(step('homeButton', tr('Home Button'), on ? tr('Opens Home+') : tr('Opens LG Home'), tr('Home+ in place of LG’s home screen, after apps too.'),
         () => setHome({ mode: on ? 'off' : h.noFlashAvailable ? 'redirect' : 'watch', asked: true })));
-      rows.push(step('defaultHome', 'Default Home App', h.defaultHomeEnabled ? 'Home+' : 'LG Home',
-        h.defaultHomeAvailable ? 'Home+ as the TV’s default Home app. LG Home stays available.' : h.defaultHomeReason || 'Default Home+ isn’t available on this TV.',
+      rows.push(step('defaultHome', tr('Default Home App'), h.defaultHomeEnabled ? 'Home+' : tr('LG Home'),
+        h.defaultHomeAvailable ? tr('Home+ as the TV’s default Home app. LG Home stays available.') : h.defaultHomeReason || tr('Default Home+ isn’t available on this TV.'),
         () => {
-          if (!h.defaultHomeEnabled && !h.defaultHomeAvailable) throw new Error(h.defaultHomeReason || 'Default Home+ isn’t available on this TV.');
+          if (!h.defaultHomeEnabled && !h.defaultHomeAvailable) throw new Error(h.defaultHomeReason || tn('Default Home+ isn’t available on this TV.'));
           return setHome({ defaultHome: !h.defaultHomeEnabled });
         }));
-      rows.push(step('startupHome', 'Open Home+ at Startup', h.startupEnabled ? 'On' : 'Off',
-        'Open Home+ after the TV starts. Off leaves startup to the TV.',
+      rows.push(step('startupHome', tr('Open Home+ at Startup'), h.startupEnabled ? tr('On') : tr('Off'),
+        tr('Open Home+ after the TV starts. Off leaves startup to the TV.'),
         () => setHome({ startupEnabled: !h.startupEnabled })));
       if (on && h.noFlashAvailable && !h.defaultHomeEnabled) {
-        rows.push(step('noFlash', 'No Flash', h.noFlashActive ? 'On' : 'Off', 'LG’s home screen never shows, not even for a moment.',
+        rows.push(step('noFlash', tr('No Flash'), h.noFlashActive ? tr('On') : tr('Off'), tr('LG’s home screen never shows, not even for a moment.'),
           () => setHome({ mode: h.mode === 'watch' ? 'redirect' : 'watch' })));
       }
     }
     if (h.settingsKey.available) { /* Home+'s key filter or LG Input Hook catches the keys */
-      rows.push(step('settingsButton', 'Settings Button', h.settingsKey.on ? 'Control Center' : 'LG Quick Settings', 'The Control Center, over other apps too.',
+      rows.push(step('settingsButton', tr('Settings Button'), h.settingsKey.on ? tr('Control Center') : tr('LG Quick Settings'), tr('The Control Center, over other apps too.'),
         () => setHome({ settingsKey: !h.settingsKey.on })));
-      rows.push(step('inputButton', 'Input Button', h.inputKey.on ? 'Home+ Inputs' : 'LG Input Picker', 'The Control Center’s inputs, over other apps too.',
+      rows.push(step('inputButton', tr('Input Button'), h.inputKey.on ? tr('Home+ Inputs') : tr('LG Input Picker'), tr('The Control Center’s inputs, over other apps too.'),
         () => setHome({ inputKey: !h.inputKey.on })));
     }
     const body = h.settingsKey.available ? ''
-      : chooser ? 'LG Input Hook from Homebrew Channel lets the Settings and\nInput buttons open Home+’s Control Center (see the README).'
-        : !h.noFlashAvailable ? 'On this TV, LG Input Hook from Homebrew Channel opens Home+\nwithout LG’s home screen showing first (see the README).' : '';
+      : chooser ? tr('LG Input Hook from Homebrew Channel lets the Settings and\nInput buttons open Home+’s Control Center (see the README).')
+        : !h.noFlashAvailable ? tr('On this TV, LG Input Hook from Homebrew Channel opens Home+\nwithout LG’s home screen showing first (see the README).') : '';
     return { rows, body };
   }
 
@@ -85,15 +87,15 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     const dim = p.dimMinutes || DIM_DEFAULT, off = p.offMinutes || OFF_DEFAULT;
     const details = DETAILS.find(([id]) => id === p.topShelfDetails) || DETAILS[2];
     return { rows: [
-      step('dimAfter', 'Dim After', minutes(p.dimMinutes, DIM_DEFAULT), 'With no key pressed, all but the focused tile dims.',
+      step('dimAfter', tr('Dim After'), minutes(p.dimMinutes, DIM_DEFAULT), tr('With no key pressed, all but the focused tile dims.'),
         (dir) => setPrefs({ dimMinutes: along(DIM, dim, dir) })),
-      step('offAfter', 'Turn Off After', minutes(p.offMinutes, OFF_DEFAULT), 'Then the screen fades to black. A key wakes it.',
+      step('offAfter', tr('Turn Off After'), minutes(p.offMinutes, OFF_DEFAULT), tr('Then the screen fades to black. A key wakes it.'),
         (dir) => setPrefs({ offMinutes: along(OFF, off, dir) })),
-      onOff('pixelShift', 'Pixel Shift', p.pixelShift !== false, 'The picture moves a pixel every minute.', 'pixelShift'),
-      onOff('calmColours', 'Calm Colours', p.calmColours !== false, 'Dark app backgrounds, so ambient lights stay calm.', 'calmColours'),
-      step('topShelf', 'Top Shelf', p.shelfTurns === false ? 'Stays Still' : 'Turns Pages', 'A new title every 10 seconds, or only when you ask.',
+      onOff('pixelShift', tr('Pixel Shift'), p.pixelShift !== false, tr('The picture moves a pixel every minute.'), 'pixelShift'),
+      onOff('calmColours', tr('Calm Colours'), p.calmColours !== false, tr('Dark app backgrounds, so ambient lights stay calm.'), 'calmColours'),
+      step('topShelf', tr('Top Shelf'), p.shelfTurns === false ? tr('Stays Still') : tr('Turns Pages'), tr('A new title every 10 seconds, or only when you ask.'),
         () => setPrefs({ shelfTurns: p.shelfTurns === false })),
-      step('topShelfDetails', 'Top Shelf Details', details[1], 'Off: open hint. Compact: genre and rating. Full: synopsis.',
+      step('topShelfDetails', tr('Top Shelf Details'), tr(details[1]), tr('Off: open hint. Compact: genre and rating. Full: synopsis.'),
         (dir) => setPrefs({ topShelfDetails: along(DETAILS.map(([id]) => id), details[0], dir) }))
     ] };
   }
@@ -102,9 +104,9 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     const look = LOOKS.find(([id]) => id === p.iconLook) || LOOKS[0];
     const on = TINTS.findIndex(([name]) => name.toLowerCase() === String(p.iconTint || '').toLowerCase());
     const tint = on < 0 ? TINTS.findIndex(([name]) => name === TINT_DEFAULT) : on;
-    const rows = LOOKS.map(([id, label, desc]) => ({ id: `look-${id}`, kind: 'check', label, desc, on: id === look[0], set: () => setPrefs({ iconLook: id }) }));
+    const rows = LOOKS.map(([id, label, desc]) => ({ id: `look-${id}`, kind: 'check', label: tr(label), desc: tr(desc), on: id === look[0], set: () => setPrefs({ iconLook: id }) }));
     if (look[0] === 'tinted') {
-      rows.push({ id: 'tint', kind: 'tint', label: TINTS[tint][0], desc: 'Left and Right pick another colour.',
+      rows.push({ id: 'tint', kind: 'tint', label: tr(TINTS[tint][0]), desc: tr('Left and Right pick another colour.'),
         colours: TINTS.map((t) => t[1]), on: tint,
         set: (dir) => { /* Left and Right stop at the ends; OK goes round, as it does in Home+ */
           const to = TINTS[dir === 'next' ? (tint + 1) % TINTS.length : Math.max(0, Math.min(TINTS.length - 1, tint + dir))];
@@ -116,54 +118,57 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
 
   function general(p, hidden) {
     const rows = [
-      step('sounds', 'Sounds', p.sounds === false ? 'Off' : 'On', 'A soft tick when focus moves.', () => setPrefs({ sounds: p.sounds === false })),
-      step('clock', 'Clock', p.clock24 ? '24-Hour' : '12-Hour', 'The clock at the top right.', () => setPrefs({ clock24: !p.clock24 }))
+      step('sounds', tr('Sounds'), p.sounds === false ? tr('Off') : tr('On'), tr('A soft tick when focus moves.'), () => setPrefs({ sounds: p.sounds === false })),
+      step('clock', tr('Clock'), p.clock24 ? tr('24-Hour') : tr('12-Hour'), tr('The clock at the top right.'), () => setPrefs({ clock24: !p.clock24 }))
     ];
-    if (hidden) rows.push(inHome('hidden', 'Hidden Apps', String(hidden), 'Apps you’ve hidden, to show them again.', 'general'));
+    if (hidden) rows.push(inHome('hidden', tr('Hidden Apps'), String(hidden), tr('Apps you’ve hidden, to show them again.'), 'general'));
     return { rows };
   }
 
   function signIns(a, installed) {
     const rows = [], has = (src) => a[src].connected || installed.has(src);
     if (has('stremio')) {
-      rows.push(inHome('stremio', 'Stremio', a.stremio.connected ? 'Signed In' : 'Not Signed In', 'What you’re partway through, with your Trakt progress.', 'accounts'));
+      rows.push(inHome('stremio', 'Stremio', a.stremio.connected ? tr('Signed In') : tr('Not Signed In'), tr('What you’re partway through, with your Trakt progress.'), 'accounts'));
     }
     const so = a.stremioOrigin || {};
     if (so.paired || installed.has('stremio-origin')) {
-      rows.push(inHome('stremioOrigin', 'Stremio Origin', so.paired ? 'Paired' : 'Not Paired', 'Play From Beginning, on a title in its Top Shelf.', 'accounts'));
+      rows.push(inHome('stremioOrigin', 'Stremio Origin', so.paired ? tr('Paired') : tr('Not Paired'), tr('Play From Beginning, on a title in its Top Shelf.'), 'accounts'));
     }
-    rows.push(inHome('trakt', 'Trakt', a.trakt.connected ? 'Connected' : a.trakt.configured ? 'Not Connected' : 'Not Set Up', 'Paused playback, in Stremio’s Top Shelf.', 'accounts'));
+    rows.push(inHome('trakt', 'Trakt', a.trakt.connected ? tr('Connected') : a.trakt.configured ? tr('Not Connected') : tr('Not Set Up'), tr('Paused playback, in Stremio’s Top Shelf.'), 'accounts'));
     for (const [src, label] of [['jellyfin', 'Jellyfin'], ['plex', 'Plex']]) {
-      if (has(src)) rows.push(inHome(src, label, a[src].connected ? 'Connected' : 'Not Connected', 'What you’re partway through on your server.', 'accounts'));
+      if (has(src)) rows.push(inHome(src, label, a[src].connected ? tr('Connected') : tr('Not Connected'), tr('What you’re partway through on your server.'), 'accounts'));
     }
     const yt = a.youtube || {};
     if (yt.connected || installed.has('youtube')) {
-      rows.push(inHome('youtube', 'YouTube', yt.connected ? 'Connected' : yt.configured ? 'Not Connected' : 'Not Set Up',
-        'New videos from your subscriptions, in YouTube’s Top Shelf.', 'accounts'));
+      rows.push(inHome('youtube', 'YouTube', yt.connected ? tr('Connected') : yt.configured ? tr('Not Connected') : tr('Not Set Up'),
+        tr('New videos from your subscriptions, in YouTube’s Top Shelf.'), 'accounts'));
     }
-    rows.push(inHome('tmdb', 'TMDB', a.tmdb.configured ? 'Set Up' : 'Not Set Up', 'What’s popular on your streaming apps.', 'accounts'));
-    return { rows, body: 'Each app’s Continue Watching, or what’s popular on it,\nshows when you focus it in the top row.' };
+    rows.push(inHome('tmdb', 'TMDB', a.tmdb.configured ? tr('Set Up') : tr('Not Set Up'), tr('What’s popular on your streaming apps.'), 'accounts'));
+    return { rows, body: tr('Each app’s Continue Watching, or what’s popular on it,\nshows when you focus it in the top row.') };
   }
 
   const about = () => ({
     rows: (updates ? [
-      inHome('checkUpdates', 'Check for Updates', `Home+ ${version}`, 'Check for a newer Home+ release.', 'updates'),
-      step('automaticUpdates', 'Automatic Update Checks', updates.state().automatic ? 'On' : 'Off',
-        'Check daily. Updates are installed in the Homebrew Channel.', () => updates.act({ action: 'automatic', enabled: !updates.state().automatic }))
+      inHome('checkUpdates', tr('Check for Updates'), `Home+ ${version}`, tr('Check for a newer Home+ release.'), 'updates'),
+      step('automaticUpdates', tr('Automatic Update Checks'), updates.state().automatic ? tr('On') : tr('Off'),
+        tr('Check daily. Updates are installed in the Homebrew Channel.'), () => updates.act({ action: 'automatic', enabled: !updates.state().automatic }))
     ] : []).concat([ /* (a QR code each, and the notices: sheets of Home+'s own) */
-      inHome('github', 'Home+ on GitHub', '', 'The guide, the source and new releases, on your phone.', 'about'),
-      inHome('report', 'Compatibility Report', '', 'Say how Home+ runs on this TV, from your phone.', 'about'),
-      inHome('acknowledgements', 'Acknowledgements', '', 'Notices for the services Home+ works with.', 'about'),
-      Object.assign(inHome('remove', 'Remove Home+', '', 'Undoes everything Home+ set up, then uninstalls it.', 'about'), { destructive: true })
+      inHome('github', tr('Home+ on GitHub'), '', tr('The guide, the source and new releases, on your phone.'), 'about'),
+      inHome('report', tr('Compatibility Report'), '', tr('Say how Home+ runs on this TV, from your phone.'), 'about'),
+      inHome('acknowledgements', tr('Acknowledgements'), '', tr('Notices for the services Home+ works with.'), 'about'),
+      Object.assign(inHome('remove', tr('Remove Home+'), '', tr('Undoes everything Home+ set up, then uninstalls it.'), 'about'), { destructive: true })
     ]),
-    body: `Home+ ${version}, ${elevated() ? 'set up with Homebrew Channel' : 'not set up yet'}\nMIT licence · github.com/pbalazaar/home-plus`
+    body: `${elevated() ? tr('Home+ %s, set up with Homebrew Channel', version) : tr('Home+ %s, not set up yet', version)}\n${
+      tr('MIT licence · github.com/pbalazaar/home-plus')}`
   });
 
   // The TV's apps, for Accounts and TV Settings: they don't change while a panel's open, and each key press
-  // reads the pages twice, so webOS's long list isn't asked for each time
-  let known = null, knownAt = 0;
+  // reads the pages twice, so webOS's long list isn't asked for each time. TV Settings' names come in the
+  // language they were asked in: another language asks again
+  let known = null, knownAt = 0, knownIn = '';
   async function theApps() {
-    if (!known || Date.now() - knownAt > APPS_MS) {
+    if (!known || knownIn !== tag() || Date.now() - knownAt > APPS_MS) {
+      knownIn = tag();
       const [all, tv] = await Promise.all([apps(), tvApps()]);
       known = { installed: new Set(all.map(source).concat(all.some((x) => x.id === STREMIO_ORIGIN) ? ['stremio-origin'] : [])), tv };
       knownAt = Date.now();
@@ -176,29 +181,29 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     const cfg = readConfig(), p = cfg.prefs || {};
     const [h, { installed, tv }] = await Promise.all([home(), theApps()]);
     const list = [
-      Object.assign({ id: 'remote', name: 'Remote', about: 'What the Home, Settings and Input buttons open.', icon: 'remote' }, remote(h)),
-      Object.assign({ id: 'display', name: 'Display & OLED', about: 'Looking after the screen while Home+ is on it.', icon: 'brightness' }, display(p)),
-      Object.assign({ id: 'tiles', name: 'App Tiles', about: 'How every app’s tile looks.', icon: 'tiles' }, tiles(p))
+      Object.assign({ id: 'remote', name: tr('Remote'), about: tr('What the Home, Settings and Input buttons open.'), icon: 'remote' }, remote(h)),
+      Object.assign({ id: 'display', name: tr('Display & OLED'), about: tr('Looking after the screen while Home+ is on it.'), icon: 'brightness' }, display(p)),
+      Object.assign({ id: 'tiles', name: tr('App Tiles'), about: tr('How every app’s tile looks.'), icon: 'tiles' }, tiles(p))
     ];
     if (h.settingsKey.available && h.piccap) {
-      list.push({ id: 'controlCenter', name: 'Control Center', about: 'The Control Center over other apps.', icon: 'controls',
-        rows: [onOff('blurVideo', 'Blur Over Video', !!p.ccBlurVideo, 'Pauses PicCap while the Control Center is open.', 'ccBlurVideo')],
-        body: 'Over other apps, the Control Center’s glass blurs what’s behind it.\nThe TV captures video for one app at a time, and PicCap has it:\n' +
-          'Blur Over Video pauses PicCap while the Control Center is open,\nso its glass can blur the video too.' });
+      list.push({ id: 'controlCenter', name: tr('Control Center'), about: tr('The Control Center over other apps.'), icon: 'controls',
+        rows: [onOff('blurVideo', tr('Blur Over Video'), !!p.ccBlurVideo, tr('Pauses PicCap while the Control Center is open.'), 'ccBlurVideo')],
+        body: tr('Over other apps, the Control Center’s glass blurs what’s behind it.\nThe TV captures video for one app at a time, and PicCap has it:\n' +
+          'Blur Over Video pauses PicCap while the Control Center is open,\nso its glass can blur the video too.') });
     }
-    list.push(Object.assign({ id: 'general', name: 'General', about: 'Sounds, the clock and hidden apps.', icon: 'settings' },
+    list.push(Object.assign({ id: 'general', name: tr('General'), about: tr('Sounds, the clock and hidden apps.'), icon: 'settings' },
       general(p, ((cfg.layout || {}).hidden || []).length)));
-    list.push({ id: 'accessibility', name: 'Accessibility', about: 'Less motion, and less see-through glass.', icon: 'access', rows: [
-      onOff('reduceMotion', 'Reduce Motion', !!p.reduceMotion, 'Menus appear in place, without growing or sliding.', 'reduceMotion'),
-      onOff('reduceTransparency', 'Reduce Transparency', !!p.reduceTransparency, 'Glass is less see-through, so text stands out.', 'reduceTransparency')
+    list.push({ id: 'accessibility', name: tr('Accessibility'), about: tr('Less motion, and less see-through glass.'), icon: 'access', rows: [
+      onOff('reduceMotion', tr('Reduce Motion'), !!p.reduceMotion, tr('Menus appear in place, without growing or sliding.'), 'reduceMotion'),
+      onOff('reduceTransparency', tr('Reduce Transparency'), !!p.reduceTransparency, tr('Glass is less see-through, so text stands out.'), 'reduceTransparency')
     ] });
-    list.push(Object.assign({ id: 'accounts', name: 'Accounts', about: 'Continue Watching, and what’s popular on your apps.', icon: 'person' },
+    list.push(Object.assign({ id: 'accounts', name: tr('Accounts'), about: tr('Continue Watching, and what’s popular on your apps.'), icon: 'person' },
       signIns(accounts(), installed)));
     if (tv.length) {
-      list.push({ id: 'tv', name: 'TV Settings', about: 'LG’s own settings.', icon: 'tv',
+      list.push({ id: 'tv', name: tr('TV Settings'), about: tr('LG’s own settings.'), icon: 'tv',
         rows: tv.map((t) => ({ id: `tv-${t.id}`, kind: 'app', label: t.label, value: '', desc: '', app: t.id })) });
     }
-    list.push(Object.assign({ id: 'about', name: 'About', about: 'Home+ itself, and removing it.', icon: 'info' }, about()));
+    list.push(Object.assign({ id: 'about', name: tr('About'), about: tr('Home+ itself, and removing it.'), icon: 'info' }, about()));
     return list;
   }
 

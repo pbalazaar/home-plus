@@ -13,6 +13,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { tn, problem } = require('./lang');
 
 const ID = 'org.webosbrew.homechooser';
 
@@ -78,9 +79,9 @@ module.exports = function createHomeChooser({ luna, log, appsDir, releaseFile, o
   // Asks Home Chooser to make appId the Home button's app: it opens and asks the owner. Nothing comes back
   // (the owner may say no), and it drops the request while it isn't set up yet or is busy.
   async function request(appId) {
-    if (!installed()) throw new Error('Home Chooser isn\'t installed');
+    if (!installed()) throw new Error(tn('Home Chooser isn\'t installed'));
     const r = await luna('luna://com.webos.applicationManager/launch', { id: ID, params: { request: appId } });
-    if (!r || r.returnValue === false) throw new Error('Home Chooser didn\'t open: ' + ((r && r.errorText) || 'no answer'));
+    if (!r || r.returnValue === false) throw problem('Home Chooser didn\'t open: %s', (r && r.errorText) || 'no answer');
     log('Home Chooser asked to use', appId);
     return true;
   }

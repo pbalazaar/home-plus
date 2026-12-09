@@ -7,6 +7,8 @@
  */
 'use strict';
 
+const { tr, tn } = require('./lang');
+
 const POWER = 'luna://com.webos.service.tvpower/power';
 const SETTINGS = 'luna://com.webos.settingsservice';
 // The sleep timer that turns the TV off (what LG's Quick Settings use; the time/sleepTimer
@@ -17,30 +19,30 @@ const SLEEP = ['off', '10', '20', '30', '60', '90', '120', '180', '240'];
 // webOS stops reporting an ARC device that's asleep, and switching to ARC wakes it over CEC)
 const TOGGLE = ['tv_speaker', 'external_arc'];
 const OUTPUT_NAMES = {
-  tv_speaker: 'TV Speakers', tv_speakerbar: 'TV Speakers', external_arc: 'HDMI ARC', external_optical: 'Optical',
-  bt_soundbar: 'Bluetooth', wisa_speaker: 'WiSA Speakers', mobile_phone: 'Phone', lineout: 'Line Out',
-  builtin_soundbar: 'Soundbar', headphone: 'Headphones'
+  tv_speaker: tn('TV Speakers'), tv_speakerbar: tn('TV Speakers'), external_arc: 'HDMI ARC', external_optical: tn('Optical'),
+  bt_soundbar: 'Bluetooth', wisa_speaker: tn('WiSA Speakers'), mobile_phone: tn('Phone'), lineout: tn('Line Out'),
+  builtin_soundbar: tn('Soundbar'), headphone: tn('Headphones')
 };
 
 // LG's names for its picture modes (its Quick Settings' strings); SDR, HDR and Dolby Vision
 // content each have their own ids
 const PICTURE_NAMES = {
-  normal: 'Standard', hdrStandard: 'Standard', dolbyHdrStandard: 'Standard',
-  vivid: 'Vivid', hdrVivid: 'Vivid', dolbyHdrVivid: 'Vivid',
-  eco: 'Eco', hdrEco: 'Eco',
-  cinema: 'Cinema', hdrCinema: 'Cinema', hdrCinemaBright: 'Cinema Home', dolbyHdrCinemaBright: 'Cinema Home',
-  sports: 'Sports', photo: 'Photo',
-  game: 'Game Optimizer', hdrGame: 'Game Optimizer', dolbyHdrGame: 'Game Optimizer',
-  filmMaker: 'Filmmaker Mode', hdrFilmMaker: 'Filmmaker Mode', dolbyHdrCinema: 'Filmmaker Mode',
-  expert1: 'Expert (Bright)', expert2: 'Expert (Dark)',
-  personalized: 'Personalized', hdrPersonalized: 'Personalized', dolbyHdrPersonalized: 'Personalized'
+  normal: tn('Standard'), hdrStandard: tn('Standard'), dolbyHdrStandard: tn('Standard'),
+  vivid: tn('Vivid'), hdrVivid: tn('Vivid'), dolbyHdrVivid: tn('Vivid'),
+  eco: tn('Eco'), hdrEco: tn('Eco'),
+  cinema: tn('Cinema'), hdrCinema: tn('Cinema'), hdrCinemaBright: tn('Cinema Home'), dolbyHdrCinemaBright: tn('Cinema Home'),
+  sports: tn('Sports'), photo: tn('Photo'),
+  game: tn('Game Optimizer'), hdrGame: tn('Game Optimizer'), dolbyHdrGame: tn('Game Optimizer'),
+  filmMaker: tn('Filmmaker Mode'), hdrFilmMaker: tn('Filmmaker Mode'), dolbyHdrCinema: tn('Filmmaker Mode'),
+  expert1: tn('Expert (Bright)'), expert2: tn('Expert (Dark)'),
+  personalized: tn('Personalized'), hdrPersonalized: tn('Personalized'), dolbyHdrPersonalized: tn('Personalized')
 };
 
 // the other TV settings a control can step through, by LG's names (its Quick Settings' strings)
-const SOUND_MODES = { aiSoundPlus: 'AI Sound Pro', aiSound: 'AI Sound', standard: 'Standard', movie: 'Cinema', news: 'Clear Voice',
-  sports: 'Sports', music: 'Music', game: 'Game' };
-const ENERGY = { auto: 'Auto', off: 'Off', min: 'Minimum', med: 'Medium', max: 'Maximum' };
-const ON_OFF = { on: 'On', off: 'Off' };
+const SOUND_MODES = { aiSoundPlus: tn('AI Sound Pro'), aiSound: tn('AI Sound'), standard: tn('Standard'), movie: tn('Cinema'), news: tn('Clear Voice'),
+  sports: tn('Sports'), music: tn('Music'), game: tn('Game') };
+const ENERGY = { auto: tn('Auto'), off: tn('Off'), min: tn('Minimum'), med: tn('Medium'), max: tn('Maximum') };
+const ON_OFF = { on: tn('On'), off: tn('Off') };
 const BRIGHTNESS = [20, 40, 60, 80, 100]; /* OLED Pixel Brightness, 0-100: the levels it steps through */
 
 // Sizes: Small is one round unit, Wide two side by side, Large two by two. The launcher places
@@ -91,7 +93,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
   // the picture modes LG offers for what's on now (as its Quick Settings list them)
   async function pictureModes() {
     const d = await describe('picture', 'pictureMode');
-    return ((d && d.values) || []).map((id) => ({ id, label: PICTURE_NAMES[id] || id }));
+    return ((d && d.values) || []).map((id) => ({ id, label: tr(PICTURE_NAMES[id] || id) }));
   }
   const sleepStep = (left) => (left > 0 ? SLEEP.find((m) => m !== 'off' && left <= Number(m)) || '240' : 'off');
 
@@ -102,7 +104,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
       luna('luna://com.webos.applicationManager/listApps', {})]);
     const live = ((apps && apps.apps) || []).some((a) => a.id === 'com.webos.app.livetv');
     return {
-      list: (live ? [{ appId: 'com.webos.app.livetv', label: 'Live TV', device: '', plugged: true }] : []).concat(
+      list: (live ? [{ appId: 'com.webos.app.livetv', label: tr('Live TV'), device: '', plugged: true }] : []).concat(
         ((r && r.devices) || []).filter((d) => d.appId).map((d) => ({
           appId: d.appId, label: d.label || d.id, device: d.spdProductDescription || '', plugged: !!d.hdmiPlugIn
         })))
@@ -128,7 +130,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
         const [d, s] = await Promise.all([describe(category, key), settings(category, [key])]);
         const v = s[key];
         if (!d || v === undefined) return { available: false };
-        return { available: d.usable, value: names[v] || String(v), on: off === undefined ? null : v !== off };
+        return { available: d.usable, value: tr(names[v] || String(v)), on: off === undefined ? null : v !== off };
       },
       run: async () => {
         const d = await describe(category, key);
@@ -152,31 +154,31 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
   // The built-in ones are read with the panel's state; the rest read themselves.
   const always = async () => true;
   const CATALOG = [
-    { id: 'power', title: 'Power Off', kind: 'action', icon: 'power', group: 'TV', sizes: ['large', 'small'], available: always },
-    { id: 'screenOff', title: 'Screen Off', kind: 'action', icon: 'screenOff', group: 'TV', sizes: ['wide', 'small'], available: always },
-    { id: 'network', title: 'Wi-Fi', kind: 'opens', icon: 'wifi', group: 'TV', sizes: ['wide'], available: always },
-    { id: 'sleepTimer', title: 'Sleep Timer', kind: 'stepper', icon: 'timer', group: 'TV', sizes: ['wide', 'small'], available: always,
+    { id: 'power', title: tn('Power Off'), kind: 'action', icon: 'power', group: tn('TV'), sizes: ['large', 'small'], available: always },
+    { id: 'screenOff', title: tn('Screen Off'), kind: 'action', icon: 'screenOff', group: tn('TV'), sizes: ['wide', 'small'], available: always },
+    { id: 'network', title: 'Wi-Fi', kind: 'opens', icon: 'wifi', group: tn('TV'), sizes: ['wide'], available: always },
+    { id: 'sleepTimer', title: tn('Sleep Timer'), kind: 'stepper', icon: 'timer', group: tn('TV'), sizes: ['wide', 'small'], available: always,
       run: () => act('sleepTimer', 'next') },
-    { id: 'inputs', title: 'Inputs', kind: 'list', icon: 'input', group: 'TV', sizes: ['small'], available: always },
-    { id: 'pictureMode', title: 'Picture', kind: 'list', icon: 'picture', group: 'Picture & Sound', sizes: ['wide', 'small'], available: always },
-    { id: 'eyeComfort', title: 'Eye Comfort', kind: 'switch', icon: 'eye', group: 'Picture & Sound', sizes: ['wide', 'small'], available: always,
+    { id: 'inputs', title: tn('Inputs'), kind: 'list', icon: 'input', group: tn('TV'), sizes: ['small'], available: always },
+    { id: 'pictureMode', title: tn('Picture'), kind: 'list', icon: 'picture', group: tn('Picture & Sound'), sizes: ['wide', 'small'], available: always },
+    { id: 'eyeComfort', title: tn('Eye Comfort'), kind: 'switch', icon: 'eye', group: tn('Picture & Sound'), sizes: ['wide', 'small'], available: always,
       run: () => act('eyeComfort', 'next') },
-    { id: 'sound', title: 'Sound', kind: 'stepper', icon: 'sound', group: 'Picture & Sound', sizes: ['wide', 'small'], available: always,
+    { id: 'sound', title: tn('Sound'), kind: 'stepper', icon: 'sound', group: tn('Picture & Sound'), sizes: ['wide', 'small'], available: always,
       run: () => act('sound', 'next') },
-    Object.assign({ id: 'soundMode', title: 'Sound Mode', icon: 'soundMode', group: 'Picture & Sound', sizes: ['wide', 'small'] },
+    Object.assign({ id: 'soundMode', title: tn('Sound Mode'), icon: 'soundMode', group: tn('Picture & Sound'), sizes: ['wide', 'small'] },
       setting('sound', 'soundMode', { names: SOUND_MODES })),
-    Object.assign({ id: 'brightness', title: 'OLED Brightness', short: 'Brightness', icon: 'brightness', group: 'Picture & Sound', sizes: ['wide', 'small'] },
+    Object.assign({ id: 'brightness', title: tn('OLED Brightness'), short: tn('Brightness'), icon: 'brightness', group: tn('Picture & Sound'), sizes: ['wide', 'small'] },
       setting('picture', 'backlight', { steps: BRIGHTNESS })),
-    Object.assign({ id: 'energySaving', title: 'Energy Saving', icon: 'energy', group: 'Picture & Sound', sizes: ['wide', 'small'] },
+    Object.assign({ id: 'energySaving', title: tn('Energy Saving'), icon: 'energy', group: tn('Picture & Sound'), sizes: ['wide', 'small'] },
       setting('picture', 'energySaving', { names: ENERGY, skip: ['screen_off', 'screenOff'], off: 'off' })), /* Screen Off does that */
-    Object.assign({ id: 'gameOptimizer', title: 'Game Optimizer', icon: 'game', group: 'Picture & Sound', sizes: ['wide', 'small'] },
+    Object.assign({ id: 'gameOptimizer', title: tn('Game Optimizer'), icon: 'game', group: tn('Picture & Sound'), sizes: ['wide', 'small'] },
       setting('other', 'gameOptimization', { names: ON_OFF, kind: 'switch', off: 'off' })),
-    Object.assign({ id: 'toneMapping', title: 'Dynamic Tone Mapping', short: 'Tone Map', icon: 'hdr', group: 'Picture & Sound', sizes: ['wide', 'small'] },
-      setting('picture', 'hdrDynamicToneMapping', { names: { on: 'On', off: 'Off', HGIG: 'HGIG' }, off: 'off' })),
+    Object.assign({ id: 'toneMapping', title: tn('Dynamic Tone Mapping'), short: tn('Tone Map'), icon: 'hdr', group: tn('Picture & Sound'), sizes: ['wide', 'small'] },
+      setting('picture', 'hdrDynamicToneMapping', { names: { on: tn('On'), off: tn('Off'), HGIG: 'HGIG' }, off: 'off' })),
     ...extra,
-    { id: 'recents', title: 'Recents', kind: 'opens', icon: 'recents', group: 'Home+', sizes: ['small'], available: always },
-    { id: 'accessibility', title: 'Accessibility', kind: 'opens', icon: 'access', group: 'Home+', sizes: ['small'], available: always },
-    { id: 'settings', title: 'Settings', kind: 'opens', icon: 'settings', group: 'Home+', sizes: ['small'], available: always, pinned: true }
+    { id: 'recents', title: tn('Recents'), kind: 'opens', icon: 'recents', group: 'Home+', sizes: ['small'], available: always },
+    { id: 'accessibility', title: tn('Accessibility'), kind: 'opens', icon: 'access', group: 'Home+', sizes: ['small'], available: always },
+    { id: 'settings', title: tn('Settings'), kind: 'opens', icon: 'settings', group: 'Home+', sizes: ['small'], available: always, pinned: true }
   ];
   const byId = new Map(CATALOG.map((e) => [e.id, e]));
 
@@ -214,22 +216,22 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
     remember(output);
     const outputs = [...new Set([...TOGGLE, ...used])];
     const st = {
-      network: wifi ? { kind: 'wifi', name: wifi } : { kind: wired ? 'wired' : 'none', name: wired ? 'Connected' : 'Not Connected' },
-      sound: { output: output || '', label: output === 'external_arc' && sound.eArcSupport === 'on' ? 'HDMI eARC' : OUTPUT_NAMES[output] || output || '', outputs },
+      network: wifi ? { kind: 'wifi', name: wifi } : { kind: wired ? 'wired' : 'none', name: wired ? tr('Connected') : tr('Not Connected') },
+      sound: { output: output || '', label: output === 'external_arc' && sound.eArcSupport === 'on' ? 'HDMI eARC' : output ? tr(OUTPUT_NAMES[output] || output) : '', outputs },
       sleepTimer: left > 0 ? String(Math.ceil(left)) : 'off', /* minutes left */
-      picture: { mode: pic.pictureMode || '', label: PICTURE_NAMES[pic.pictureMode] || pic.pictureMode || '', modes },
+      picture: { mode: pic.pictureMode || '', label: pic.pictureMode ? tr(PICTURE_NAMES[pic.pictureMode] || pic.pictureMode) : '', modes },
       eyeComfort: pic.eyeComfortMode || '',
       inputs: inp.list
     };
     // the built-in controls' lines, from the state above. on: whether what it shows is on
     // (connected, a timer set, a sound system playing), for those that can be off
     const builtin = {
-      network: { title: st.network.kind === 'wired' ? 'Ethernet' : st.network.kind === 'wifi' ? 'Wi-Fi' : 'Network',
+      network: { title: st.network.kind === 'wired' ? tr('Ethernet') : st.network.kind === 'wifi' ? 'Wi-Fi' : tr('Network'),
         icon: st.network.kind === 'wired' ? 'ethernet' : 'wifi', value: st.network.name, on: st.network.kind !== 'none' },
-      sleepTimer: { value: st.sleepTimer === 'off' ? 'Off' : `${st.sleepTimer} min`, on: st.sleepTimer !== 'off' },
+      sleepTimer: { value: st.sleepTimer === 'off' ? tr('Off') : tr('%d min', st.sleepTimer), on: st.sleepTimer !== 'off' },
       sound: { value: st.sound.label, on: !!output && !output.startsWith('tv_speaker') },
       pictureMode: { value: st.picture.label },
-      eyeComfort: { value: st.eyeComfort === 'on' ? 'On' : 'Off', on: st.eyeComfort === 'on' }
+      eyeComfort: { value: st.eyeComfort === 'on' ? tr('On') : tr('Off'), on: st.eyeComfort === 'on' }
     };
     // what each placed control shows (only those are read: one call each, while the panel is open)
     st.controls = await Promise.all(placed.map(async (c) => {
@@ -237,12 +239,12 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
       let s = builtin[c.id] || {};
       if (e.read) s = await e.read().catch((err) => { log('control:', c.id, err.message); return { available: false }; });
       const available = avail[CATALOG.indexOf(e)] && s.available !== false;
-      const name = s.title || e.title; /* (a network's is what it is: Wi-Fi, Ethernet) */
+      const name = s.title || tr(e.title); /* (a network's is what it is: Wi-Fi, Ethernet) */
       return Object.assign({ id: c.id, size: c.size, kind: e.kind, icon: e.icon, value: '', on: null }, s,
-        { title: e.short || name, name, available, value: available ? s.value || '' : 'Not Available' });
+        { title: e.short ? tr(e.short) : name, name, available, value: available ? s.value || '' : tr('Not Available') });
     }));
     // the gallery: everything that works on this TV, and whether it's placed
-    st.catalog = CATALOG.map((e, i) => ({ id: e.id, title: e.title, kind: e.kind, icon: e.icon, group: e.group, sizes: e.sizes,
+    st.catalog = CATALOG.map((e, i) => ({ id: e.id, title: tr(e.title), kind: e.kind, icon: e.icon, group: tr(e.group), sizes: e.sizes,
       available: !!avail[i], placed: placed.some((c) => c.id === e.id), pinned: !!e.pinned }));
     return st;
   }

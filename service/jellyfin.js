@@ -16,6 +16,7 @@
 
 const crypto = require('crypto');
 const dgram = require('dgram');
+const { tr } = require('./lang');
 const { requestJSON, onThisTV } = require('./net');
 const { URL } = require('url');
 
@@ -122,16 +123,16 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
       server = found[0] || null;
     }
     if (!server) {
-      error = 'No Jellyfin server found on this network.';
+      error = tr('No Jellyfin server found on this network.');
       return status();
     }
     const r = await requestJSON('POST', `${server.url}/QuickConnect/Initiate`, { headers: auth() });
     if (r.status === 401 || r.status === 403) {
-      error = 'Quick Connect is off on this server. Turn it on in Jellyfin: Dashboard → General.';
+      error = tr('Quick Connect is off on this server. Turn it on in Jellyfin: Dashboard → General.');
       return status();
     }
     if (r.status !== 200 || !r.json || !r.json.Secret) {
-      error = `${server.name} didn't start Quick Connect (${r.status}).`;
+      error = tr('%s didn\'t start Quick Connect (%d).', server.name, r.status);
       return status();
     }
     pending = { code: r.json.Code, secret: r.json.Secret, url: server.url, name: server.name, expires_at: Date.now() + 10 * 60 * 1000 };
@@ -148,7 +149,7 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
           return;
         }
         if (c.status === 404) { /* the server forgot the request: start over */
-          error = 'The code expired. Try again.';
+          error = tr('The code expired. Try again.');
           pending = null;
           return;
         }

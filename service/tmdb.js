@@ -11,6 +11,7 @@
 'use strict';
 
 const { requestJSON } = require('./net');
+const { tn, problem } = require('./lang');
 const { sortStable } = require('./sort');
 const { URLSearchParams } = require('url');
 
@@ -377,8 +378,8 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
     const cfg = readConfig();
     if (k) {
       const r = await get('/configuration', {}, k);
-      if (r.status === 401) throw new Error("TMDB didn't accept that key");
-      if (r.status !== 200) throw new Error(`TMDB didn't answer (${r.status})`);
+      if (r.status === 401) throw new Error(tn("TMDB didn't accept that key"));
+      if (r.status !== 200) throw problem('TMDB didn\'t answer (%d)', r.status);
       cfg.tmdbKey = k;
     } else {
       delete cfg.tmdbKey;
