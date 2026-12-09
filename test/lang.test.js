@@ -67,6 +67,17 @@ test('lang: a language\'s texts are used, and what it lacks or gets wrong stays 
   assert.equal(lang.tr('hasOwnProperty'), 'hasOwnProperty');
   assert.deepEqual(lang.words(['Home Button', 'On', 'Off']), { 'Home Button': 'Home-Taste', Off: 'Aus' });
 
+  /* an error the screen will say: English in its message, for the log */
+  const e = lang.problem('Sign Out of %s?', 'Plex');
+  assert.ok(e instanceof Error);
+  assert.equal(e.message, 'Sign Out of Plex?');
+  assert.equal(lang.shown(e), 'Von Plex abmelden?');
+  assert.equal(lang.shown(lang.problem('Off')), 'Aus', 'one with nothing to fill in');
+  assert.equal(lang.problem('100% sure').message, '100% sure', '(and then a % is only a %)');
+  assert.equal(lang.shown(new Error(lang.tn('Home Button'))), 'Home-Taste', 'any other error: its message, looked up');
+  assert.equal(lang.shown(new Error('ECONNREFUSED 10.0.0.2')), 'ECONNREFUSED 10.0.0.2', 'a reason from elsewhere, as it came');
+  assert.equal(lang.shown(null), null);
+
   const read = lang.read(path.join(dir, 'de.json'));
   assert.deepEqual([read.tag, read.name, read.status], ['de', 'Deutsch', 'draft']);
   assert.deepEqual(Object.keys(read.strings).sort(), ['%s  ·  %d min left', 'Home Button', 'Off', 'Sign Out of %s?', 'constructor']);
@@ -132,6 +143,24 @@ test('lang: the texts a source asks for by name', () => {
     'Can\'t do that\nyet · sorry', 'One text over two lines'
   ]);
   assert.deepEqual(textsIn(source, ['tn']), ['Picture Mode']);
+
+  /* a call written in a comment asks for nothing; what looks like a comment inside a string, a template or a
+   * regular expression isn't one */
+  const commented = [
+    '// as in tr(\'A comment\'s example\')',
+    'const a = tr(\'Kept\'); // tr("After the code")',
+    '/* tr("In a block")',
+    ' * tn(\'...\') */ const b = tr("After a block");',
+    'const c = get(\'http://tv/\') + tr(\'After a link\');',
+    'const d = `${base}//x` + tr(\'After a template\');',
+    'const e = s.replace(/https?:\\/\\//, \'\') + tr(\'After an expression\');',
+    'const f = s.replace(/[\'"/]/g, \'\').split(/\\s*\\/\\/\\s*/) + tr(\'After quotes in one\');',
+    'const g = total / 2 / parts + tr(\'After a division\'); // it\'s tr(\'Not this\')',
+    'const h = it\'s + tr(\'After a stray apostrophe\');'
+  ].join('\n');
+  assert.deepEqual(textsIn(commented, ['tr', 'tn']), ['Kept', 'After a block', 'After a link', 'After a template', 'After an expression',
+    'After quotes in one', 'After a division', 'After a stray apostrophe']);
+  assert.deepEqual(textsIn('tr("Open") /* tr("never closed")', ['tr']), ['Open']);
 });
 
 test('lang: the overlay\'s own texts are the ones its QML looks up', (t) => {
