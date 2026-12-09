@@ -98,13 +98,32 @@ function use(wanted, dir) {
  * ("%s", "%d", or numbered, "%2$s"). */
 function tr(english, ...args) {
   const text = strings && typeof english === 'string' && strings[english] !== undefined ? strings[english] : english;
-  if (!args.length || typeof text !== 'string') return text;
+  return !args.length || typeof text !== 'string' ? text : fill(text, args);
+}
+
+function fill(text, args) {
   let next = 0;
   return text.replace(FILL, (m, num) => (m === '%%' ? '%' : String(args[num ? num - 1 : next++])));
 }
 
 /* Marks a text kept in a table; it's looked up when it's sent to be shown: tr(e.title). */
 const tn = (english) => english;
+
+/* An error to throw for something the screen will say: its message is English, for the log, and shown()
+ * gives it in the language in use. throw problem('%s can’t be deleted', title) */
+function problem(english, ...args) {
+  const e = new Error(args.length ? fill(english, args) : english);
+  e.english = english;
+  e.args = args;
+  return e;
+}
+
+/* What the screen says of an error: a problem()'s text in the language in use; any other error's message,
+ * looked up as it is (one thrown with tn('...') has a translation, a reason webOS gave has none). */
+function shown(e) {
+  if (e && typeof e.english === 'string') return tr.apply(null, [e.english].concat(e.args || []));
+  return tr(e && e.message);
+}
 
 /* The source text of a call's first argument: from just past its "(" to the "," or ")" that ends it,
  * without what's inside brackets of its own, so the key in tr(names['key']) isn't taken for a text. */
@@ -135,12 +154,56 @@ function literals(source) {
   return joined ? [found.map(text).join('')] : found.map(text);
 }
 
+/* Where the string, template or regular expression that opens at `from` closes; -1 if it doesn't (only a
+ * template may run past its line), and then what opened it was something else: an apostrophe, a division. */
+function closing(source, from) {
+  const open = source[from];
+  let set = false; /* in a regular expression's [...], where a "/" closes nothing */
+  for (let i = from + 1; i < source.length; i++) {
+    const c = source[i];
+    if (c === '\\') i++;
+    else if (c === '\n' && open !== '`') return -1;
+    else if (open === '/' && (c === '[' || c === ']')) set = c === '[';
+    else if (c === open && !set) return i;
+  }
+  return -1;
+}
+
+/* True if a "/" after this much code opens a regular expression (it divides after a name, a number or a ")"). */
+function regexStarts(before) {
+  const tail = before.slice(-24).replace(/\s+$/, '');
+  return !tail || /[(,=:[!&|?{};+\-*%<>~^]$/.test(tail) || /(?:^|[^\w$.])(?:return|typeof|case|in|of|void|delete|throw)$/.test(tail);
+}
+
+/* A JavaScript or QML source without its comments, so a call written in one isn't taken for a text. What's
+ * in a string, a template or a regular expression stays as it is ("http://" opens no comment). */
+function uncommented(source) {
+  let out = '';
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i], next = source[i + 1];
+    if (c === '/' && next === '/') {
+      const end = source.indexOf('\n', i);
+      i = (end < 0 ? source.length : end) - 1; /* (its line's end is kept) */
+    } else if (c === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 1;
+      out += ' ';
+    } else if (c === '"' || c === '\'' || c === '`' || (c === '/' && regexStarts(out))) {
+      const end = closing(source, i);
+      out += end < 0 ? c : source.slice(i, end + 1);
+      if (end >= 0) i = end;
+    } else out += c;
+  }
+  return out;
+}
+
 /* The texts a JavaScript or QML source asks for by name: every literal in the first argument of a call to
  * one of these functions, so tr(on ? "On" : "Off") gives both. tools/locales.mjs collects the service's and
  * the overlay's with it, and the service the overlay's own. */
 function textsIn(source, functions) {
   const found = [];
   const call = new RegExp(`(?:^|[^\\w$])(?:${functions.join('|')})\\(`, 'g');
+  source = uncommented(source);
   for (let m = call.exec(source); m; m = call.exec(source)) {
     for (const text of literals(firstArgument(source, call.lastIndex))) if (found.indexOf(text) < 0) found.push(text);
   }
@@ -165,4 +228,4 @@ function words(texts) {
   return out;
 }
 
-module.exports = { tr, tn, use, read, sameFormat, specs, textsIn, qmlTexts, words, tag: () => tag, MAX_TEXT };
+module.exports = { tr, tn, problem, shown, use, read, sameFormat, specs, textsIn, qmlTexts, words, tag: () => tag, MAX_TEXT };
