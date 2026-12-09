@@ -35,11 +35,31 @@ void toast(const char *text, int ms)
 
 int toast_on(void) { return S.toast_tex && SDL_GetTicks() < S.toast_until; }
 
+/* snprintf for words a person reads: one too long for its buffer ends before the character it would have cut in two
+ * (a Cyrillic letter is two bytes, a Chinese character three), never inside it */
+int text_fmt(char *buf, size_t cap, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, cap, fmt, ap);
+    va_end(ap);
+    if (cap && n >= (int)cap) { /* cut: the last character kept, from its first byte, is it whole? */
+        size_t end = cap - 1, i = end;
+        while (i > 0 && ((unsigned char)buf[i - 1] & 0xC0) == 0x80) i--;
+        if (i > 0) {
+            unsigned char lead = (unsigned char)buf[i - 1];
+            size_t len = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+            if (i - 1 + len > end) buf[i - 1] = 0;
+        }
+    }
+    return n;
+}
+
 /* appends src to dst (capacity cap), cut short when full */
 void append(char *dst, size_t cap, const char *src)
 {
     size_t n = strlen(dst);
-    if (n + 1 < cap) snprintf(dst + n, cap - n, "%s", src);
+    if (n + 1 < cap) text_fmt(dst + n, cap - n, "%s", src);
 }
 
 void copy_id(char *dst, const char *src)
@@ -115,7 +135,7 @@ int media_source(const App *a)
  * so labels stop at the first " - " or ": " (tvOS shows short names too). */
 void short_title(const App *a, char *out, size_t cap)
 {
-    snprintf(out, cap, "%s", a->title);
+    text_fmt(out, cap, "%s", a->title);
     static const char *const cuts[] = { " - ", " \xE2\x80\x93 ", " \xE2\x80\x94 ", ": " };
     for (size_t i = 0; i < sizeof cuts / sizeof *cuts; i++) {
         char *c = strstr(out, cuts[i]);

@@ -27,8 +27,29 @@ static void check(const char *id, const char *title, int want)
     }
 }
 
+/* text_fmt into a buffer of cap bytes gives want */
+static void fmt(size_t cap, const char *text, const char *want)
+{
+    char buf[64];
+    memset(buf, 'x', sizeof buf);
+    text_fmt(buf, cap, "%s", text);
+    if (strcmp(buf, want)) {
+        failures++;
+        printf("  FAIL: \"%s\" in %zu bytes is \"%s\", not \"%s\"\n", text, cap, buf, want);
+    }
+}
+
 int main(void)
 {
+    /* text_fmt: a text cut short ends before a character it would cut in two */
+    fmt(16, "plain", "plain");
+    fmt(4, "abcdef", "abc");
+    fmt(5, "\xC3\xA9\xC3\xA9\xC3\xA9", "\xC3\xA9\xC3\xA9");                 /* "ééé" in 4 bytes: "éé" */
+    fmt(4, "\xC3\xA9\xC3\xA9\xC3\xA9", "\xC3\xA9");                         /* in 3: "é", not "é" and half of one */
+    fmt(6, "\xE8\xAE\xBE\xE7\xBD\xAE\xE7\x94\xB5", "\xE8\xAE\xBE");         /* "设置电" in 5: "设" */
+    fmt(7, "\xE8\xAE\xBE\xE7\xBD\xAE\xE7\x94\xB5", "\xE8\xAE\xBE\xE7\xBD\xAE"); /* in 6: "设置", whole */
+    fmt(3, "a\xF0\x9F\x93\xBA", "a");                                       /* a four-byte one */
+    fmt(1, "abc", "");
     /* by name, as the store's builds differ */
     check("io.strem.tv", "Stremio", SRC_STREMIO);
     check(STREMIO_ORIGIN_APP, "Stremio Origin", SRC_STREMIO); /* (Homebrew Channel's: its Top Shelf is Stremio's too) */

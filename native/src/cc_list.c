@@ -77,16 +77,16 @@ static void cc_gallery_build(void)
         Tex *t = text_render(S.f_medium, GAL_NAME_PX, e->title, 0, &w0, &h0);
         tex_free(&t);
         for (const char *sp = e->title; w0 > room && (sp = strchr(sp, ' ')); sp++) { /* two lines: the split whose longer line is shortest */
-            char first[48];
+            char first[sizeof e->title];
             int w1, w2, h;
-            snprintf(first, sizeof first, "%.*s", (int)(sp - e->title), e->title);
+            text_fmt(first, sizeof first, "%.*s", (int)(sp - e->title), e->title);
             t = text_render(S.f_medium, GAL_NAME_PX, first, 0, &w1, &h), tex_free(&t);
             t = text_render(S.f_medium, GAL_NAME_PX, sp + 1, 0, &w2, &h), tex_free(&t);
             if ((w1 > w2 ? w1 : w2) < best) best = w1 > w2 ? w1 : w2, split = (int)(sp - e->title);
         }
         if (split >= 0) { /* "Dynamic" / "Tone Mapping" */
-            char first[48];
-            snprintf(first, sizeof first, "%.*s", split, e->title);
+            char first[sizeof e->title];
+            text_fmt(first, sizeof first, "%.*s", split, e->title);
             S.cc.gal_label[k][0] = text_render(S.f_medium, GAL_NAME_PX, first, room, &S.cc.gal_lw[k][0], &S.cc.gal_lh[k][0]);
             S.cc.gal_label[k][1] = text_render(S.f_medium, GAL_NAME_PX, e->title + split + 1, room, &S.cc.gal_lw[k][1], &S.cc.gal_lh[k][1]);
         } else {

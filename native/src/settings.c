@@ -45,7 +45,7 @@ void settings_row(const char *label, const char *value, Action act, int arg, int
 static const char *minutes(Uint32 ms, Uint32 dflt, char *buf, size_t cap)
 {
     if (ms == IDLE_NEVER) return T("Never");
-    snprintf(buf, cap, T("%d min"), (int)((ms ? ms : dflt) / 60000));
+    text_fmt(buf, cap, T("%d min"), (int)((ms ? ms : dflt) / 60000));
     return buf;
 }
 
@@ -216,7 +216,7 @@ void settings_page(int page, int index)
         if (languages) { /* Automatic and what it gives, or the one picked: OK opens the list (language.c) */
             char now[256];
             int automatic = !strcmp(S.language_picked, "auto") || !S.language_picked[0];
-            snprintf(now, sizeof now, T("Follows the TV\xE2\x80\x99s language. Now: %s."), language_name(lang_tag()));
+            text_fmt(now, sizeof now, T("Follows the TV\xE2\x80\x99s language. Now: %s."), language_name(lang_tag()));
             row(T("Language"), automatic ? T("Automatic") : language_name(S.language_picked), ACT_LANGUAGES, 0, 1,
                 automatic ? now : T("Home+ stays in this language, whatever the TV\xE2\x80\x99s is."));
         }
@@ -263,11 +263,11 @@ void settings_page(int page, int index)
     case PAGE_ABOUT: { /* (its notices are a sheet of their own, Acknowledgements: a page's words are SHEET_BODY_LINES lines at most) */
         char home[240], keys[240], about[800]; /* three lines: Home+, the remote, the licence */
         const char *version = S.svc_version[0] ? S.svc_version : "\xE2\x80\x93";
-        if (S.svc_elevated) snprintf(home, sizeof home, T("Home+ %s, set up with Homebrew Channel"), version);
-        else snprintf(home, sizeof home, T("Home+ %s, not set up yet"), version);
-        if (S.last_unknown_key) snprintf(keys, sizeof keys, T("Last remote key Home+ ignored: %d"), S.last_unknown_key);
-        else snprintf(keys, sizeof keys, "%s", T("Every remote key so far is one Home+ knows."));
-        snprintf(about, sizeof about, "%s\n%s\n%s", home, keys, T("MIT licence \xC2\xB7 github.com/pbalazaar/home-plus"));
+        if (S.svc_elevated) text_fmt(home, sizeof home, T("Home+ %s, set up with Homebrew Channel"), version);
+        else text_fmt(home, sizeof home, T("Home+ %s, not set up yet"), version);
+        if (S.last_unknown_key) text_fmt(keys, sizeof keys, T("Last remote key Home+ ignored: %d"), S.last_unknown_key);
+        else text_fmt(keys, sizeof keys, "%s", T("Every remote key so far is one Home+ knows."));
+        text_fmt(about, sizeof about, "%s\n%s\n%s", home, keys, T("MIT licence \xC2\xB7 github.com/pbalazaar/home-plus"));
         sheet_body(about);
         settings_row(T("Check for Updates"), S.svc_version, ACT_UPDATE_CHECK, 0, 1, 0);
         settings_desc(T("Check for a newer Home+ release."));

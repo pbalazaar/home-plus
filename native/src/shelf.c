@@ -76,17 +76,17 @@ static void ensure_rail_texts(RailItem *it)
      * keeps its episode and time left on a separate line below the synopsis. */
     char meta[320] = "";
     if (enriched && S.rail_source == SRC_STREMIO && !strcmp(it->type, "series"))
-        snprintf(meta, sizeof meta, T("Series"));
+        text_fmt(meta, sizeof meta, T("Series"));
     else if (enriched && S.rail_source == SRC_STREMIO && !strcmp(it->type, "movie"))
-        snprintf(meta, sizeof meta, T("Movie"));
+        text_fmt(meta, sizeof meta, T("Movie"));
     else if (!strcmp(it->type, "series") && it->season)
-        snprintf(meta, sizeof meta, T("Season %d  \xC2\xB7  Episode %d"), it->season, it->episode);
+        text_fmt(meta, sizeof meta, T("Season %d  \xC2\xB7  Episode %d"), it->season, it->episode);
     else if (it->episode)
-        snprintf(meta, sizeof meta, T("Episode %d"), it->episode);
+        text_fmt(meta, sizeof meta, T("Episode %d"), it->episode);
     else if (!strcmp(it->type, "movie"))
-        snprintf(meta, sizeof meta, T("Movie"));
+        text_fmt(meta, sizeof meta, T("Movie"));
     else if (!strcmp(it->type, "series"))
-        snprintf(meta, sizeof meta, T("Series"));
+        text_fmt(meta, sizeof meta, T("Series"));
     if (enriched && it->genre[0]) {
         if (meta[0]) append(meta, sizeof meta, "  \xC2\xB7  ");
         append(meta, sizeof meta, it->genre);
@@ -108,12 +108,12 @@ static void ensure_rail_texts(RailItem *it)
     char resume[240] = "";
     if (enriched && S.rail_source == SRC_STREMIO && it->episode) {
         if (it->season)
-            snprintf(resume, sizeof resume, T("Season %d  \xC2\xB7  Episode %d"), it->season, it->episode);
-        else snprintf(resume, sizeof resume, T("Episode %d"), it->episode);
+            text_fmt(resume, sizeof resume, T("Season %d  \xC2\xB7  Episode %d"), it->season, it->episode);
+        else text_fmt(resume, sizeof resume, T("Episode %d"), it->episode);
     }
     if (it->remaining) {
         char left[96];
-        snprintf(left, sizeof left, T("%d min left"), it->remaining);
+        text_fmt(left, sizeof left, T("%d min left"), it->remaining);
         if (enriched && S.rail_source == SRC_STREMIO) {
             if (resume[0]) append(resume, sizeof resume, "  \xC2\xB7  ");
             append(resume, sizeof resume, left);
@@ -257,17 +257,17 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
         snprintf(S.rail_says, sizeof S.rail_says, "%s", says);
         tex_free(&S.heading_tex);
         S.heading_tex = text_render(S.f_semi, HEADING_PX, heading, RAIL_TEXT_MAX_W, &S.hw, &S.hh); /* as big as the clock's */
-        if (what == OPENS_TITLE) snprintf(hint, sizeof hint, T("OK opens this title in %s"), opens);
-        else if (what == OPENS_VIDEO) snprintf(hint, sizeof hint, T("OK opens this video in %s"), opens);
-        else snprintf(hint, sizeof hint, T("OK opens %s"), opens);
+        if (what == OPENS_TITLE) text_fmt(hint, sizeof hint, T("OK opens this title in %s"), opens);
+        else if (what == OPENS_VIDEO) text_fmt(hint, sizeof hint, T("OK opens this video in %s"), opens);
+        else text_fmt(hint, sizeof hint, T("OK opens %s"), opens);
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, hint, RAIL_TEXT_MAX_W, &S.rail_hint_w, &S.rail_hint_h);
         /* while you step through them, OK is on the title: Jellyfin's can be played (and Stremio Origin's:
          * browse_hint) */
-        if (src == SRC_JELLYFIN) snprintf(hint, sizeof hint, "%s", T(PLAYS_HINT));
-        else if (what == OPENS_TITLE) snprintf(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens this title in %s"), opens);
-        else if (what == OPENS_VIDEO) snprintf(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens this video in %s"), opens);
-        else snprintf(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens %s"), opens);
+        if (src == SRC_JELLYFIN) text_fmt(hint, sizeof hint, "%s", T(PLAYS_HINT));
+        else if (what == OPENS_TITLE) text_fmt(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens this title in %s"), opens);
+        else if (what == OPENS_VIDEO) text_fmt(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens this video in %s"), opens);
+        else text_fmt(hint, sizeof hint, T("Left and right for more  \xC2\xB7  OK opens %s"), opens);
         tex_free(&S.rail_browse);
         S.rail_browse = text_render(S.f_medium, HINT_PX, hint, RAIL_TEXT_MAX_W, &S.rail_browse_w, &S.rail_browse_h);
         S.rail_source = src;
@@ -311,10 +311,10 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
         RailItem *it = &S.rail[S.nrail++];
         snprintf(it->id, sizeof it->id, "%s", jstr(v, "id"));
         snprintf(it->type, sizeof it->type, "%s", jstr(v, "type"));
-        snprintf(it->name, sizeof it->name, "%s", jstr(v, "name"));
-        snprintf(it->genre, sizeof it->genre, "%s", jstr(v, "genre"));
-        snprintf(it->overview, sizeof it->overview, "%s", jstr(v, "overview"));
-        snprintf(it->note, sizeof it->note, "%s", jstr(v, "note"));
+        text_fmt(it->name, sizeof it->name, "%s", jstr(v, "name"));
+        text_fmt(it->genre, sizeof it->genre, "%s", jstr(v, "genre"));
+        text_fmt(it->overview, sizeof it->overview, "%s", jstr(v, "overview"));
+        text_fmt(it->note, sizeof it->note, "%s", jstr(v, "note"));
         const char *bg = jstr(v, "background");
         snprintf(it->bg, sizeof it->bg, "%s", bg[0] ? bg : jstr(v, "thumbnail"));
         snprintf(it->logo, sizeof it->logo, "%s", jstr(v, "logo"));
@@ -403,10 +403,10 @@ void parse_continue(const char *json, int src)
     }
     char heading[200]; /* Continue Watching, and whose: names after a dot, so one text in any language */
     if (src == SRC_STREMIO)
-        snprintf(heading, sizeof heading, "%s%s%s", T("Continue Watching"), S.rail_stremio ? " \xC2\xB7 Stremio" : "",
+        text_fmt(heading, sizeof heading, "%s%s%s", T("Continue Watching"), S.rail_stremio ? " \xC2\xB7 Stremio" : "",
                  S.trakt_connected ? " \xC2\xB7 Trakt" : "");
     else
-        snprintf(heading, sizeof heading, "%s \xC2\xB7 %s", T("Continue Watching"), SRC_NAME[src]);
+        text_fmt(heading, sizeof heading, "%s \xC2\xB7 %s", T("Continue Watching"), SRC_NAME[src]);
     rail_fill(cJSON_GetObjectItem(o, "items"), src, "", heading, SRC_NAME[src], OPENS_APP);
     cJSON_Delete(o);
 }
@@ -426,10 +426,10 @@ void parse_featured(const char *json, App *a)
     if (n > 0 && a == shelf_app()) {
         char heading[ID_LEN + 96], name[ID_LEN];
         short_title(a, name, sizeof name);
-        if (trending) snprintf(heading, sizeof heading, T("Trending Now"));
-        else if (recommended) snprintf(heading, sizeof heading, T("Recommended on %s"), name);
-        else if (subscriptions) snprintf(heading, sizeof heading, T("From Your Subscriptions"));
-        else snprintf(heading, sizeof heading, T("Popular on %s"), name);
+        if (trending) text_fmt(heading, sizeof heading, T("Trending Now"));
+        else if (recommended) text_fmt(heading, sizeof heading, T("Recommended on %s"), name);
+        else if (subscriptions) text_fmt(heading, sizeof heading, T("From Your Subscriptions"));
+        else text_fmt(heading, sizeof heading, T("Popular on %s"), name);
         rail_fill(arr, SRC_FEATURED, a->id, heading, name, recommended ? OPENS_TITLE : subscriptions ? OPENS_VIDEO : OPENS_APP);
         S.rail_trending = trending;
     }
@@ -476,8 +476,8 @@ void recs_toggle(App *a)
     copy_id(S.recs_app, a->id);
     char name[ID_LEN], msg[ID_LEN + 120];
     short_title(a, name, sizeof name);
-    if (at >= 0) snprintf(msg, sizeof msg, T("%s\xE2\x80\x99s recommendations are back"), name);
-    else snprintf(msg, sizeof msg, T("%s\xE2\x80\x99s recommendations are hidden"), name);
+    if (at >= 0) text_fmt(msg, sizeof msg, T("%s\xE2\x80\x99s recommendations are back"), name);
+    else text_fmt(msg, sizeof msg, T("%s\xE2\x80\x99s recommendations are hidden"), name);
     toast(msg, 3000);
 }
 
@@ -681,7 +681,7 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
     if (src && !S.src_connected[src]) { /* a media app: sign in from Settings */
         if (!S.connect_tex[src]) {
             char t[320];
-            snprintf(t, sizeof t, T("Connect %s in Settings \xE2\x86\x92 Accounts to see Continue Watching"), SRC_NAME[src]);
+            text_fmt(t, sizeof t, T("Connect %s in Settings \xE2\x86\x92 Accounts to see Continue Watching"), SRC_NAME[src]);
             S.connect_tex[src] = text_render(S.f_medium, HINT_PX, t, RAIL_TEXT_MAX_W, &S.connect_w[src], &S.connect_h[src]);
         }
         sub = S.connect_tex[src], sw = S.connect_w[src], sh = S.connect_h[src];

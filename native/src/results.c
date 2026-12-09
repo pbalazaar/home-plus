@@ -108,8 +108,8 @@ int handle_result(Result *r)
             cJSON *o = r->body ? cJSON_Parse(r->body) : NULL;
             char msg[300];
             const char *why = o ? jstr(o, "errorText") : "";
-            if (why[0]) snprintf(msg, sizeof msg, T("Couldn\xE2\x80\x99t delete it: %s"), why);
-            else snprintf(msg, sizeof msg, "%s", T("Couldn\xE2\x80\x99t delete it: the TV didn\xE2\x80\x99t answer"));
+            if (why[0]) text_fmt(msg, sizeof msg, T("Couldn\xE2\x80\x99t delete it: %s"), why);
+            else text_fmt(msg, sizeof msg, "%s", T("Couldn\xE2\x80\x99t delete it: the TV didn\xE2\x80\x99t answer"));
             cJSON_Delete(o);
             for (int i = 0; i < S.napps; i++) S.apps[i].deleted = 0;
             rebuild_items();
@@ -150,7 +150,7 @@ int handle_result(Result *r)
             S.noflash_available = cJSON_IsTrue(cJSON_GetObjectItem(o, "noFlashAvailable"));
             S.default_home_enabled = cJSON_IsTrue(cJSON_GetObjectItem(o, "defaultHomeEnabled"));
             S.default_home_available = cJSON_IsTrue(cJSON_GetObjectItem(o, "defaultHomeAvailable"));
-            snprintf(S.default_home_reason, sizeof S.default_home_reason, "%s", jstr(o, "defaultHomeReason"));
+            text_fmt(S.default_home_reason, sizeof S.default_home_reason, "%s", jstr(o, "defaultHomeReason"));
             S.startup_enabled = cJSON_IsTrue(cJSON_GetObjectItem(o, "startupEnabled"));
             cJSON *sk = cJSON_GetObjectItem(o, "settingsKey");
             S.settings_key = cJSON_IsTrue(cJSON_GetObjectItem(sk, "on"));
@@ -166,9 +166,9 @@ int handle_result(Result *r)
             if (!valid) {
                 o = r->body ? cJSON_Parse(r->body) : NULL;
                 const char *why = o ? jstr(o, "errorText") : "";
-                if (why[0]) snprintf(S.home_error, sizeof S.home_error, T("Couldn\xE2\x80\x99t change the setting: %s"), why);
+                if (why[0]) text_fmt(S.home_error, sizeof S.home_error, T("Couldn\xE2\x80\x99t change the setting: %s"), why);
                 else
-                    snprintf(S.home_error, sizeof S.home_error, "%s",
+                    text_fmt(S.home_error, sizeof S.home_error, "%s",
                              T("Couldn\xE2\x80\x99t change the setting: the service didn\xE2\x80\x99t answer"));
                 cJSON_Delete(o);
                 toast(S.home_error, 6000);

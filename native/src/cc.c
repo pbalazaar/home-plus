@@ -18,13 +18,13 @@ static const struct { const char *name; int icon; } CC_ICONS[] = { /* the servic
 void cc_texts(CCItem *c, const char *title, const char *value)
 {
     if (!c->title || strcmp(c->title_s, title)) {
-        snprintf(c->title_s, sizeof c->title_s, "%s", title);
+        text_fmt(c->title_s, sizeof c->title_s, "%s", title);
         tex_free(&c->title);
         c->title = text_render(S.f_semi, c->units == 4 ? 24 : CC_TITLE_PX, title, c->units == 4 ? 2 * CC_U + CC_G - 32 : 0, &c->tw,
                                &c->th); /* (Large: under its glyph, in its width; Wide: whole, as it scrolls) */
     }
     if (strcmp(c->value_s, value)) {
-        snprintf(c->value_s, sizeof c->value_s, "%s", value);
+        text_fmt(c->value_s, sizeof c->value_s, "%s", value);
         tex_free(&c->value);
         if (value[0]) c->value = text_render(S.f_medium, 18, value, 0, &c->vw, &c->vh);
     }
@@ -54,7 +54,7 @@ void parse_control(const char *json)
             CCItem *c = &S.cc.it[S.cc.n++];
             snprintf(c->id, sizeof c->id, "%s", jstr(v, "id"));
             snprintf(c->kind, sizeof c->kind, "%s", jstr(v, "kind"));
-            snprintf(c->name_s, sizeof c->name_s, "%s", jstr(v, "name"));
+            text_fmt(c->name_s, sizeof c->name_s, "%s", jstr(v, "name"));
             const char *size = jstr(v, "size");
             c->units = !strcmp(size, "large") ? 4 : !strcmp(size, "wide") ? 2 : 1;
             c->icon = cc_icon(jstr(v, "icon"));
@@ -89,8 +89,8 @@ void parse_control(const char *json)
         if (S.cc.ncat >= MAX_CAT) break;
         __typeof__(S.cc.cat[0]) *e = &S.cc.cat[S.cc.ncat++];
         snprintf(e->id, sizeof e->id, "%s", jstr(v, "id"));
-        snprintf(e->title, sizeof e->title, "%s", jstr(v, "title"));
-        snprintf(e->group, sizeof e->group, "%s", jstr(v, "group"));
+        text_fmt(e->title, sizeof e->title, "%s", jstr(v, "title"));
+        text_fmt(e->group, sizeof e->group, "%s", jstr(v, "group"));
         int ns = 0;
         cJSON *sz;
         cJSON_ArrayForEach(sz, cJSON_GetObjectItem(v, "sizes")) {
@@ -110,7 +110,7 @@ void parse_control(const char *json)
     cJSON_ArrayForEach(v, cJSON_GetObjectItem(pic, "modes")) {
         if (S.cc.nmodes >= (int)(sizeof S.cc.modes / sizeof S.cc.modes[0])) break;
         snprintf(S.cc.modes[S.cc.nmodes].id, sizeof S.cc.modes[0].id, "%s", jstr(v, "id"));
-        snprintf(S.cc.modes[S.cc.nmodes].name, sizeof S.cc.modes[0].name, "%s", jstr(v, "label"));
+        text_fmt(S.cc.modes[S.cc.nmodes].name, sizeof S.cc.modes[0].name, "%s", jstr(v, "label"));
         if (!strcmp(S.cc.modes[S.cc.nmodes].id, mode)) S.cc.mode = S.cc.nmodes;
         S.cc.nmodes++;
     }
@@ -120,8 +120,8 @@ void parse_control(const char *json)
         __typeof__(S.cc.inputs[0]) *in = &S.cc.inputs[S.cc.ninputs++];
         copy_id(in->app, jstr(v, "appId"));
         const char *dev = jstr(v, "device");
-        if (dev[0]) snprintf(in->name, sizeof in->name, "%s \xC2\xB7 %s", jstr(v, "label"), dev); /* "Soundbar · PS5" */
-        else snprintf(in->name, sizeof in->name, "%s", jstr(v, "label"));
+        if (dev[0]) text_fmt(in->name, sizeof in->name, "%s \xC2\xB7 %s", jstr(v, "label"), dev); /* "Soundbar · PS5" */
+        else text_fmt(in->name, sizeof in->name, "%s", jstr(v, "label"));
         in->plugged = cJSON_IsTrue(cJSON_GetObjectItem(v, "plugged"));
     }
     if (S.cc.list == 1 || S.cc.list == 2) cc_list_texts(); /* the tick follows the picture mode; the inputs come in */
@@ -136,7 +136,7 @@ void parse_system(const char *json)
     cJSON_ArrayForEach(v, cJSON_GetObjectItem(o, "settings")) {
         if (S.nsettings >= MAX_SYS) break;
         copy_id(S.settings[S.nsettings].id, jstr(v, "id"));
-        snprintf(S.settings[S.nsettings].label, sizeof S.settings[0].label, "%s", jstr(v, "label"));
+        text_fmt(S.settings[S.nsettings].label, sizeof S.settings[0].label, "%s", jstr(v, "label"));
         S.nsettings++;
     }
     cJSON_Delete(o);
@@ -456,7 +456,7 @@ void cc_add(int cat)
     c->available = 1;
     if (!cc_fit(S.cc.n - 1, S.cc.cat[cat].sizes[0] ? S.cc.cat[cat].sizes : "\1", had + 1)) {
         char t[240];
-        snprintf(t, sizeof t, T("No room for %s"), S.cc.cat[cat].title);
+        text_fmt(t, sizeof t, T("No room for %s"), S.cc.cat[cat].title);
         S.cc.n--;
         cc_pack();
         cc_problem(t);

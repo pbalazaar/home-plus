@@ -32,7 +32,7 @@ static void code_done(void)
 static void code_sheet(const char *note)
 {
     char body[600];
-    snprintf(body, sizeof body, "%s%s%s", note ? note : "", note ? "\n" : "", T(ASK));
+    text_fmt(body, sizeof body, "%s%s%s", note ? note : "", note ? "\n" : "", T(ASK));
     sheet_open(T("Enter Stremio Origin\xE2\x80\x99s Code"));
     sheet_body(body);
     S.sheet.wide = 1; /* (room for ten keys) */

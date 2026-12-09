@@ -22,7 +22,7 @@ static void text(char *out, size_t size, cJSON *object, const char *key)
     const char *value = jstr(object, key);
     if (strlen(value) >= size) out[0] = 0;
     else {
-        snprintf(out, size, "%s", value);
+        text_fmt(out, size, "%s", value);
         for (char *p = out; *p; p++) if ((unsigned char)*p < 32) *p = ' ';
     }
 }
@@ -34,9 +34,9 @@ static void page(void)
     S.sheet.page = PAGE_UPDATES;
     char versions[300], body[1200]; /* three lines: the versions, then what the service says of the release and of its check */
     const char *current = U.current[0] ? U.current : S.svc_version;
-    if (U.version[0]) snprintf(versions, sizeof versions, T("Installed %s  >  Available %s"), current, U.version);
-    else snprintf(versions, sizeof versions, T("Installed %s  >  Available Not checked"), current);
-    snprintf(body, sizeof body, "%s\n%s\n%s", versions, U.summary, U.message);
+    if (U.version[0]) text_fmt(versions, sizeof versions, T("Installed %s  >  Available %s"), current, U.version);
+    else text_fmt(versions, sizeof versions, T("Installed %s  >  Available Not checked"), current);
+    text_fmt(body, sizeof body, "%s\n%s\n%s", versions, U.summary, U.message);
     sheet_body(body);
     snprintf(shown_version, sizeof shown_version, "%s", U.version);
     int ready = !busy() && valid && !strcmp(U.phase, "ready") && shown_version[0];
@@ -99,7 +99,7 @@ void updates_open(int check)
         cJSON_AddStringToObject(object, "action", "check");
         post(object);
         snprintf(U.phase, sizeof U.phase, "checking");
-        snprintf(U.message, sizeof U.message, T("Checking for a newer release..."));
+        text_fmt(U.message, sizeof U.message, T("Checking for a newer release..."));
         page();
     }
 }
@@ -137,7 +137,7 @@ void updates_result(Result *result)
     } else {
         U.prompt = 0;
         snprintf(U.phase, sizeof U.phase, "error");
-        snprintf(U.message, sizeof U.message, "%s", object && jstr(object, "errorText")[0] ? jstr(object, "errorText") : T("The update service did not answer. Check again to retry."));
+        text_fmt(U.message, sizeof U.message, "%s", object && jstr(object, "errorText")[0] ? jstr(object, "errorText") : T("The update service did not answer. Check again to retry."));
         if (result->tag == TAG_UPDATE_ACTION) { kept[0] = 0; toast(U.message, 5000); }
     }
     cJSON_Delete(object);
