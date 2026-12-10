@@ -7,7 +7,7 @@ FROM debian:bookworm-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gcc libc6-dev make libsdl2-dev xvfb xauth libgles2 libegl1 \
-      libgl1-mesa-dri python3 python3-pil nodejs \
+      libgl1-mesa-dri fonts-droid-fallback python3 python3-pil nodejs \
       qmlscene qml-module-qtquick2 qml-module-qtgraphicaleffects qml-module-qtmultimedia \
  && rm -rf /var/lib/apt/lists/*
 
