@@ -94,7 +94,7 @@ StarfishSystemUIWindow {
     function leave(body) {
         if (leaving.running) return; // (on its way out already)
         leaving.start();
-        call("overlay", body, function () { if (leaving.running) { leaving.stop(); root.exit(); } });
+        call("overlay", body, function () { if (leaving && leaving.running) { leaving.stop(); root.exit(); } });
     }
     Timer { id: leaving; interval: 300; onTriggered: root.exit() }
 

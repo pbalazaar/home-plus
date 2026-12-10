@@ -9,9 +9,9 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 
 | Endpoint | What it does |
 |---|---|
-| `GET /api/status` | Version, whether the service is root, setup state (no token needed) |
+| `GET /api/status` | Version, whether the service is root, setup state, active language (no token needed) |
 | `POST /api/restart` | Once the launcher has had the Homebrew Channel elevate the service: it exits, so its next start runs as root (no token needed; refused once it's root) |
-| `GET /api/events` | A long poll for the launcher: `keys` (the keys page saved one), `wake` (Home+ came to the front), `featured` (YouTube's Top Shelf changed), or none after 15 s |
+| `GET /api/events` | A long poll for the launcher: `keys` (the keys page saved one), `wake` (Home+ came to the front), `featured` (YouTube's Top Shelf changed), `language` (the language changed), or none after 15 s |
 | `GET /api/apps` | App list |
 | `POST /api/launch` | Open an app |
 | `POST /api/resume` | Play a Jellyfin title in its app, or a Stremio one in Stremio Origin: `{"app", "source": "jellyfin"` or `"stremio", "id", "fromStart"}`. Opens the app and answers as `/api/launch` does; the server, or Stremio Origin's receiver (from the start, with `{"cast": 1}`), is told what to play after that. Stremio Origin 1.2+ opens a title from its place by its launch link (`{"contentTarget"}`): a running one is closed first, and `{"superseded": true}` answers an OK that another OK, or another app, came after |
@@ -32,6 +32,7 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 | `GET /api/about/qr/project`, `.../report` | Settings → About's QR codes (`service/about.js`): Home+'s page on GitHub, and the compatibility report's form with the Home+ version filled in. Those two addresses only: nothing a caller sends is encoded |
 | `POST /api/key` | The Settings or Input key, from Home+'s key filter in LG's compositor, with the filter's own token (`key-token`, beside `config.json`) |
 | `GET` / `POST /api/prefs` | `sounds`, `dimMinutes`, `offMinutes`, `pixelShift`, `calmColours`, `clock24`, `shelfTurns`, `topShelfDetails`, `iconLook`, `iconTint`, `ccBlurVideo`, `hiddenRecommendations` (the apps whose own recommendations are hidden), `reduceMotion`, `reduceTransparency` |
+| `GET` / `POST /api/language` | The language in use (`language`), what's picked (`choice`: `"auto"` or a tag), the TV's menu language (`tv`), and the languages available (`languages`); `POST {"language": ...}` sets the pick |
 | `POST /api/log` | A line from the launcher for the service's log (`/tmp/homeplus-service.log`) |
 | `POST /api/uninstall` | Remove Home+ |
 | `GET /icon/<id>`, `/art/<id>`, `/img/<key>` | App icons, app artwork, and artwork and QR codes from the accounts |
