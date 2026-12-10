@@ -224,41 +224,62 @@ const quoted = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); /* for a regular
 const holders = (text) => [...text.matchAll(PLACEHOLDER)].filter((m) => m[0] !== '%%');
 
 // A places file's lines, or the launcher's notes (which also say whether the text was cut).
+// limit is pixels, or pixelsxlines for a wrapped block (e.g. 900x8).
 export function placeLines(text) {
   return text.split('\n').filter((l) => l && !l.startsWith('#')).map((l) => {
     const f = l.split('\t');
-    return { font: f[0], size: Number(f[1]), limit: Number(f[2]), cut: f.length > 4 && f[3] === '1', words: unescaped(f[f.length - 1]) };
+    const [lim, lns] = f[2].split('x');
+    return { font: f[0], size: Number(f[1]), limit: Number(lim), lines: lns ? Number(lns) : 0, cut: f.length > 4 && f[3] === '1', words: unescaped(f[f.length - 1]) };
   });
 }
 
-// Tells which of Home+'s texts a drawn line is: the text, one of its lines (a sheet draws a text line by
-// line), or either with its placeholders filled in: { english, line, args, first }, first being how many
-// placeholders the lines before it have. Null for what isn't Home+'s: an app's name, a title.
+// Tells which of Home+'s texts a drawn line (or wrapped multi-line block) is: the text, one of its lines,
+// or either with its placeholders filled in: { english, line, args, first }, first being how many
+// placeholders the lines before it have (line is -1 for a whole multi-line text). Null for what isn't Home+'s.
 export function matcher(texts) {
-  const plain = new Map(), formats = [];
+  const plain = new Map(), formats = [], wholePlain = new Map(), wholeFormats = [];
+  const addFormat = (list, text, english, line, first) => {
+    if ((text.replace(PLACEHOLDER, '').match(/\p{L}/gu) || []).length < 2) return; // (fewer: nothing to tell it by)
+    let pattern = '', last = 0;
+    for (const m of text.matchAll(PLACEHOLDER)) {
+      pattern += quoted(text.slice(last, m.index)) + (m[0] === '%%' ? '%' : /[diouxX]$/.test(m[0]) ? '(-?\\d+)' : '(.+?)');
+      last = m.index + m[0].length;
+    }
+    list.push({ english, line, first, says: text.replace(PLACEHOLDER, '').length, pattern: new RegExp(`^${pattern}${quoted(text.slice(last))}$`, 's') });
+  };
   for (const whole of [true, false]) { // a text of its own, before the same words as a line of another
     for (const english of texts.keys()) {
       const lines = english.split('\n');
       if ((lines.length === 1) !== whole) continue;
+      if (lines.length > 1) {
+        const found = holders(english);
+        if (!found.length) wholePlain.set(english, { english, line: -1, first: 0 });
+        else addFormat(wholeFormats, english, english, -1, 0);
+      }
       let first = 0;
       lines.forEach((text, line) => {
         const found = holders(text);
         if (!found.length) {
           if (text && !plain.has(text)) plain.set(text, { english, line, first });
-        } else if ((text.replace(PLACEHOLDER, '').match(/\p{L}/gu) || []).length >= 2) { // (fewer: nothing to tell it by)
-          let pattern = '', last = 0;
-          for (const m of text.matchAll(PLACEHOLDER)) {
-            pattern += quoted(text.slice(last, m.index)) + (m[0] === '%%' ? '%' : /[diouxX]$/.test(m[0]) ? '(-?\\d+)' : '(.+?)');
-            last = m.index + m[0].length;
-          }
-          formats.push({ english, line, first, says: text.replace(PLACEHOLDER, '').length, pattern: new RegExp(`^${pattern}${quoted(text.slice(last))}$`, 's') });
+        } else {
+          addFormat(formats, text, english, line, first);
         }
         first += found.length;
       });
     }
   }
   formats.sort((a, b) => b.says - a.says); // the one that says the most first: "Open %s" comes late
+  wholeFormats.sort((a, b) => b.says - a.says);
   return (words) => {
+    if (words.includes('\n')) {
+      const same = wholePlain.get(words);
+      if (same) return Object.assign({ args: [] }, same);
+      for (const f of wholeFormats) {
+        const m = f.pattern.exec(words);
+        if (m) return { english: f.english, line: -1, first: 0, args: m.slice(1) };
+      }
+      return null;
+    }
     const same = plain.get(words);
     if (same) return Object.assign({ args: [] }, same);
     for (const f of formats) {
@@ -274,21 +295,44 @@ export function matcher(texts) {
 // release doesn't change the file.
 export function places(notes, texts, version) {
   const find = matcher(texts), rows = new Map(), cut = new Set();
+  const record = (d, words, m, lines) => {
+    const shown = version && m.args.includes(version) ? words.split(version).join('0.0.0') : words;
+    const lim = lines > 0 ? `${d.limit}x${lines}` : String(d.limit);
+    const line = [d.font, d.size, lim, escaped(shown)].join('\t');
+    rows.set(line, [shown, d.font, d.size, d.limit, lines]);
+  };
   for (const d of placeLines(notes)) {
     const m = find(d.words);
-    if (!m) continue;
-    if (d.cut) cut.add(`"${d.words}" is cut where it's drawn: ${d.font} at ${d.size} px has ${d.limit} px there`);
-    const words = version && m.args.includes(version) ? d.words.split(version).join('0.0.0') : d.words;
-    const line = [d.font, d.size, d.limit, escaped(words)].join('\t');
-    rows.set(line, [words, d.font, d.size, d.limit]);
+    if (m) {
+      if (d.cut) {
+        cut.add(d.lines > 0
+          ? `"${d.words}" doesn't fit in ${d.lines} lines of ${d.limit} px: ${d.font} at ${d.size} px`
+          : `"${d.words}" is cut where it's drawn: ${d.font} at ${d.size} px has ${d.limit} px there`);
+      }
+      record(d, d.words, m, d.lines);
+      continue;
+    }
+    // A wrapped block built by joining independent texts with \n (e.g. About's three lines).
+    if (d.lines > 0 && d.words.includes('\n')) {
+      const parts = d.words.split('\n').filter(Boolean);
+      const perPart = Math.max(1, d.lines - (parts.length - 1));
+      let any = false;
+      for (const part of parts) {
+        const pm = find(part);
+        if (!pm) continue;
+        any = true;
+        record(d, part, pm, perPart);
+      }
+      if (any && d.cut) cut.add(`"${d.words}" doesn't fit in ${d.lines} lines of ${d.limit} px: ${d.font} at ${d.size} px`);
+    }
   }
-  const order = (a, b) => { for (let i = 0; i < 4; i++) if (a[1][i] !== b[1][i]) return a[1][i] < b[1][i] ? -1 : 1; return 0; };
+  const order = (a, b) => { for (let i = 0; i < 5; i++) if (a[1][i] !== b[1][i]) return a[1][i] < b[1][i] ? -1 : 1; return 0; };
   return { lines: [...rows].sort(order).map(([line]) => line), cut: [...cut] };
 }
 
-// A translation's line as it'll be drawn in place of an English one: the same line of the text, its
-// placeholders filled with what the English had there, which is said in the language too when it's one of
-// Home+'s own texts. known: what's been seen in the text's placeholders, for those on its other lines.
+// A translation's text (or line of it) as it'll be drawn in place of an English one: its placeholders filled
+// with what the English had there, which is said in the language too when it's one of Home+'s own texts.
+// known: what's been seen in the text's placeholders, for those on its other lines.
 function drawnLine(translation, m, known, strings) {
   let next = 0;
   const said = (arg) => (strings[arg] !== undefined ? strings[arg] : arg);
@@ -297,13 +341,13 @@ function drawnLine(translation, m, known, strings) {
     const at = num ? num - 1 : next++, arg = at >= m.first && at < m.first + m.args.length ? m.args[at - m.first] : known[at];
     return arg === undefined ? all : said(arg);
   });
-  return filled.split('\n')[m.line];
+  return m.line < 0 ? filled : filled.split('\n')[m.line];
 }
 
 // Whether each of a language's texts fits where its English is drawn. measure(lines) answers the width in
-// pixels of each { font, size, limit, words } as the launcher lays it out, with its 4 px of margin
-// (native/test/text_width.c). A Chinese, Japanese or Korean character counts as one full width: the fonts
-// here have none, and the TV's are that wide.
+// pixels of each single-line { font, size, limit, words } (with its 4 px of margin), or the wrapped line count
+// when lines > 0 (native/test/text_width.c). A Chinese, Japanese or Korean character counts as one full width:
+// the fonts here have none, and the TV's are that wide.
 export function checkWidths(placesText, texts, language, measure) {
   const find = matcher(texts), problems = [], known = new Map(), rows = [];
   for (const place of placeLines(placesText)) {
@@ -313,23 +357,60 @@ export function checkWidths(placesText, texts, language, measure) {
     m.args.forEach((arg, i) => { if (known.get(m.english)[m.first + i] === undefined) known.get(m.english)[m.first + i] = arg; });
     rows.push({ place, m });
   }
-  const asked = [];
+  const single = [], wrapped = [], wideWrapped = [];
   for (const { place, m } of rows) {
     const translation = language.strings[m.english];
     if (translation === undefined && !m.args.some((arg) => language.strings[arg] !== undefined)) continue; // as the English is, which fits
     const words = drawnLine(translation === undefined ? m.english : translation, m, known.get(m.english), language.strings);
     if (!words) continue;
-    asked.push({ place, english: m.english, words, wide: (words.match(WIDE) || []).length });
+    const wide = (words.match(WIDE) || []).length;
+    if (place.lines > 0) {
+      if (wide) wideWrapped.push({ place, english: m.english, words });
+      else wrapped.push({ place, english: m.english, words });
+    } else {
+      single.push({ place, english: m.english, words, wide });
+    }
   }
-  const widths = asked.length ? measure(asked.map((a) => ({ font: a.place.font, size: a.place.size, limit: a.place.limit, words: a.words.replace(WIDE, '') }))) : [];
   const seen = new Set();
-  asked.forEach((a, i) => {
-    const width = Math.max(0, widths[i] - 4) + Math.ceil(a.wide * a.place.size), where = `${a.place.font} at ${a.place.size} px`;
-    const problem = `${language.tag}.json: ${JSON.stringify(a.english)}: ${JSON.stringify(a.words)} is ${width} px wide where there's room for ${a.place.limit} (${where})`;
-    if (width > a.place.limit && !seen.has(problem)) problems.push(problem);
-    seen.add(problem);
-  });
-  return { problems, measured: asked.length };
+  const addProblem = (p) => { if (!seen.has(p)) { seen.add(p); problems.push(p); } };
+  if (single.length) {
+    const widths = measure(single.map((a) => ({ font: a.place.font, size: a.place.size, limit: a.place.limit, lines: 0, words: a.words.replace(WIDE, '') })));
+    single.forEach((a, i) => {
+      const width = Math.max(0, widths[i] - 4) + Math.ceil(a.wide * a.place.size), where = `${a.place.font} at ${a.place.size} px`;
+      if (width > a.place.limit) addProblem(`${language.tag}.json: ${JSON.stringify(a.english)}: ${JSON.stringify(a.words)} is ${width} px wide where there's room for ${a.place.limit} (${where})`);
+    });
+  }
+  if (wrapped.length) {
+    const counts = measure(wrapped.map((a) => ({ font: a.place.font, size: a.place.size, limit: a.place.limit, lines: a.place.lines, words: a.words })));
+    wrapped.forEach((a, i) => {
+      if (counts[i] > a.place.lines) {
+        const where = `${a.place.font} at ${a.place.size} px`;
+        addProblem(`${language.tag}.json: ${JSON.stringify(a.english)}: wraps to ${counts[i]} lines of ${a.place.limit} px where there's room for ${a.place.lines} (${where})`);
+      }
+    });
+  }
+  if (wideWrapped.length) {
+    // Without CJK fonts in the build image, estimate each CJK paragraph's wrapped lines at one em per wide char.
+    const queries = [], spans = [];
+    for (const a of wideWrapped) {
+      const paras = a.words.split('\n');
+      spans.push({ a, start: queries.length, count: paras.length });
+      for (const p of paras) queries.push({ font: a.place.font, size: a.place.size, limit: a.place.limit, lines: 0, words: p.replace(WIDE, ''), wide: (p.match(WIDE) || []).length });
+    }
+    const widths = measure(queries);
+    for (const { a, start, count } of spans) {
+      let total = 0;
+      for (let j = start; j < start + count; j++) {
+        const w = Math.max(0, widths[j] - 4) + Math.ceil(queries[j].wide * a.place.size);
+        total += Math.max(1, Math.ceil(w / a.place.limit));
+      }
+      if (total > a.place.lines) {
+        const where = `${a.place.font} at ${a.place.size} px`;
+        addProblem(`${language.tag}.json: ${JSON.stringify(a.english)}: wraps to ${total} lines of ${a.place.limit} px where there's room for ${a.place.lines} (${where})`);
+      }
+    }
+  }
+  return { problems, measured: single.length + wrapped.length + wideWrapped.length };
 }
 
 // How many of the places are of words Home+ no longer has: a text reworded since the scenes were rendered.
@@ -352,7 +433,7 @@ export function unplaced(placesText, texts) {
 // Measures with the launcher's own layout: native/test/text_width.c, built by `make -C native test`.
 function measureWith(program) {
   return (lines) => {
-    const input = `${lines.map((l) => [l.font, l.size, l.limit, escaped(l.words)].join('\t')).join('\n')}\n`;
+    const input = `${lines.map((l) => [l.font, l.size, l.lines > 0 ? `${l.limit}x${l.lines}` : l.limit, escaped(l.words)].join('\t')).join('\n')}\n`;
     const widths = execFileSync(program, [path.join(root, 'native', 'assets', 'fonts')], { input, encoding: 'utf8', maxBuffer: 16 << 20 }).trim().split('\n').map(Number);
     if (widths.length !== lines.length || widths.some(Number.isNaN)) throw new Error(`${program} gave ${widths.length} widths for ${lines.length} texts`);
     return widths;

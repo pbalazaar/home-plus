@@ -109,6 +109,8 @@ void sheet_body(const char *text)
 {
     char para[2048], line[300];
     const char *p = text;
+    int start = S.sheet.nbody, cut = 0;
+    text_note_hold(1);
     while (*p && S.sheet.nbody < SHEET_BODY_LINES) {
         const char *e = strchr(p, '\n');
         size_t n = e ? (size_t)(e - p) : strlen(p);
@@ -122,10 +124,16 @@ void sheet_body(const char *text)
         do {
             int i = S.sheet.nbody++;
             q = text_wrap(S.f_medium, SHEET_BODY_PX, 900, q, line, sizeof line, i == SHEET_BODY_LINES - 1);
+            if (text_width(S.f_medium, SHEET_BODY_PX, line) - 4 > 900) cut = 1;
             S.sheet.body[i] = text_render(S.f_medium, SHEET_BODY_PX, line, 900, &S.sheet.bw[i], &S.sheet.bh[i]);
         } while (*q && S.sheet.nbody < SHEET_BODY_LINES);
+        if (*q) cut = 1;
         p = e ? e + 1 : p + strlen(p);
     }
+    if (*p) cut = 1;
+    text_note_hold(0);
+    if (text && *text && start < SHEET_BODY_LINES)
+        text_note_wrap(S.f_medium, SHEET_BODY_PX, 900, SHEET_BODY_LINES - start, cut, text);
 }
 
 /* Cancel and the bulk actions after a list stay put while a long list scrolls. */

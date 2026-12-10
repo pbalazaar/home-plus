@@ -1,10 +1,11 @@
-/* Home+ native: how wide the launcher draws a text. gfx.c as the launcher has it, with a stand-in for the
- * renderer. For tools/locales.mjs check --width (does a translation fit where its English is drawn?), and
- * a test of its own: every text in the list of places (test/text-places.tsv) fits its place, and is drawn.
- *   text-width <fonts folder> < lines          prints each line's width in pixels
- *   text-width <fonts folder> --fit < lines    fails if one is wider than its limit
+/* Home+ native: how wide the launcher draws a text, or how many lines a wrapped block takes. gfx.c as the
+ * launcher has it, with a stand-in for the renderer. For tools/locales.mjs check --width (does a translation
+ * fit where its English is drawn?), and a test of its own: every text in the list of places
+ * (test/text-places.tsv) fits its place, and is drawn.
+ *   text-width <fonts folder> < lines          prints each line's width in pixels (or wrapped line count for WxL)
+ *   text-width <fonts folder> --fit < lines    fails if one is wider than its limit (or wraps past L lines)
  * A line is a place's, as that list has it: font<TAB>size<TAB>limit<TAB>words, "\n", "\t" and "\\" in the
- * words written so; one that starts with "#" says something about the file. */
+ * words written so; limit is pixels, or pixelsxlines for a wrapped block. Lines starting with "#" are comments. */
 #include "gfx.h"
 
 #include <stdio.h>
@@ -46,6 +47,35 @@ static void unescape(char *s)
     *out = 0;
 }
 
+/* Wraps text into lines of max_w px as sheet_body() does, returning how many lines it took (and whether a
+ * single unbreakable word exceeded max_w). With draw set, renders the first max_lines under the sanitizers. */
+static int wrap_lines(Font *f, float px, int max_w, int max_lines, const char *text, int draw, int *over_w)
+{
+    char para[2048], line[300];
+    const char *p = text;
+    int n = 0;
+    *over_w = 0;
+    while (*p && n < 200) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len >= sizeof para) {
+            len = sizeof para - 1;
+            while (len && ((unsigned char)p[len] & 0xC0) == 0x80) len--;
+        }
+        memcpy(para, p, len);
+        para[len] = 0;
+        const char *q = para;
+        do {
+            n++;
+            q = text_wrap(f, px, max_w, q, line, sizeof line, draw && n == max_lines);
+            if (text_width(f, px, line) - 4 > max_w) *over_w = 1;
+            if (draw && n <= max_lines) text_render(f, px, line, max_w, NULL, NULL);
+        } while (*q && n < 200);
+        p = e ? e + 1 : p + strlen(p);
+    }
+    return n;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -69,10 +99,25 @@ int main(int argc, char **argv)
             return 2;
         }
         float px = (float)atof(size);
-        int max_w = atoi(limit);
+        char *x = strchr(limit, 'x');
+        int max_w = atoi(limit), max_lines = x ? atoi(x + 1) : 0;
         unescape(words);
-        int w = text_width(f, px, words); /* (as text_render lays it out, and 4 px of margin) */
         lines++;
+        if (max_lines > 0) {
+            int over_w = 0;
+            int n = wrap_lines(f, px, max_w, max_lines, words, fit, &over_w);
+            if (!fit) {
+                printf("%d\n", n);
+                continue;
+            }
+            if (n > max_lines || over_w) {
+                printf("text-width: \"%s\" wraps to %d lines of %d px where there's room for %d (%s at %g px)\n",
+                       words, n, max_w, max_lines, line, px);
+                wide++;
+            }
+            continue;
+        }
+        int w = text_width(f, px, words); /* (as text_render lays it out, and 4 px of margin) */
         if (!fit) {
             printf("%d\n", w);
             continue;

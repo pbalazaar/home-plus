@@ -591,9 +591,13 @@ const char *text_wrap(Font *f, float px, int w, const char *from, char *line, si
 }
 
 /* The preview's list of where texts are drawn (HOMEPLUS_TEXT_PLACES names its file; on the TV nothing does):
- * a line for each text drawn with a limit, with its font, size and limit, and whether it had to be cut.
- * tools/locales.mjs keeps those that are Home+'s own, so a translation can be measured where it'll be drawn. */
-static void note_place(const Font *f, float px, int max_w, int cut, const char *utf8)
+ * a line for each text drawn with a limit, with its font, size and limit (or widthxlines for a wrapped block),
+ * and whether it had to be cut. tools/locales.mjs keeps those that are Home+'s own, so a translation can be
+ * measured where it'll be drawn. */
+static int note_held;
+void text_note_hold(int on) { note_held = on; }
+
+static void note_place(const Font *f, float px, int max_w, int max_lines, int cut, const char *utf8)
 {
     static char file[512];
     static int asked;
@@ -604,13 +608,19 @@ static void note_place(const Font *f, float px, int max_w, int cut, const char *
     }
     FILE *out = *file ? fopen(file, "a") : NULL;
     if (!out) return;
-    fprintf(out, "%s\t%g\t%d\t%d\t", f->name, px, max_w, cut);
+    if (max_lines > 0) fprintf(out, "%s\t%g\t%dx%d\t%d\t", f->name, px, max_w, max_lines, cut);
+    else fprintf(out, "%s\t%g\t%d\t%d\t", f->name, px, max_w, cut);
     for (const char *s = utf8; *s; s++) {
         if (*s == '\n' || *s == '\t' || *s == '\\') fprintf(out, "\\%c", *s == '\n' ? 'n' : *s == '\t' ? 't' : '\\');
         else fputc(*s, out);
     }
     fputc('\n', out);
     fclose(out);
+}
+
+void text_note_wrap(const Font *f, float px, int max_w, int max_lines, int cut, const char *utf8)
+{
+    if (f && utf8 && *utf8 && max_w > 0 && max_lines > 0) note_place(f, px, max_w, max_lines, cut, utf8);
 }
 
 Tex *text_render(Font *f, float px, const char *utf8, int max_w,
@@ -639,7 +649,7 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
             if (layout_line(f, px, cps, m, gl, pos) <= max_w) break;
         }
     }
-    if (max_w > 0) note_place(f, px, max_w, cut, utf8);
+    if (max_w > 0 && !note_held) note_place(f, px, max_w, 0, cut, utf8);
     visual_order(cps, m);
     layout_line(f, px, cps, m, gl, pos);
 
