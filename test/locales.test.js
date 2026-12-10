@@ -206,18 +206,34 @@ test('locales: a translation is measured where its English is drawn', async () =
   assert.deepEqual(unplaced(where, parts), ['%s · %d', 'Home+ %s, set up', 'Open Home+ at Startup', 'Two lines\nof words', 'of words'],
     'the launcher\'s texts drawn in none of the places (Settings is in one only as a name, and is the service\'s)');
 
-  // Wrapped blocks check total wrapped lines rather than per-line pixel width.
+  // Wrapped blocks check both total wrapped lines and horizontal overflow (an unbreakable word wider than the line).
   const measureWrapped = (lines) => lines.map((l) => {
-    if (l.lines > 0) return l.words.split('\n').reduce((n, p) => n + Math.max(1, Math.ceil([...p].length * 10 / l.limit)), 0);
+    if (l.lines > 0) {
+      let count = 0, widest = 0;
+      for (const p of l.words.split('\n')) {
+        let cur = 0;
+        for (const word of p.split(/\s+/).filter(Boolean)) {
+          const w = [...word].length * 10;
+          if (!cur) { cur = w; count++; }
+          else if (cur + 10 + w <= l.limit) cur += 10 + w;
+          else { cur = w; count++; }
+          if (cur > widest) widest = cur;
+        }
+        if (!cur) count++;
+      }
+      return { lines: count, width: widest };
+    }
     return l.words ? [...l.words].length * 10 + 4 : 0;
   });
-  const wrappedWhere = 'Inter-Medium.ttf\t26\t100x3\tGo to plex.tv/link\\nand enter the code\n';
+  const wrappedWhere = 'Inter-Medium.ttf\t26\t150x3\tGo to plex.tv/link\\nand enter the code\n';
   const checkWrapped = (strings) => checkWidths(wrappedWhere, DRAWN, { tag: 'xx', strings }, measureWrapped).problems;
   assert.deepEqual(checkWrapped({ 'Go to %s\nand enter the code': 'Open %s\ntype code' }), [], 'fits in 3 wrapped lines');
-  assert.match(checkWrapped({ 'Go to %s\nand enter the code': 'Open %s right now\nand type the long code carefully' })[0],
-    /wraps to 7 lines of 100 px where there's room for 3/);
-  assert.match(checkWrapped({ 'Go to %s\nand enter the code': '在手機上打開 %s 並輸入這組很長的驗證碼即可完成登入' })[0],
-    /wraps to \d+ lines of 100 px where there's room for 3/, 'CJK wrapped lines are estimated at full width');
+  assert.match(checkWrapped({ 'Go to %s\nand enter the code': 'Open %s right now\nand type the very long code carefully' })[0],
+    /wraps to 6 lines of 150 px where there's room for 3/);
+  assert.match(checkWrapped({ 'Go to %s\nand enter the code': 'WWWWWWWWWWWWWWWWWWWW' })[0],
+    /has a line 200 px wide where there's room for 150/, 'an unbreakable word wider than the line is caught even when line count fits');
+  assert.match(checkWrapped({ 'Go to %s\nand enter the code': '在手機上打開 %s 並輸入這組很長的驗證碼即可完成登入並繼續使用' })[0],
+    /wraps to \d+ lines of 150 px where there's room for 3/, 'CJK wrapped lines are estimated at full width');
 });
 
 test('locales: the command checks the sources, and writes the made-up language where it\'s told', (t) => {

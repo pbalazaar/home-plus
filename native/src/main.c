@@ -226,31 +226,6 @@ static float frame_dt(int resting)
 
 /* ------------------------------------------------------------------ setup */
 
-/* The home screen's hints, made at start-up and again in another language. The Top Shelf's heading and hint are
- * its first ones only until titles come with their own (rail_fill): after that, they come again with its titles. */
-void home_texts(void)
-{
-    if (!S.rail_says[0]) {
-        char words[200];
-        text_fmt(words, sizeof words, "%s \xC2\xB7 Stremio", T("Continue Watching"));
-        tex_free(&S.heading_tex);
-        S.heading_tex = text_render(S.f_semi, HEADING_PX, words, RAIL_TEXT_MAX_W, &S.hw, &S.hh);
-        text_fmt(words, sizeof words, T("OK opens %s"), "Stremio");
-        tex_free(&S.rail_hint);
-        S.rail_hint = text_render(S.f_medium, HINT_PX, words, RAIL_TEXT_MAX_W, &S.rail_hint_w, &S.rail_hint_h);
-    }
-    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps") };
-    for (int i = 0; i < TOP_COUNT; i++) {
-        tex_free(&S.top_hint[i]);
-        S.top_hint[i] = text_render(S.f_medium, HINT_PX, T(top_hints[i]), RAIL_TEXT_MAX_W, &S.top_hw[i], &S.top_hh[i]);
-    }
-    tex_free(&S.sub_tex);
-    S.sub_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options"), RAIL_TEXT_MAX_W, &S.sw, &S.sh);
-    tex_free(&S.sub_first_tex);
-    S.sub_first_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options  \xC2\xB7  Back for Recents"), RAIL_TEXT_MAX_W,
-                                  &S.sfw, &S.sfh); /* Back on the first app opens Recents */
-}
-
 static int load_assets(void)
 {
     char *base = SDL_GetBasePath();
