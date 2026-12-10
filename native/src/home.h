@@ -575,7 +575,6 @@ static inline float smooth01(float a, float b, float x)
 
 /* main.c */
 void request_data(void);
-void home_texts(void);
 void open_asked(int what);
 int update(float dt);
 
@@ -619,6 +618,7 @@ void prepare_icon(Result *r);
 /* draw.c */
 int app_shown(int i);
 void update_clock(void);
+void home_texts(void);
 void draw_text(Tex *t, int w, int h, float x, float y, Uint8 a);
 void sway(float *dx, float *dy);
 void glass(const Glass *g);

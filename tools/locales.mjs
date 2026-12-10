@@ -345,9 +345,9 @@ function drawnLine(translation, m, known, strings) {
 }
 
 // Whether each of a language's texts fits where its English is drawn. measure(lines) answers the width in
-// pixels of each single-line { font, size, limit, words } (with its 4 px of margin), or the wrapped line count
-// when lines > 0 (native/test/text_width.c). A Chinese, Japanese or Korean character counts as one full width:
-// the fonts here have none, and the TV's are that wide.
+// pixels of each single-line { font, size, limit, words } (with its 4 px of margin), or { lines, width }
+// (wrapped line count and widest wrapped line in pixels) when lines > 0 (native/test/text_width.c). A Chinese,
+// Japanese or Korean character counts as one full width: the fonts here have none, and the TV's are that wide.
 export function checkWidths(placesText, texts, language, measure) {
   const find = matcher(texts), problems = [], known = new Map(), rows = [];
   for (const place of placeLines(placesText)) {
@@ -381,11 +381,15 @@ export function checkWidths(placesText, texts, language, measure) {
     });
   }
   if (wrapped.length) {
-    const counts = measure(wrapped.map((a) => ({ font: a.place.font, size: a.place.size, limit: a.place.limit, lines: a.place.lines, words: a.words })));
+    const measured = measure(wrapped.map((a) => ({ font: a.place.font, size: a.place.size, limit: a.place.limit, lines: a.place.lines, words: a.words })));
     wrapped.forEach((a, i) => {
-      if (counts[i] > a.place.lines) {
-        const where = `${a.place.font} at ${a.place.size} px`;
-        addProblem(`${language.tag}.json: ${JSON.stringify(a.english)}: wraps to ${counts[i]} lines of ${a.place.limit} px where there's room for ${a.place.lines} (${where})`);
+      const m = typeof measured[i] === 'number' ? { lines: measured[i], width: 0 } : measured[i];
+      const where = `${a.place.font} at ${a.place.size} px`;
+      if (m.lines > a.place.lines) {
+        addProblem(`${language.tag}.json: ${JSON.stringify(a.english)}: wraps to ${m.lines} lines of ${a.place.limit} px where there's room for ${a.place.lines} (${where})`);
+      }
+      if (m.width > a.place.limit) {
+        addProblem(`${language.tag}.json: ${JSON.stringify(a.english)}: has a line ${m.width} px wide where there's room for ${a.place.limit} (${where})`);
       }
     });
   }
@@ -431,12 +435,21 @@ export function unplaced(placesText, texts) {
 }
 
 // Measures with the launcher's own layout: native/test/text_width.c, built by `make -C native test`.
-function measureWith(program) {
+export function measureWith(program) {
   return (lines) => {
     const input = `${lines.map((l) => [l.font, l.size, l.lines > 0 ? `${l.limit}x${l.lines}` : l.limit, escaped(l.words)].join('\t')).join('\n')}\n`;
-    const widths = execFileSync(program, [path.join(root, 'native', 'assets', 'fonts')], { input, encoding: 'utf8', maxBuffer: 16 << 20 }).trim().split('\n').map(Number);
-    if (widths.length !== lines.length || widths.some(Number.isNaN)) throw new Error(`${program} gave ${widths.length} widths for ${lines.length} texts`);
-    return widths;
+    const rows = execFileSync(program, [path.join(root, 'native', 'assets', 'fonts')], { input, encoding: 'utf8', maxBuffer: 16 << 20 }).trim().split('\n');
+    if (rows.length !== lines.length) throw new Error(`${program} gave ${rows.length} measurements for ${lines.length} texts`);
+    return rows.map((row, i) => {
+      if (lines[i].lines > 0) {
+        const parts = row.split('\t').map(Number);
+        if (parts.length !== 2 || parts.some(Number.isNaN)) throw new Error(`${program} gave ${JSON.stringify(row)} for a wrapped text`);
+        return { lines: parts[0], width: parts[1] };
+      }
+      const width = Number(row);
+      if (!row || Number.isNaN(width)) throw new Error(`${program} gave ${JSON.stringify(row)} for a text`);
+      return width;
+    });
   };
 }
 
