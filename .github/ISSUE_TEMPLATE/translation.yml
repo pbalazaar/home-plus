@@ -1,0 +1,33 @@
+name: Translation correction
+description: Report a wrong, awkward or cut-off line in one of Home+'s translations.
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      description: The language tag (for example de, fr, pt-BR, zh-Hans).
+      placeholder: de
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Home+ version
+      description: Settings → About in Home+.
+      placeholder: 0.27.0
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What looks wrong
+      description: Where you saw it (screen, menu or row) and what it says now. A photo helps if a line is cut off or overlaps.
+    validations:
+      required: true
+  - type: textarea
+    id: suggested
+    attributes:
+      label: Better wording
+      description: How a native speaker, LG's TV menus or Apple TV would say it.
+    validations:
+      required: true

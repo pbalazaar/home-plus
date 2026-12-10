@@ -319,6 +319,19 @@ void run_action(Action act, int arg, const char *id)
     case ACT_LANGUAGE_OFFER: /* Use %s (1) or Keep English (0) on the one-time draft offer */
         language_offer_answer(arg);
         break;
+    case ACT_LANGUAGE_REPORT: /* QR code for the translation correction form on GitHub (about.js) */
+        sheet_open(T("Report a Wrong Line"));
+        sheet_body(T("Scan this with your phone to report a wrong line in this translation.\n"
+                     "The form is on GitHub, with the language and your Home+ version filled in.\n"
+                     "It needs a GitHub account."));
+        S.qr_gen++;
+        S.sheet_qr_s = 420;
+        net_get_image("/api/about/qr/translation", TAG_QR, 0, S.qr_gen, 0, 0, 0, PRIO_NOW);
+        sheet_add(T("Done"), ACT_UP, 0, 0);
+        S.sheet.page = PAGE_CONFIRM;
+        S.sheet.parent = PAGE_LANGUAGES;
+        S.sheet.parent_index = S.at_parent_index;
+        break;
     case ACT_CLOCK:
         S.clock24 = !S.clock24;
         S.clock_min = -1; /* redraw the clock now */
