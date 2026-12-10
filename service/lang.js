@@ -153,6 +153,14 @@ function choose(picked, tv, list) {
   return follows && follows.status === 'checked' ? follows.tag : 'en';
 }
 
+/* The draft language the TV's menu language goes with, offered once while Automatic is on (a checked
+ * language is used by itself, and a language picked by hand stays). Null when there is nothing to offer. */
+function offer(picked, tv, list, offered) {
+  if (offered || (picked && picked !== 'auto')) return null;
+  const follows = forTv(tv, list);
+  return follows && follows.status === 'draft' ? follows : null;
+}
+
 /* The text in the language in use, else the one given; with more arguments, they fill its placeholders
  * ("%s", "%d", or numbered, "%2$s"). */
 function tr(english, ...args) {
@@ -288,6 +296,6 @@ function words(texts) {
 }
 
 module.exports = {
-  tr, tn, problem, shown, use, read, languages, forTv, choose, sameFormat, specs, textsIn, qmlTexts, words,
+  tr, tn, problem, shown, use, read, languages, forTv, choose, offer, sameFormat, specs, textsIn, qmlTexts, words,
   tag: () => tag, tmdb: () => asks, MAX_TEXT
 };

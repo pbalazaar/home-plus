@@ -77,6 +77,13 @@ void on_language(Result *r)
         text_fmt(l->name, sizeof l->name, "%s", jstr(v, "name"));
         l->draft = strcmp(jstr(v, "status"), "checked") != 0; /* (no native speaker has read it) */
     }
+    cJSON *offer = cJSON_GetObjectItem(o, "offer");
+    if (!S.language_offer_done && offer && jstr(offer, "tag")[0] && jstr(offer, "name")[0]) {
+        snprintf(S.language_offer_tag, sizeof S.language_offer_tag, "%s", jstr(offer, "tag"));
+        text_fmt(S.language_offer_name, sizeof S.language_offer_name, "%s", jstr(offer, "name"));
+    } else {
+        S.language_offer_tag[0] = S.language_offer_name[0] = 0;
+    }
     cJSON_Delete(o);
     if (lang_use(tag)) language_changed();
     else if (S.sheet.open && S.sheet.split && (strcmp(was, S.language_picked) || listed != (S.nlanguages > 1)))
@@ -116,4 +123,46 @@ void language_pick(const char *tag)
     snprintf(body, sizeof body, "{\"language\":\"%s\"}", tag);
     net_post("/api/language", body, TAG_LANGUAGE);
     snprintf(S.language_picked, sizeof S.language_picked, "%s", tag);
+}
+
+/* The one-time offer of a draft matching the TV's language: shared by the welcome step and the notice */
+void language_offer_fill(void)
+{
+    char title[160], use[160];
+    text_fmt(title, sizeof title, T("Use Home+ in %s?"), S.language_offer_name);
+    text_fmt(use, sizeof use, T("Use %s"), S.language_offer_name);
+    sheet_open(title);
+    sheet_body(T("Home+ has a draft translation for your TV\xE2\x80\x99s language. No native speaker has read it yet, so some lines may be wrong."));
+    sheet_add(use, ACT_LANGUAGE_OFFER, 1, 0);
+    sheet_add(T("Keep English"), ACT_LANGUAGE_OFFER, 0, 0);
+}
+
+/* Use %s (1) or Keep English / Back (0): remembered by the service so the offer isn't made again */
+void language_offer_answer(int use)
+{
+    char body[64];
+    int welcome = S.sheet.open && S.sheet.page == PAGE_WELCOME;
+    if (use && S.language_offer_tag[0]) {
+        snprintf(body, sizeof body, "{\"language\":\"%s\",\"offered\":true}", S.language_offer_tag);
+        snprintf(S.language_picked, sizeof S.language_picked, "%s", S.language_offer_tag);
+    } else {
+        snprintf(body, sizeof body, "{\"offered\":true}");
+    }
+    S.language_offer_done = 1;
+    S.language_offer_tag[0] = S.language_offer_name[0] = 0;
+    net_post("/api/language", body, TAG_LANGUAGE);
+    if (welcome) welcome_next();
+    else sheet_dismiss();
+}
+
+/* On a TV that has Home+ already, show the one-time draft offer once nothing else is on screen */
+void language_tick(void)
+{
+    if (S.offscreen || S.away || S.setup != SETUP_DONE || !S.onboarded) return;
+    if (S.language_offer_tag[0] && !S.language_offer_done && !S.sheet.open && !S.cc.open &&
+        !S.recents.open && !S.moving && !S.launching && !S.ok_down && !S.idle_stage) {
+        language_offer_fill();
+        S.sheet.page = PAGE_LANGUAGE_OFFER;
+        S.ok_long = 1; /* (a held OK never activates Use) */
+    }
 }
