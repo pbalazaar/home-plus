@@ -128,6 +128,12 @@ void settings_page(int page, int index)
         welcome_page(index);
         return;
     }
+    if (page == PAGE_LANGUAGES) { /* Back from Report a Wrong Line returns to the Language list */
+        language_list();
+        S.sheet.parent = PAGE_GENERAL;
+        S.sheet.parent_index = index;
+        return;
+    }
     char v[96], v2[96];
     int home_on = S.home_mode[0] && strcmp(S.home_mode, "off"), chooser = !strcmp(S.home_mode, "chooser");
     sheet_open(T("Settings"));

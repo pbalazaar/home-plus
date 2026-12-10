@@ -142,7 +142,7 @@ int sheet_footer(void)
     int k = 0;
     while (k < S.sheet.n) {
         Action a = S.sheet.it[S.sheet.n - 1 - k].act;
-        if (a != ACT_CANCEL && a != ACT_UNHIDE_ALL) break;
+        if (a != ACT_CANCEL && a != ACT_UNHIDE_ALL && a != ACT_LANGUAGE_REPORT) break;
         k++;
     }
     return k;

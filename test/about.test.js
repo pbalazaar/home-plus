@@ -17,6 +17,7 @@ const createAbout = require('../service/about');
 
 const PROJECT = 'https://github.com/pbalazaar/home-plus';
 const report = (version) => `${PROJECT}/issues/new?template=compatibility.yml&version=${version}`;
+const translation = (tag, version) => `${PROJECT}/issues/new?template=translation.yml&language=${tag}&version=${version}`;
 const VERSION = require('../service/package.json').version;
 
 let svc, dir;
@@ -64,10 +65,11 @@ test.after(async () => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
-test('about: the two codes are Home+\'s page and the report\'s form, with this Home+\'s version', () => {
-  const about = createAbout({ version: '1.2.3' });
+test('about: the codes are Home+\'s page, the compatibility report, and the translation form', () => {
+  const about = createAbout({ version: '1.2.3', language: () => 'de' });
   assert.ok(about.qrPng('project').equals(qr.png(PROJECT, 10)));
   assert.ok(about.qrPng('report').equals(qr.png(report('1.2.3'), 10)));
+  assert.ok(about.qrPng('translation').equals(qr.png(translation('de', '1.2.3'), 10)));
   assert.ok(!qr.png(PROJECT, 10).equals(qr.png(`${PROJECT}/`, 10)), 'another address is another picture');
 });
 
@@ -94,6 +96,9 @@ test('about: no other name gets a code', () => {
 test('about: the report\'s form is the one the link names, with a field for the version', () => {
   const form = fs.readFileSync(path.join(__dirname, '..', '.github', 'ISSUE_TEMPLATE', 'compatibility.yml'), 'utf8');
   assert.match(form, /^ {2}- type: input\r?\n {4}id: version\r?$/m, 'GitHub fills a field from the parameter named for its id');
+  const trans = fs.readFileSync(path.join(__dirname, '..', '.github', 'ISSUE_TEMPLATE', 'translation.yml'), 'utf8');
+  assert.match(trans, /^ {2}- type: input\r?\n {4}id: language\r?$/m, 'translation form fills language');
+  assert.match(trans, /^ {2}- type: input\r?\n {4}id: version\r?$/m, 'translation form fills version');
 });
 
 test('about api: each code is the picture of its address', async () => {
@@ -104,6 +109,9 @@ test('about api: each code is the picture of its address', async () => {
   assert.deepEqual([form.status, form.type], [200, 'image/png']);
   assert.ok(picture(form.body).equals(picture(qr.png(report(VERSION), 10))), 'with the service\'s own version');
   assert.ok(!picture(form.body).equals(picture(project.body)), 'and the two are two pictures');
+  const trans = await ask('/api/about/qr/translation');
+  assert.deepEqual([trans.status, trans.type], [200, 'image/png']);
+  assert.ok(picture(trans.body).equals(picture(qr.png(translation('en', VERSION), 10))), 'with the active language and version');
 });
 
 test('about api: nothing a caller sends is encoded', async () => {

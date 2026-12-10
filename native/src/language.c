@@ -29,8 +29,14 @@ static void language_changed(void)
     S.clock_min = -1; /* AM and PM */
     tex_free(&S.toast_tex);
     tex_free(&S.launch_tex); /* (the tile says its name meanwhile) */
-    if (S.sheet.open) { /* Settings, the welcome steps and the set-up screen are made again where they are; others close */
+    if (S.sheet.open) { /* Settings, the language list, the welcome steps and the set-up screen are made again where they are; others close */
         if (S.sheet.page == PAGE_WELCOME) welcome_page(S.sheet.index);
+        else if (S.sheet.page == PAGE_LANGUAGES) {
+            int parent = S.sheet.parent, parent_index = S.sheet.parent_index;
+            language_list();
+            S.sheet.parent = parent;
+            S.sheet.parent_index = parent_index;
+        }
         else if (S.sheet.split) settings_in_place();
         else if (S.sheet.locked) setup_again();
         else sheet_dismiss();
@@ -98,12 +104,23 @@ const char *language_name(const char *tag)
     return "English";
 }
 
+static int language_is_draft(const char *tag)
+{
+    for (int i = 0; i < S.nlanguages; i++)
+        if (!strcmp(S.languages[i].tag, tag)) return S.languages[i].draft;
+    return 0;
+}
+
 /* Settings -> General -> Language: Automatic (the TV's), then each language under its own name, a draft marked as one,
- * a tick on the one picked, which has the focus. Back returns to the row (actions.c). */
+ * a tick on the one picked, which has the focus. While a draft is in use, a note above says so and Report a Wrong Line
+ * opens a QR code for the form on GitHub. Back returns to the row (actions.c). */
 void language_list(void)
 {
     int automatic = !strcmp(S.language_picked, "auto") || !S.language_picked[0];
+    int draft = language_is_draft(lang_tag());
     sheet_open(T("Language"));
+    S.sheet.page = PAGE_LANGUAGES;
+    if (draft) sheet_body(T("This translation is a draft: no native speaker has read it yet."));
     sheet_add_choice(T("Automatic"), ACT_LANGUAGE, 0, "auto", automatic);
     for (int i = 0; i < S.nlanguages; i++) {
         char label[128];
@@ -113,6 +130,7 @@ void language_list(void)
         sheet_add_choice(label, ACT_LANGUAGE, 0, S.languages[i].tag, on);
         if (on) S.sheet.index = S.sheet.n - 1;
     }
+    if (draft) sheet_add(T("Report a Wrong Line"), ACT_LANGUAGE_REPORT, 0, 0);
     sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
 }
 

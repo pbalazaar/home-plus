@@ -1933,7 +1933,7 @@ const media = {
 };
 // TMDB's key, Trakt's and YouTube's clients, and a manual Jellyfin server address, entered on a phone: a page on the local network while the launcher shows its QR code
 const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, log, emit });
-const about = require('./about')({ version: pkg.version });
+const about = require('./about')({ version: pkg.version, language: lang.tag });
 const ambient = require('./ambient')({ luna, log });
 const control = require('./control')({ luna, log, readConfig, writeConfig, extra: ambient }); /* the Control Center's TV controls, and ambient light (HyperHDR, PicCap) */
 const picCapture = ambient.find((c) => c.id === 'screenCapture'); /* Blur Over Video pauses it */
@@ -2223,7 +2223,7 @@ async function handleApi(req, res) {
       return res.end(png);
     }
     const code = /^\/api\/about\/qr\/([^/]+)$/.exec(url.pathname);
-    if (code) { /* Settings → About: Home+'s own two addresses, by name (about.js); nothing sent is encoded */
+    if (code) { /* QR codes for a phone: Home+'s GitHub page, compatibility report, translation correction (about.js) */
       const png = about.qrPng(code[1]);
       if (!png) return sendJSON(res, 404, { returnValue: false, errorText: 'not found' });
       res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length, 'Cache-Control': 'no-store' });
