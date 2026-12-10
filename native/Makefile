@@ -21,21 +21,26 @@ HOST_SDL ?= $(firstword $(wildcard /usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0 /u
 TEST_OUT := build/host
 TEST_FLAGS :=
 
-all: build/host/homeplus
+ASSETS := $(shell find assets)
+
+all: build/host/homeplus build/host/.assets
 
 build/host/homeplus: $(SRC) src/*.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(HOST_SDL) -lm -lpthread -ldl
-	@rm -rf $(@D)/assets && cp -r assets $(@D)/assets
 
-webos: build/webos/homeplus
+webos: build/webos/homeplus build/webos/.assets
 
 build/webos/homeplus: $(SRC) src/*.h
 	@mkdir -p $(@D)
 	$(WEBOS_CC) $(CFLAGS) -o $@ $(SRC) \
 	  -L$(WEBOS_SYSROOT)/usr/lib -lSDL2 -lm -lpthread -ldl -Wl,-rpath-link,$(WEBOS_SYSROOT)/usr/lib
 	$(WEBOS_SDK)/bin/arm-webos-linux-gnueabi-strip $@
+
+build/%/.assets: $(ASSETS)
+	@mkdir -p $(@D)
 	@rm -rf $(@D)/assets && cp -r assets $(@D)/assets
+	@touch $@
 
 test: $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/util-test $(TEST_OUT)/input-test $(TEST_OUT)/input-sdl-test \
       $(TEST_OUT)/sound-test $(TEST_OUT)/lang-test $(TEST_OUT)/text-width $(TEST_OUT)/wrap-test
