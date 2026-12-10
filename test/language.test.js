@@ -134,7 +134,8 @@ test('language: Automatic is the TV\'s language, where a native speaker has chec
   await until(() => german.log().includes(' the TV is in de-DE\n'), 8000, 'the TV says');
   assert.equal(german.said(), 'en', 'a draft is never used unasked');
   assert.equal(await german.title('power'), 'Power Off');
-  assert.deepEqual((await german.call('GET', '/api/language')).json, { language: 'en', choice: 'auto', tv: 'de-DE', languages: LIST });
+  assert.deepEqual((await german.call('GET', '/api/language')).json,
+    { language: 'en', choice: 'auto', tv: 'de-DE', languages: LIST, offer: { tag: 'de', name: 'Deutsch' } });
 
   const norwegian = await start('auto', t, { HOMEPLUS_PREVIEW_TV_LANGUAGE: 'nb-NO' });
   await until(() => norwegian.log().includes(' the TV is in nb-NO\n'), 8000, 'the TV says');
@@ -184,4 +185,34 @@ test('language: the TV\'s language changes while Home+ runs', async (t) => {
   await until(() => picked.log().includes(' the TV is in fr-FR\n'), 8000, 'the TV changes');
   assert.equal(picked.said(), 'de', 'a language picked by hand stays');
   assert.deepEqual((await picked.call('GET', '/api/language')).json, { language: 'de', choice: 'de', tv: 'fr-FR', languages: LIST });
+});
+
+test('language: a draft matching the TV\'s language is offered once, and either answer is remembered', async (t) => {
+  /* Keep English: marks offered, leaves choice on auto, and never offers again */
+  const keep = await start('', t, { HOMEPLUS_PREVIEW_TV_LANGUAGE: 'de-AT' });
+  await until(() => keep.log().includes(' the TV is in de-AT\n'), 8000, 'the TV says');
+  assert.deepEqual((await keep.call('GET', '/api/language')).json.offer, { tag: 'de', name: 'Deutsch' });
+  const kept = await keep.call('POST', '/api/language', { body: { offered: true } });
+  assert.deepEqual(kept.json, { language: 'en', choice: 'auto', tv: 'de-AT', languages: LIST }, 'offer cleared, still on Automatic');
+  assert.equal(keep.config().languageOffered, true, 'remembered in config');
+  assert.equal(keep.config().language, undefined, 'choice left on Automatic for when the language is checked');
+
+  /* Use draft: picks it, marks offered, and switching back to Automatic doesn't re-offer */
+  const use = await start('', t, { HOMEPLUS_PREVIEW_TV_LANGUAGE: 'de-DE' });
+  await until(() => use.log().includes(' the TV is in de-DE\n'), 8000, 'the TV says');
+  let told = hears(use, 'language');
+  const picked = await use.call('POST', '/api/language', { body: { language: 'de', offered: true } });
+  assert.deepEqual(picked.json, { language: 'de', choice: 'de', tv: 'de-DE', languages: LIST });
+  assert.equal(await told, true);
+  assert.equal(use.said(), 'de');
+  assert.equal(use.config().languageOffered, true);
+  assert.deepEqual((await use.call('POST', '/api/language', { body: { language: 'auto' } })).json,
+    { language: 'en', choice: 'auto', tv: 'de-DE', languages: LIST }, 'no second offer after returning to Automatic');
+
+  /* TV switches from English to a draft while running: launcher is notified so it sees the offer */
+  const later = await start('', t, { HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify({
+    getSystemSettings: [[0, says('en-US')], [300, says('de-DE')]]
+  }) });
+  assert.equal(await hears(later, 'language'), true, 'emits language event when an offer appears');
+  assert.deepEqual((await later.call('GET', '/api/language')).json.offer, { tag: 'de', name: 'Deutsch' });
 });

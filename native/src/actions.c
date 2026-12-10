@@ -316,6 +316,9 @@ void run_action(Action act, int arg, const char *id)
         language_pick(id);
         settings_page(PAGE_GENERAL, S.at_parent_index);
         break;
+    case ACT_LANGUAGE_OFFER: /* Use %s (1) or Keep English (0) on the one-time draft offer */
+        language_offer_answer(arg);
+        break;
     case ACT_CLOCK:
         S.clock24 = !S.clock24;
         S.clock_min = -1; /* redraw the clock now */

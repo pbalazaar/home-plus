@@ -162,6 +162,7 @@ void setup_retry_now(void)
 static int welcome_wanted(int step)
 {
     switch (step) {
+    case WELCOME_LANGUAGE: return S.language_offer_tag[0] && !S.language_offer_done;
     case WELCOME_KEYS: return S.settings_key_available;
     default: return 1;
     }
@@ -176,6 +177,9 @@ void welcome_page(int index)
         sheet_body(T("A few quick choices to set up your TV.\nYou can change any of them later in Settings."));
         sheet_add(T("Get Started"), ACT_WELCOME_NEXT, 0, 0);
         sheet_add(T("Skip"), ACT_WELCOME_SKIP, 0, 0);
+        break;
+    case WELCOME_LANGUAGE:
+        language_offer_fill();
         break;
     case WELCOME_HOME:
         sheet_open(T("Use Home+ as Your Home Screen?"));
@@ -241,6 +245,7 @@ void welcome_next(void)
 void welcome_finish(void)
 {
     S.onboarded = 1;
+    S.language_offer_done = 1; /* (skipping welcome doesn't immediately pop up the draft notice) */
     net_post("/api/home", "{\"onboarded\":true}", 0);
     sheet_dismiss();
 }

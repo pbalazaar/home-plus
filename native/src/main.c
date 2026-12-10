@@ -49,6 +49,7 @@ int update(float dt)
 {
     int anim = 0;
     update_clock();
+    language_tick();
     updates_tick();
     int row = S.focus / COLS;
     approach(&S.scrolled, row > 0 ? 1.0f : 0.0f, 10, dt, &anim);
@@ -379,6 +380,7 @@ int main(int argc, char **argv)
                 if (S.ptr_press && S.ok_down) ok_release();
                 else if (S.ptr_dismiss && S.sheet.open) {
                     if (S.sheet.page == PAGE_UPDATES) updates_keep();
+                    else if (S.sheet.page == PAGE_LANGUAGE_OFFER) language_offer_answer(0);
                     else sheet_dismiss();
                 }
                 else if (S.ptr_dismiss && S.cc.open) cc_close();

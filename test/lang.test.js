@@ -215,6 +215,17 @@ test('lang: the language a TV\'s menu language gives', () => {
   assert.equal(lang.choose('auto', 'pt-AO', two), 'pt-BR');
 });
 
+test('lang: a draft matching the TV\'s language is offered once while Automatic is on', () => {
+  const lang = freshRequire('../service/lang');
+  assert.deepEqual(lang.offer('auto', 'it-CH', HAS, false), HAS[1], 'unoffered draft under Automatic');
+  assert.deepEqual(lang.offer(undefined, 'it-IT', HAS, false), HAS[1], 'nothing picked is Automatic');
+  assert.equal(lang.offer('auto', 'it-IT', HAS, true), null, 'offered once only');
+  assert.equal(lang.offer('en', 'it-IT', HAS, false), null, 'English picked by hand: no offer');
+  assert.equal(lang.offer('it', 'it-IT', HAS, false), null, 'draft already picked: no offer');
+  assert.equal(lang.offer('auto', 'de-DE', HAS, false), null, 'checked language: Automatic already uses it');
+  assert.equal(lang.offer('auto', 'nb-NO', HAS, false), null, 'no matching language');
+});
+
 test('lang: a language picked by hand stays, whatever the TV says', () => {
   const lang = freshRequire('../service/lang');
   assert.equal(lang.choose('it', 'de-DE', HAS), 'it', 'a draft can be picked');

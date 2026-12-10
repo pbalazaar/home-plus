@@ -1784,6 +1784,7 @@ function watchLanguage() {
       tvLanguage = ui;
       log('the TV is in', ui);
       if (useLanguage()) languageChanged();
+      else if (languageState().offer) emit('language');
     });
     sub.on('cancel', () => {
       if (uninstalling) return;
@@ -1798,21 +1799,31 @@ function watchLanguage() {
 }
 watchLanguage();
 
-// Settings → General → Language: the language in use, what's picked ("auto": the TV's), the TV's own, and the
-// languages there are, English among them.
+// Settings → General → Language: the language in use, what's picked ("auto": the TV's), the TV's own, the
+// languages there are (English among them), and a draft matching the TV's language when it hasn't been offered yet.
 function languageState() {
-  const list = lang.languages(LOCALES_DIR), picked = languagePicked();
-  return {
-    language: lang.tag(), choice: list.some((l) => l.tag === picked) ? picked : 'auto', tv: tvLanguage,
+  const cfg = readConfig(), list = lang.languages(LOCALES_DIR), picked = languagePicked();
+  const choice = list.some((l) => l.tag === picked) ? picked : 'auto';
+  const offered = lang.offer(choice, tvLanguage, list, !!cfg.languageOffered);
+  const state = {
+    language: lang.tag(), choice, tv: tvLanguage,
     languages: list.map((l) => ({ tag: l.tag, name: l.name, status: l.status }))
   };
+  if (offered) state.offer = { tag: offered.tag, name: offered.name };
+  return state;
 }
-// {"language": "auto"}, or the tag of one of those languages: picked.
+// {"language": "auto"}, or the tag of one of those languages: picked; {"offered": true} alone declines the one-time offer.
 function setLanguage(b) {
+  const cfg = readConfig();
+  if (b && b.offered === true && b.language === undefined) {
+    cfg.languageOffered = true;
+    writeConfig(cfg);
+    return;
+  }
   const picked = b && b.language;
   if (picked !== 'auto' && !lang.languages(LOCALES_DIR).some((l) => l.tag === picked)) throw new Error('no such language');
-  const cfg = readConfig();
   cfg.language = picked;
+  if (picked !== 'auto' || b.offered === true) cfg.languageOffered = true;
   writeConfig(cfg);
   if (useLanguage()) languageChanged();
 }
