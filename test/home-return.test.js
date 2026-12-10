@@ -508,4 +508,33 @@ describe('getting back to Home+', { concurrency: true }, () => {
       await t.stop();
     }
   });
+
+  test('fresh install (before Home question): LG Home and app quits do not launch Home+', async () => {
+    const t = await start({
+      getForegroundAppInfo: [[600, { appId: 'com.webos.app.home' }], [900, { appId: 'netflix' }], [1200, { appId: '' }]],
+      getAppLifeEvents: [[1150, { event: 'stop', appId: 'netflix' }]]
+    }, {}, {});
+    try {
+      await until(() => t.said('getForegroundAppInfo', ''), 4000, 'no app in front');
+      await sleep(500);
+      assert.equal(t.launches().length, 0);
+    } finally {
+      await t.stop();
+    }
+  });
+
+  test('after Remove Home+, pressing Home to go to LG Home does not bounce back to Home+', async () => {
+    const t = await start({
+      getForegroundAppInfo: [[1200, { appId: 'com.webos.app.home' }]]
+    }, { HOMEPLUS_UNINSTALL_DELAY_MS: '60000' });
+    try {
+      const r = await t.svc.call('POST', '/api/uninstall');
+      assert.equal(r.status, 200);
+      await until(() => t.said('getForegroundAppInfo', 'com.webos.app.home'), 4000, 'LG Home in front');
+      await sleep(500);
+      assert.equal(t.launches().length, 0);
+    } finally {
+      await t.stop();
+    }
+  });
 });

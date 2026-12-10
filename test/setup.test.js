@@ -284,3 +284,46 @@ test('setup: Remove Home+ takes away its boot script and log, its binds and its 
     assert.equal(fs.existsSync(path.join(path.dirname(bindsFile), f)), false, `the binds' ${f}`);
   assert.equal(fs.existsSync(path.join(dir, 'config')), false, 'settings, sign-ins and pictures');
 });
+
+test('setup: Remove Home+ keeps its own elevation files until dev/remove runs, then cleans leftovers', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-uninstall-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  const appDir = path.join(d, 'applications', 'com.github.pbalazaar.homeplus');
+  fs.mkdirSync(appDir, { recursive: true });
+  const manifest = path.join(appDir, 'appinfo.json');
+  fs.copyFileSync(path.join(ROOT, 'native', 'appinfo.json'), manifest);
+  const elev = path.join(d, 'luna-service2-dev');
+  const roles = path.join(elev, 'roles.d');
+  fs.mkdirSync(roles, { recursive: true });
+  const ownRole = path.join(roles, 'com.github.pbalazaar.homeplus.service.json');
+  const oldRole = path.join(roles, 'com.github.pmiraka.homeplus.service.json');
+  const otherRole = path.join(roles, 'org.webosbrew.hbchannel.service.json');
+  for (const f of [ownRole, oldRole, otherRole]) fs.writeFileSync(f, '{}');
+  const lunaLog = path.join(d, 'luna.log');
+  const lines = () => (fs.existsSync(lunaLog) ? fs.readFileSync(lunaLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const s = await startService(d, {
+    HOMEPLUS_APP_DIR: appDir,
+    HOMEPLUS_INITD_DIR: path.join(d, 'init.d'),
+    HOMEPLUS_INPUTHOOK_BINDS: path.join(d, 'hook', 'keybinds.json'),
+    HOMEPLUS_ELEVATION_DIR: elev,
+    HOMEPLUS_PREVIEW_LUNA_LOG: lunaLog,
+    HOMEPLUS_UNINSTALL_DELAY_MS: '50',
+    HOMEPLUS_UNINSTALL_POLL_MS: '25',
+    HOMEPLUS_UNINSTALL_WAIT_MS: '4000'
+  });
+  try {
+    const r = await s.call('POST', '/api/uninstall');
+    assert.equal(r.status, 200);
+    assert.equal(fs.existsSync(oldRole), false, 'old package elevation files go immediately');
+    assert.equal(fs.existsSync(ownRole), true, 'current elevation files stay until dev/remove runs');
+    assert.equal(fs.existsSync(otherRole), true, 'other services stay untouched');
+    await until(() => lines().some((l) => l.uri === 'luna://com.webos.appInstallService/dev/remove' && l.params && l.params.id === 'com.github.pbalazaar.homeplus'), 4000, 'dev/remove called');
+    assert.equal(fs.existsSync(ownRole), true, 'elevation files still present while package is removing');
+    fs.unlinkSync(manifest); /* simulate appInstallService removing the package */
+    await until(() => !fs.existsSync(ownRole), 4000, 'leftover elevation files cleaned once package is gone');
+    assert.equal(fs.existsSync(otherRole), true, 'other services still untouched');
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

@@ -271,6 +271,7 @@ const NATIVE_ID = 'com.github.pbalazaar.homeplus'; // the launcher; this service
 // the app list, and Remove Home+ takes what it left too.
 const OLD_ID = 'com.github.pmiraka.homeplus';
 let lastForeground = '';
+let uninstalling = false; /* Remove Home+ has run: never take over Home or recreate setup files */
 let resumeRun = null; // the title OK last asked to play: { app, seen }, seen once its app has been in front; null when dropped
 let lastTakeover = 0;
 let takeoverLanded = true; // did the launcher reach the front after our last takeover?
@@ -416,6 +417,7 @@ function onboarded(cfg) {
 }
 
 async function applyHomeMode() {
+  if (uninstalling) return;
   if (homeMode(readConfig()) === 'redirect' && (await redirectAvailable())) {
     if (!(await mountRedirect())) log('no-flash unavailable; using watch mode');
   } else {
@@ -424,7 +426,7 @@ async function applyHomeMode() {
   const took = await applyKeyFilter(); /* (No Flash without the redirect: the key filter's) */
   if (took !== true) throw problem('the TV didn\'t take Home+\'s key filter: %s', took);
 }
-setTimeout(() => applyHomeMode().catch((e) => log('home mode error', e.message)), 1500);
+const homeModeTimer = setTimeout(() => applyHomeMode().catch((e) => log('home mode error', e.message)), 1500);
 
 // ---- boot script: once elevated, the service links the one in its package into Homebrew
 // Channel's init.d, so Homebrew Channel re-elevates and starts it at every boot. A link, not a
@@ -449,6 +451,7 @@ const homeChooser = require('./home-chooser')({
   releaseFile: process.env.HOMEPLUS_STARFISH_RELEASE || '/etc/starfish-release', /* tests: elsewhere */
   checkMs: Number(process.env.HOMEPLUS_HOME_CHOOSER_CHECK_MS) || 60000,
   onChange: async (installed) => {
+    if (uninstalling) return;
     if (installed) {
       try { dropHomeBind(); } catch (e) { log('Home Chooser: LG Input Hook binds:', e.message); }
       if (readConfig().defaultHomeEnabled) await systemHome.setEnabled(false).catch((e) => log('Home Chooser: default Home:', e.message));
@@ -476,7 +479,7 @@ register('startup', async (msg) => {
 });
 
 function installBootScript() {
-  if (!isRoot()) return false;
+  if (!isRoot() || uninstalling) return false;
   const script = path.join(APP_DIR, 'init.d', '50-homeplus');
   try {
     let have = null;
@@ -495,7 +498,7 @@ function installBootScript() {
 }
 
 function isRoot() { return !!(process.getuid && process.getuid() === 0); }
-setTimeout(installBootScript, 2000);
+const bootScriptTimer = setTimeout(installBootScript, 2000);
 
 // ---- Remove Home+: undo everything Home+ set up on the TV, then uninstall the package.
 
@@ -686,18 +689,25 @@ function upgradeBinds() {
 // upgraded at once (the hook rereads the file by itself). LG Input Hook installed after the service
 // started is looked for every minute (tests: HOMEPLUS_BINDS_RETRY_MS).
 const BINDS_RETRY_MS = Number(process.env.HOMEPLUS_BINDS_RETRY_MS) || 60000;
+let bindsTimer = null, bindsWatcher = null, bindsRetryTimer = null;
 if (isRoot()) {
   const upgrade = () => {
+    if (uninstalling) return;
     try { upgradeBinds(); } catch (e) { log('LG Input Hook binds:', e.message); }
     applyKeyFilter().catch((e) => log('key filter:', e.message)); /* (a key's bind may have come or gone) */
   };
-  let timer = null;
   const watch = () => {
+    if (uninstalling) return;
     try {
-      fs.watch(path.dirname(INPUTHOOK_BINDS), { persistent: false }, () => { clearTimeout(timer); timer = setTimeout(upgrade, 500); })
-        .on('error', () => {});
+      bindsWatcher = fs.watch(path.dirname(INPUTHOOK_BINDS), { persistent: false }, () => {
+        if (uninstalling) return;
+        clearTimeout(bindsTimer);
+        bindsTimer = setTimeout(upgrade, 500);
+      });
+      bindsWatcher.on('error', () => {});
     } catch (e) { /* no LG Input Hook (yet) */
-      setTimeout(watch, BINDS_RETRY_MS).unref();
+      bindsRetryTimer = setTimeout(watch, BINDS_RETRY_MS);
+      bindsRetryTimer.unref();
       return;
     }
     upgrade(); /* (binds it may have come with) */
@@ -1042,14 +1052,14 @@ function overlayWords(main) {
 // LG's compositor compiles a system UI's QML the first time it opens (~250 ms more): when the Settings
 // key opens the Control Center, have it compiled once, unseen, a little after the service starts.
 function preloadOverlay() {
-  if (!fs.existsSync(OVERLAY_QML) || !(settingsKeyState().on || keyState(INPUT_KEY).on) || !process.getuid || process.getuid() !== 0) return;
+  if (uninstalling || !fs.existsSync(OVERLAY_QML) || !(settingsKeyState().on || keyState(INPUT_KEY).on) || !process.getuid || process.getuid() !== 0) return;
   if (overlayOpen || overlayBusy) return; /* (it would close it) */
   luna(SYSUI + '/launch', {
     appId: OVERLAY_ID, main: overlayMain(), windowType: '_WEBOS_SYSTEM_UI_TYPE_OVERLAY', defaultWindowType: 'overlay',
     params: { preload: true }
   }).then((r) => log('control center overlay: preloaded', r && r.returnValue === false ? r.errorText : ''));
 }
-if (!process.env.HOMEPLUS_PREVIEW) setTimeout(preloadOverlay, 20000);
+const preloadTimer = !process.env.HOMEPLUS_PREVIEW ? setTimeout(preloadOverlay, 20000) : null;
 
 function closeOverlay() {
   overlayGen++; /* also one still on its way */
@@ -1129,26 +1139,66 @@ function listen(req, res) {
   res.on('close', done);
 }
 
-function dropElevation() {
+const ELEVATION_ROOT = process.env.HOMEPLUS_ELEVATION_DIR || '/var/luna-service2-dev'; /* tests: elsewhere */
+
+function dropElevation(ids = [NATIVE_ID, OLD_ID]) {
   // Homebrew Channel's elevation leaves per-service files under /var/luna-service2-dev
-  const root = '/var/luna-service2-dev';
   let n = 0;
   try {
-    for (const dir of fs.readdirSync(root)) {
-      const d = path.join(root, dir);
+    for (const dir of fs.readdirSync(ELEVATION_ROOT)) {
+      const d = path.join(ELEVATION_ROOT, dir);
       if (!fs.statSync(d).isDirectory()) continue;
       for (const f of fs.readdirSync(d)) {
-        if (f.startsWith(NATIVE_ID) || f.startsWith(OLD_ID)) { remove.rmSync(path.join(d, f), { force: true }); n++; }
+        if (ids.some((id) => f.startsWith(id))) { remove.rmSync(path.join(d, f), { force: true }); n++; }
       }
     }
   } catch (e) { /* not elevated this way */ }
   return n;
 }
 
+function stopBackgroundSetup() {
+  clearTimeout(homeModeTimer);
+  clearTimeout(bootScriptTimer);
+  clearTimeout(preloadTimer);
+  clearTimeout(bindsTimer);
+  clearTimeout(bindsRetryTimer);
+  if (bindsWatcher) {
+    try { bindsWatcher.close(); } catch (e) { /* closed */ }
+    bindsWatcher = null;
+  }
+}
+
+async function finishUninstall() {
+  if (lastForeground === NATIVE_ID) await luna(APPMGR + '/launch', { id: LG_HOME });
+  await luna(APPMGR + '/closeByAppId', { id: NATIVE_ID });
+  // Remove the package while still elevated: dropping our own elevation files and calling
+  // ls-control scan-services beforehand revokes our permission to call dev/remove.
+  const r = await luna('luna://com.webos.appInstallService/dev/remove', { id: NATIVE_ID });
+  log('uninstall: remove package', r && r.returnValue === false ? r.errorText : 'requested');
+  if (r && r.returnValue === false) return;
+  const manifest = path.join(APP_DIR, 'appinfo.json');
+  const waitMs = Number(process.env.HOMEPLUS_UNINSTALL_WAIT_MS) || 15000;
+  const pollMs = Number(process.env.HOMEPLUS_UNINSTALL_POLL_MS) || 250;
+  const until = Date.now() + waitMs;
+  while (fs.existsSync(manifest) && Date.now() < until) {
+    await new Promise((done) => setTimeout(done, pollMs).unref());
+  }
+  if (!fs.existsSync(manifest)) {
+    const left = dropElevation([NATIVE_ID, OLD_ID]);
+    if (left) {
+      await run('ls-control', ['scan-services']);
+      log('uninstall: cleaned up leftover elevation files:', left);
+    }
+  }
+}
+
 async function uninstall() {
   const steps = {};
   await systemHome.remove(); // failure to restore Home must stop removal, not strand the Home button
   steps.defaultHome = true;
+  uninstalling = true;
+  clearWake();
+  stopBackgroundSetup();
   await unmountRedirect().catch(() => {});
   steps.keyFilter = await keyFilter.remove().catch((e) => e.message); /* (out of the compositor's list; a reboot would do it too) */
   try {
@@ -1160,14 +1210,14 @@ async function uninstall() {
     Object.keys(KEY_SCRIPTS).forEach((f) => remove.rmSync(f, { force: true }));
   } catch (e) { steps.inputhookBinds = e.message; }
   try { remove.rmSync(path.dirname(findConfigPath()), { recursive: true, force: true }); steps.settings = true; } catch (e) { steps.settings = e.message; }
-  steps.elevationFiles = dropElevation();
+  // Only drop the older package's elevation files now; our own stay until dev/remove has run.
+  steps.elevationFiles = dropElevation([OLD_ID]);
   log('uninstall:', steps);
   // removing the package stops this service, so it goes last, after the reply is sent
-  setTimeout(async () => {
-    await run('ls-control', ['scan-services']);
-    const r = await luna('luna://com.webos.appInstallService/dev/remove', { id: NATIVE_ID });
-    log('uninstall: remove package', r && r.returnValue === false ? r.errorText : 'requested');
-  }, 800);
+  const delay = process.env.HOMEPLUS_UNINSTALL_DELAY_MS === undefined ? 800 : Number(process.env.HOMEPLUS_UNINSTALL_DELAY_MS);
+  setTimeout(() => {
+    finishUninstall().catch((e) => log('uninstall: finish failed:', e.message));
+  }, Number.isFinite(delay) ? delay : 800).unref();
   return steps;
 }
 
@@ -1187,6 +1237,7 @@ function saveRecents() {
 }
 
 async function onForeground(appId) {
+  if (uninstalling) return;
   maybeHomeAfterWake(appId);
   if (!appId || appId === lastForeground) return;
   log('foreground', lastForeground || '-', '->', appId);
@@ -1200,8 +1251,7 @@ async function onForeground(appId) {
   const target = homeTarget(cfg);
   if (appId === target) takeoverLanded = true;
   if (cfg.defaultHomeEnabled) return; // system Home handles Home; an explicit LG Home launch stays usable
-  if (cfg.homeOverride === false) return;
-  if (homeMode(cfg) === 'chooser') return; // LG Home in front is what the owner chose in Home Chooser, or opened
+  if (['off', 'chooser'].includes(homeMode(cfg))) return; // Home button left alone (fresh install, turned off, removed, or Home Chooser's)
   if (!homeApps(cfg).includes(appId)) return;
   if (redirectTarget) return; // the no-flash page already opens Home+
   await takeover(target, '');
@@ -1212,6 +1262,7 @@ function homeApps(cfg) {
 }
 
 async function takeover(target, why) {
+  if (uninstalling) return;
   // If the launcher never came up after a takeover moments ago, don't keep retrying.
   if (!takeoverLanded && Date.now() - lastTakeover < 3000) return;
   lastTakeover = Date.now();
@@ -1267,7 +1318,7 @@ function wakeFallback(appId, cfg) {
 }
 
 function maybeHomeAfterWake(appId) {
-  if (!wakeUntil || !tvOn) return;
+  if (uninstalling || !wakeUntil || !tvOn) return;
   if (Date.now() > wakeUntil) return clearWake();
   const cfg = readConfig();
   if (/^com\.webos\.app\.hdmi[0-9]+$/.exec(appId)) {
@@ -1315,7 +1366,7 @@ function homeAfterQuit() {
   const target = homeTarget(cfg);
   if (left === target && !tvOn) return; /* standby still needs the recent Home+ foreground */
   emptied.app = '';
-  if (left === target || homeApps(cfg).includes(left) || cfg.homeOverride === false || homeMode(cfg) === 'chooser' || redirectTarget || !tvOn) return;
+  if (uninstalling || left === target || homeApps(cfg).includes(left) || ['off', 'chooser'].includes(homeMode(cfg)) || redirectTarget || !tvOn) return;
   for (const [id, at] of coming) if (id !== target && now - at < 10000) return; /* (it'll be in front) */
   takeover(target, ` (${left} quit)`).catch((e) => log('home takeover failed', e.message));
 }
@@ -1391,7 +1442,7 @@ function watchPower() {
           (!lastForeground && emptied.app === target && Date.now() - emptied.at < 2000);
         clearWake();
       }
-      if (!tvOn || !['Active Standby', 'Suspend', 'Power Off'].includes(previous)) return;
+      if (uninstalling || !tvOn || !['Active Standby', 'Suspend', 'Power Off'].includes(previous)) return;
       log('power wake', previous, '-> Active');
       const fromHome = homeBeforeStandby, cfg = readConfig();
       homeBeforeStandby = false;
