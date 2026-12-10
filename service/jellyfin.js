@@ -202,6 +202,9 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
     let background = '';
     if (it.BackdropImageTags && it.BackdropImageTags.length) background = img(it.Id, 'Backdrop', 1920, it.BackdropImageTags[0]);
     else if (it.ParentBackdropItemId) background = img(it.ParentBackdropItemId, 'Backdrop', 1920, (it.ParentBackdropImageTags || [])[0]);
+    else if (ep && tags.Primary) background = img(it.Id, 'Primary', 1920, tags.Primary);
+    else if (tags.Thumb) background = img(it.Id, 'Thumb', 1920, tags.Thumb);
+    else if (it.ParentThumbItemId) background = img(it.ParentThumbItemId, 'Thumb', 1920, it.ParentThumbImageTag);
     // the 16:9 card: an episode's own still, else a landscape thumb, else the backdrop
     let thumbnail = '';
     if (ep && tags.Primary) thumbnail = img(it.Id, 'Primary', 480, tags.Primary);

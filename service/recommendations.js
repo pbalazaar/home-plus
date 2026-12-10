@@ -11,6 +11,30 @@ const ROWS_MS = 60 * 1000;
 const METHOD_WAIT_MS = 2500;
 const DETAIL_WAIT_MS = 3000;
 
+function imageUrl(img) {
+  if (!img) return '';
+  return typeof img === 'string' ? img.trim() : typeof img.url === 'string' ? img.url.trim() : '';
+}
+
+function imageArea(img) {
+  if (!img || typeof img !== 'object') return 0;
+  const w = Number(img.width) || 0, h = Number(img.height) || 0;
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+// LG Home cards supply a small thumbnail in image (~390x219) and a higher-resolution
+// asset in image_4k (~960x540+); prefer the largest known size, defaulting to image_4k.
+function cardImage(c) {
+  const choices = [c.image_4k, c.image]
+    .map((img) => ({ url: imageUrl(img), area: imageArea(img) }))
+    .filter((x) => x.url);
+  if (!choices.length) return '';
+  if (choices.length > 1 && choices[0].area > 0 && choices[1].area > 0) {
+    return choices[1].area > choices[0].area ? choices[1].url : choices[0].url;
+  }
+  return choices[0].url;
+}
+
 function within(promise, timeout, fallback) {
   let timer;
   return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), timeout); })])
@@ -72,7 +96,7 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
     return { kind: 'recommendations', provider: '', items: await Promise.all(items.map(async (c) => {
       const id = itemId(appId, c.titleText);
       const info = detailsEnabled ? await within(tmdb.detailsByTitle(c.titleText, appTitle), DETAIL_WAIT_MS, null) : null;
-      const picture = (c.image && c.image.url) || (c.image_4k && c.image_4k.url) || '';
+      const picture = cardImage(c);
       return Object.assign({
         // Namesakes open the app: a refreshed link cannot identify which title was shown.
         id: links.get(id).size === 1 ? id : id.replace('rec:', 'app:'),

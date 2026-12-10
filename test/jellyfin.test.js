@@ -79,6 +79,8 @@ test('jellyfin: what you\'re partway through, then the next episodes, without re
   assert.equal(movie.remainingMin, 75);
   assert.equal(movie.logo, `${server.base}/Items/m1/Images/Logo?maxWidth=500&quality=85&tag=lg2&api_key=tok`);
   assert.equal(movie.thumbnail, `${server.base}/Items/m1/Images/Thumb?maxWidth=480&quality=85&tag=th2&api_key=tok`);
+  assert.equal(items[2].background, `${server.base}/Items/e2/Images/Primary?maxWidth=1920&quality=85&tag=p2&api_key=tok`,
+    'episodes without a backdrop still request a high-res hero image instead of falling back to the 480px thumbnail');
 });
 
 test('jellyfin: found on the network, a server answering from this TV, or not as a web server, isn\'t taken', async (t) => {

@@ -31,7 +31,7 @@ test('provider recommendations keep title IDs private and launch the selected ti
   assert.equal(shelf.items[0].name, 'Crystal Lake');
   assert.deepEqual(lookups, [['Crystal Lake', 'Stan']]);
   assert.equal(shelf.items[0].genre, 'Horror');
-  assert.equal(shelf.items[0].background, 'https://example.com/card.jpg');
+  assert.equal(shelf.items[0].background, 'https://example.com/card-4k.jpg');
   assert.match(shelf.items[0].id, /^rec:[0-9a-f]{40}$/);
   assert.equal(JSON.stringify(shelf).includes('186547'), false, 'provider content IDs stay in the service');
   const plain = await recommendations.featured('stan.webos2', 'Stan', false);
@@ -114,4 +114,31 @@ test('slow TMDB metadata does not hold an app recommendation shelf', async () =>
   assert.equal(shelf.items[0].name, 'A title');
   assert.equal(shelf.items[0].overview, '');
   assert.ok(Date.now() - started < 5000, 'the app title remains available while TMDB is slow');
+});
+
+test('recommendations prefer image_4k or larger dimensions, and TMDB backdrops when available', async () => {
+  const rows = [{ launchPointId: 'netflix_default', contents: [
+    { type: 'content', titleText: 'Has 4K', image: { url: 'https://example.com/small.jpg' },
+      image_4k: { url: 'https://example.com/large.jpg' }, onClick: { targetAppId: 'netflix', contentId: '1' } },
+    { type: 'content', titleText: 'Only Standard', image: { url: 'https://example.com/only.jpg' },
+      onClick: { targetAppId: 'netflix', contentId: '2' } },
+    { type: 'content', titleText: 'Explicit Sizes', image: { url: 'https://example.com/big-image.jpg', width: 1280, height: 720 },
+      image_4k: { url: 'https://example.com/small-4k.jpg', width: 480, height: 270 }, onClick: { targetAppId: 'netflix', contentId: '3' } },
+    { type: 'content', titleText: 'TMDB Match', image: { url: 'https://example.com/small2.jpg' },
+      image_4k: { url: 'https://example.com/4k2.jpg' }, onClick: { targetAppId: 'netflix', contentId: '4' } }
+  ] }];
+  const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: rows }
+    : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
+  const recommendations = createRecommendations({
+    luna,
+    tmdb: { detailsByTitle: async (title) => title === 'TMDB Match' ? { background: 'https://image.tmdb.org/t/p/w1280/match.jpg' } : null },
+    log: () => {}
+  });
+  const shelf = await recommendations.featured('netflix', 'Netflix');
+  assert.deepEqual(shelf.items.map((it) => it.background), [
+    'https://example.com/large.jpg',
+    'https://example.com/only.jpg',
+    'https://example.com/big-image.jpg',
+    'https://image.tmdb.org/t/p/w1280/match.jpg'
+  ]);
 });

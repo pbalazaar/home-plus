@@ -2331,8 +2331,9 @@ function toItem(li) {
   const duration = st.duration || 0;
   const offset = st.timeOffset || 0;
   // Full-screen hero gets the large artwork; the small cards only need medium.
-  const background = li.background || (imdb ? `${META}/background/large/${id}/img` : '');
-  const thumbnail = imdb ? `${META}/background/medium/${id}/img` : (li.background || li.poster || '');
+  const largeMeta = (u) => String(u || '').replace(/^https:\/\/images\.metahub\.space\/(background|poster)\/(?:small|medium)\//, `${META}/$1/large/`);
+  const background = largeMeta(li.background) || (imdb ? `${META}/background/large/${id}/img` : '');
+  const thumbnail = imdb ? `${META}/background/medium/${id}/img` : (largeMeta(li.background) || largeMeta(li.poster) || '');
   return {
     id,
     type: li.type,

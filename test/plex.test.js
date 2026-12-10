@@ -9,6 +9,8 @@ const EPISODE = { ratingKey: '101', type: 'episode', title: 'North Wind', grandp
   lastViewedAt: 1760990000, Image: [{ type: 'clearLogo', url: '/library/metadata/100/clearLogo/1' }] };
 const MOVIE = { ratingKey: '202', type: 'movie', title: 'Paper Planes', viewOffset: 30 * 60000, duration: 120 * 60000,
   thumb: '/library/metadata/202/thumb', art: '/library/metadata/202/art' };
+const NO_ART = { ratingKey: '303', type: 'episode', title: 'Calm', grandparentTitle: 'Still Water', parentIndex: 1, index: 1,
+  viewOffset: 5 * 60000, duration: 30 * 60000, thumb: '/library/metadata/303/thumb' };
 
 /* plex.tv, clients.plex.tv and two Plex servers ("Mine" under /mine, a friend's under /friend), all here */
 let server, mode, deadUrl;
@@ -30,7 +32,7 @@ test.before(async () => {
     if (p === '/mine/identity' || p === '/friend/identity') return { json: { MediaContainer: {} } };
     if (mode.down) return { status: 500, json: {} };
     if (mode.expired || req.headers['x-plex-token'] !== 'srv') return { status: 401, json: {} };
-    if (p === '/mine/hubs/continueWatching') return mode.oldServer ? { status: 404, json: {} } : { json: { MediaContainer: { Hub: [{ Metadata: [EPISODE, MOVIE] }] } } };
+    if (p === '/mine/hubs/continueWatching') return mode.oldServer ? { status: 404, json: {} } : { json: { MediaContainer: { Hub: [{ Metadata: mode.noArt ? [NO_ART] : [EPISODE, MOVIE] }] } } };
     if (p === '/mine/library/onDeck') return { json: { MediaContainer: { Metadata: [EPISODE] } } };
     return null;
   });
@@ -63,6 +65,13 @@ test('plex: the server\'s Continue Watching, pictures through its transcoder, an
   assert.equal(movie.type, 'movie');
   assert.equal(movie.remainingMin, 90);
   assert.equal(movie.logo, '');
+});
+
+test('plex: items without backdrop art still request a 1080p hero image from their thumb', async () => {
+  mode.noArt = true;
+  const { plex } = makePlex(signedIn());
+  const [ep] = await plex.items();
+  assert.equal(ep.background, `${server.base}/mine/photo/:/transcode?width=1920&height=1080&minSize=1&upscale=1&url=${encodeURIComponent(NO_ART.thumb)}&X-Plex-Token=srv`);
 });
 
 test('plex: older servers use On Deck', async () => {

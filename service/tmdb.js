@@ -63,8 +63,8 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
     if (!providersBuilding) {
       providersBuilding = (async () => {
         const seen = new Map();
-        for (const kind of ['tv', 'movie']) {
-          const r = await get(`/watch/providers/${kind}`, { watch_region: reg });
+        const responses = await Promise.all(['tv', 'movie'].map((kind) => get(`/watch/providers/${kind}`, { watch_region: reg })));
+        for (const r of responses) {
           if (r.status !== 200 || !r.json) throw new Error(`TMDB didn't list the streaming services (${r.status})`);
           for (const p of r.json.results || []) {
             if (seen.has(p.provider_id)) continue;
@@ -313,6 +313,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
     if (c && Date.now() - c.at < LIST_MS) return c.value;
     if (!titleBuilding.has(cacheId)) {
       titleBuilding.set(cacheId, (async () => {
+        if (providerTitle) loadProviders().catch(() => {}); /* warm in parallel with search so availability fits DETAIL_WAIT_MS */
         const r = await get('/search/multi', { query: title, include_adult: 'false', language: 'en-US', page: 1 });
         if (r.status !== 200 || !r.json) throw new Error(`TMDB search failed (${r.status})`);
         const choices = (r.json.results || []).filter((m) => (m.media_type === 'tv' || m.media_type === 'movie') &&
@@ -329,7 +330,8 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
           m = await providerMatch(choices.filter((c) => plausibleAlias(c, titleVariants(title))), providerTitle, reg);
         }
         if (!m) return null;
-        const kind = m.media_type, names = await genres();
+        const kind = m.media_type;
+        const [names, logo] = await Promise.all([genres(), logoFor(kind, m.id)]);
         return {
           type: kind === 'tv' ? 'series' : 'movie',
           genre: (Array.isArray(m.genre_ids) ? m.genre_ids : []).map((g) => names[kind].get(g)).filter(Boolean)[0] || '',
@@ -337,7 +339,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
           rating: Number(m.vote_average) > 0 && Number(m.vote_average) <= 10 ? Math.round(Number(m.vote_average) * 10) / 10 : 0,
           overview: String(m.overview || '').replace(/\s+/g, ' ').trim(),
           background: m.backdrop_path ? `${IMG}/w1280${m.backdrop_path}` : '',
-          logo: (await logoFor(kind, m.id)) || ''
+          logo: logo || ''
         };
       })().then((value) => {
         titleDetails.set(cacheId, { at: Date.now(), value });

@@ -151,7 +151,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
       source: 'plex',
       type: ep ? 'series' : 'movie',
       name: ep ? m.grandparentTitle || m.title : m.title,
-      background: photo(art, 1920, 1080),
+      background: photo(art || m.thumb, 1920, 1080),
       // the 16:9 card: an episode's own still; a movie's thumb is a poster, so its art
       thumbnail: photo(ep ? m.thumb || art : art || m.thumb, 480, 270),
       logo: clear && clear.url ? `${a.url}${clear.url}${clear.url.includes('?') ? '&' : '?'}X-Plex-Token=${a.serverToken}` : '', /* PNG, to keep its transparency */
