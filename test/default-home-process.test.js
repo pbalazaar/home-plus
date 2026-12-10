@@ -53,12 +53,13 @@ function fixture(deadline, quoted) {
     }
   };
 }
-test('independent boot recovery rejects an unfinished trial immediately', { skip: process.platform !== 'linux' }, async () => {
+test('independent boot recovery restores a null Home after an unfinished trial', { skip: process.platform !== 'linux' }, async () => {
   const t = fixture(Date.now() + 120000);
   try {
+    const state = t.read(t.file); state.before.home = null; recovery.atomic(t.file, state);
     const output = await t.start('--start').done; t.detached.push(JSON.parse(output).pid);
     await until(() => !t.read(t.file).active, 7000);
-    assert.deepEqual(t.read(t.model).defaults, { browser: 'changed.browser' });
+    assert.deepEqual(t.read(t.model).defaults, { home: null, browser: 'changed.browser' });
     assert.deepEqual(t.read(t.config), { homeMode: 'watch', homeOverride: false, account: 'keep' });
   } finally { await t.close(); }
 });
