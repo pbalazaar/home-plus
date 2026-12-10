@@ -39,5 +39,8 @@ int text_width(Font *f, float px, const char *utf8);
  * cuts it). With last set, the line ends in an ellipsis if the text goes on. Written to line (cap bytes: a longer line is
  * cut between two characters); returns where the next line starts. */
 const char *text_wrap(Font *f, float px, int w, const char *from, char *line, size_t cap, int last);
+/* Preview's text-places log: hold per-line notes while drawing a wrapped block, then note the block once with its line budget. */
+void text_note_hold(int on);
+void text_note_wrap(const Font *f, float px, int max_w, int max_lines, int cut, const char *utf8);
 
 #endif

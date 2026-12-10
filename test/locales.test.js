@@ -156,7 +156,21 @@ test('locales: the places file keeps Home+\'s texts where they were drawn, and r
     'Inter-Medium.ttf\t31\t600\tSign Out of Jellyfin?',
     'Inter-Medium.ttf\t26\t900\tand enter the code'
   ], 'each once, by its words');
-  assert.deepEqual(placeLines(`# about the file\n${made.lines.join('\n')}\n`)[0], { font: 'Inter-Medium.ttf', size: 24.5, limit: 760, cut: false, words: 'Home Button' });
+  assert.deepEqual(placeLines(`# about the file\n${made.lines.join('\n')}\n`)[0], { font: 'Inter-Medium.ttf', size: 24.5, limit: 760, lines: 0, cut: false, words: 'Home Button' });
+  const wrapped = places([
+    'Inter-Medium.ttf\t26\t900x8\t0\tGo to plex.tv/link\\nand enter the code',
+    'Inter-Medium.ttf\t26\t900x8\t0\tHome+ 1.2.3, set up\\nOff',
+    ''
+  ].join('\n'), DRAWN, '1.2.3');
+  assert.deepEqual(wrapped.cut, []);
+  assert.deepEqual(wrapped.lines, [
+    'Inter-Medium.ttf\t26\t900x8\tGo to plex.tv/link\\nand enter the code',
+    'Inter-Medium.ttf\t26\t900x7\tHome+ 0.0.0, set up',
+    'Inter-Medium.ttf\t26\t900x7\tOff'
+  ], 'wrapped blocks stay whole when matched, or split by paragraph when joined from separate texts');
+  assert.deepEqual(placeLines(wrapped.lines[0])[0], { font: 'Inter-Medium.ttf', size: 26, limit: 900, lines: 8, cut: false, words: 'Go to plex.tv/link\nand enter the code' });
+  const cutWrap = places('Inter-Medium.ttf\t26\t900x2\t1\tTwo lines\\nof words\n', DRAWN, '1.2.3');
+  assert.match(cutWrap.cut[0], /doesn't fit in 2 lines of 900 px/);
   const cut = places('Inter-Medium.ttf\t31\t380\t1\tOpen Home+ at Startup\nInter-Medium.ttf\t31\t380\t0\tOff\n', DRAWN, '1.2.3');
   assert.equal(cut.cut.length, 1);
   assert.match(cut.cut[0], /"Open Home\+ at Startup" is cut where it's drawn: Inter-Medium\.ttf at 31 px has 380 px there/);
@@ -191,6 +205,19 @@ test('locales: a translation is measured where its English is drawn', async () =
   const parts = new Map([...DRAWN.keys()].map((text) => [text, { parts: text === 'Settings' ? ['service'] : ['launcher', 'service'] }]));
   assert.deepEqual(unplaced(where, parts), ['%s · %d', 'Home+ %s, set up', 'Open Home+ at Startup', 'Two lines\nof words', 'of words'],
     'the launcher\'s texts drawn in none of the places (Settings is in one only as a name, and is the service\'s)');
+
+  // Wrapped blocks check total wrapped lines rather than per-line pixel width.
+  const measureWrapped = (lines) => lines.map((l) => {
+    if (l.lines > 0) return l.words.split('\n').reduce((n, p) => n + Math.max(1, Math.ceil([...p].length * 10 / l.limit)), 0);
+    return l.words ? [...l.words].length * 10 + 4 : 0;
+  });
+  const wrappedWhere = 'Inter-Medium.ttf\t26\t100x3\tGo to plex.tv/link\\nand enter the code\n';
+  const checkWrapped = (strings) => checkWidths(wrappedWhere, DRAWN, { tag: 'xx', strings }, measureWrapped).problems;
+  assert.deepEqual(checkWrapped({ 'Go to %s\nand enter the code': 'Open %s\ntype code' }), [], 'fits in 3 wrapped lines');
+  assert.match(checkWrapped({ 'Go to %s\nand enter the code': 'Open %s right now\nand type the long code carefully' })[0],
+    /wraps to 7 lines of 100 px where there's room for 3/);
+  assert.match(checkWrapped({ 'Go to %s\nand enter the code': '在手機上打開 %s 並輸入這組很長的驗證碼即可完成登入' })[0],
+    /wraps to \d+ lines of 100 px where there's room for 3/, 'CJK wrapped lines are estimated at full width');
 });
 
 test('locales: the command checks the sources, and writes the made-up language where it\'s told', (t) => {
