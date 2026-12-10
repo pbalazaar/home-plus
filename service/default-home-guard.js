@@ -8,12 +8,13 @@ const MANAGER = 'luna://com.webos.applicationManager/';
 const SETTINGS = 'luna://com.webos.settingsservice/';
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const validId = (s) => typeof s === 'string' && !!/^[a-zA-Z0-9._-]+$/.exec(s);
+const validHome = (apps) => !own(apps, 'home') || apps.home === null || validId(apps.home);
 
 async function readDefaults(luna) {
   const r = await luna(SETTINGS + 'getSystemSettings', { category: 'general', keys: ['defaultApps'] });
   const apps = r && r.settings && r.settings.defaultApps;
   if (!r || r.returnValue !== true || !apps || typeof apps !== 'object' || Array.isArray(apps) ||
-      (own(apps, 'home') && !validId(apps.home))) throw new Error('Cannot read the default Home setting');
+      !validHome(apps)) throw new Error('Cannot read the default Home setting');
   return Object.assign({}, apps);
 }
 async function accepted(luna, uri, params) {
@@ -23,21 +24,22 @@ async function accepted(luna, uri, params) {
 }
 async function restore(luna, before, stockHome) {
   if (!validId(stockHome)) throw new Error('Invalid original Home app');
+  const explicitHome = validId(before.home);
   let current = await readDefaults(luna);
-  if (own(current, 'home') === own(before, 'home') && current.home === before.home) return { restored: true };
-  if (current.home !== APP && !(current.home === stockHome && !own(before, 'home'))) return { preserved: true };
-  if (own(before, 'home')) {
+  if (current.home === before.home) return { restored: true };
+  if (current.home !== APP && !(current.home === stockHome && !explicitHome)) return { preserved: true };
+  if (explicitHome) {
     await accepted(luna, MANAGER + 'setDefaultApp', { category: 'home', appId: before.home });
-    if ((await readDefaults(luna)).home !== before.home) throw new Error('Previous Home was not restored');
   } else {
     if (current.home === APP) await accepted(luna, MANAGER + 'setDefaultApp', { category: 'home', appId: stockHome });
     current = await readDefaults(luna);
-    if (!own(current, 'home')) return { restored: true };
+    if (current.home === before.home) return { restored: true };
     if (current.home !== stockHome) throw new Error('Home changed during recovery');
-    delete current.home;
+    if (own(before, 'home')) current.home = before.home; // Some TVs represent no override with null.
+    else delete current.home;
     await accepted(luna, SETTINGS + 'setSystemSettings', { category: 'general', settings: { defaultApps: current } });
-    if (own(await readDefaults(luna), 'home')) throw new Error('Trial Home entry was not removed');
   }
+  if ((await readDefaults(luna)).home !== before.home) throw new Error('Previous Home was not restored');
   return { restored: true };
 }
 function syncDir(dir) {
@@ -58,7 +60,7 @@ function load(file) {
   const s = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (s.version !== 1 || typeof s.active !== 'boolean' || !(s.deadline === null || Number.isFinite(s.deadline)) ||
       !validId(s.stockHome) || !s.before || typeof s.before !== 'object' || Array.isArray(s.before) ||
-      (own(s.before, 'home') && !validId(s.before.home)) || typeof s.applicationDir !== 'string' || !path.isAbsolute(s.applicationDir) ||
+      !validHome(s.before) || typeof s.applicationDir !== 'string' || !path.isAbsolute(s.applicationDir) ||
       typeof s.configPath !== 'string' || !path.isAbsolute(s.configPath) || !s.previous || typeof s.previous !== 'object' || Array.isArray(s.previous)) {
     throw new Error('Invalid default Home recovery state');
   }

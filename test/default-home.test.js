@@ -20,6 +20,7 @@ function fixture(flags = {}) {
   const readConfig = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   const writeConfig = (c) => fs.writeFileSync(file, JSON.stringify(c));
   const model = { defaults: flags.absent ? { browser: 'browser' } : { home: LG, browser: 'browser' }, foreground: APP, calls: [] };
+  if (flags.nullHome) model.defaults.home = null;
   const before = Object.assign({}, model.defaults);
   let recovering = false, reads = 0, starts = 0;
   const luna = async (uri, p) => {
@@ -182,35 +183,41 @@ for (const flags of [{ unsupported: true }, { oldProfile: true }, { noCategory: 
     } finally { t.close(); }
   });
 }
-for (const flags of [{ denied: true }, { ignored: true }, { refusedLaunch: true }, { wrongForeground: true }, { noGuard: true }]) {
+for (const flags of [{ denied: true }, { ignored: true }, { refusedLaunch: true }, { wrongForeground: true }, { noGuard: true },
+  { nullHome: true, refusedLaunch: true }]) {
   test('a failed guarded trial restores the exact snapshot: ' + JSON.stringify(flags), async () => {
     const t = fixture(flags);
     try {
-      await assert.rejects(t.home.setEnabled(true));
+      await assert.rejects(t.home.setEnabled(true), flags.refusedLaunch ? /Launch failed/ : undefined);
       assert.deepEqual(t.model.defaults, t.before);
       assert.deepEqual(t.readConfig(), t.initial);
       assert.equal(t.state().active, false);
     } finally { t.close(); }
   });
 }
-test('a successful trial starts from another foreground before resolving the default', async () => {
-  const t = fixture({ absent: true, changeAccount: true });
-  try {
-    await t.home.setEnabled(true);
-    assert.equal(t.model.defaults.home, APP);
-    assert.equal(t.state().deadline, null);
-    assert.equal(t.readConfig().account.token, 'new');
-    assert.equal(t.readConfig().prefs.brightness, 60);
-    const launches = t.model.calls.filter((c) => /\/launch$|\/launchDefaultApp$/.exec(c.uri));
-    assert.equal(launches[0].p.id, LG);
-    assert.equal(launches[1].p.category, 'home');
-    t.model.defaults.browser = 'new.browser';
-    await t.home.setEnabled(false);
-    assert.deepEqual(t.model.defaults, { browser: 'new.browser' });
-    assert.equal(t.readConfig().homeOverride, false);
-    assert.equal(t.readConfig().account.token, 'new');
-  } finally { t.close(); }
-});
+for (const flags of [{ absent: true }, { nullHome: true }]) {
+  test('a successful trial opens the resolver and restores the original unset Home: ' + JSON.stringify(flags), async () => {
+    const t = fixture(Object.assign({ changeAccount: true }, flags));
+    try {
+      assert.equal((await t.home.status()).defaultHomeAvailable, true);
+      await t.home.setEnabled(true);
+      assert.equal(t.model.defaults.home, APP);
+      const state = t.state();
+      assert.equal(state.deadline, null);
+      assert.deepEqual(state.before, t.before);
+      assert.equal(t.readConfig().account.token, 'new');
+      assert.equal(t.readConfig().prefs.brightness, 60);
+      const launches = t.model.calls.filter((c) => /\/launch$|\/launchDefaultApp$/.exec(c.uri));
+      assert.equal(launches[0].p.id, LG);
+      assert.equal(launches[1].p.category, 'home');
+      t.model.defaults.browser = 'new.browser';
+      await t.home.setEnabled(false);
+      assert.deepEqual(t.model.defaults, Object.assign({}, t.before, { browser: 'new.browser' }));
+      assert.equal(t.readConfig().homeOverride, false);
+      assert.equal(t.readConfig().account.token, 'new');
+    } finally { t.close(); }
+  });
+}
 test('another Home chosen during the trial is preserved', async () => {
   const t = fixture({ otherHome: true });
   try {
