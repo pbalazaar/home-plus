@@ -150,9 +150,10 @@ test('words: the phone\'s keys page is in the language in use, with nothing of a
   const was = process.env.HOMEPLUS_KEYS_HOST;
   process.env.HOMEPLUS_KEYS_HOST = '127.0.0.1';
   t.after(() => { if (was === undefined) delete process.env.HOMEPLUS_KEYS_HOST; else process.env.HOMEPLUS_KEYS_HOST = was; });
-  const none = { status: () => ({ configured: false }), setKey: async () => { throw lang.problem('TMDB didn\'t answer (%d)', 500); },
-    setup: () => { throw new Error('YouTube needs the client’s secret too'); } };
-  const page = freshRequire('../service/keys')({ tmdb: none, trakt: none, youtube: none, log: () => {}, emit: () => {} });
+  const none = { status: () => ({ configured: false, serverUrl: '' }), setKey: async () => { throw lang.problem('TMDB didn\'t answer (%d)', 500); },
+    setup: () => { throw new Error('YouTube needs the client’s secret too'); },
+    setServer: () => { throw new Error('The server URL must start with http:// or https://'); } };
+  const page = freshRequire('../service/keys')({ tmdb: none, trakt: none, youtube: none, jellyfin: none, log: () => {}, emit: () => {} });
   t.after(() => page.close());
   const url = (await page.open()).url;
 
@@ -162,16 +163,17 @@ test('words: the phone\'s keys page is in the language in use, with nothing of a
 
   const made = everyText(t);
   lang.use('qps', made.dir);
-  const own = ['Home+', 'TMDB', 'Trakt', 'YouTube', 'developer.trakt.tv/apps', 'http://localhost'];
+  const own = ['Home+', 'TMDB', 'Trakt', 'YouTube', 'Jellyfin', 'developer.trakt.tv/apps', 'http://localhost', 'http://192.168.1.10:8096'];
   const pieces = seen(await fetchPage(url));
   /* a sentence with a link in it comes in pieces: each starts a text, ends one, or is the link's own words */
   assert.deepEqual(pieces.filter((s) => own.indexOf(s) < 0 && !/^‹|›$/.test(s) && !/^(with|as its reply URI, then copy its Client ID\.›)/.test(s)), [], pieces.join(' | '));
   assert.ok(pieces.indexOf('‹Settings → API›') >= 0 && pieces.indexOf('‹Google Cloud console›') >= 0, 'a link\'s words are a text of their own');
   assert.ok(pieces.indexOf('‹Save›') >= 0 && pieces.indexOf('‹not set up›') >= 0);
 
-  const saved = seen(await fetchPage(url, 'tmdbKey=x&youtubeClientId=y'));
+  const saved = seen(await fetchPage(url, 'tmdbKey=x&youtubeClientId=y&jellyfinServer=bad'));
   assert.ok(saved.indexOf('TMDB: ‹TMDB didn\'t answer (500)›') >= 0, saved.join(' | '));
   assert.ok(saved.indexOf('YouTube: ‹YouTube needs the client’s secret too›.') >= 0, saved.join(' | '));
+  assert.ok(saved.indexOf('Jellyfin: ‹The server URL must start with http:// or https://›.') >= 0, saved.join(' | '));
 
   /* a translation is somebody else's text: its markup is shown, not run */
   fs.writeFileSync(path.join(made.dir, 'zz.json'), JSON.stringify({ name: 'Markup', strings: {

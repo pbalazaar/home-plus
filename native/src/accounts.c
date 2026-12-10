@@ -1,5 +1,5 @@
 /* Home+ native: signing in to Stremio, Jellyfin, Plex, Trakt and YouTube, with a code or a QR code, and the keys
- * for TMDB, Trakt and YouTube, pasted on a phone. */
+ * for TMDB, Trakt, YouTube and a manual Jellyfin server address, entered on a phone. */
 #include <stdio.h>
 #include <string.h>
 
@@ -10,6 +10,42 @@ static void signin_close(void)
 {
     if (S.sheet.parent == PAGE_WELCOME) settings_page(PAGE_WELCOME, S.sheet.parent_index);
     else sheet_dismiss();
+}
+
+/* Where a sign-in or keys sheet was opened from (or from its retry prompt): Back and Cancel go back there */
+static void signin_parent(int *parent, int *index)
+{
+    if (S.at_page == PAGE_ACCOUNTS || S.at_page == PAGE_WELCOME) {
+        *parent = S.at_page;
+        *index = S.at_index;
+    } else if (S.sheet.open && S.sheet.page == PAGE_CONFIRM &&
+               (S.sheet.parent == PAGE_ACCOUNTS || S.sheet.parent == PAGE_WELCOME)) {
+        *parent = S.sheet.parent;
+        *index = S.sheet.parent_index;
+    } else {
+        *parent = 0;
+        *index = 0;
+    }
+}
+
+/* Jellyfin couldn't be found or reached: offer the phone page to enter or change its server address */
+static void jellyfin_server_sheet(int not_found)
+{
+    int parent, parent_index;
+    signin_parent(&parent, &parent_index);
+    sheet_open(not_found ? T("No Jellyfin Server Found") : T("Couldn\xE2\x80\x99t Reach Jellyfin"));
+    S.toast_until = SDL_GetTicks(); /* "Looking for your Jellyfin server…": the sheet takes over */
+    sheet_body(not_found
+        ? T("Home+ couldn\xE2\x80\x99t find a Jellyfin server on this network.\n"
+            "You can enter its address from your phone.")
+        : T("Home+ couldn\xE2\x80\x99t connect to your Jellyfin server.\n"
+            "Check that it\xE2\x80\x99s running, or change its address\n"
+            "from your phone."));
+    sheet_add(T("Enter Address on Phone"), ACT_KEYS, SRC_JELLYFIN, 0);
+    sheet_add(T("Try Again"), ACT_MEDIA_LINK, SRC_JELLYFIN, 0);
+    sheet_add(T("Cancel"), ACT_UP, 0, 0);
+    S.sheet.page = PAGE_CONFIRM;
+    S.sheet.parent = parent, S.sheet.parent_index = parent_index;
 }
 
 /* Stremio, Jellyfin and Plex sign-in: the code to show, and whether it was approved */
@@ -30,6 +66,8 @@ void on_media_signin(Result *r)
         if (want_source() == src) rail_request(src);
     } else if (cJSON_IsObject(pend)) {
         if (r->tag == TAG_MEDIA_LINK) { /* the code, big, with where to enter it */
+            int parent, parent_index;
+            signin_parent(&parent, &parent_index);
             char title[64];
             snprintf(title, sizeof title, T("Connect %s"), SRC_NAME[src]);
             sheet_open(title);
@@ -53,16 +91,23 @@ void on_media_signin(Result *r)
             sheet_add(T("Cancel"), ACT_UP, 0, 0);
             S.sheet.page = PAGE_SIGNIN;
             S.signin_for = src;
-            if (S.at_page == PAGE_ACCOUNTS || S.at_page == PAGE_WELCOME) /* Cancel goes back there; from an app's options it closes */
-                S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
+            S.sheet.parent = parent, S.sheet.parent_index = parent_index;
         }
         S.media_poll = SDL_GetTicks() + 3000;
     } else {
         S.media_poll = 0;
         if (code_shown) signin_close();
-        if (err[0]) toast(err, 7000);
-        else if (r->tag == TAG_MEDIA_LINK) toast(T("Couldn\xE2\x80\x99t start the sign-in. Try again."), 5000);
-        else if (code_shown) toast(T("The code expired. Try again."), 5000);
+        if (r->tag == TAG_MEDIA_LINK && src == SRC_JELLYFIN && o && cJSON_IsTrue(cJSON_GetObjectItem(o, "notFound"))) {
+            jellyfin_server_sheet(1);
+        } else if (r->tag == TAG_MEDIA_LINK && src == SRC_JELLYFIN && r->status != 200) {
+            jellyfin_server_sheet(0);
+        } else if (err[0]) {
+            toast(err, 7000);
+        } else if (r->tag == TAG_MEDIA_LINK) {
+            toast(T("Couldn\xE2\x80\x99t start the sign-in. Try again."), 5000);
+        } else if (code_shown) {
+            toast(T("The code expired. Try again."), 5000);
+        }
     }
     cJSON_Delete(o);
 }
@@ -176,10 +221,14 @@ void on_keys(Result *r)
         return;
     }
     cJSON_Delete(o);
-    int parent = S.at_page == PAGE_ACCOUNTS || S.at_page == PAGE_WELCOME ? S.at_page : 0, parent_index = S.at_index;
-    sheet_open(T("Add Keys on Your Phone"));
-    sheet_body(T("Scan this with your phone, on the same network as the TV,\n"
-                 "and paste your keys for TMDB, Trakt or YouTube."));
+    int parent, parent_index;
+    signin_parent(&parent, &parent_index);
+    sheet_open(S.keys_for_jellyfin ? T("Jellyfin Server Address") : T("Add Keys on Your Phone"));
+    sheet_body(S.keys_for_jellyfin
+        ? T("Scan this with your phone, on the same network as the TV,\n"
+            "and enter your Jellyfin server\xE2\x80\x99s address.")
+        : T("Scan this with your phone, on the same network as the TV,\n"
+            "to add keys for TMDB, Trakt, YouTube or a Jellyfin server."));
     S.qr_gen++;
     S.sheet_qr_s = 360;
     net_get_image("/api/keys/qr", TAG_QR, 0, S.qr_gen, 0, 0, 0, PRIO_NOW);
@@ -188,23 +237,26 @@ void on_keys(Result *r)
     S.sheet.parent = parent, S.sheet.parent_index = parent_index;
 }
 
-/* the keys are in (or the page closed): TMDB's popular titles, and Trakt's and YouTube's sign-ins, can go ahead */
+/* the keys are in (or the page closed): TMDB's popular titles, Trakt's, YouTube's and Jellyfin's sign-ins can go ahead */
 void on_keys_status(Result *r)
 {
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     if (!o) return;
     int tmdb = cJSON_IsTrue(cJSON_GetObjectItem(o, "tmdb")), trakt = cJSON_IsTrue(cJSON_GetObjectItem(o, "trakt"));
-    int youtube = cJSON_IsTrue(cJSON_GetObjectItem(o, "youtube"));
+    int youtube = cJSON_IsTrue(cJSON_GetObjectItem(o, "youtube")), jellyfin = cJSON_IsTrue(cJSON_GetObjectItem(o, "jellyfin"));
     cJSON_Delete(o);
+    int had_tmdb = S.tmdb_configured, had_trakt = S.trakt_configured, had_youtube = S.youtube_configured;
     if (tmdb && !S.tmdb_configured) /* just set up: ask again about apps that had nothing */
         for (int i = 0; i < S.napps; i++) if (S.apps[i].feat == 3) S.apps[i].feat = 0;
     S.tmdb_configured = tmdb;
     S.trakt_configured = trakt;
     S.youtube_configured = youtube;
     if (S.sheet.open && S.sheet.page == PAGE_KEYS) {
+        int jf_saved = S.keys_for_jellyfin && jellyfin && tmdb == had_tmdb && trakt == had_trakt && youtube == had_youtube;
+        S.keys_for_jellyfin = 0;
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index); /* its row says so now */
         else sheet_dismiss();
-        toast(T("Keys saved"), 3000);
+        toast(jf_saved ? T("Jellyfin server saved") : T("Keys saved"), 3000);
     }
 }
 

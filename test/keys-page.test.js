@@ -62,7 +62,7 @@ test('qr: a link becomes a QR code of the right size, as a PNG', () => {
 });
 
 test('keys: closed until the launcher opens it; then a link with 128 random bits, and its QR code', async () => {
-  assert.deepEqual((await call('GET', '/api/keys')).json, { open: false, url: '', tmdb: false, trakt: false, youtube: false });
+  assert.deepEqual((await call('GET', '/api/keys')).json, { open: false, url: '', tmdb: false, trakt: false, youtube: false, jellyfin: false });
   assert.equal((await call('GET', '/api/keys/qr')).status, 404);
   assert.equal((await call('POST', '/api/keys/open', { auth: false })).status, 403, 'only the launcher opens it');
   const st = (await call('POST', '/api/keys/open')).json;
@@ -78,9 +78,10 @@ test('keys: closed until the launcher opens it; then a link with 128 random bits
   assert.match(page.html, /name="traktClientSecret"/);
   assert.match(page.html, /name="youtubeClientId"/);
   assert.match(page.html, /name="youtubeClientSecret"/);
+  assert.match(page.html, /name="jellyfinServer"/);
 });
 
-test('keys: a key TMDB turns down, a Trakt Secret without an ID, or a YouTube client that isn\'t Google\'s or has no secret, isn\'t kept, and the page stays open', async () => {
+test('keys: a key TMDB turns down, a Trakt Secret without an ID, an invalid YouTube client, or a bad Jellyfin URL isn\'t kept, and the page stays open', async () => {
   const { url } = (await call('GET', '/api/keys')).json;
   let r = await fetchPage(url, { tmdbKey: 'bad' });
   assert.match(r.html, /TMDB didn(&#39;|')t accept that key/);
@@ -90,19 +91,25 @@ test('keys: a key TMDB turns down, a Trakt Secret without an ID, or a YouTube cl
   assert.match(r.html, /YouTube: That isn(&#39;|’)t a Google OAuth Client ID/);
   r = await fetchPage(url, { youtubeClientId: '123-abc.apps.googleusercontent.com' });
   assert.match(r.html, /YouTube needs the client(&#39;|’)s secret too/);
+  r = await fetchPage(url, { jellyfinServer: '192.168.1.10:8096' });
+  assert.match(r.html, /Jellyfin: The server URL must start with http:\/\/ or https:\/\//);
+  r = await fetchPage(url, { jellyfinServer: 'http://' });
+  assert.match(r.html, /Jellyfin: That doesn(&#39;|’)t look like a valid server URL/);
   r = await fetchPage(url, {});
   assert.match(r.html, /Nothing to save/);
-  assert.deepEqual((await call('GET', '/api/keys')).json, { open: true, url, tmdb: false, trakt: false, youtube: false });
+  assert.deepEqual((await call('GET', '/api/keys')).json, { open: true, url, tmdb: false, trakt: false, youtube: false, jellyfin: false });
 });
 
 test('keys: saved, the launcher hears of it, and the link stops working', async () => {
   const { url } = (await call('GET', '/api/keys')).json;
   const waiting = call('GET', '/api/events');
   const r = await fetchPage(url, { tmdbKey: ' good-key ', traktClientId: 'id<script>',
-    youtubeClientId: ' 123-abc.apps.googleusercontent.com ', youtubeClientSecret: ' GOCSPX-secret ' });
+    youtubeClientId: ' 123-abc.apps.googleusercontent.com ', youtubeClientSecret: ' GOCSPX-secret ',
+    jellyfinServer: ' HTTP://192.168.1.10:8096/ ' });
   assert.match(r.html, /TMDB key saved/);
   assert.match(r.html, /Trakt saved/);
   assert.match(r.html, /YouTube saved/);
+  assert.match(r.html, /Jellyfin server saved/);
   assert.ok(!r.html.toLowerCase().includes('<script'), 'what was pasted isn\'t put in the page');
   assert.deepEqual((await waiting).json, { events: ['keys'] });
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config', 'config.json'), 'utf8'));
@@ -111,8 +118,9 @@ test('keys: saved, the launcher hears of it, and the link stops working', async 
   assert.equal(cfg.traktClientSecret, '');
   assert.equal(cfg.youtubeClientId, '123-abc.apps.googleusercontent.com');
   assert.equal(cfg.youtubeClientSecret, 'GOCSPX-secret');
+  assert.equal(cfg.jellyfinServer, 'http://192.168.1.10:8096');
   await new Promise((res) => setTimeout(res, 800));
-  assert.deepEqual((await call('GET', '/api/keys')).json, { open: false, url: '', tmdb: true, trakt: true, youtube: true });
+  assert.deepEqual((await call('GET', '/api/keys')).json, { open: false, url: '', tmdb: true, trakt: true, youtube: true, jellyfin: true });
   await assert.rejects(fetchPage(url), 'closed');
 });
 

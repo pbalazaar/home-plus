@@ -16,7 +16,7 @@
 
 const crypto = require('crypto');
 const dgram = require('dgram');
-const { tr } = require('./lang');
+const { tr, tn } = require('./lang');
 const { requestJSON, onThisTV } = require('./net');
 const { URL } = require('url');
 
@@ -31,6 +31,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 module.exports = function createJellyfin({ readConfig, writeConfig, log, version }) {
   let pending = null; // { code, secret, url, name, expires_at }
   let error = '';
+  let notFound = false;
   let pollTimer = null;
   let cache = { at: 0, items: null };
 
@@ -92,12 +93,15 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
 
   function status() {
     const a = account();
+    const cfg = readConfig();
     if (pending && Date.now() > pending.expires_at) pending = null;
     return {
       connected: !!(a && a.token),
       server: a ? a.name : '',
       user: a ? a.user : '',
+      serverUrl: cfg.jellyfinServer || '',
       pending: pending ? { code: pending.code, server: pending.name } : null,
+      notFound,
       error
     };
   }
@@ -115,6 +119,7 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
   // Finds the server, asks it for a Quick Connect code, then waits for approval.
   async function startLink() {
     error = '';
+    notFound = false;
     const cfg = readConfig();
     let server = cfg.jellyfinServer ? { url: cfg.jellyfinServer, name: 'Jellyfin' } : null;
     if (!server) {
@@ -123,6 +128,7 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
       server = found[0] || null;
     }
     if (!server) {
+      notFound = true;
       error = tr('No Jellyfin server found on this network.');
       return status();
     }
@@ -165,11 +171,20 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
   // A server Home+ can't find on its own (another network, or a reverse proxy).
   function setServer(url) {
     const cfg = readConfig();
-    const u = String(url || '').trim().replace(/\/+$/, '');
-    if (u && !/^https?:\/\//.test(u)) throw new Error('the server URL must start with http:// or https://');
+    let u = String(url || '').trim();
+    if (u) {
+      u = u.replace(/^https?:\/\//i, (s) => s.toLowerCase());
+      if (!/^https?:\/\//.test(u)) throw new Error(tn('The server URL must start with http:// or https://'));
+      let parsed;
+      try { parsed = new URL(u); } catch (e) { parsed = null; }
+      if (!parsed || !parsed.hostname) throw new Error(tn('That doesn’t look like a valid server URL'));
+      u = u.replace(/\/+$/, '');
+    }
     if (u) cfg.jellyfinServer = u;
     else delete cfg.jellyfinServer;
     writeConfig(cfg);
+    error = '';
+    notFound = false;
     return status();
   }
 
@@ -179,6 +194,7 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
     writeConfig(cfg);
     pending = null;
     error = '';
+    notFound = false;
     cache = { at: 0, items: null };
   }
 

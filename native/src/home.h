@@ -323,6 +323,7 @@ typedef struct {
     int cc_blur_video, piccap; /* Settings -> Control Center: Blur Over Video (over other apps, with PicCap installed) */
     Uint32 trakt_poll; /* while showing a Trakt code: next status check */
     int youtube_configured, youtube_connected; /* YouTube: its Google client is in (the keys page), signed in */
+    int keys_for_jellyfin; /* the phone page was opened to enter a Jellyfin server address */
     Uint32 youtube_poll; /* while showing Google's code: next status check */
     /* Stremio Origin (origin.c): Home+ is paired with it; it was asked for a code (Home+ asks for it when it's back),
      * at origin_asked_at; the card whose Play From Beginning asked, played from its start once they're paired; the

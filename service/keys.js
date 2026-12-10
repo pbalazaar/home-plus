@@ -1,5 +1,5 @@
-// The keys page: TMDB's key, Trakt's Client ID (and an older app's optional Secret) and a Google client's ID and secret for
-// YouTube (youtube.js), pasted on a phone rather than typed with the remote. The TV shows a QR code (qr.js) for a link to this page, served on the local network
+// The keys page: TMDB's key, Trakt's Client ID (and an older app's optional Secret), a Google client's ID and secret for
+// YouTube (youtube.js), and a manual Jellyfin server URL (jellyfin.js), entered on a phone rather than typed with the remote. The TV shows a QR code (qr.js) for a link to this page, served on the local network
 // while it's asked for: on a port of its own, at a path no one can guess (128 random bits), and only
 // until the keys are saved or KEYS_TTL_MS goes by. The service's own API stays on 127.0.0.1.
 'use strict';
@@ -35,7 +35,7 @@ function links(text, ...parts) {
   return esc(text).replace(/%%|%(?:(\d+)\$)?s/g, (m, num) => (m === '%%' ? '%' : parts[num ? num - 1 : next++]));
 }
 
-function page({ tmdbSet, traktSet, youtubeSet, notes = [], done = false }) {
+function page({ tmdbSet, traktSet, youtubeSet, jellyfinSet, jellyfinUrl = '', notes = [], done = false }) {
   const note = notes.map((n) => `<p class="${n.ok ? 'ok' : 'err'}">${esc(n.text)}</p>`).join('');
   const set = (on) => esc(on ? tr('set up') : tr('not set up'));
   const form = done ? `<p>${esc(tr('You can close this page.'))}</p>` : `
@@ -59,6 +59,10 @@ function page({ tmdbSet, traktSet, youtubeSet, notes = [], done = false }) {
   ${esc(tr('The README\'s YouTube section has every step.'))}</p>
   <label>${esc(tr('Client ID'))}<input name="youtubeClientId" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <label>${esc(tr('Client secret'))}<input name="youtubeClientSecret" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <h2>Jellyfin <span>${set(jellyfinSet)}</span></h2>
+  <p>${esc(tr('Your Jellyfin server\'s address, if Home+ couldn\'t find it on its own.'))}
+  ${links(tr('Include http:// or https:// and the port, such as %s.'), '<code>http://192.168.1.10:8096</code>')}</p>
+  <label>${esc(tr('Server URL'))}<input name="jellyfinServer" inputmode="url" placeholder="${esc(jellyfinUrl || 'http://192.168.1.10:8096')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <p class="small">${esc(tr('Leave a field empty to keep what\'s there.'))}</p>
   <button>${esc(tr('Save'))}</button>
 </form>`;
@@ -80,18 +84,27 @@ function readForm(req) {
     req.on('data', (c) => { if (buf.length < 8192) buf += c; });
     req.on('end', () => {
       const p = new URLSearchParams(buf), o = {};
-      for (const k of ['tmdbKey', 'traktClientId', 'traktClientSecret', 'youtubeClientId', 'youtubeClientSecret']) o[k] = String(p.get(k) || '').trim();
+      for (const k of ['tmdbKey', 'traktClientId', 'traktClientSecret', 'youtubeClientId', 'youtubeClientSecret', 'jellyfinServer']) o[k] = String(p.get(k) || '').trim();
       resolve(o);
     });
   });
 }
 
-module.exports = function createKeysPage({ tmdb, trakt, youtube, log, emit }) {
+module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, log, emit }) {
   let server = null, secret = '', url = '', timer = null;
   const sockets = new Set(); /* Node 16 (the TV's) has no closeAllConnections: a phone's kept-alive one goes too */
 
+  const jellyfinUrl = () => (jellyfin ? jellyfin.status().serverUrl || '' : '');
+
   function status() {
-    return { open: !!server, url, tmdb: tmdb.status().configured, trakt: trakt.status().configured, youtube: youtube.status().configured };
+    return {
+      open: !!server,
+      url,
+      tmdb: tmdb.status().configured,
+      trakt: trakt.status().configured,
+      youtube: youtube.status().configured,
+      jellyfin: !!jellyfinUrl()
+    };
   }
 
   function close() {
@@ -114,7 +127,7 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, log, emit }) {
     const got = Buffer.from(String(req.url || '').split('?')[0]), want = Buffer.from(`/${secret}`);
     if (!secret || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(404, 'Not found');
     const st = status();
-    if (req.method !== 'POST') return send(200, page({ tmdbSet: st.tmdb, traktSet: st.trakt, youtubeSet: st.youtube }));
+    if (req.method !== 'POST') return send(200, page({ tmdbSet: st.tmdb, traktSet: st.trakt, youtubeSet: st.youtube, jellyfinSet: st.jellyfin, jellyfinUrl: jellyfinUrl() }));
     const f = await readForm(req), notes = [];
     let failed = false;
     if (f.tmdbKey) {
@@ -144,7 +157,16 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, log, emit }) {
         notes.push({ ok: false, text: `YouTube: ${shown(e)}.` });
       }
     }
-    if (!notes.length) notes.push({ ok: false, text: tr('Nothing to save: paste a key first.') });
+    if (f.jellyfinServer && jellyfin) {
+      try {
+        jellyfin.setServer(f.jellyfinServer);
+        notes.push({ ok: true, text: tr('Jellyfin server saved. On the TV, sign in from Settings → Accounts → Jellyfin.') });
+      } catch (e) {
+        failed = true;
+        notes.push({ ok: false, text: `Jellyfin: ${shown(e)}.` });
+      }
+    }
+    if (!notes.length) notes.push({ ok: false, text: tr('Nothing to save: fill in a field first.') });
     const saved = notes.some((n) => n.ok);
     if (saved) {
       log('keys page: saved', notes.filter((n) => n.ok).length);
@@ -152,7 +174,7 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, log, emit }) {
     }
     const done = saved && !failed;
     const now = status();
-    send(200, page({ tmdbSet: now.tmdb, traktSet: now.trakt, youtubeSet: now.youtube, notes, done }));
+    send(200, page({ tmdbSet: now.tmdb, traktSet: now.trakt, youtubeSet: now.youtube, jellyfinSet: now.jellyfin, jellyfinUrl: jellyfinUrl(), notes, done }));
     if (done) setTimeout(close, 500); /* the link works once */
   }
 

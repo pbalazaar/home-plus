@@ -206,7 +206,7 @@ Press **Up** to reach the titles, then **OK** on one: the Jellyfin app opens and
 
 Home+ asks your server to tell the app what to play, so the app must be signed in to that server as the same user as Home+ (or Home+ as an admin allowed to control other users). A TV renamed in Jellyfin's dashboard isn't found. If the app can't be reached in time, it stays open and a notification names the title, ready to pick from its Continue Watching.
 
-**A server Home+ can't find** (on another network, or behind a reverse proxy): give it the address over SSH, then sign in as above.
+**A server Home+ can't find** (on another network, or behind a reverse proxy): if Home+ doesn't find it, choose **Enter Address on Phone** to scan a QR code and enter the server URL from your phone (or open the same page from **Settings → Accounts → TMDB**). You can also set it over SSH, then sign in as above.
 
 ```sh
 luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/jellyfinServer '{"url":"https://jellyfin.example.com"}'

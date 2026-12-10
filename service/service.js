@@ -1838,8 +1838,13 @@ async function tvRegion() {
 }
 const tmdb = require('./tmdb')({ readConfig, writeConfig, log, region: tvRegion });
 const recommendations = require('./recommendations')({ luna, tmdb, log });
-// TMDB's key, and Trakt's and YouTube's clients, pasted on a phone: a page on the local network while the launcher shows its QR code
-const keysPage = require('./keys')({ tmdb, trakt, youtube, log, emit });
+// Media servers: each one's Continue Watching shows in its own app's Top Shelf.
+const media = {
+  jellyfin: require('./jellyfin')({ readConfig, writeConfig, log, version: pkg.version }),
+  plex: require('./plex')({ readConfig, writeConfig, log, version: pkg.version })
+};
+// TMDB's key, Trakt's and YouTube's clients, and a manual Jellyfin server address, entered on a phone: a page on the local network while the launcher shows its QR code
+const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, log, emit });
 const about = require('./about')({ version: pkg.version });
 const ambient = require('./ambient')({ luna, log });
 const control = require('./control')({ luna, log, readConfig, writeConfig, extra: ambient }); /* the Control Center's TV controls, and ambient light (HyperHDR, PicCap) */
@@ -1861,11 +1866,6 @@ async function apiFeatured(id) {
     await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
   return { kind: f.kind, provider: f.provider, items: f.items.map((it) => Object.assign({}, it, { background: proxied(it.background), logo: proxied(it.logo) })) };
 }
-// Media servers: each one's Continue Watching shows in its own app's Top Shelf.
-const media = {
-  jellyfin: require('./jellyfin')({ readConfig, writeConfig, log, version: pkg.version }),
-  plex: require('./plex')({ readConfig, writeConfig, log, version: pkg.version })
-};
 
 // Continue Watching from every connected source: Stremio's library and Trakt's
 // paused playback, newest first. Stremio scrobbles to Trakt too, so the same

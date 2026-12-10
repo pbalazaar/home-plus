@@ -230,7 +230,7 @@ void run_action(Action act, int arg, const char *id)
         toast(wait, 6000);
         net_post(path, "{}", TAG_MEDIA_LINK);
         S.media_poll_src = arg;
-        settings_again();
+        if (S.at_page != PAGE_CONFIRM) settings_again();
         break;
     }
     case ACT_MEDIA_UNLINK: {
@@ -291,9 +291,10 @@ void run_action(Action act, int arg, const char *id)
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index);
         else sheet_dismiss();
         break;
-    case ACT_KEYS: /* TMDB's, Trakt's and YouTube's keys, pasted on a phone: the service opens a page for it, its link a QR code */
+    case ACT_KEYS: /* TMDB's, Trakt's, YouTube's keys and Jellyfin's server address, entered on a phone: the service opens a page for it, its link a QR code */
+        S.keys_for_jellyfin = arg == SRC_JELLYFIN;
         net_post("/api/keys/open", "{}", TAG_KEYS);
-        settings_again();
+        if (S.at_page != PAGE_CONFIRM) settings_again();
         break;
     case ACT_ACCESSIBILITY:
         settings_page(PAGE_ACCESS, 0);

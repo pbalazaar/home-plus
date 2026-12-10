@@ -161,13 +161,38 @@ test('jellyfin: signing out ends the session on the server too', async () => {
   assert.equal(store.get().jellyfin, undefined);
 });
 
-test('jellyfin: a server address must be http or https', () => {
+test('jellyfin: a server address must be a valid http or https URL', () => {
   const { jf, store } = makeJellyfin({});
   assert.throws(() => jf.setServer('ftp://host'), /http/);
-  jf.setServer('http://host:8096/');
+  assert.throws(() => jf.setServer('http://'), /valid server URL/);
+  jf.setServer('  HTTP://host:8096/  ');
   assert.equal(store.get().jellyfinServer, 'http://host:8096');
+  assert.equal(jf.status().serverUrl, 'http://host:8096');
+  assert.equal(jf.status().notFound, false);
   jf.setServer('');
   assert.equal(store.get().jellyfinServer, undefined);
+  assert.equal(jf.status().serverUrl, '');
+});
+
+test('jellyfin: discovery finding nothing marks notFound until a server URL is set', async (t) => {
+  t.mock.method(dgram, 'createSocket', () => {
+    const sock = new EventEmitter();
+    sock.bind = (cb) => setImmediate(cb);
+    sock.setBroadcast = () => {};
+    sock.send = () => {};
+    sock.close = () => {};
+    return sock;
+  });
+  const realSetTimeout = global.setTimeout;
+  t.mock.method(global, 'setTimeout', (fn, ms, ...args) => realSetTimeout(fn, ms === 2500 ? 10 : ms, ...args));
+  const { jf } = makeJellyfin({});
+  const st = await jf.startLink();
+  assert.equal(st.notFound, true);
+  assert.match(st.error, /No Jellyfin server found/);
+  const updated = jf.setServer('https://jellyfin.example.com/');
+  assert.equal(updated.notFound, false);
+  assert.equal(updated.error, '');
+  assert.equal(updated.serverUrl, 'https://jellyfin.example.com');
 });
 
 /* OK on a title: as the C3 and the test server showed them, Home+'s entry (once it has registered) and the TV's app */
