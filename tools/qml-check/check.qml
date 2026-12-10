@@ -41,6 +41,7 @@ Item {
 
     property int step: 0
     property int movedTo: -1
+    property int closeWait: 0
     Timer {
         id: driver
         interval: 250
@@ -320,7 +321,9 @@ Item {
             expect(v.closing, "it closes");
             break;
         case 48:
+            break;
         case 49:
+            if (v && v.closing && !w.exited && ++closeWait < 3) step--; // software Mesa blur can add a frame while animating out
             break;
         case 50:
             expect(w.exited, "closed");

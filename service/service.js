@@ -1767,9 +1767,11 @@ function languageChanged() {
 // such as "de-DE". A TV that doesn't say leaves Automatic at English.
 let languageRefused = false;
 function watchLanguage() {
+  if (uninstalling) return;
   try {
     const sub = service.subscribe('luna://com.webos.settingsservice/getSystemSettings', { keys: ['localeInfo'], subscribe: true });
     sub.on('response', (m) => {
+      if (uninstalling) return;
       const p = m.payload || {};
       const info = p.settings && p.settings.localeInfo;
       const ui = info && info.locales && info.locales.UI;
@@ -1783,8 +1785,13 @@ function watchLanguage() {
       log('the TV is in', ui);
       if (useLanguage()) languageChanged();
     });
-    sub.on('cancel', () => { log('the TV\'s language: subscription cancelled; retrying'); setTimeout(watchLanguage, 3000); });
+    sub.on('cancel', () => {
+      if (uninstalling) return;
+      log('the TV\'s language: subscription cancelled; retrying');
+      setTimeout(watchLanguage, 3000);
+    });
   } catch (e) {
+    if (uninstalling) return;
     log('the TV\'s language: watch failed', e.message);
     setTimeout(watchLanguage, 10000);
   }

@@ -179,7 +179,7 @@ function sheetTexts(src) {
     texts.push(...[...arg.matchAll(new RegExp(`${literal}(?:\\s*${literal})*`, 'g'))].map((t) => t[0]));
   }
   for (const b of buffers) {
-    for (const m of src.matchAll(new RegExp(`snprintf\\(${b}, sizeof ${b},\\s*(?:T\\()?((?:${literal}\\s*)+)`, 'g'))) texts.push(m[1].trim());
+    for (const m of src.matchAll(new RegExp(`(?:snprintf|text_fmt)\\(${b}, sizeof ${b},\\s*(?:T\\()?((?:${literal}\\s*)+)`, 'g'))) texts.push(m[1].trim());
   }
   return texts;
 }
@@ -189,7 +189,7 @@ test('copy: a sheet\'s words are no more lines than it draws', () => {
   const max = define('SHEET_BODY_LINES'), texts = sheetTexts(C);
   assert.ok(texts.length >= 30, `it found them: ${texts.length}`);
   /* (About's is three lines put together, each a text of its own) */
-  assert.ok(/snprintf\(about, sizeof about, "%s\\n%s\\n%s", home, keys, T\("MIT licence/.test(C), 'About is three lines');
+  assert.ok(/text_fmt\(about, sizeof about, "%s\\n%s\\n%s", home, keys, T\("MIT licence/.test(C), 'About is three lines');
   assert.ok(texts.includes('"%s\\n%s\\n%s"'), 'About\'s among them');
   for (const t of texts) assert.ok(t.split('\\n').length <= max, `${t.split('\\n').length} lines, and a sheet draws ${max}: ${t}`);
 });

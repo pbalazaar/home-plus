@@ -264,7 +264,7 @@ Item {
                 Text {
                     x: 24 + 34 + 18
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, parent.width - x - 24) // (in its pill, as Home+'s: settings.c)
+                    width: Math.max(0, parent.width - x - 24) // (in its pill, as Home+'s: settings.c)
                     elide: Text.ElideRight
                     text: parent.p.name || ""
                     color: parent.f ? panel.view.ink : "white"
@@ -386,7 +386,7 @@ Item {
                         id: label
                         x: 36
                         y: (rowItem.height - height - (rowItem.r.desc ? desc.height : 0)) / 2
-                        width: Math.min(implicitWidth, 600, rowItem.ends - 24 - x)
+                        width: Math.max(0, Math.min(600, rowItem.ends - 24 - x))
                         elide: Text.ElideRight
                         text: rowItem.r.label || ""
                         color: rowItem.labelColor
@@ -399,7 +399,7 @@ Item {
                         id: desc
                         x: 36
                         y: label.y + label.height
-                        width: Math.min(implicitWidth, 760, rowItem.ends - 24 - x)
+                        width: Math.max(0, Math.min(760, rowItem.ends - 24 - x))
                         elide: Text.ElideRight
                         visible: !!rowItem.r.desc
                         text: rowItem.r.desc || ""
