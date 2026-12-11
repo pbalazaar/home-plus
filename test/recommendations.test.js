@@ -169,10 +169,11 @@ test('Prime Video recommendations request a 1080p rendition of the same image', 
   ]);
 });
 
-async function recommendationArtwork(appId, title, pictures) {
+async function recommendationArtwork(appId, title, pictures, thumbnails = []) {
   const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: [{
     launchPointId: `${appId}_default`, contents: pictures.map((url, i) => ({
-      type: 'content', titleText: `Title ${i}`, image_4k: { url }, onClick: { targetAppId: appId, contentId: String(i) }
+      type: 'content', titleText: `Title ${i}`, image_4k: { url }, image: { url: thumbnails[i] },
+      onClick: { targetAppId: appId, contentId: String(i) }
     }))
   }] } : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
   const recommendations = createRecommendations({ luna, tmdb: { detailsByTitle: async () => null }, log: () => {} });
@@ -189,6 +190,17 @@ test('Joyn recommendations request a 1080p rendition from LG’s image service',
   assert.deepEqual(await recommendationArtwork('joyn', 'Joyn', [image, alreadyLarge, anotherApp, original]), [
     [cdn + 'joyn/DE/1/title.JPEG?h=1080', image],
     [alreadyLarge, ''], [anotherApp, ''], [original, '']
+  ]);
+});
+
+test('Joyn prefers the sharper rendition of the same artwork from Joyn’s own CDN', async () => {
+  const lg = 'http://eic.imagesvc.lgtvcommon.com/homeprv/joyn/DE/1/title.JPEG?h=540';
+  const prefix = 'https://img.joyn.de/ingest/t_001/title.jpg/';
+  const thumbnail = prefix + 'profile:nextgen-iosphone-livestill-503x283';
+  const larger = prefix + 'profile:nextgen-web-primarycut-1920x1080';
+  const otherHost = thumbnail.replace('img.joyn.de', 'example.com');
+  assert.deepEqual(await recommendationArtwork('joyn', 'Joyn', [lg, '', lg], [thumbnail, thumbnail, otherHost]), [
+    [larger, lg], [larger, thumbnail], [lg.replace('h=540', 'h=1080'), lg]
   ]);
 });
 

@@ -59,11 +59,18 @@ function resizedBackdrop(url, origin, path, dimension, size) {
   return u.href;
 }
 
-function largerBackdrop(appId, url) {
+function joynBackdrop(url, thumbnail) {
+  // LG can return a larger JPEG, but Joyn’s own rendition of the same thumbnail keeps more detail.
+  const lg = resizedBackdrop(url, /^https?:\/\/eic\.imagesvc\.lgtvcommon\.com$/, /^\/homeprv\/joyn\//, 'h', 1080);
+  if (!lg && url !== thumbnail) return '';
+  const source = /^(https:\/\/img\.joyn\.de\/ingest\/[\w-]+\/[\w-]+\.(?:jpe?g|png)\/)profile:nextgen-[a-z0-9]+-livestill-([1-9]\d{0,3})x[1-9]\d{0,3}$/.exec(thumbnail);
+  return source && Number(source[2]) < 1920 ? source[1] + 'profile:nextgen-web-primarycut-1920x1080' : lg;
+}
+
+function largerBackdrop(appId, url, thumbnail) {
   switch (appId) {
     case 'amazon': return primeBackdrop(url);
-    // LG's Joyn image endpoint takes the height and keeps the aspect ratio.
-    case 'joyn': return resizedBackdrop(url, /^https?:\/\/eic\.imagesvc\.lgtvcommon\.com$/, /^\/homeprv\/joyn\//, 'h', 1080);
+    case 'joyn': return joynBackdrop(url, thumbnail);
     case 'com.disney.disneyplus-prod': return resizedBackdrop(url, /^https:\/\/disney\.images\.edge\.bamgrid\.com$/,
       /^\/ripcut-delivery\/v1\/disney\/disco\/general\/[^/]+\/(?:scale|compose)$/, 'width', 1920);
     default: return '';
@@ -195,7 +202,7 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
       const info = detailsEnabled ? await within(tmdb.detailsByTitle(c.titleText, appTitle), DETAIL_WAIT_MS, null) : null;
       const picture = cardImage(c);
       const tmdbArt = info && info.background;
-      const larger = tmdbArt ? '' : largerBackdrop(appId, picture);
+      const larger = tmdbArt ? '' : largerBackdrop(appId, picture, imageUrl(c.image));
       const artwork = { background: tmdbArt || larger || picture };
       if (larger) artwork.backgroundFallback = picture;
       if (appId === 'netflix' && !tmdbArt && (!picture ||
