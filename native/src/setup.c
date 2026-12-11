@@ -179,6 +179,7 @@ void welcome_page(int index)
         sheet_add(T("Skip"), ACT_WELCOME_SKIP, 0, 0);
         break;
     case WELCOME_LANGUAGE:
+        if (!S.language_offer_tag[0]) { welcome_next(); return; }
         language_offer_fill();
         break;
     case WELCOME_HOME:
