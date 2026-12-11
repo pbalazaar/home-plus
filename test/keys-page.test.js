@@ -161,7 +161,8 @@ test('keys: opened for Emby, it signs in to a server instead, and the password g
   assert.equal(connected, false);
   let r = await fetchPage(url);
   assert.ok(r.html.indexOf(`value="${emby.base}"`) > 0, 'the address to start from, to be changed');
-  assert.match(r.html, /name="embyUser"/);
+  assert.match(r.html, /name="embyServer"[^>]* required/);
+  assert.match(r.html, /name="embyUser"[^>]* required/);
   assert.match(r.html, /name="embyPassword" type="password"/);
   assert.doesNotMatch(r.html, /name="(tmdbKey|jellyfinServer)"/);
 

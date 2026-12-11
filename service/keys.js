@@ -68,14 +68,15 @@ function keysForm({ tmdbSet, traktSet, youtubeSet, jellyfinSet, jellyfinUrl = ''
 </form>`;
 }
 
-// (A server found on the network may not be yours, as anything there can answer: so it's shown, to be changed.)
+// (A server found on the network may not be yours, as anything there can answer: so it's shown, to be changed.
+// The phone's browser asks for the first two fields; the password may be empty, as an Emby user's can be.)
 function embyForm({ server, user = '' }) {
   return `
 <form method="post">
   <h2>${esc(tr('Sign In to %s', 'Emby'))}</h2>
   <p>${links(tr('Include http:// or https:// and the port, such as %s.'), '<code>http://192.168.1.10:8096</code>')}</p>
-  <label>${esc(tr('Server URL'))}<input name="embyServer" inputmode="url" value="${esc(server)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <label>${esc(tr('User name'))}<input name="embyUser" value="${esc(user)}" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+  <label>${esc(tr('Server URL'))}<input name="embyServer" inputmode="url" value="${esc(server)}" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>${esc(tr('User name'))}<input name="embyUser" value="${esc(user)}" required autocomplete="username" autocapitalize="off" spellcheck="false"></label>
   <label>${esc(tr('Password'))}<input name="embyPassword" type="password" autocomplete="current-password"></label>
   <p class="small">${esc(tr('Your password goes to this server, unencrypted on your own network. Home+ doesn’t keep it.'))}</p>
   <button>${esc(tr('Sign In'))}</button>
