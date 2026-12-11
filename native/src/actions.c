@@ -214,14 +214,18 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_ABOUT_NOTICES: /* the notices About's own lines have no room for */
         sheet_open(T("Acknowledgements"));
-        sheet_body(T("Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\n"
+        sheet_body(T("Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or Emby.\n"
                      "Uses the TMDB API but is not endorsed or certified by TMDB.\n"
                      "Streaming availability data from JustWatch.\n"
                      "Uses YouTube API Services: youtube.com/t/terms"));
         sheet_add(T("Done"), ACT_UP, 0, 0);
         if (S.at_page) S.sheet.page = PAGE_CONFIRM, S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
         break;
-    case ACT_MEDIA_LINK: { /* the service gets a code (Jellyfin: after finding the server) */
+    case ACT_MEDIA_LINK: { /* the service gets a code (Jellyfin: after finding the server); Emby has none, so a phone signs in */
+        if (arg == SRC_EMBY) {
+            run_action(ACT_KEYS, arg, id);
+            break;
+        }
         char path[48];
         snprintf(path, sizeof path, "/api/%s/link", SRC_ID[arg]);
         char wait[200];
@@ -291,9 +295,9 @@ void run_action(Action act, int arg, const char *id)
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index);
         else sheet_dismiss();
         break;
-    case ACT_KEYS: /* TMDB's, Trakt's, YouTube's keys and Jellyfin's server address, entered on a phone: the service opens a page for it, its link a QR code */
-        S.keys_for_jellyfin = arg == SRC_JELLYFIN;
-        net_post("/api/keys/open", "{}", TAG_KEYS);
+    case ACT_KEYS: /* TMDB's, Trakt's, YouTube's keys, Jellyfin's server address and Emby's sign-in, entered on a phone: the service opens a page for it, its link a QR code */
+        S.keys_for = arg;
+        net_post("/api/keys/open", arg == SRC_EMBY ? "{\"for\":\"emby\"}" : "{}", TAG_KEYS);
         if (S.at_page != PAGE_CONFIRM) settings_again();
         break;
     case ACT_ACCESSIBILITY:

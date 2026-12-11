@@ -228,6 +228,11 @@ shot jellyfin-card-ok "......UO" 3400
 # signing out asks first, and the question opens on Cancel: a stray OK keeps the sign-in (Up twice: Jellyfin's
 # Continue Watching, then the clock)
 shot signout-ask "UUODDDDRODDDDDOO" 6400
+# Emby's Continue Watching; and signing in to it, from its app's menu: on a phone, from a QR code
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_EMBY=1
+shot emby "" 4500
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin HOMEPLUS_PREVIEW_EMBY=1 HOMEPLUS_KEYS_HOST=192.168.1.23
+shot signin-emby "......H......DDO" 6000
 # Stremio's Continue Watching enriched by TMDB, through the real service and launcher together.
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_TMDB=1
 shot stremio-details "RRUR" 5500

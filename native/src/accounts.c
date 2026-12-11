@@ -1,5 +1,5 @@
-/* Home+ native: signing in to Stremio, Jellyfin, Plex, Trakt and YouTube, with a code or a QR code, and the keys
- * for TMDB, Trakt, YouTube and a manual Jellyfin server address, entered on a phone. */
+/* Home+ native: signing in to Stremio, Jellyfin, Plex, Trakt and YouTube, with a code or a QR code, and to Emby,
+ * the keys for TMDB, Trakt and YouTube and a manual Jellyfin server address, entered on a phone. */
 #include <stdio.h>
 #include <string.h>
 
@@ -205,9 +205,9 @@ int source_installed(int src)
 
 int stremio_installed(void) { return source_installed(SRC_STREMIO); }
 
-/* TMDB's, Trakt's and YouTube's keys: the service's page for them is open, on the local network. Its link, as a QR code
- * (only: the address itself is long and unreadable):
- * the phone pastes them there, and the service says when they're in (the "keys" event). */
+/* TMDB's, Trakt's and YouTube's keys, or Emby's sign-in: the service's page for them is open, on the local network.
+ * Its link, as a QR code (only: the address itself is long and unreadable):
+ * the phone enters them there, and the service says when they're in (the "keys" event). */
 void on_keys(Result *r)
 {
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
@@ -223,12 +223,20 @@ void on_keys(Result *r)
     cJSON_Delete(o);
     int parent, parent_index;
     signin_parent(&parent, &parent_index);
-    sheet_open(S.keys_for_jellyfin ? T("Jellyfin Server Address") : T("Add Keys on Your Phone"));
-    sheet_body(S.keys_for_jellyfin
-        ? T("Scan this with your phone, on the same network as the TV,\n"
-            "and enter your Jellyfin server\xE2\x80\x99s address.")
-        : T("Scan this with your phone, on the same network as the TV,\n"
-            "to add keys for TMDB, Trakt, YouTube or a Jellyfin server."));
+    if (S.keys_for == SRC_EMBY) {
+        char title[64];
+        text_fmt(title, sizeof title, T("Connect %s"), SRC_NAME[SRC_EMBY]);
+        sheet_open(title);
+        sheet_body(T("Scan this with your phone, on the same network as the TV,\n"
+                     "and sign in to your Emby server."));
+    } else {
+        sheet_open(S.keys_for == SRC_JELLYFIN ? T("Jellyfin Server Address") : T("Add Keys on Your Phone"));
+        sheet_body(S.keys_for == SRC_JELLYFIN
+            ? T("Scan this with your phone, on the same network as the TV,\n"
+                "and enter your Jellyfin server\xE2\x80\x99s address.")
+            : T("Scan this with your phone, on the same network as the TV,\n"
+                "to add keys for TMDB, Trakt, YouTube or a Jellyfin server."));
+    }
     S.qr_gen++;
     S.sheet_qr_s = 360;
     net_get_image("/api/keys/qr", TAG_QR, 0, S.qr_gen, 0, 0, 0, PRIO_NOW);
@@ -237,13 +245,15 @@ void on_keys(Result *r)
     S.sheet.parent = parent, S.sheet.parent_index = parent_index;
 }
 
-/* the keys are in (or the page closed): TMDB's popular titles, Trakt's, YouTube's and Jellyfin's sign-ins can go ahead */
+/* the keys are in (or the page closed): TMDB's popular titles, Trakt's, YouTube's and Jellyfin's sign-ins can go ahead,
+ * and Emby's is done */
 void on_keys_status(Result *r)
 {
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     if (!o) return;
     int tmdb = cJSON_IsTrue(cJSON_GetObjectItem(o, "tmdb")), trakt = cJSON_IsTrue(cJSON_GetObjectItem(o, "trakt"));
     int youtube = cJSON_IsTrue(cJSON_GetObjectItem(o, "youtube")), jellyfin = cJSON_IsTrue(cJSON_GetObjectItem(o, "jellyfin"));
+    int emby = cJSON_IsTrue(cJSON_GetObjectItem(o, "emby"));
     cJSON_Delete(o);
     int had_tmdb = S.tmdb_configured, had_trakt = S.trakt_configured, had_youtube = S.youtube_configured;
     if (tmdb && !S.tmdb_configured) /* just set up: ask again about apps that had nothing */
@@ -251,12 +261,20 @@ void on_keys_status(Result *r)
     S.tmdb_configured = tmdb;
     S.trakt_configured = trakt;
     S.youtube_configured = youtube;
+    if (emby && !S.src_connected[SRC_EMBY] && want_source() == SRC_EMBY) rail_request(SRC_EMBY); /* just signed in */
+    S.src_connected[SRC_EMBY] = emby;
     if (S.sheet.open && S.sheet.page == PAGE_KEYS) {
-        int jf_saved = S.keys_for_jellyfin && jellyfin && tmdb == had_tmdb && trakt == had_trakt && youtube == had_youtube;
-        S.keys_for_jellyfin = 0;
+        int jf_saved = S.keys_for == SRC_JELLYFIN && jellyfin && tmdb == had_tmdb && trakt == had_trakt && youtube == had_youtube;
+        const char *said = jf_saved ? T("Jellyfin server saved") : T("Keys saved");
+        char connected[64];
+        if (S.keys_for == SRC_EMBY) {
+            text_fmt(connected, sizeof connected, T("%s connected"), SRC_NAME[SRC_EMBY]);
+            said = connected;
+        }
+        S.keys_for = SRC_NONE;
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index); /* its row says so now */
         else sheet_dismiss();
-        toast(jf_saved ? T("Jellyfin server saved") : T("Keys saved"), 3000);
+        toast(said, 3000);
     }
 }
 

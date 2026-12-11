@@ -82,6 +82,7 @@ test('api: Continue Watching from Stremio, with every account\'s state for Setti
   assert.equal(r.json.tmdb.configured, true);
   assert.equal(typeof r.json.jellyfin.connected, 'boolean');
   assert.equal(typeof r.json.plex.connected, 'boolean');
+  assert.equal(typeof r.json.emby.connected, 'boolean');
 });
 
 test('api: Top Shelf detail preference keeps the original Stremio list when off', async () => {

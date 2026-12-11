@@ -61,7 +61,7 @@ test('locales: every text Home+ looks up is found, and none goes to the screen w
     'Scan this with your phone, or go to %s\nand enter the code below.', 'Setting Up Home+']) {
     assert.ok(texts.has(text), `"${text}"`);
   }
-  for (const name of ['Home+', 'Stremio', 'Jellyfin', 'Plex', 'YouTube', 'TMDB']) assert.ok(!texts.has(name), `${name} is a name, the same in every language`);
+  for (const name of ['Home+', 'Stremio', 'Jellyfin', 'Plex', 'Emby', 'YouTube', 'TMDB']) assert.ok(!texts.has(name), `${name} is a name, the same in every language`);
   for (const [text] of texts) assert.ok(lang.specs(text), `"${text}" could have a translation`);
   assert.match(texts.get('Cancel').where[0], /^native\/src\/\w+\.c:\d+$/, 'and where each is');
 });

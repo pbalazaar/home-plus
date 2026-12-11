@@ -87,13 +87,10 @@ module.exports = function createMediaServer({ id, name, api, resumeRoutes, forgo
     });
   }
 
-  // A server's address as someone typed it: without what isn't part of it ("" for none), or an error that says
-  // why it can't be one.
+  // A server's address as someone typed it, without what isn't part of it; an error says why it can't be one.
   function address(typed) {
-    let u = String(typed || '').trim();
-    if (!u) return '';
-    u = u.replace(/^https?:\/\//i, (s) => s.toLowerCase());
-    if (!/^https?:\/\//.test(u)) throw new Error(tn('The server URL must start with http:// or https://'));
+    const u = String(typed || '').trim().replace(/^https?:\/\//i, (s) => s.toLowerCase());
+    if (u && !/^https?:\/\//.test(u)) throw new Error(tn('The server URL must start with http:// or https://'));
     let parsed;
     try { parsed = new URL(u); } catch (e) { parsed = null; }
     if (!parsed || !parsed.hostname) throw new Error(tn('That doesn’t look like a valid server URL'));
@@ -102,8 +99,8 @@ module.exports = function createMediaServer({ id, name, api, resumeRoutes, forgo
 
   // A server's address to use without looking for one on the network; "" forgets it.
   function setServer(url) {
-    const u = address(url), cfg = readConfig();
-    if (u) cfg[`${id}Server`] = u;
+    const cfg = readConfig();
+    if (String(url || '').trim()) cfg[`${id}Server`] = address(url);
     else delete cfg[`${id}Server`];
     writeConfig(cfg);
   }

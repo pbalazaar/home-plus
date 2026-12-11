@@ -1929,10 +1929,11 @@ const recommendations = require('./recommendations')({ luna, tmdb, log });
 // Media servers: each one's Continue Watching shows in its own app's Top Shelf.
 const media = {
   jellyfin: require('./jellyfin')({ readConfig, writeConfig, log, version: pkg.version }),
-  plex: require('./plex')({ readConfig, writeConfig, log, version: pkg.version })
+  plex: require('./plex')({ readConfig, writeConfig, log, version: pkg.version }),
+  emby: require('./emby')({ readConfig, writeConfig, log, version: pkg.version })
 };
-// TMDB's key, Trakt's and YouTube's clients, and a manual Jellyfin server address, entered on a phone: a page on the local network while the launcher shows its QR code
-const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, log, emit });
+// TMDB's key, Trakt's and YouTube's clients, a manual Jellyfin server address, and Emby's sign-in, entered on a phone: a page on the local network while the launcher shows its QR code
+const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, emby: media.emby, log, emit });
 const about = require('./about')({ version: pkg.version, language: lang.tag });
 const ambient = require('./ambient')({ luna, log });
 const control = require('./control')({ luna, log, readConfig, writeConfig, extra: ambient }); /* the Control Center's TV controls, and ambient light (HyperHDR, PicCap) */
@@ -2002,7 +2003,7 @@ async function apiContinue() {
   const t = trakt.status();
   return {
     source: 'stremio', connected: !!cfg.stremioAuthKey || t.connected, stremio: !!cfg.stremioAuthKey, trakt: t, items,
-    jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(), youtube: youtube.status(), // for Settings -> Accounts
+    jellyfin: media.jellyfin.status(), plex: media.plex.status(), emby: media.emby.status(), tmdb: tmdb.status(), youtube: youtube.status(), // for Settings -> Accounts
     stremioOrigin: stremioOrigin.status() // (and whether OK on a card plays it there)
   };
 }
@@ -2141,8 +2142,8 @@ updates.start();
 
 const settings = require('./settings')({
   log, readConfig, setPrefs, home: homeState, setHome, apps: apiApps, tvApps: async () => (await apiSystem()).settings,
-  accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), tmdb: tmdb.status(),
-    youtube: youtube.status(), stremioOrigin: stremioOrigin.status() }),
+  accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), emby: media.emby.status(),
+    tmdb: tmdb.status(), youtube: youtube.status(), stremioOrigin: stremioOrigin.status() }),
   version: pkg.version, elevated: isRoot, updates, language: languageState
 });
 
@@ -2171,13 +2172,13 @@ async function handleApi(req, res) {
       }
       return sendJSON(res, 200, await control.state());
     }
-    const mm = /^\/api\/(stremio|jellyfin|plex)\/(status|link|disconnect|server)$/.exec(url.pathname);
-    if (mm) { /* sign-in: a code (and a QR code, through us, for Stremio and Plex) approved elsewhere */
+    const mm = /^\/api\/(stremio|jellyfin|plex|emby)\/(status|link|disconnect|server)$/.exec(url.pathname);
+    if (mm) { /* sign-in: a code (and a QR code, through us, for Stremio and Plex) approved elsewhere; Emby's is the keys page's */
       const m = mm[1] === 'stremio' ? { status: stremioStatus, startLink: stremioStartLink, disconnect: stremioSignOut } : media[mm[1]];
       const withQr = (st) => (st.pending && st.pending.qr ? Object.assign({}, st, { pending: Object.assign({}, st.pending, { qr: proxied(st.pending.qr) }) }) : st);
       if (mm[2] === 'status') return sendJSON(res, 200, withQr(m.status()));
       if (req.method !== 'POST') return sendJSON(res, 405, { returnValue: false, errorText: 'POST only' });
-      if (mm[2] === 'link') return sendJSON(res, 200, withQr(await m.startLink()));
+      if (mm[2] === 'link' && m.startLink) return sendJSON(res, 200, withQr(await m.startLink()));
       if (mm[2] === 'disconnect') return sendJSON(res, 200, await m.disconnect());
       if (mm[2] === 'server' && m.setServer) return sendJSON(res, 200, m.setServer((await readBody(req)).url));
     }
@@ -2213,7 +2214,8 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/key' && req.method === 'POST') return sendJSON(res, 200, await remoteKey(String((await readBody(req)).key || '')));
     if (url.pathname === '/api/keys') return sendJSON(res, 200, keysPage.status());
     if (url.pathname === '/api/keys/open' && req.method === 'POST') {
-      try { return sendJSON(res, 200, await keysPage.open()); } catch (e) { return sendJSON(res, 200, { open: false, errorText: lang.shown(e) }); }
+      const wanted = (await readBody(req)).for; /* "emby": its sign-in, not the keys */
+      try { return sendJSON(res, 200, await keysPage.open(wanted)); } catch (e) { return sendJSON(res, 200, { open: false, errorText: lang.shown(e) }); }
     }
     if (url.pathname === '/api/keys/close' && req.method === 'POST') { keysPage.close(); return sendJSON(res, 200, keysPage.status()); }
     if (url.pathname === '/api/keys/qr') {

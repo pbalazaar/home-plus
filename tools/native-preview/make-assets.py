@@ -12,7 +12,8 @@ APPS = [("netflix", "Netflix", (229, 9, 20), "N"), ("youtube.leanback.v4", "YouT
         ("com.webos.app.hdmi1", "HDMI 1", (58, 58, 64), "1"), ("browser", "Web Browser", (0, 122, 255), "◎"),
         ("com.palm.app.settings", "Settings", (142, 142, 147), "⚙"), ("jellyfin", "Jellyfin", (170, 92, 195), "J"),
         ("kodi", "Kodi", (23, 178, 231), "K"), ("music", "Music", (252, 60, 68), "♫")]
-for i, (aid, title, rgb, glyph) in enumerate(APPS):
+EMBY = ("emby", "Emby", (82, 181, 75), "e")  # only in its own scenes (harness.js: HOMEPLUS_PREVIEW_EMBY)
+for i, (aid, title, rgb, glyph) in enumerate(APPS + [EMBY]):
     im = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     d.rounded_rectangle([0, 0, 255, 255], radius=56, fill=rgb + (255,))

@@ -95,9 +95,9 @@ async function allPages(home = {}, language = undefined) {
   const settings = require(path.join(ROOT, 'service/settings'))({ /* (by path: this file isn't one of those that run on the TV's Node) */
     log: () => {}, readConfig: () => ({ prefs: { iconLook: 'tinted' }, layout: { hidden: ['a'] } }), setPrefs: () => {}, setHome: async () => {},
     home: async () => Object.assign({ mode: 'watch', noFlashActive: false, noFlashAvailable: true, settingsKey: { available: true, on: true }, inputKey: { available: true, on: true }, piccap: true }, home),
-    apps: async () => [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' },
+    apps: async () => [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' }, { id: 'emby', title: 'Emby' },
       { id: 'youtube.leanback.v4', title: 'YouTube' }, { id: 'tv.stremioorigin.app', title: 'Stremio Origin' }], tvApps: async () => [],
-    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }), version: '1', elevated: () => true,
+    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }), version: '1', elevated: () => true,
     language: language && (() => language)
   });
   return (await settings.state()).pages;

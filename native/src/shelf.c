@@ -388,6 +388,7 @@ void parse_continue(const char *json, int src)
         S.trakt_connected = cJSON_IsTrue(cJSON_GetObjectItem(tr, "connected"));
         S.src_connected[SRC_JELLYFIN] = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "jellyfin"), "connected"));
         S.src_connected[SRC_PLEX] = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "plex"), "connected"));
+        S.src_connected[SRC_EMBY] = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "emby"), "connected"));
         cJSON *yt = cJSON_GetObjectItem(o, "youtube");
         S.youtube_configured = cJSON_IsTrue(cJSON_GetObjectItem(yt, "configured"));
         S.youtube_connected = cJSON_IsTrue(cJSON_GetObjectItem(yt, "connected"));

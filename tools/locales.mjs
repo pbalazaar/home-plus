@@ -31,7 +31,7 @@ const HELPERS = {
   settings_row: [0, 1], row: [0, 1, 5], settings_desc: [0], code_sheet: [0], text_render: [2]
 };
 // Names that are the same in every language: handed to the screen as they are.
-const NAMES = new Set(['Home+', 'Stremio', 'Stremio Origin', 'Trakt', 'Jellyfin', 'Plex', 'YouTube', 'TMDB', 'HyperHDR', 'PicCap', 'Home Chooser']);
+const NAMES = new Set(['Home+', 'Stremio', 'Stremio Origin', 'Trakt', 'Jellyfin', 'Plex', 'Emby', 'YouTube', 'TMDB', 'HyperHDR', 'PicCap', 'Home Chooser']);
 
 const ESCAPES = { n: 10, t: 9, r: 13, a: 7, b: 8, f: 12, v: 11 };
 const hex = (c) => c !== undefined && /[0-9a-fA-F]/.test(c);
