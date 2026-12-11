@@ -7,6 +7,7 @@ Thanks for helping with Home+. Most people install a release: the `.ipk` on the 
 You don't need to build anything to help:
 
 - **A compatibility report** from your TV, working or not ([the form](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml)). They fill in [COMPATIBILITY.md](COMPATIBILITY.md), and they're what tells other owners whether Home+ will work for them.
+- **Translations**: report a wrong line ([the form](https://github.com/pbalazaar/home-plus/issues/new?template=translation.yml)), fix wording in `native/assets/locales/<tag>.json`, or check a whole draft language; see [TRANSLATING.md](TRANSLATING.md).
 - **The README**: a question it didn't answer for you, or a step that didn't match what you saw.
 - **Issues labelled [`good first issue`](https://github.com/pbalazaar/home-plus/labels/good%20first%20issue)**: each says which files to change and how to check the change.
 
@@ -28,7 +29,7 @@ Every text Home+ shows is looked up by its English, so that it can be shown in a
 - in the service, `tr('Home Button')`, with what fills its placeholders after it: `tr('Resuming “%s”', title)`. `tn('Picture Mode')` marks a text in a table, and an error the screen will say is thrown as `problem('Release check returned HTTP %d', status)` (`service/lang.js`);
 - in the Control Center over other apps, `view.tr("Settings")` (`native/qml`).
 
-A sentence is one text, not pieces put together, and a placeholder holds only a name or a number from elsewhere: an app, a title, a version. Names that are the same in every language (Home+, Stremio, Plex) aren't texts. A language is one file, `native/assets/locales/<tag>.json`, with the English text as each entry's key; none ships yet.
+A sentence is one text, not pieces put together, and a placeholder holds only a name or a number from elsewhere: an app, a title, a version. Names that are the same in every language (Home+, Stremio, Plex) aren't texts. A language is one file, `native/assets/locales/<tag>.json`, with the English text as each entry's key; see [TRANSLATING.md](TRANSLATING.md) for wording rules and how to check or review a translation.
 
 What the TV allows:
 

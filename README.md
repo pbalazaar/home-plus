@@ -128,7 +128,7 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 | **Display & OLED** | Dim After, Turn Off After, Pixel Shift, Calm Colours (dark app backgrounds, so ambient lights don't flood the room), whether the Top Shelf turns pages by itself, and Top Shelf Details (Off, Compact or Full) |
 | **App Tiles** | Default, Dark, Clear or Tinted, and Tinted's colour |
 | **Control Center** | Blur Over Video (with PicCap installed, where the Settings button opens the Control Center over other apps): pauses PicCap's capture while the Control Center is open over an app, so its glass can blur the video |
-| **General** | Focus sounds, a 12-hour or 24-hour clock, and Hidden Apps (once you've hidden one) |
+| **General** | Language, focus sounds, a 12-hour or 24-hour clock, and Hidden Apps (once you've hidden one) |
 | **Accessibility** | Reduce Motion, Reduce Transparency |
 | **Accounts** | Stremio, Stremio Origin, Trakt, Jellyfin, Plex, YouTube and TMDB: whether each is connected (Stremio Origin: paired), signing in and signing out |
 | **TV Settings** | LG's own settings apps |
@@ -141,6 +141,14 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 ![App Tiles in Settings, with Tinted's colours](docs/screenshots/app-icons-settings.jpg)
 
 With Tinted on, ten colours appear under the four looks: **Left** and **Right** pick one, and the tiles behind the menu change as you go (with the pointer, click one).
+
+### Languages
+
+Home+ ships in English and fifteen draft translations (`ca`, `cs`, `de`, `es`, `fr`, `hu`, `it`, `nl`, `pl`, `pt-BR`, `ru`, `sv`, `vi`, `zh-Hans`, `zh-Hant`), covering the launcher, Settings, the Control Center over other apps, toasts, the keys phone page, and TMDB titles, synopses and logos.
+
+- **Automatic** (the default in **Settings → General → Language**) follows your TV's menu language for translations a native speaker has reviewed (**checked**).
+- A **draft** translation has not been reviewed by a native speaker yet, so Automatic won't switch to it unasked: Home+ offers it once if your TV is set to that language, and you can pick any language at any time in **Settings → General → Language**. Switching applies immediately without restarting.
+- Spot a wrong or awkward line? While using a draft, open **Settings → General → Language → Report a Wrong Line** for a QR code to the [translation form](https://github.com/pbalazaar/home-plus/issues/new?template=translation.yml), or see [TRANSLATING.md](TRANSLATING.md) to edit a file or mark a language as checked.
 
 ## Continue Watching
 

@@ -29,10 +29,10 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 | `POST /api/remove` | Deletes an app from the TV (`{"id": ...}`) |
 | `GET` / `POST /api/home` | Home button mode (`chooser` while Home Chooser is installed; `{"chooser":true}` asks it for Home+); `onboarded` marks the welcome steps done |
 | `GET /api/keys`, `POST .../open`, `POST .../close`, `GET .../qr` | The keys page for TMDB, Trakt and YouTube, on the local network: whether it's open, its link, its QR code |
-| `GET /api/about/qr/project`, `.../report` | Settings → About's QR codes (`service/about.js`): Home+'s page on GitHub, and the compatibility report's form with the Home+ version filled in. Those two addresses only: nothing a caller sends is encoded |
+| `GET /api/about/qr/project`, `.../report`, `.../translation` | QR codes (`service/about.js`): Home+'s page on GitHub, the compatibility report's form (version filled in), and the translation correction form (active language and version filled in). Those three addresses only: nothing a caller sends is encoded |
 | `POST /api/key` | The Settings or Input key, from Home+'s key filter in LG's compositor, with the filter's own token (`key-token`, beside `config.json`) |
 | `GET` / `POST /api/prefs` | `sounds`, `dimMinutes`, `offMinutes`, `pixelShift`, `calmColours`, `clock24`, `shelfTurns`, `topShelfDetails`, `iconLook`, `iconTint`, `ccBlurVideo`, `hiddenRecommendations` (the apps whose own recommendations are hidden), `reduceMotion`, `reduceTransparency` |
-| `GET` / `POST /api/language` | The language in use (`language`), what's picked (`choice`: `"auto"` or a tag), the TV's menu language (`tv`), and the languages available (`languages`); `POST {"language": ...}` sets the pick |
+| `GET` / `POST /api/language` | The language in use (`language`), what's picked (`choice`: `"auto"` or a tag), the TV's menu language (`tv`), the languages available (`languages`), and an optional one-time draft `offer` (`{tag, name}`); `POST {"language": ...}` sets the pick, `POST {"offered": true}` marks the draft offer answered |
 | `POST /api/log` | A line from the launcher for the service's log (`/tmp/homeplus-service.log`) |
 | `POST /api/uninstall` | Remove Home+ |
 | `GET /icon/<id>`, `/art/<id>`, `/img/<key>` | App icons, app artwork, and artwork and QR codes from the accounts |
