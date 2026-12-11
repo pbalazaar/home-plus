@@ -375,16 +375,12 @@ global.__stubLuna = (uri, params) => {
   if (process.env.HOMEPLUS_PREVIEW_RECOMMENDATIONS) {
     if (RECOMMENDATION_ART && uri.endsWith('/getAllContents')) {
       const cdn = 'https://images-eu.ssl-images-amazon.com/images/S/pv-target-images/';
-      const rows = {
-        netflix: ['https://occ-1.1.nflxso.net/thumbnail.jpg', 'https://occ-1.1.nflxso.net/other.jpg'],
-        amazon: ['first', 'second'].map((name) => cdn + name + '._FMjpg_._UR480,270_.jpg')
-      };
-      return { returnValue: true, allContents: Object.keys(rows).map((id) => ({
-        launchPointId: id + '_default', contents: rows[id].map((url, i) => ({
-          type: 'content', titleText: `Preview ${i}`, image: { url, width: 480, height: 270 },
-          onClick: { targetAppId: id, contentId: `listContext=private&m=${70155590 + i}&payload=private` }
+      return { returnValue: true, allContents: [{
+        launchPointId: 'amazon_default', contents: ['first', 'second'].map((name) => ({
+          type: 'content', titleText: name, image: { url: cdn + name + '._FMjpg_._UR480,270_.jpg', width: 480, height: 270 },
+          onClick: { targetAppId: 'amazon', contentId: name }
         }))
-      })) };
+      }] };
     }
     if (uri.endsWith('/getAllContents')) return { returnValue: true, allContents: [{
       launchPointId: 'netflix_default', contents: ['Northern Lights', 'The Long Orbit'].map((titleText, i) => ({

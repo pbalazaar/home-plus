@@ -65,40 +65,27 @@ test('images: a picture within the limits comes through, and is kept for next ti
 
 test('recommendation artwork: larger images load on demand and a failed upgrade keeps the thumbnail', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-recommendation-art-'));
-  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix,amazon|Prime Video');
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'amazon|Prime Video');
   const prime = '/images/S/pv-target-images/';
-  const cdn = 'https://occ-1.1.nflxso.net';
   const server = await mockServer((req, url) => {
     const p = url.pathname;
-    if (p === '/title/70155590') return { status: 301, headers: { Location: 'https://www.netflix.com/de-en/title/70155590' } };
-    if (p === '/de-en/title/70155590') return { type: 'text/html', body:
-      `<head><meta content="${cdn}/large.jpg?one=1&amp;two=2" property='og:image'></head>` };
-    if (p === '/title/70155591') return { type: 'text/html', body:
-      '<head><meta property="og:image" content="https://example.com/wrong.jpg"></head>' };
-    if (p === '/large.jpg' || p === prime + 'first._FMjpg_._UR1920,1080_.jpg') return { body: 'large artwork', type: 'image/jpeg' };
-    if (p === '/other.jpg' || p === prime + 'second._FMjpg_._UR480,270_.jpg') return { body: 'thumbnail', type: 'image/jpeg' };
+    if (p === prime + 'first._FMjpg_._UR1920,1080_.jpg') return { body: 'large artwork', type: 'image/jpeg' };
+    if (p === prime + 'second._FMjpg_._UR480,270_.jpg') return { body: 'thumbnail', type: 'image/jpeg' };
   });
   let s;
   try {
     s = await startService(d, { HOMEPLUS_PREVIEW_RECOMMENDATIONS: 'artwork', HOMEPLUS_PREVIEW_HTTPS: server.base });
-    const shelves = await Promise.all(['netflix', 'amazon'].map((id) => s.call('GET', '/api/featured?app=' + id)));
+    const { json } = await s.call('GET', '/api/featured?app=amazon');
     assert.equal(server.hits.length, 0, 'fetch only artwork requested by the launcher');
-    for (const { json } of shelves) {
-      assert.equal(json.kind, 'recommendations');
-      assert.ok(json.items.every((it) => /^\/img\/[a-f0-9]{16}$/.test(it.background) && !it.backgroundFallback && !it.netflixTitleId));
-      const [large, small] = await Promise.all(json.items.map((it) => get(it.background, s)));
-      assert.deepEqual([large.status, large.bytes], [200, 'large artwork'.length]);
-      assert.deepEqual([small.status, small.bytes], [200, 'thumbnail'.length]);
-      const kept = path.join(d, 'config', 'images', json.items[0].background.slice('/img/'.length));
-      await until(() => fs.existsSync(kept));
-      assert.equal(fs.readFileSync(kept, 'utf8'), 'large artwork');
-      assert.equal(fs.existsSync(path.join(d, 'config', 'images', json.items[1].background.slice('/img/'.length))), false);
-    }
-    const page = server.hits.find((h) => h.path === '/title/70155590');
-    assert.equal(page.query.toString(), '');
-    assert.equal(page.headers.cookie, undefined);
-    assert.equal(server.hits.find((h) => h.path === '/large.jpg').query.get('two'), '2');
-    assert.equal(server.hits.some((h) => h.path === '/wrong.jpg'), false);
+    assert.equal(json.kind, 'recommendations');
+    assert.ok(json.items.every((it) => /^\/img\/[a-f0-9]{16}$/.test(it.background) && !('backgroundFallback' in it)));
+    const [large, small] = await Promise.all(json.items.map((it) => get(it.background, s)));
+    assert.deepEqual([large.status, large.bytes], [200, 'large artwork'.length]);
+    assert.deepEqual([small.status, small.bytes], [200, 'thumbnail'.length]);
+    const kept = path.join(d, 'config', 'images', json.items[0].background.slice('/img/'.length));
+    await until(() => fs.existsSync(kept));
+    assert.equal(fs.readFileSync(kept, 'utf8'), 'large artwork');
+    assert.equal(fs.existsSync(path.join(d, 'config', 'images', json.items[1].background.slice('/img/'.length))), false);
   } finally {
     if (s) await s.stop();
     await server.close();

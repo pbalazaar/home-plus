@@ -1528,12 +1528,12 @@ function hexColor(c) {
 
 // Stremio artwork is fetched through the service so the native app needn't do TLS.
 // Only URLs that came back in our own Stremio results can be proxied.
-const remoteImages = new Map(); // key -> { url, fallback, netflixTitleId }
+const remoteImages = new Map(); // key -> { url, fallback }
 const imageKey = (url) => crypto.createHash('sha1').update(url).digest('hex').slice(0, 16);
-function proxied(url, { fallback = '', netflixTitleId = '' } = {}) {
-  if (!url && !netflixTitleId) return '';
-  const key = imageKey(netflixTitleId ? `netflix:${netflixTitleId}` : fallback ? `${url}\0${fallback}` : url);
-  remoteImages.set(key, { url, fallback, netflixTitleId });
+function proxied(url, fallback = '') {
+  if (!url) return '';
+  const key = imageKey(fallback ? `${url}\0${fallback}` : url);
+  remoteImages.set(key, { url, fallback });
   return `/img/${key}`;
 }
 
@@ -1558,22 +1558,15 @@ function imageCacheDir() {
   return imageDir;
 }
 
-function sendImage(key, { url, fallback, netflixTitleId }, res, started = Date.now()) {
-  const alternate = netflixTitleId ? url : fallback;
-  const tryFallback = alternate && (() => {
+function sendImage(key, { url, fallback }, res, started = Date.now()) {
+  const tryFallback = fallback && (() => {
     if (Date.now() - started >= IMAGE_DEADLINE_MS) return false;
-    sendImage(imageKey(alternate), { url: alternate }, res, started);
+    sendImage(imageKey(fallback), { url: fallback }, res, started);
     return true;
   });
   let file = '';
   try { file = path.join(imageCacheDir(), key); } catch (e) { /* no cache: straight from the internet */ }
-  const download = async () => {
-    const picture = netflixTitleId ? await recommendations.netflixBackdrop(netflixTitleId) : url;
-    if (picture) return fetchRemote(picture, res, 0, file, started, tryFallback);
-    if (tryFallback && tryFallback()) return;
-    res.writeHead(404);
-    res.end();
-  };
+  const download = () => fetchRemote(url, res, 0, file, started, tryFallback);
   if (!file) return download();
   fs.readFile(file, (err, buf) => {
     if (err || !buf.length) return download();
@@ -1968,8 +1961,8 @@ async function apiFeatured(id) {
   const own = !(Array.isArray(prefs.hiddenRecommendations) && prefs.hiddenRecommendations.indexOf(id) >= 0);
   const f = await youtube.featured(id) || (own && await recommendations.featured(id, titles[id], detailsEnabled)) ||
     await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
-  return { kind: f.kind, provider: f.provider, items: f.items.map(({ backgroundFallback, netflixTitleId, ...it }) =>
-    Object.assign(it, { background: proxied(it.background, { fallback: backgroundFallback, netflixTitleId }), logo: proxied(it.logo) })) };
+  return { kind: f.kind, provider: f.provider, items: f.items.map(({ backgroundFallback, ...it }) =>
+    Object.assign(it, { background: proxied(it.background, backgroundFallback), logo: proxied(it.logo) })) };
 }
 
 // Continue Watching from every connected source: Stremio's library and Trakt's

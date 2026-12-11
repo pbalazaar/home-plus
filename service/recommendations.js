@@ -3,9 +3,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const https = require('https');
-const { URL, URLSearchParams } = require('url');
-const { requestOptions } = require('./net');
+const { URL } = require('url');
 
 const APPMGR = 'luna://com.webos.applicationManager';
 const CONTENTS = 'luna://com.webos.service.applicationmanager/getAllContents';
@@ -77,68 +75,6 @@ function largerBackdrop(appId, url, thumbnail) {
   }
 }
 
-const NETFLIX = 'https://www.netflix.com';
-const NETFLIX_TITLE = /^[1-9]\d{5,9}$/;
-const NETFLIX_HEAD_LIMIT = 32 * 1024;
-
-function netflixImage(head) {
-  for (const tag of head.match(/<meta\b[^>]*>/gi) || []) {
-    if (!/\sproperty\s*=\s*(["'])og:image\1/i.test(tag)) continue;
-    const content = /\scontent\s*=\s*(["'])(.*?)\1/i.exec(tag);
-    if (!content) continue;
-    try {
-      const u = new URL(content[2].replace(/&amp;/gi, '&'));
-      if (u.protocol === 'https:' && u.hostname.endsWith('.nflxso.net') && !u.username && !u.password && !u.port) return u.href;
-    } catch (e) { /* the title page has no usable image */ }
-  }
-  return '';
-}
-
-// Netflix's public title page has a landscape preview in its head. Use the catalogue ID
-// alone: LG's launch payload can also contain profile data and expiring parameters.
-function netflixBackdrop(id) {
-  if (!NETFLIX_TITLE.test(id)) return Promise.resolve('');
-  const deadline = Date.now() + 3500;
-  const titlePath = `/title/${id}`;
-  function readHead(path, redirects) {
-    return new Promise((resolve) => {
-      function finish(result) {
-        clearTimeout(timer);
-        resolve(result);
-      }
-      const url = new URL(path, NETFLIX);
-      const req = https.get(requestOptions(url, { headers: { Accept: 'text/html' } }), (res) => {
-        res.on('error', () => finish(''));
-        res.on('close', () => finish(''));
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects < 2) {
-          try {
-            const next = new URL(res.headers.location, url);
-            if (next.origin === NETFLIX && next.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/title\/)/i, '') === titlePath) {
-              finish(readHead(next.pathname, redirects + 1));
-              return res.destroy();
-            }
-          } catch (e) { /* malformed redirect */ }
-        }
-        if (res.statusCode !== 200) { finish(''); return res.destroy(); }
-        let head = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          head += chunk.slice(0, NETFLIX_HEAD_LIMIT - head.length);
-          const image = netflixImage(head);
-          if (image || /<\/head\s*>/i.test(head) || head.length === NETFLIX_HEAD_LIMIT) {
-            finish(image);
-            res.destroy();
-          }
-        });
-        res.on('end', () => finish(''));
-      });
-      const timer = setTimeout(() => req.destroy(new Error('Netflix title page timed out')), Math.max(0, deadline - Date.now()));
-      req.on('error', () => finish(''));
-    });
-  }
-  return readHead(titlePath, 0);
-}
-
 function within(promise, timeout, fallback) {
   let timer;
   return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), timeout); })])
@@ -205,11 +141,6 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
       const larger = tmdbArt ? '' : largerBackdrop(appId, picture, imageUrl(c.image));
       const artwork = { background: tmdbArt || larger || picture };
       if (larger) artwork.backgroundFallback = picture;
-      if (appId === 'netflix' && !tmdbArt && (!picture ||
-          (picture !== imageUrl(c.image_4k) && (Number(c.image.width) || 0) < 960))) {
-        const ids = new URLSearchParams(c.onClick.contentId).getAll('m');
-        if (ids.length === 1 && NETFLIX_TITLE.test(ids[0])) artwork.netflixTitleId = ids[0];
-      }
       return Object.assign({
         // Namesakes open the app: a refreshed link cannot identify which title was shown.
         id: links.get(id).size === 1 ? id : id.replace('rec:', 'app:'),
@@ -233,5 +164,5 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
     return luna(`${APPMGR}/launch`, { id: appId, replaceParams: { deeplinkingParams: { target: '$CONTENTID', value: contentId } } });
   }
 
-  return { featured, launch, open, netflixBackdrop };
+  return { featured, launch, open };
 };
