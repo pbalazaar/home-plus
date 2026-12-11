@@ -191,3 +191,17 @@ test('Joyn recommendations request a 1080p rendition from LG’s image service',
     [alreadyLarge, ''], [anotherApp, ''], [original, '']
   ]);
 });
+
+test('Disney+ recommendations request full-HD artwork and keep composition parameters', async () => {
+  const cdn = 'https://disney.images.edge.bamgrid.com/ripcut-delivery/v1/disney/disco/general/';
+  const still = cdn + 'title/scale?width=960';
+  const composite = cdn + 'title/compose?label=Season%20Premiere&width=960';
+  const ambiguous = cdn + 'title/scale?width=960&width=444';
+  const alreadyLarge = cdn + 'title/scale?width=3840';
+  const unknown = 'https://example.com/art/scale?width=960';
+  assert.deepEqual(await recommendationArtwork('com.disney.disneyplus-prod', 'Disney+', [still, composite, ambiguous, alreadyLarge, unknown]), [
+    [cdn + 'title/scale?width=1920', still],
+    [cdn + 'title/compose?label=Season%20Premiere&width=1920', composite],
+    [ambiguous, ''], [alreadyLarge, ''], [unknown, '']
+  ]);
+});

@@ -52,7 +52,10 @@ function resizedBackdrop(url, origin, path, dimension, size) {
   if (!origin.test(u.origin) || u.username || u.password || !path.test(u.pathname)) return '';
   const values = u.searchParams.getAll(dimension);
   if (values.length !== 1 || !/^[1-9]\d{0,3}$/.test(values[0]) || Number(values[0]) >= size) return '';
-  u.searchParams.set(dimension, String(size));
+  // Keep the other query parameters verbatim, including Disney’s composition label.
+  const query = u.search.replace(new RegExp(`([?&]${dimension}=)${values[0]}(?=&|$)`), (_, prefix) => prefix + size);
+  if (query === u.search) return '';
+  u.search = query;
   return u.href;
 }
 
@@ -61,6 +64,8 @@ function largerBackdrop(appId, url) {
     case 'amazon': return primeBackdrop(url);
     // LG's Joyn image endpoint takes the height and keeps the aspect ratio.
     case 'joyn': return resizedBackdrop(url, /^https?:\/\/eic\.imagesvc\.lgtvcommon\.com$/, /^\/homeprv\/joyn\//, 'h', 1080);
+    case 'com.disney.disneyplus-prod': return resizedBackdrop(url, /^https:\/\/disney\.images\.edge\.bamgrid\.com$/,
+      /^\/ripcut-delivery\/v1\/disney\/disco\/general\/[^/]+\/(?:scale|compose)$/, 'width', 1920);
     default: return '';
   }
 }
