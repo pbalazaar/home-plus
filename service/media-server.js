@@ -209,9 +209,10 @@ module.exports = function createMediaServer({ id, name, api, resumeRoutes, forgo
     }
     if (resume.status !== 200 || !resume.json) throw new Error(`${name} resume failed (${resume.status})`);
     const next = await get(a, `/Shows/NextUp?userId=${a.userId}&limit=10&enableImageTypes=Primary,Backdrop,Thumb,Logo&imageTypeLimit=1&enableUserData=true`);
+    if (!next) return []; /* (signed out) */
     const list = (resume.json.Items || []).map((it) => toItem(a, it));
     const seen = new Set(list.map((it) => it.id));
-    for (const it of (next && next.status === 200 && next.json && next.json.Items) || []) {
+    for (const it of (next.status === 200 && next.json && next.json.Items) || []) {
       if (!seen.has(it.Id)) list.push(toItem(a, it));
     }
     cache = { at: Date.now(), items: list.slice(0, 16) };

@@ -38,7 +38,7 @@ test.before(async () => {
         return { status: 204, body: '' };
     }
     if (mode.down) return { status: 500, json: {} };
-    if (mode.expired || !signedIn) return { status: 401, json: {} };
+    if (mode.expired === true || mode.expired === url.pathname || !signedIn) return { status: 401, json: {} };
     if (url.pathname === '/UserItems/Resume') return mode.oldServer ? { status: 404, json: {} } : { json: { Items: mode.resume || [EPISODE, MOVIE] } };
     if (url.pathname === '/Users/u1/Items/Resume') return { json: { Items: [EPISODE, MOVIE] } };
     if (url.pathname === '/Shows/NextUp') return { json: { Items: [EPISODE, NEXT] } };
@@ -119,11 +119,14 @@ test('jellyfin: older servers (and Emby) use the per-user resume route', async (
 });
 
 test('jellyfin: a rejected token signs out', async () => {
-  mode.expired = true;
-  const { jf, store } = makeJellyfin(signedIn());
-  assert.deepEqual(await jf.items(), []);
-  assert.equal(store.get().jellyfin, undefined);
-  assert.equal(jf.status().connected, false);
+  for (const at of [true, '/Shows/NextUp']) { /* the first request's, or only the second's */
+    mode.expired = at;
+    const { jf, store } = makeJellyfin(signedIn());
+    assert.deepEqual(await jf.items(), []);
+    assert.deepEqual(await jf.items(), [], 'and no list is kept');
+    assert.equal(store.get().jellyfin, undefined);
+    assert.equal(jf.status().connected, false);
+  }
 });
 
 test('jellyfin: a failed refresh keeps the last list', async (t) => {
