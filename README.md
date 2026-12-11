@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="Home+ on an LG TV: what's popular on Prime Video in the Top Shelf, over the dock's apps as clear glass tiles" width="100%">
+  <img src="docs/banner.jpg" alt="Home+ on an LG TV: what's popular on Prime Video with Full Top Shelf Details over the dock's apps as clear glass tiles" width="100%">
 </p>
 
 # Home+
@@ -23,7 +23,7 @@
 
 *Recorded on an LG C3. [Watch the MP4](docs/screenshots/homeplus-demo.mp4).*
 
-*Screenshots show a real TV's apps and Continue Watching. The Jellyfin one uses placeholder shows.*
+*Screenshots show a real LG C3's apps, icons and catalogs; the Control Center over video shows the overlay over a still frame, and Jellyfin uses sample library artwork.*
 
 > **Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or TMDB.** Home+ uses the TMDB API but is not endorsed or certified by TMDB. Home+ is an independent project. tvOS and Liquid Glass are Apple's names for Apple's designs; Home+ only borrows the look. It runs on **rooted** TVs and uses Stremio's, Trakt's and Plex's web APIs unofficially. Use it at your own risk.
 
@@ -34,6 +34,8 @@
 - **App tiles:** like iOS 26's, every app can show its own colours, sit on a dark tile, or turn to glass: clear, or tinted in one of ten colours.
 - **Motion and sound:** everything moves on springs, and menus grow out of the button that opened them. A soft click plays when focus moves, played the way tvOS plays its own: deeper on bigger items, softer when you move fast, and from where the focus is, in stereo. **Settings → General → Sounds** turns it off.
 - **Continue Watching:** what you're partway through in Stremio (with your Trakt progress), Jellyfin or Plex, newest first. It turns to the next title every 10 seconds (or stays still: **Settings → Display & OLED → Top Shelf**); press **Up**, then **Left** and **Right**, to step through them. You sign in with a code or a QR code, so no password is typed on the TV.
+- **Control Center, in Home+ and over other apps:** power, sound output, picture mode, OLED brightness, sleep timer, inputs, and HyperHDR / PicCap toggles — from the clock in Home+, or over playing video with the Settings button, its glass taking its colours from the picture behind it.
+- **Fifteen languages:** ships in English and fifteen draft translations across the launcher, Settings, the Control Center over other apps, toasts and TMDB details, switching live without restarting.
 - **Recents:** an App Switcher for the apps you opened that are still running, most recent first. Apps webOS runs by itself (preloaded, or started again in the background) stay out. Open them, close them one by one, or close them all. Press **Back** on the first app to open Recents.
 - **Your layout:** hold **OK** on an app to move it, move it to the front, hide it or its own recommendations, or delete it from the TV (like tvOS's Delete App; LG's built-in apps, the Homebrew Channel, LG Input Hook and Home+ itself can't be deleted). Hidden apps collect in a "Hidden" tile at the end.
 - **Your home screen, all day:** optionally, the Home button opens Home+ instead of LG's home screen, closing an app comes back to it, and it's what you see after the TV starts. With [Home Chooser](#with-home-chooser) installed, Home Chooser sets what the Home button opens, and Home+ is one of its choices.
@@ -107,7 +109,9 @@ The remote's own **Settings** and **Input** keys open LG's menus, and apps never
 
 **Over other apps** (with **Settings Button** set to the Control Center), the Settings key opens the same Control Center on top of what's playing, where LG's Quick Settings would open, and the video keeps playing under it. Its glass, like tvOS's, takes its look from the picture behind it: the TV hands Home+ a small frame of the video about three times a second, blurred, so the glass carries the picture's colours rather than its detail, and the corner behind the clock dims only where the picture is bright (a channel's logo, say). The TV can't always capture its video: protected video (Netflix and the like) gives no frames, and nor does any video while PicCap captures it, as the TV captures video for one app at a time. The glass is then a clear tint, unless **Blur Over Video** (Settings → Control Center) pauses PicCap while the Control Center is open. Everything works there as in Home+, editing too, with Home+'s focus sounds and its Reduce Motion and Reduce Transparency settings; **Back** closes it, and so does the Settings key again.
 
-**Settings** and **Recents** open there too, and the video keeps playing under them. Settings is the same two panes as in Home+, and what you change takes effect at once. A few things are for Home+'s own screen, and the hint line says so when **OK** would go there: signing in and out of **Accounts**, **Hidden Apps** and **Remove Home+**. Recents is a strip of app cards along the bottom of the screen, with the same keys as in Home+. It starts on the app before the one you're in, so **OK** flips back to it, and **Close All** asks first, because it closes what's playing too.
+![Control Center over playing video](docs/screenshots/control-center-overlay.jpg)
+
+**Settings** and **Recents** open there too, and the video keeps playing under them. Settings is the same two panes as in Home+, and what you change takes effect at once. A few things are for Home+'s own screen, and the hint line says so when **OK** would go there: signing in and out of **Accounts**, **Language**, **Hidden Apps**, **Check for Updates**, **About**'s QR codes and notices, and **Remove Home+**. Recents is a strip of app cards along the bottom of the screen, with the same keys as in Home+. It starts on the app before the one you're in, so **OK** flips back to it, and **Close All** asks first, because it closes what's playing too.
 
 ![Add a Control](docs/screenshots/control-gallery.jpg)
 
@@ -143,6 +147,8 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 With Tinted on, ten colours appear under the four looks: **Left** and **Right** pick one, and the tiles behind the menu change as you go (with the pointer, click one).
 
 ### Languages
+
+![Home+ in Español, Deutsch and Simplified Chinese](docs/screenshots/languages.jpg)
 
 Home+ ships in English and fifteen draft translations (`ca`, `cs`, `de`, `es`, `fr`, `hu`, `it`, `nl`, `pl`, `pt-BR`, `ru`, `sv`, `vi`, `zh-Hans`, `zh-Hant`), covering the launcher, Settings, the Control Center over other apps, toasts, the keys phone page, and TMDB titles, synopses and logos.
 
@@ -202,7 +208,7 @@ Trakt needs an API app of your own (it's free):
 
 ### Jellyfin
 
-![Jellyfin's Continue Watching in the Top Shelf](preview/native-jellyfin.png)
+![Jellyfin's Continue Watching in the Top Shelf](docs/screenshots/jellyfin.jpg)
 
 Sign-in uses Jellyfin's Quick Connect, so the server needs it turned on (**Dashboard → General → Enable Quick Connect**).
 1. Go to **Settings → Accounts → Jellyfin**. Home+ finds the server on your network and shows a six-digit code.
@@ -229,7 +235,7 @@ Home+ then picks your server, one you own first, and reaches it on your network 
 
 ### Popular on streaming apps (TMDB)
 
-![Popular on Netflix](docs/screenshots/popular.jpg)
+![Popular on Prime Video](docs/screenshots/popular.jpg)
 
 Streaming apps (Netflix, Prime Video, Disney+, Apple TV, Max and others) show what's popular on them in their Top Shelf, like the Apple TV app's "What to Watch". The titles come from [TMDB](https://www.themoviedb.org), which needs a free key of your own:
 1. Make a TMDB account, then go to **Settings → API** and request an API key (or copy the API Read Access Token).
@@ -241,7 +247,7 @@ Streaming apps (Netflix, Prime Video, Disney+, Apple TV, Max and others) show wh
 
 Home+ checks the key with TMDB before keeping it, and `{"key":""}` removes it. The catalogs are your TV's LG store country's; if you watch from elsewhere, give the two-letter country code with `{"region":"AL"}` (`""` goes back to the TV's). Apps with no picture of their own (Smart IPTV and the like, or YouTube with its recommendations hidden) rotate through what's trending on TMDB instead, under "Trending Now".
 
-![Trending Now behind YouTube](docs/screenshots/trending.jpg)
+![Trending Now in the Top Shelf](docs/screenshots/trending.jpg)
 
 Apps that publish clickable recommendations show those titles in Top Shelf. **OK** opens a recommendation in its app. Home+ adds TMDB details only when TMDB also lists that title on the app in your TV's country. Unverified matches keep the app's own artwork and title. Availability data comes from [JustWatch](https://www.justwatch.com) through TMDB. Top Shelf Details set to Off skips these title lookups.
 
@@ -251,7 +257,7 @@ For apps without compatible recommendations, Home+ shows the 10 most popular fil
 
 ### YouTube subscriptions
 
-![New videos from your subscriptions in YouTube's Top Shelf](preview/native-youtube-subscriptions.png)
+![New videos from your subscriptions in YouTube's Top Shelf](docs/screenshots/youtube-subscriptions.jpg)
 
 Signed in to YouTube, its Top Shelf shows new videos from the channels you subscribe to, newest first, without Shorts or live streams. **OK** plays one in the YouTube app. YouTube doesn't give other apps your home feed, but it does give your subscriptions, through a free Google Cloud project of your own:
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a project. In **APIs & Services → Library**, find **YouTube Data API v3** and enable it.
@@ -322,7 +328,7 @@ rm -rf /var/lib/homeplus
 luna-send -n 1 luna://com.webos.appInstallService/dev/remove '{"id":"com.github.pbalazaar.homeplus"}'
 ```
 
-If you added the lginputhook keybinds, delete them in the LG Input Hook app.
+If you added the lginputhook keybinds, delete them in the LG Input Hook app. If you enabled **Default Home App**, leave `/var/lib/webosbrew/homeplus-default-home` in place until the recovery helper has restored LG Home after `dev/remove`.
 
 **If Home+ is removed another way** (from the Homebrew Channel, say), it can't tidy up after itself, but what it leaves behind does nothing. The boot script is a link into Home+'s package, so it goes with Home+, and the Homebrew Channel skips the link left behind. The Home, Settings and Input keybinds check for Home+ first, and without it open LG's home screen, Quick Settings and Input picker, as the buttons do without Home+. Its key filter stays in LG's compositor until the TV restarts, and does the same. What stays, to delete by hand if you like: those keybinds (in the LG Input Hook app), the link and its logs (the first line above), and your settings, sign-ins and pictures (`/var/lib/homeplus`). Keybinds you made yourself for other buttons that open Home+ do nothing once it's gone, so delete those too.
 
@@ -366,7 +372,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 - **YouTube:** Home+ uses YouTube API Services, so signing in to YouTube means you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms), and [Google's Privacy Policy](https://policies.google.com/privacy) applies. The videos' list is kept in memory only.
 - **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, and the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB). Both are readable only by root, and **Remove Home+** deletes them.
 - **The local API:** the service runs as root and answers only on `127.0.0.1`. Every request needs a token the service writes into Home+'s app folder, and requests from web pages and other hosts are refused. Home+'s key filter in LG's compositor passes keys on with a token of its own, which is good for nothing else.
-- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt or YouTube), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret) and your Google client's ID and secret, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes.
+- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt, YouTube or Jellyfin's Enter Address on Phone), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret), your Google client's ID and secret, and a manual Jellyfin server URL, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes.
 - **The Control Center over other apps:** its glass is made from frames of the video, which only exist while it's open. They're kept in memory (`/tmp/homeplus-cc`), readable only by root, and deleted when it closes. Nothing is saved or sent anywhere. LG's compositor runs it from Home+'s app folder.
 
 ## Building from source
