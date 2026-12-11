@@ -142,3 +142,78 @@ test('recommendations prefer image_4k or larger dimensions, and TMDB backdrops w
     'https://image.tmdb.org/t/p/w1280/match.jpg'
   ]);
 });
+
+test('Prime Video recommendations request a 1080p rendition of the same image', async () => {
+  const cdn = 'https://images-eu.ssl-images-amazon.com/images/S/';
+  const card = (titleText, url) => ({ type: 'content', titleText, image: { url },
+    onClick: { targetAppId: 'amazon', contentId: titleText } });
+  const rows = [{ launchPointId: 'amazon_default', contents: [
+    card('Season artwork', cdn + 'pv-target-images/title._UR1920,1080_._QL65_._FMjpg_._UR480,270_.png'),
+    card('Sports artwork', cdn + 'le-target-images-prod/BOXART-16X9/1920x1080._FMjpg_._UR480,270_.jpg'),
+    card('Unrecognized rendition', cdn + 'pv-target-images/title._UR480,360_.png'),
+    card('Other CDN', 'https://example.com/images/S/pv-target-images/title._UR480,270_.jpg'),
+    card('TMDB Match', cdn + 'pv-target-images/title._FMjpg_._UR480,270_.jpg')
+  ] }];
+  const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: rows }
+    : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
+  const tmdbArt = 'https://image.tmdb.org/t/p/w1280/match.jpg';
+  const recommendations = createRecommendations({ luna,
+    tmdb: { detailsByTitle: async (title) => title === 'TMDB Match' ? { background: tmdbArt } : null }, log: () => {} });
+  const shelf = await recommendations.featured('amazon', 'Prime Video');
+  assert.deepEqual(shelf.items.map((it) => [it.background, it.backgroundFallback || '']), [
+    [cdn + 'pv-target-images/title._UR1920,1080_._QL65_._FMjpg_._UR1920,1080_.png', rows[0].contents[0].image.url],
+    [cdn + 'le-target-images-prod/BOXART-16X9/1920x1080._FMjpg_._UR1920,1080_.jpg', rows[0].contents[1].image.url],
+    [rows[0].contents[2].image.url, ''],
+    [rows[0].contents[3].image.url, ''],
+    [tmdbArt, '']
+  ]);
+});
+
+async function recommendationArtwork(appId, title, pictures, thumbnails = []) {
+  const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: [{
+    launchPointId: `${appId}_default`, contents: pictures.map((url, i) => ({
+      type: 'content', titleText: `Title ${i}`, image_4k: { url }, image: { url: thumbnails[i] },
+      onClick: { targetAppId: appId, contentId: String(i) }
+    }))
+  }] } : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
+  const recommendations = createRecommendations({ luna, tmdb: { detailsByTitle: async () => null }, log: () => {} });
+  const shelf = await recommendations.featured(appId, title);
+  return shelf.items.map((it) => [it.background, it.backgroundFallback || '']);
+}
+
+test('Joyn recommendations request a 1080p rendition from LG’s image service', async () => {
+  const cdn = 'http://eic.imagesvc.lgtvcommon.com/homeprv/';
+  const image = cdn + 'joyn/DE/1/title.JPEG?h=540';
+  const alreadyLarge = cdn + 'joyn/DE/1/other.JPEG?h=2160';
+  const anotherApp = cdn + 'other/DE/1/title.JPEG?h=540';
+  const original = 'https://img.joyn.de/ingest/t_001/title.jpg/profile:nextgen-iosphone-livestill-503x283';
+  assert.deepEqual(await recommendationArtwork('joyn', 'Joyn', [image, alreadyLarge, anotherApp, original]), [
+    [cdn + 'joyn/DE/1/title.JPEG?h=1080', image],
+    [alreadyLarge, ''], [anotherApp, ''], [original, '']
+  ]);
+});
+
+test('Joyn prefers the sharper rendition of the same artwork from Joyn’s own CDN', async () => {
+  const lg = 'http://eic.imagesvc.lgtvcommon.com/homeprv/joyn/DE/1/title.JPEG?h=540';
+  const prefix = 'https://img.joyn.de/ingest/t_001/title.jpg/';
+  const thumbnail = prefix + 'profile:nextgen-iosphone-livestill-503x283';
+  const larger = prefix + 'profile:nextgen-web-primarycut-1920x1080';
+  const otherHost = thumbnail.replace('img.joyn.de', 'example.com');
+  assert.deepEqual(await recommendationArtwork('joyn', 'Joyn', [lg, '', lg], [thumbnail, thumbnail, otherHost]), [
+    [larger, lg], [larger, thumbnail], [lg.replace('h=540', 'h=1080'), lg]
+  ]);
+});
+
+test('Disney+ recommendations request full-HD artwork and keep composition parameters', async () => {
+  const cdn = 'https://disney.images.edge.bamgrid.com/ripcut-delivery/v1/disney/disco/general/';
+  const still = cdn + 'title/scale?width=960';
+  const composite = cdn + 'title/compose?label=Season%20Premiere&width=960';
+  const ambiguous = cdn + 'title/scale?width=960&width=444';
+  const alreadyLarge = cdn + 'title/scale?width=3840';
+  const unknown = 'https://example.com/art/scale?width=960';
+  assert.deepEqual(await recommendationArtwork('com.disney.disneyplus-prod', 'Disney+', [still, composite, ambiguous, alreadyLarge, unknown]), [
+    [cdn + 'title/scale?width=1920', still],
+    [cdn + 'title/compose?label=Season%20Premiere&width=1920', composite],
+    [ambiguous, ''], [alreadyLarge, ''], [unknown, '']
+  ]);
+});

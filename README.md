@@ -249,7 +249,7 @@ Home+ checks the key with TMDB before keeping it, and `{"key":""}` removes it. T
 
 ![Trending Now in the Top Shelf](docs/screenshots/trending.jpg)
 
-Apps that publish clickable recommendations show those titles in Top Shelf. **OK** opens a recommendation in its app. Home+ adds TMDB details only when TMDB also lists that title on the app in your TV's country. Unverified matches keep the app's own artwork and title. Availability data comes from [JustWatch](https://www.justwatch.com) through TMDB. Top Shelf Details set to Off skips these title lookups.
+Apps that publish clickable recommendations show those titles in Top Shelf. **OK** opens a recommendation in its app. Home+ adds TMDB details only when TMDB also lists that title on the app in your TV's country. Unverified matches keep the app's title and use its artwork. For Prime Video, Joyn and Disney+, Home+ asks the app's image server for a larger rendition when available and falls back to the supplied thumbnail. Availability data comes from [JustWatch](https://www.justwatch.com) through TMDB. Top Shelf Details set to Off skips these title lookups.
 
 Don't want an app's recommendations? Hold **OK** on the app and choose **Hide Recommendations**. Its Top Shelf then shows what Home+ shows for an app that publishes none: what's popular on it, or what's trending. **Show Recommendations**, in the same place, brings them back. YouTube's, for one, look like a list for your TV's LG store country rather than yours; for your own, sign in to YouTube ([below](#youtube-subscriptions)).
 

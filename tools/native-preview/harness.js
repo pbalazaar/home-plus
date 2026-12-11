@@ -88,7 +88,9 @@ https.request = (opts, cb) => {
 };
 // HOMEPLUS_PREVIEW_IMG_MS: pictures take this long to arrive (on the TV: ~250 ms)
 const IMG_MS = Number(process.env.HOMEPLUS_PREVIEW_IMG_MS) || 0;
+const RECOMMENDATION_ART = process.env.HOMEPLUS_PREVIEW_RECOMMENDATIONS === 'artwork';
 https.get = (opts, cb) => {
+  if (RECOMMENDATION_ART && HTTPS) return require('http').get(requestOptions(HTTPS + opts.path, { headers: opts.headers }), cb);
   const url = target(opts);
   const m = /tt000000(\d)/.exec(String(url));
   const res = fs.createReadStream(path.join(assets, `show${m ? m[1] : 0}.jpg`));
@@ -371,13 +373,22 @@ global.__stubLuna = (uri, params) => {
 
   // Real recommendation cards through the service, including Details Off -> On.
   if (process.env.HOMEPLUS_PREVIEW_RECOMMENDATIONS) {
+    if (RECOMMENDATION_ART && uri.endsWith('/getAllContents')) {
+      const cdn = 'https://images-eu.ssl-images-amazon.com/images/S/pv-target-images/';
+      return { returnValue: true, allContents: [{
+        launchPointId: 'amazon_default', contents: ['first', 'second'].map((name) => ({
+          type: 'content', titleText: name, image: { url: cdn + name + '._FMjpg_._UR480,270_.jpg', width: 480, height: 270 },
+          onClick: { targetAppId: 'amazon', contentId: name }
+        }))
+      }] };
+    }
     if (uri.endsWith('/getAllContents')) return { returnValue: true, allContents: [{
       launchPointId: 'netflix_default', contents: ['Northern Lights', 'The Long Orbit'].map((titleText, i) => ({
         type: 'content', titleText, image: { url: process.env.HOMEPLUS_TMDB_IMAGES + '/w1280/b' + i + '.jpg' },
         onClick: { targetAppId: 'netflix', contentId: 'preview-title-' + i }
       }))
     }] };
-    if (uri.endsWith('/getAppInfo') && params.id === 'netflix')
+    if (uri.endsWith('/getAppInfo') && (params.id === 'netflix' || (RECOMMENDATION_ART && params.id === 'amazon')))
       return { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
   }
   if (process.env.HOMEPLUS_PREVIEW_YOUTUBE && uri.endsWith('/getAppInfo') && params.id === YOUTUBE)

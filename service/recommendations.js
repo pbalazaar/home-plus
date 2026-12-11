@@ -3,6 +3,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { URL } = require('url');
 
 const APPMGR = 'luna://com.webos.applicationManager';
 const CONTENTS = 'luna://com.webos.service.applicationmanager/getAllContents';
@@ -33,6 +34,45 @@ function cardImage(c) {
     return choices[1].area > choices[0].area ? choices[1].url : choices[0].url;
   }
   return choices[0].url;
+}
+
+// Prime Video puts its resize after any crops, overlays and format directives.
+// Ask that CDN for a larger rendition of the same image, keeping LG's URL as a fallback.
+function primeBackdrop(url) {
+  const rendition = /^(https:\/\/(?:m\.media-amazon\.com|images(?:-[a-z]{2})?\.ssl-images-amazon\.com)\/images\/S\/(?:pv-target-images|le-target-images-prod)\/[^?#]+\._UR)([1-9]\d{0,3}),([1-9]\d{0,3})(_\.(?:png|jpg))$/.exec(url);
+  if (!rendition || Number(rendition[2]) >= 1920 || rendition[2] * 9 !== rendition[3] * 16) return '';
+  return `${rendition[1]}1920,1080${rendition[4]}`;
+}
+
+function resizedBackdrop(url, origin, path, dimension, size) {
+  let u;
+  try { u = new URL(url); } catch (e) { return ''; }
+  if (!origin.test(u.origin) || u.username || u.password || !path.test(u.pathname)) return '';
+  const values = u.searchParams.getAll(dimension);
+  if (values.length !== 1 || !/^[1-9]\d{0,3}$/.test(values[0]) || Number(values[0]) >= size) return '';
+  // Keep the other query parameters verbatim, including Disney’s composition label.
+  const query = u.search.replace(new RegExp(`([?&]${dimension}=)${values[0]}(?=&|$)`), (_, prefix) => prefix + size);
+  if (query === u.search) return '';
+  u.search = query;
+  return u.href;
+}
+
+function joynBackdrop(url, thumbnail) {
+  // LG can return a larger JPEG, but Joyn’s own rendition of the same thumbnail keeps more detail.
+  const lg = resizedBackdrop(url, /^https?:\/\/eic\.imagesvc\.lgtvcommon\.com$/, /^\/homeprv\/joyn\//, 'h', 1080);
+  if (!lg && url !== thumbnail) return '';
+  const source = /^(https:\/\/img\.joyn\.de\/ingest\/[\w-]+\/[\w-]+\.(?:jpe?g|png)\/)profile:nextgen-[a-z0-9]+-livestill-([1-9]\d{0,3})x[1-9]\d{0,3}$/.exec(thumbnail);
+  return source && Number(source[2]) < 1920 ? source[1] + 'profile:nextgen-web-primarycut-1920x1080' : lg;
+}
+
+function largerBackdrop(appId, url, thumbnail) {
+  switch (appId) {
+    case 'amazon': return primeBackdrop(url);
+    case 'joyn': return joynBackdrop(url, thumbnail);
+    case 'com.disney.disneyplus-prod': return resizedBackdrop(url, /^https:\/\/disney\.images\.edge\.bamgrid\.com$/,
+      /^\/ripcut-delivery\/v1\/disney\/disco\/general\/[^/]+\/(?:scale|compose)$/, 'width', 1920);
+    default: return '';
+  }
 }
 
 function within(promise, timeout, fallback) {
@@ -97,12 +137,16 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
       const id = itemId(appId, c.titleText);
       const info = detailsEnabled ? await within(tmdb.detailsByTitle(c.titleText, appTitle), DETAIL_WAIT_MS, null) : null;
       const picture = cardImage(c);
+      const tmdbArt = info && info.background;
+      const larger = tmdbArt ? '' : largerBackdrop(appId, picture, imageUrl(c.image));
+      const artwork = { background: tmdbArt || larger || picture };
+      if (larger) artwork.backgroundFallback = picture;
       return Object.assign({
         // Namesakes open the app: a refreshed link cannot identify which title was shown.
         id: links.get(id).size === 1 ? id : id.replace('rec:', 'app:'),
         name: c.titleText, type: '', genre: '', year: 0, rating: 0, overview: '',
         background: picture, logo: ''
-      }, info || {}, { background: (info && info.background) || picture });
+      }, info || {}, artwork);
     })) };
   }
 
