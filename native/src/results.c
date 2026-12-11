@@ -306,6 +306,7 @@ int handle_result(Result *r)
             } else {
                 tex_free(&it->bg_tex);
                 it->bg_tex = t, it->bg_state = t ? 2 : 3;
+                if (t && r->prep) t->soft = r_tex(r->prep, COVER_W, COVER_H); /* (it's small: prepare_picture) */
             }
         }
         break;

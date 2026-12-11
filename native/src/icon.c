@@ -56,8 +56,9 @@ void cover_blur(float *f, float *t)
 
 /* A cover for apps without artwork: the icon stretched over a small 16:9 frame (over the tile's colour where
  * it's transparent), blurred into soft colour fields; icon_cover shades it. Drawn full screen, the GPU's
- * filtering smooths it further. 0: no memory for it. */
-static int cover_base(const unsigned char *px, int w, int h, const unsigned char col[3], float *f)
+ * filtering smooths it further. Behind a small picture's card, the picture the same way (picture.c). 0: no
+ * memory for it. */
+int cover_base(const unsigned char *px, int w, int h, const unsigned char col[3], float *f)
 {
     float *t = malloc(sizeof(float) * COVER_W * COVER_H * 3);
     if (!t) return 0;

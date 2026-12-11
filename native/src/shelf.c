@@ -13,6 +13,7 @@
 #define CONTINUE_PROGRESS_Y 710
 #define CONTINUE_DOTS_Y 748
 #define BACKDROP_IMAGE_OPACITY 0.8f
+#define CARD_R 36 /* a small picture's card: its corners */
 #define TITLE_PX 66
 #define TITLE_LONG_PX 56 /* a title too long for a line (a video's): two lines, a size down */
 #define SHELF_DETAIL_ALPHA 230 /* readable over bright artwork without a text panel */
@@ -648,18 +649,54 @@ void update_page(float dt, int *anim)
  * scrims) and content (titles, the Continue Watching rail). The picture stays
  * behind the grid when you scroll down, blurred; the content scrolls away. */
 
+/* How much there is of what stands on the picture, on the right. It leaves with the shelf's content, so it never
+ * ghosts behind the grid, and it steps aside for the Control Center: gone before the panel, coming in from the
+ * right, is over it, and back only once the panel is mostly out again (they'd show through each other). */
+static float on_picture(void)
+{
+    return fmaxf(0, 1 - 2.5f * S.scrolled) * (1 - smooth01(0, 0.5f, S.cc.t));
+}
+
 /* Apps without artwork also get their tile, large, on the right. */
 static void draw_app_bigtile(App *a, Uint8 alpha, int backdrop)
 {
     if (!a || !alpha || !a->logo_tex) return;
-    /* it leaves with the shelf's content, so it never ghosts behind the grid */
-    float leave = fmaxf(0, 1 - 2.5f * S.scrolled);
-    if (leave <= 0) return;
-    /* it steps aside for the Control Center: gone before the panel, coming in from the right, is over it, and back
-     * only once the panel is mostly out again (they'd show through each other) */
-    float tw = 520, th = tw * TILE_H / TILE_W, cc = 1 - smooth01(0, 0.5f, S.cc.t);
-    if (cc <= 0.004f) return;
-    draw_big_tile(a, RIGHT - tw, SAFE_Y + 120, tw, th, TILE_R * tw / TILE_W, (Uint8)(alpha * leave * cc), 1, backdrop, 0);
+    float tw = 520, th = tw * TILE_H / TILE_W, on = on_picture();
+    if (on <= 0.004f) return;
+    draw_big_tile(a, RIGHT - tw, SAFE_Y + 120, tw, th, TILE_R * tw / TILE_W, (Uint8)(alpha * on), 1, backdrop, 0);
+}
+
+/* layer p's picture, a title's (or one held), or NULL */
+static const Tex *pic_tex(Pic p)
+{
+    if (p.kind == PIC_HELD) return S.pic_held[p.i];
+    return p.kind == PIC_RAIL && p.i < S.nrail ? S.rail[p.i].bg_tex : NULL;
+}
+
+/* it's too small for the screen (picture.c): its blurred copy fills that, and it's a card on the copy */
+static int pic_small(Pic p)
+{
+    const Tex *t = pic_tex(p);
+    return t && t->soft;
+}
+
+/* A small picture, as a card; shade: how much of its shadow there is */
+static void draw_picture_card(const Tex *t, Uint8 alpha, float shade)
+{
+    float x, y, w, h, on = on_picture();
+    if (on <= 0.004f) return;
+    picture_card(t->w, t->h, &x, &y, &w, &h);
+    alpha = (Uint8)(alpha * on);
+    r_shadow_under(x, y, w, h, CARD_R, 40, 20, 0.45f * shade * alpha / 255);
+    r_cover_middle(t, x, y, w, h, alpha, CARD_R);
+    r_shape(x, y, w, h, CARD_R, 255, 255, 255, (Uint8)(26 * alpha / 255), 1.5f, 1, 1); /* an edge, for dark on dark */
+}
+
+/* What stands on layer p's picture: on an app's glow its tile, on a small picture's copy its card */
+static void draw_on_picture(Pic p, Uint8 alpha, float shade, int backdrop)
+{
+    if (p.kind == PIC_GLOW) draw_app_bigtile(&S.apps[p.i], alpha, backdrop);
+    else if (pic_small(p)) draw_picture_card(pic_tex(p), alpha, shade);
 }
 
 /* Lift text from light artwork without putting a panel behind it. */
@@ -707,8 +744,7 @@ static void draw_pic(Pic p, Uint8 alpha)
         Uint8 r, g, b;
         app_color(a, &r, &g, &b);
         r_shape(0, 0, W, H, 0, r, g, b, (Uint8)(alpha * 0.25f), 0, 1, 1);
-    } else if (p.kind == PIC_RAIL && p.i < S.nrail) r_cover(S.rail[p.i].bg_tex, 0, 0, W, H, image_alpha, 0);
-    else if (p.kind == PIC_HELD) r_cover(S.pic_held[p.i], 0, 0, W, H, image_alpha, 0);
+    } else r_cover(pic_small(p) ? pic_tex(p)->soft : pic_tex(p), 0, 0, W, H, image_alpha, 0);
 }
 
 /* A picture, rather than an app's plain colour glow. */
@@ -840,8 +876,12 @@ void draw_shelf_art(Uint8 alpha, int backdrop)
     }
     draw_pic(S.pic_top, (Uint8)(alpha * t));
     draw_scrims(alpha);
-    if (t < 1 && S.pic_under.kind == PIC_GLOW) draw_app_bigtile(&S.apps[S.pic_under.i], (Uint8)(alpha * (1 - smooth01(0, 0.5f, t))), backdrop);
-    if (S.pic_top.kind == PIC_GLOW) draw_app_bigtile(&S.apps[S.pic_top.i], (Uint8)(alpha * smooth01(0.3f, 1, t)), backdrop);
+    /* what stands on one picture goes before the next one's comes; but a card dissolves into a card, where it is (its
+     * shadow giving way to the other's: the two together would be darker) */
+    int cards = pic_small(S.pic_under) && pic_small(S.pic_top);
+    float out = 1 - (cards ? smooth01(0.5f, 1, t) : smooth01(0, 0.5f, t)), in = cards ? smooth01(0, 0.7f, t) : smooth01(0.3f, 1, t);
+    if (t < 1) draw_on_picture(S.pic_under, (Uint8)(alpha * out), 1 - in, backdrop);
+    draw_on_picture(S.pic_top, (Uint8)(alpha * in), 1, backdrop);
 }
 
 /* a page's text: its app's name, or its carousel's title (-2: none) */

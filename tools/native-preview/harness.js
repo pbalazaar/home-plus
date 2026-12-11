@@ -88,7 +88,12 @@ https.request = (opts, cb) => {
 };
 // HOMEPLUS_PREVIEW_IMG_MS: pictures take this long to arrive (on the TV: ~250 ms)
 const IMG_MS = Number(process.env.HOMEPLUS_PREVIEW_IMG_MS) || 0;
+// HOMEPLUS_PREVIEW_RECOMMENDATIONS: Netflix recommends titles of its own (HOMEPLUS_PREVIEW_TMDB has their pictures);
+// "small": ones TMDB doesn't know, with pictures as small as the real Netflix's; "artwork": Prime Video does instead
 const RECOMMENDATION_ART = process.env.HOMEPLUS_PREVIEW_RECOMMENDATIONS === 'artwork';
+const RECOMMENDED = process.env.HOMEPLUS_PREVIEW_RECOMMENDATIONS === 'small'
+  ? { titles: ['Night Train North', 'The Salt Road'], pictures: '/w380/s' }
+  : { titles: ['Northern Lights', 'The Long Orbit'], pictures: '/w1280/b' };
 https.get = (opts, cb) => {
   if (RECOMMENDATION_ART && HTTPS) return require('http').get(requestOptions(HTTPS + opts.path, { headers: opts.headers }), cb);
   const url = target(opts);
@@ -238,6 +243,8 @@ if (process.env.HOMEPLUS_PREVIEW_TMDB) {
     if (p === '/tmdb/configuration') return json(res, { images: {} });
     let m = /^\/img\/w\d+\/b(\d)\.jpg$/.exec(p);
     if (m) return image(res, `show${m[1]}.jpg`, 'image/jpeg');
+    m = /^\/img\/w380\/s(\d)\.jpg$/.exec(p);
+    if (m) return image(res, `small${m[1]}.jpg`, 'image/jpeg');
     m = /^\/img\/w\d+\/l(\d)\.png$/.exec(p);
     if (m) return image(res, `logo${m[1]}.png`, 'image/png');
     res.writeHead(404); res.end();
@@ -383,8 +390,8 @@ global.__stubLuna = (uri, params) => {
       }] };
     }
     if (uri.endsWith('/getAllContents')) return { returnValue: true, allContents: [{
-      launchPointId: 'netflix_default', contents: ['Northern Lights', 'The Long Orbit'].map((titleText, i) => ({
-        type: 'content', titleText, image: { url: process.env.HOMEPLUS_TMDB_IMAGES + '/w1280/b' + i + '.jpg' },
+      launchPointId: 'netflix_default', contents: RECOMMENDED.titles.map((titleText, i) => ({
+        type: 'content', titleText, image: { url: process.env.HOMEPLUS_TMDB_IMAGES + RECOMMENDED.pictures + i + '.jpg' },
         onClick: { targetAppId: 'netflix', contentId: 'preview-title-' + i }
       }))
     }] };

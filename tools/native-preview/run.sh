@@ -245,6 +245,11 @@ service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATI
 shot recommendations-sheet "......H" 4000
 shot recommendations-hidden "......H.DDO" 7000
 shot recommendations-show-sheet "......H" 4000
+# Titles with pictures as small as the real Netflix's (380x215): a card beside the words, over the picture's own
+# colours; and the next title with the Control Center open, which the card has made way for
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATIONS=small HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+shot small-picture "" 5000
+shot small-picture-cc "......URUO" 5600
 # YouTube signed in (a stand-in Google), its own recommendations hidden, as on the C3: new videos from your
 # subscriptions in its Top Shelf (the keys wait for the app list), the second one, and its menu, with no Show
 # Recommendations while they show; then not signed in yet: Settings -> Accounts, and the code its sign-in shows

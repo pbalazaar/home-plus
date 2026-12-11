@@ -29,6 +29,18 @@ for name in scenes:
         diff = ImageChops.difference(img.crop(area), plain).convert('L').histogram()
         if sum(diff[17:]) / sum(diff) < 0.005:
             problems.append(f'{name}: the shelf stayed plain after enabling details')
+    if name in ('small-picture', 'small-picture-cc'):
+        # a title's 380x215 picture, lettering across it, isn't stretched over the screen: it's a card of 570x321 on
+        # the right, over its own colours, blurred until they have no detail; and no card with the Control Center open
+        def detail(*box):  # the share of its pixels unlike the one 4 to their left
+            part = img.convert('L').crop(box)
+            diff = ImageChops.difference(part, ImageChops.offset(part, 4, 0)).crop((4, 0, *part.size)).histogram()
+            return sum(diff[17:]) / sum(diff)
+        card, beside = detail(1302, 286, 1872, 607), detail(970, 130, 1290 if name == 'small-picture' else 1430, 700)
+        if name == 'small-picture' and card < 0.05:
+            problems.append(f'{name}: no card of the picture ({card:.1%} of its place has detail)')
+        if beside > 0.001:
+            problems.append(f'{name}: more than the picture\'s colours beside the words ({beside:.1%} of them has detail)')
     if name == 'signin-plex':
         # the QR code's middle, on its white card: dark modules (Plex sends white ones on transparency)
         card = img.convert('L').crop((820, 360, 1100, 640)).histogram()

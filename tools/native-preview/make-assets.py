@@ -54,3 +54,32 @@ for i, name in enumerate(["NORTHERN LIGHTS", "THE LONG ORBIT", "PAPER MOON"]):
     im = Image.new("RGBA", (w, 120), (0, 0, 0, 0))
     ImageDraw.Draw(im).text((12, 60), name, font=logo_font, fill=(255, 255, 255, 255), anchor="lm")
     im.save(f"{out}/logo{i}.png")
+# Titles' pictures as small as Netflix's, 380x215, with detail as fine as theirs: a night train, and a desert road
+random.seed(5)
+K = 4  # drawn this much larger, then shrunk: edges as smooth as a photo's
+def small(sky, hills, name, ink):
+    im = Image.new("RGB", (380 * K, 215 * K))
+    d = ImageDraw.Draw(im)
+    for y in range(im.height):
+        t = y / im.height
+        d.line([(0, y), (im.width, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(*sky)))
+    for base, rise, rgb in hills:  # ridges, the nearest last
+        line = [(x * K, (base - random.random() * rise) * K) for x in range(0, 381, 19)]
+        d.polygon([(0, im.height)] + line + [(im.width, im.height)], fill=rgb)
+    for i, row in enumerate(name.split("\n")):
+        d.text((190 * K, (92 + 40 * i) * K), row, font=ImageFont.truetype(sys.argv[2], 40 * K), fill=ink, anchor="mm")
+    return im, d
+im, d = small(((10, 14, 46), (196, 96, 92)), [(140, 60, (52, 44, 92)), (178, 46, (26, 24, 58))], "NIGHT TRAIN\nNORTH", (255, 246, 226))
+for _ in range(150):  # stars
+    x, y = random.randrange(380 * K), random.randrange(80 * K)
+    d.ellipse([x, y, x + K, y + K], fill=(235, 235, 255))
+d.rectangle([0, 176 * K, 380 * K, 200 * K], fill=(8, 8, 20))  # the train, its windows lit
+for x in range(6, 380, 11):
+    d.rectangle([x * K, 182 * K, (x + 6) * K, 189 * K], fill=(255, 214, 120))
+im.resize((380, 215), Image.LANCZOS).save(f"{out}/small0.jpg", quality=88)
+im, d = small(((255, 226, 150), (238, 122, 84)), [(150, 40, (196, 98, 84)), (176, 22, (236, 196, 150))], "THE SALT\nROAD", (92, 30, 40))
+d.polygon([(190 * K, 172 * K), (90 * K, 215 * K), (290 * K, 215 * K)], fill=(96, 78, 84))  # the road, to the horizon
+for k in range(6):
+    y, w = 176 + k * 7, 0.4 + k * 0.7
+    d.rectangle([(190 - w) * K, y * K, (190 + w) * K, (y + 4) * K], fill=(255, 244, 214))
+im.resize((380, 215), Image.LANCZOS).save(f"{out}/small1.jpg", quality=88)
