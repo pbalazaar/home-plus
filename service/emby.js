@@ -32,6 +32,7 @@ module.exports = function createEmby({ readConfig, writeConfig, log, version }) 
   // Signs in, or throws what to say went wrong; the sign-in there was then stays.
   async function signIn({ url, user, password }) {
     const at = base(url);
+    if (!user) throw problem('Wrong user name or password'); /* (Emby's answer would be 400: the password isn't sent for that) */
     let r;
     try {
       r = await requestJSON('POST', `${at}/emby/Users/AuthenticateByName`, { headers: server.auth(), body: { Username: user, Pw: password } });
@@ -41,7 +42,7 @@ module.exports = function createEmby({ readConfig, writeConfig, log, version }) 
     }
     const token = r.json && r.json.AccessToken, who = (r.json && r.json.User) || {};
     if (r.status === 200 && token && who.Id) {
-      server.remember({ url: at, name: 'Emby', userId: who.Id, user: who.Name, token });
+      server.remember({ url: at, name: 'Emby', userId: who.Id, user: who.Name || user, token });
       server.setServer(at); /* (to suggest next time) */
       return status();
     }

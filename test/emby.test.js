@@ -26,6 +26,7 @@ test.before(async () => {
     if (mode.answer) return mode.answer;
     if (url.pathname === '/emby/Users/AuthenticateByName') {
       const sent = JSON.parse(body);
+      if (!sent.Username) return { status: 400, type: 'text/plain', body: 'Value cannot be null. (Parameter \'name\')' };
       if (sent.Username !== 'ann' || sent.Pw !== PASSWORD) return { status: 401, type: 'text/plain', body: 'Invalid username or password entered.' };
       return { json: { AccessToken: 'tok', ServerId: 's1', User: { Id: 'u1', Name: 'Ann' } } };
     }
@@ -93,13 +94,18 @@ test('emby: a user without a password signs in too', async () => {
   await signIn(emby, { user: 'guest', password: '' });
   assert.deepEqual(JSON.parse(last(server.hits).body), { Username: 'guest', Pw: '' });
   assert.equal(store.get().emby.user, 'Guest');
+  mode.answer = { json: { AccessToken: 'tok', User: { Id: 'u2' } } };
+  await signIn(emby, { user: 'guest', password: '' });
+  assert.equal(emby.status().user, 'guest', 'as it was typed, when the server doesn\'t say');
 });
 
 test('emby: what went wrong is told apart, and nothing is kept', async () => {
   const said = [];
   const { emby, store } = makeEmby({}, (...what) => said.push(what.join(' ')));
   await assert.rejects(signIn(emby, { password: 'wrong' }), /Wrong user name or password/);
+  server.hits.length = 0;
   await assert.rejects(signIn(emby, { user: '' }), /Wrong user name or password/);
+  assert.equal(server.hits.length, 0, 'the password isn\'t sent without a user name');
   await assert.rejects(signIn(emby, { url: 'den:8096' }), /must start with http/);
   await assert.rejects(signIn(emby, { url: '' }), /valid server URL/);
   await assert.rejects(signIn(emby, { url: 'http://127.0.0.1:1' }), /couldn’t reach that server/);
