@@ -385,7 +385,7 @@ Every push is built and tested by GitHub Actions. Pushing a `v*` tag does the sa
 
 ## Thanks
 
-Thanks to [MoBluey](https://github.com/MoBluey) for contributing code and testing on an LG C4, [rp1231](https://github.com/rp1231) for the focused dock icon fix, [mattokar](https://github.com/mattokar) for the LG C1 report, [idk123guy5-arch](https://github.com/idk123guy5-arch) for the LG QNED report, and [Haxiboy](https://github.com/Haxiboy) for the Magic Remote pointer report. Thanks to everyone who reports an issue, tests Home+ or helps improve it.
+Thanks to [MoBluey](https://github.com/MoBluey) for contributing code and testing on an LG C4, [rp1231](https://github.com/rp1231) for the focused dock icon fix, [Leander250](https://github.com/Leander250) for the default Home fix, [mattokar](https://github.com/mattokar) for the LG C1 report, [idk123guy5-arch](https://github.com/idk123guy5-arch) for the LG QNED report, [Haxiboy](https://github.com/Haxiboy) for the Magic Remote pointer report, [aalarie](https://github.com/aalarie) for the Remove Home+ and Top Shelf artwork reports, and [D3liverator](https://github.com/D3liverator) for the manual Jellyfin server request. Thanks to everyone who reports an issue, tests Home+ or helps improve it.
 
 ## How Home+ is built and tested
 
