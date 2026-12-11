@@ -46,6 +46,25 @@ function primeBackdrop(url) {
   return `${rendition[1]}1920,1080${rendition[4]}`;
 }
 
+function resizedBackdrop(url, origin, path, dimension, size) {
+  let u;
+  try { u = new URL(url); } catch (e) { return ''; }
+  if (!origin.test(u.origin) || u.username || u.password || !path.test(u.pathname)) return '';
+  const values = u.searchParams.getAll(dimension);
+  if (values.length !== 1 || !/^[1-9]\d{0,3}$/.test(values[0]) || Number(values[0]) >= size) return '';
+  u.searchParams.set(dimension, String(size));
+  return u.href;
+}
+
+function largerBackdrop(appId, url) {
+  switch (appId) {
+    case 'amazon': return primeBackdrop(url);
+    // LG's Joyn image endpoint takes the height and keeps the aspect ratio.
+    case 'joyn': return resizedBackdrop(url, /^https?:\/\/eic\.imagesvc\.lgtvcommon\.com$/, /^\/homeprv\/joyn\//, 'h', 1080);
+    default: return '';
+  }
+}
+
 const NETFLIX = 'https://www.netflix.com';
 const NETFLIX_TITLE = /^[1-9]\d{5,9}$/;
 const NETFLIX_HEAD_LIMIT = 32 * 1024;
@@ -171,7 +190,7 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
       const info = detailsEnabled ? await within(tmdb.detailsByTitle(c.titleText, appTitle), DETAIL_WAIT_MS, null) : null;
       const picture = cardImage(c);
       const tmdbArt = info && info.background;
-      const larger = appId === 'amazon' && !tmdbArt ? primeBackdrop(picture) : '';
+      const larger = tmdbArt ? '' : largerBackdrop(appId, picture);
       const artwork = { background: tmdbArt || larger || picture };
       if (larger) artwork.backgroundFallback = picture;
       if (appId === 'netflix' && !tmdbArt && (!picture ||

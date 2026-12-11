@@ -168,3 +168,26 @@ test('Prime Video recommendations request a 1080p rendition of the same image', 
     [tmdbArt, '']
   ]);
 });
+
+async function recommendationArtwork(appId, title, pictures) {
+  const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: [{
+    launchPointId: `${appId}_default`, contents: pictures.map((url, i) => ({
+      type: 'content', titleText: `Title ${i}`, image_4k: { url }, onClick: { targetAppId: appId, contentId: String(i) }
+    }))
+  }] } : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
+  const recommendations = createRecommendations({ luna, tmdb: { detailsByTitle: async () => null }, log: () => {} });
+  const shelf = await recommendations.featured(appId, title);
+  return shelf.items.map((it) => [it.background, it.backgroundFallback || '']);
+}
+
+test('Joyn recommendations request a 1080p rendition from LG’s image service', async () => {
+  const cdn = 'http://eic.imagesvc.lgtvcommon.com/homeprv/';
+  const image = cdn + 'joyn/DE/1/title.JPEG?h=540';
+  const alreadyLarge = cdn + 'joyn/DE/1/other.JPEG?h=2160';
+  const anotherApp = cdn + 'other/DE/1/title.JPEG?h=540';
+  const original = 'https://img.joyn.de/ingest/t_001/title.jpg/profile:nextgen-iosphone-livestill-503x283';
+  assert.deepEqual(await recommendationArtwork('joyn', 'Joyn', [image, alreadyLarge, anotherApp, original]), [
+    [cdn + 'joyn/DE/1/title.JPEG?h=1080', image],
+    [alreadyLarge, ''], [anotherApp, ''], [original, '']
+  ]);
+});
