@@ -143,14 +143,21 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   thrown with `problem()` and said with `shown(e)`, one for the log stays a plain `Error`), `view.tr("...")` in the
   overlay, whose words the service reads out of its QML and sends in the launch parameters (`words`, only when a
   language is in use). A sentence is one text; a placeholder holds only a name or a number from elsewhere.
-  A language is one file, `native/assets/locales/<tag>.json` (`{"name", "status", "strings"}`, each entry's key
-  its English). None ships yet and nothing on a TV can choose one: everything is English. The launcher and the
+  A language is one file, `native/assets/locales/<tag>.json` (`{"name", "status", "tmdb", "strings"}`, each entry's key
+  its English). Fifteen draft translations ship (`ca`, `cs`, `de`, `es`, `fr`, `hu`, `it`, `nl`, `pl`, `pt-BR`, `ru`,
+  `sv`, `vi`, `zh-Hans`, `zh-Hant`); **Automatic** follows the TV's `localeInfo.locales.UI` only for `"checked"` files,
+  and an unoffered draft matching the TV's language is offered once (`languageOffered` in config.json, welcome step on
+  first run or notice on an existing TV). While a draft is active, **Settings → General → Language** shows a draft
+  banner and **Report a Wrong Line** (QR code via `/api/about/qr/translation`). The launcher and the
   service read a file alike: none over 512 KB, and an entry is skipped if it's empty, over 2,000 bytes, or its
   placeholders aren't its key's (the same conversions in the same order, or every one numbered, `%1$s`, with each
   number used: the launcher's are printf formats). `test/fixtures/placeholders.json` holds the C and the JS to the
-  same answers. The service decides the language (`language` in config.json: a tag whose file it can use, else
-  English) and writes the tag in use to a file `language` beside `api-token`, at start and at each `/api/status`;
-  the launcher reads it before it makes its first text (`lang_start()`), which is before it can ask.
+  same answers. The service decides the language (`language` in config.json: `"auto"` or a tag whose file it can use, else
+  English) and writes the tag in use to a file `language` beside `api-token`, at start, at each `/api/status`, and on change;
+  the launcher reads it before it makes its first text (`lang_start()`), which is before it can ask, and switches in place
+  on `/api/events` `language` (`native/src/language.c`). The preview image and CI's launcher job install
+  `fonts-droid-fallback` (`/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`) for Chinese glyphs, and
+  `native/Makefile` copies `assets/` via its own `.assets` rule.
   `node tools/locales.mjs`: `collect` lists the texts, read out of the C, the service and the QML; `check` (in the
   service's tests, `test/locales.test.js`) fails on a literal handed to one of the launcher's text helpers
   without `T()` and on a language's file with something wrong; `pseudo <folder>` writes the test language,

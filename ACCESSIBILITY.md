@@ -16,7 +16,7 @@ Home+ should work for everyone who uses an LG TV. This page says what Home+ does
 
 - **Screen readers:** LG's Audio Guidance doesn't read Home+. Home+ draws its own interface with OpenGL, which webOS's screen reader can't see.
 - **Text size and contrast:** Home+ doesn't follow webOS's own text size or high-contrast settings, and its text size can't be changed.
-- **Languages:** English only.
+- **Languages:** English plus fifteen draft translations (chosen in **Settings → General → Language**; **Automatic** follows the TV's language once a native speaker has checked a translation). Right-to-left languages aren't supported yet.
 - **Playback:** captions and audio description belong to the apps you open, not to Home+.
 
 ## Where it works
