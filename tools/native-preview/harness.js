@@ -13,6 +13,9 @@ const [assets, serviceDir] = process.argv.slice(2);
 const { mkdirSync } = require(path.join(serviceDir, 'mkdir'));
 const { requestOptions } = require(path.join(serviceDir, 'net'));
 const APPS = fs.readFileSync(path.join(assets, 'apps.txt'), 'utf8').trim().split(',').map((s) => s.split('|'));
+// HOMEPLUS_PREVIEW_EMBY: Emby's app too (with HOMEPLUS_PREVIEW_MEDIA: first in the dock, its server there)
+const EMBY = !!process.env.HOMEPLUS_PREVIEW_EMBY;
+if (EMBY) APPS.push(['emby', 'Emby']);
 /* YouTube, by the id it has on this list: the preview's is its real one (tests' lists may call it "youtube") */
 const YOUTUBE = APPS.some(([id]) => id === 'youtube.leanback.v4') ? 'youtube.leanback.v4' : 'youtube';
 const COLORS = { netflix: '#E50914', prime: '#00A8E1', disney: '#113CCF', hdmi1: '#3A3A40' };
@@ -100,7 +103,7 @@ https.get = (opts, cb) => {
   return new EventEmitter();
 };
 
-// HOMEPLUS_PREVIEW_MEDIA: mock Jellyfin, Plex and Stremio sign-in servers (Jellyfin and Plex
+// HOMEPLUS_PREVIEW_MEDIA: mock Jellyfin, Plex, Emby and Stremio sign-in servers (Jellyfin and Plex
 // first in the dock). "signin": nobody is signed in, and each sign-in is approved on the
 // second poll, as if the code was entered on a phone; anything else: already signed in.
 if (process.env.HOMEPLUS_PREVIEW_MEDIA) {
@@ -133,7 +136,10 @@ if (process.env.HOMEPLUS_PREVIEW_MEDIA) {
   const noContent = (res) => { res.writeHead(204); res.end(); };
   http.createServer((req, res) => {
     const u = new URL(req.url, BASE);
-    const p = u.pathname;
+    const p = u.pathname.replace(/^\/emby\//, '/'); // (Emby's routes are Jellyfin's, under /emby)
+    // Emby
+    if (p === '/Users/AuthenticateByName') return json(res, 200, { AccessToken: 'emby-token', User: { Id: 'u1', Name: 'Paolo' }, ServerId: 's1' });
+    if (p === '/Users/u1/Items/Resume') return json(res, 200, { Items: JF.slice(0, 2).reverse() });
     // Jellyfin
     if (p === '/QuickConnect/Initiate') return json(res, 200, { Code: '482913', Secret: 'jf-secret' });
     if (p === '/QuickConnect/Connect') return json(res, 200, { Authenticated: ++polls.jellyfin >= 2 });
@@ -176,13 +182,14 @@ if (process.env.HOMEPLUS_PREVIEW_MEDIA) {
   process.env.HOMEPLUS_PLEX_TV = process.env.HOMEPLUS_PLEX_CLIENTS = process.env.HOMEPLUS_STREMIO_LINK = BASE;
   process.env.HOMEPLUS_PREVIEW_ART = process.env.HOMEPLUS_PREVIEW_ART || BASE; // its pictures: the service refuses 127.0.0.1's otherwise
   const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-  cfg.jellyfinServer = BASE; // no LAN broadcast in here: the server's address instead
-  cfg.layout = { order: ['jellyfin', 'plex', 'stremio'], hidden: [] };
+  cfg.jellyfinServer = cfg.embyServer = BASE; // no LAN broadcast in here: the server's address instead
+  cfg.layout = { order: (EMBY ? ['emby'] : []).concat(['jellyfin', 'plex', 'stremio']), hidden: [] };
   if (signin) {
     delete cfg.stremioAuthKey;
   } else {
     cfg.jellyfin = { url: BASE, name: 'Living Room', userId: 'u1', user: 'Paolo', token: 'jf-token' };
     cfg.plex = { token: 'plex-token', user: 'paolo', url: BASE, server: 'Media Server', serverToken: 'plex-srv' };
+    if (EMBY) cfg.emby = { url: BASE, name: 'Emby', userId: 'u1', user: 'Paolo', token: 'emby-token' };
   }
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }

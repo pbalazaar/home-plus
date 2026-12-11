@@ -22,7 +22,7 @@ const { freshRequire, sleep } = require('./helpers');
 
 const SERVICE = path.join(__dirname, '..', 'service');
 /* never texts: what's another's name, and what the stand-in TV below calls its own things */
-const NAMES = ['Home+', 'HDMI ARC', 'Stremio', 'Trakt', 'TMDB', 'Jellyfin', 'Plex', 'YouTube'];
+const NAMES = ['Home+', 'HDMI ARC', 'Stremio', 'Trakt', 'TMDB', 'Jellyfin', 'Plex', 'Emby', 'YouTube'];
 const elsewhere = (s) => s === '' || NAMES.indexOf(s) >= 0 || /^(tv:|Home\+ \d)/.test(s) || /^\d+$/.test(s);
 const SHOWN = ['title', 'name', 'value', 'group', 'label', 'about', 'body', 'desc', 'summary', 'message'];
 
@@ -102,7 +102,7 @@ test('words: what the service sends to be shown is in the language in use, and i
     setHome: async () => {}, apps: async () => [{ id: 'io.strem.tv', title: 'tv:Stremio' }],
     tvApps: async () => [{ id: 'com.palm.app.settings', label: lang.tr('All Settings') }],
     accounts: () => ({ stremio: { connected: false }, trakt: { configured: false, connected: false }, jellyfin: { connected: false },
-      plex: { connected: false }, tmdb: { configured: false } }),
+      plex: { connected: false }, emby: { connected: false }, tmdb: { configured: false } }),
     version: '0.27.0', elevated: () => true, updates });
   await updates.act({ action: 'check' });
   await stuck.act({ action: 'check' });
@@ -153,7 +153,8 @@ test('words: the phone\'s keys page is in the language in use, with nothing of a
   const none = { status: () => ({ configured: false, serverUrl: '' }), setKey: async () => { throw lang.problem('TMDB didn\'t answer (%d)', 500); },
     setup: () => { throw new Error('YouTube needs the client’s secret too'); },
     setServer: () => { throw new Error('The server URL must start with http:// or https://'); } };
-  const page = freshRequire('../service/keys')({ tmdb: none, trakt: none, youtube: none, jellyfin: none, log: () => {}, emit: () => {} });
+  const emby = { status: () => ({ connected: false }), suggest: async () => 'http://den:8096', signIn: async () => { throw lang.problem('Wrong user name or password'); } };
+  const page = freshRequire('../service/keys')({ tmdb: none, trakt: none, youtube: none, jellyfin: none, emby, log: () => {}, emit: () => {} });
   t.after(() => page.close());
   const url = (await page.open()).url;
 
@@ -174,6 +175,13 @@ test('words: the phone\'s keys page is in the language in use, with nothing of a
   assert.ok(saved.indexOf('TMDB: ‹TMDB didn\'t answer (500)›') >= 0, saved.join(' | '));
   assert.ok(saved.indexOf('YouTube: ‹YouTube needs the client’s secret too›.') >= 0, saved.join(' | '));
   assert.ok(saved.indexOf('Jellyfin: ‹The server URL must start with http:// or https://›.') >= 0, saved.join(' | '));
+
+  await page.open('emby'); /* its sign-in, on the same page */
+  const signIn = seen(await fetchPage(url));
+  assert.ok(signIn.indexOf('‹Sign In to Emby›') >= 0 && signIn.indexOf('‹Password›') >= 0 && signIn.indexOf('‹Sign In›') >= 0, signIn.join(' | '));
+  assert.deepEqual(signIn.filter((s) => own.indexOf(s) < 0 && !/^‹|›$/.test(s)), [], signIn.join(' | '));
+  assert.ok(seen(await fetchPage(url, 'embyUser=x')).indexOf('‹Wrong user name or password›') >= 0);
+  await page.open();
 
   /* a translation is somebody else's text: its markup is shown, not run */
   fs.writeFileSync(path.join(made.dir, 'zz.json'), JSON.stringify({ name: 'Markup', strings: {

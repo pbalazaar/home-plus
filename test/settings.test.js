@@ -25,7 +25,7 @@ function setup({ config = {}, home = {}, apps = [], tv = [{ id: 'com.palm.app.se
     apps: async () => apps,
     tvApps: async () => tv,
     accounts: () => Object.assign({ stremio: { connected: false }, trakt: { configured: false, connected: false }, jellyfin: { connected: false },
-      plex: { connected: false }, tmdb: { configured: false } }, accounts),
+      plex: { connected: false }, emby: { connected: false }, tmdb: { configured: false } }, accounts),
     version: '1.2.3',
     elevated: () => true,
     language: language && (() => language)
@@ -227,6 +227,7 @@ test('settings: Accounts lists the sign-ins this TV has apps for, and each opens
   assert.deepEqual(await ids({ apps: [{ id: 'io.strem.tv', title: 'Stremio' }, { id: 'org.moonfin.webos', title: 'Moonfin' }, { id: 'cdp-30', title: 'Plex' }] }),
     ['stremio', 'trakt', 'jellyfin', 'plex', 'tmdb'], 'by name, by id, and the other clients the launcher knows');
   assert.deepEqual(await ids({ accounts: { jellyfin: { connected: true } } }), ['trakt', 'jellyfin', 'tmdb'], 'signed in, it stays with its app gone');
+  assert.deepEqual(await ids({ apps: [{ id: 'tv.example', title: 'Emby Theater' }] }), ['trakt', 'emby', 'tmdb'], 'Emby\'s by name, as nothing else says which it is');
   const youtube = [{ id: 'youtube.leanback.v4', title: 'YouTube' }];
   assert.deepEqual(await ids({ apps: youtube }), ['trakt', 'youtube', 'tmdb'], 'YouTube, with its app here');
   assert.deepEqual(await ids({ accounts: { youtube: { connected: true } } }), ['trakt', 'youtube', 'tmdb'], 'or signed in');
@@ -248,7 +249,7 @@ test('settings: webOS\'s long list of apps isn\'t asked for at each key press', 
     log: () => {}, readConfig: () => ({}), setPrefs: () => {}, setHome: async () => {},
     home: async () => ({ mode: 'watch', noFlashAvailable: false, settingsKey: { available: false }, inputKey: {}, piccap: false }),
     apps: async () => { asked++; return []; }, tvApps: async () => [],
-    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {} }), version: '1', elevated: () => true
+    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {} }), version: '1', elevated: () => true
   });
   await settings.state();
   await settings.act('clock', 1);

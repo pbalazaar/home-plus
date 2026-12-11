@@ -32,7 +32,7 @@ function source(app) {
   const name = `${app.id} ${app.title}`.toLowerCase();
   if (CLIENTS[app.id]) return CLIENTS[app.id];
   if (app.id === 'youtube.leanback.v4') return 'youtube'; /* (your subscriptions, in its Top Shelf) */
-  return name.includes('stremio') ? 'stremio' : name.includes('jellyfin') ? 'jellyfin' : name.includes('plex') || app.id === 'cdp-30' ? 'plex' : '';
+  return name.includes('stremio') ? 'stremio' : name.includes('jellyfin') ? 'jellyfin' : name.includes('plex') || app.id === 'cdp-30' ? 'plex' : name.includes('emby') ? 'emby' : '';
 }
 
 // the choice after cur (or, dir -1, before it), going round; one not on the list counts as past its end
@@ -146,7 +146,7 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
       rows.push(inHome('stremioOrigin', 'Stremio Origin', so.paired ? tr('Paired') : tr('Not Paired'), tr('Play From Beginning, on a title in its Top Shelf.'), 'accounts'));
     }
     rows.push(inHome('trakt', 'Trakt', a.trakt.connected ? tr('Connected') : a.trakt.configured ? tr('Not Connected') : tr('Not Set Up'), tr('Paused playback, in Stremio’s Top Shelf.'), 'accounts'));
-    for (const [src, label] of [['jellyfin', 'Jellyfin'], ['plex', 'Plex']]) {
+    for (const [src, label] of [['jellyfin', 'Jellyfin'], ['plex', 'Plex'], ['emby', 'Emby']]) {
       if (has(src)) rows.push(inHome(src, label, a[src].connected ? tr('Connected') : tr('Not Connected'), tr('What you’re partway through on your server.'), 'accounts'));
     }
     const yt = a.youtube || {};

@@ -2,6 +2,7 @@
 // YouTube (youtube.js), and a manual Jellyfin server URL (jellyfin.js), entered on a phone rather than typed with the remote. The TV shows a QR code (qr.js) for a link to this page, served on the local network
 // while it's asked for: on a port of its own, at a path no one can guess (128 random bits), and only
 // until the keys are saved or KEYS_TTL_MS goes by. The service's own API stays on 127.0.0.1.
+// Opened for Emby, it's a sign-in instead: Emby takes a user name and a password (emby.js).
 'use strict';
 
 const http = require('http');
@@ -35,10 +36,9 @@ function links(text, ...parts) {
   return esc(text).replace(/%%|%(?:(\d+)\$)?s/g, (m, num) => (m === '%%' ? '%' : parts[num ? num - 1 : next++]));
 }
 
-function page({ tmdbSet, traktSet, youtubeSet, jellyfinSet, jellyfinUrl = '', notes = [], done = false }) {
-  const note = notes.map((n) => `<p class="${n.ok ? 'ok' : 'err'}">${esc(n.text)}</p>`).join('');
+function keysForm({ tmdbSet, traktSet, youtubeSet, jellyfinSet, jellyfinUrl = '' }) {
   const set = (on) => esc(on ? tr('set up') : tr('not set up'));
-  const form = done ? `<p>${esc(tr('You can close this page.'))}</p>` : `
+  return `
 <form method="post">
   <h2>TMDB <span>${set(tmdbSet)}</span></h2>
   <p>${esc(tr('What\'s popular on streaming apps.'))}
@@ -66,8 +66,29 @@ function page({ tmdbSet, traktSet, youtubeSet, jellyfinSet, jellyfinUrl = '', no
   <p class="small">${esc(tr('Leave a field empty to keep what\'s there.'))}</p>
   <button>${esc(tr('Save'))}</button>
 </form>`;
+}
+
+// (A server found on the network may not be yours, as anything there can answer: so it's shown, to be changed.
+// The phone's browser asks for the first two fields; the password may be empty, as an Emby user's can be.)
+function embyForm({ server, user = '' }) {
+  return `
+<form method="post">
+  <h2>${esc(tr('Sign In to %s', 'Emby'))}</h2>
+  <p>${links(tr('Include http:// or https:// and the port, such as %s.'), '<code>http://192.168.1.10:8096</code>')}</p>
+  <label>${esc(tr('Server URL'))}<input name="embyServer" inputmode="url" value="${esc(server)}" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>${esc(tr('User name'))}<input name="embyUser" value="${esc(user)}" required autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+  <label>${esc(tr('Password'))}<input name="embyPassword" type="password" autocomplete="current-password"></label>
+  <p class="small">${esc(tr('Your password goes to this server, unencrypted on your own network. Home+ doesn’t keep it.'))}</p>
+  <button>${esc(tr('Sign In'))}</button>
+</form>`;
+}
+
+const closing = () => `<p>${esc(tr('You can close this page.'))}</p>`;
+
+function page({ title, notes = [], form }) {
+  const note = notes.map((n) => `<p class="${n.ok ? 'ok' : 'err'}">${esc(n.text)}</p>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(tr('Home+ Keys'))}</title><style>
+<title>${esc(title)}</title><style>
 body{font:16px/1.45 -apple-system,system-ui,sans-serif;background:#111114;color:#eee;margin:0;padding:24px 16px;max-width:560px;margin:auto}
 h1{font-size:24px;margin:0 0 8px}h2{font-size:18px;margin:28px 0 4px}h2 span{font-size:13px;font-weight:400;color:#999;margin-left:6px}
 a{color:#6cb4ff}p{color:#bbb;margin:6px 0;overflow-wrap:anywhere}code{color:#ddd;word-break:break-all}.small{font-size:13px;color:#888}
@@ -84,14 +105,16 @@ function readForm(req) {
     req.on('data', (c) => { if (buf.length < 8192) buf += c; });
     req.on('end', () => {
       const p = new URLSearchParams(buf), o = {};
-      for (const k of ['tmdbKey', 'traktClientId', 'traktClientSecret', 'youtubeClientId', 'youtubeClientSecret', 'jellyfinServer']) o[k] = String(p.get(k) || '').trim();
+      for (const k of ['tmdbKey', 'traktClientId', 'traktClientSecret', 'youtubeClientId', 'youtubeClientSecret', 'jellyfinServer', 'embyServer', 'embyUser']) o[k] = String(p.get(k) || '').trim();
+      o.embyPassword = String(p.get('embyPassword') || ''); /* (a space may be part of it) */
       resolve(o);
     });
   });
 }
 
-module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, log, emit }) {
+module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby, log, emit }) {
   let server = null, secret = '', url = '', timer = null;
+  let embyServer = null; /* opened for Emby: a promise of the address to start from */
   const sockets = new Set(); /* Node 16 (the TV's) has no closeAllConnections: a phone's kept-alive one goes too */
 
   const jellyfinUrl = () => (jellyfin ? jellyfin.status().serverUrl || '' : '');
@@ -103,7 +126,8 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, log, 
       tmdb: tmdb.status().configured,
       trakt: trakt.status().configured,
       youtube: youtube.status().configured,
-      jellyfin: !!jellyfinUrl()
+      jellyfin: !!jellyfinUrl(),
+      emby: emby.status().connected
     };
   }
 
@@ -115,8 +139,14 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, log, 
       sockets.clear();
       log('keys page closed');
     }
-    server = null;
+    server = embyServer = null;
     secret = url = '';
+  }
+
+  // The link works once: the page goes as soon as the phone has its answer, unless the TV opens it again first.
+  function closeSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(close, 500);
   }
 
   async function handle(req, res) {
@@ -126,8 +156,35 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, log, 
     };
     const got = Buffer.from(String(req.url || '').split('?')[0]), want = Buffer.from(`/${secret}`);
     if (!secret || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(404, 'Not found');
-    const st = status();
-    if (req.method !== 'POST') return send(200, page({ tmdbSet: st.tmdb, traktSet: st.trakt, youtubeSet: st.youtube, jellyfinSet: st.jellyfin, jellyfinUrl: jellyfinUrl() }));
+    /* What's sent may wait seconds for a server's answer. By then the TV may have closed this page, or opened it for
+     * something else: that one isn't this request's to close, or to say is done. */
+    const mine = secret, forEmby = !!embyServer;
+    const stillOpen = () => secret === mine && !!embyServer === forEmby;
+    return forEmby ? signIn(req, send, stillOpen) : keys(req, send, stillOpen);
+  }
+
+  async function signIn(req, send, stillOpen) {
+    const title = tr('Sign In to %s', 'Emby');
+    if (req.method !== 'POST') return send(200, page({ title, form: embyForm({ server: await embyServer }) }));
+    const f = await readForm(req);
+    try {
+      await emby.signIn({ url: f.embyServer, user: f.embyUser, password: f.embyPassword }, stillOpen);
+    } catch (e) {
+      return send(200, page({ title, notes: [{ ok: false, text: shown(e) }], form: embyForm({ server: f.embyServer, user: f.embyUser }) }));
+    }
+    if (!stillOpen()) return send(404, 'Not found');
+    emit('keys');
+    send(200, page({ title, notes: [{ ok: true, text: tr('%s connected', 'Emby') }], form: closing() }));
+    closeSoon();
+  }
+
+  async function keys(req, send, stillOpen) {
+    const title = tr('Home+ Keys');
+    const form = () => {
+      const st = status();
+      return keysForm({ tmdbSet: st.tmdb, traktSet: st.trakt, youtubeSet: st.youtube, jellyfinSet: st.jellyfin, jellyfinUrl: jellyfinUrl() });
+    };
+    if (req.method !== 'POST') return send(200, page({ title, form: form() }));
     const f = await readForm(req), notes = [];
     let failed = false;
     if (f.tmdbKey) {
@@ -170,19 +227,20 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, log, 
     const saved = notes.some((n) => n.ok);
     if (saved) {
       log('keys page: saved', notes.filter((n) => n.ok).length);
-      emit('keys');
+      if (stillOpen() || !server) emit('keys'); /* (not with another page on screen) */
     }
     const done = saved && !failed;
-    const now = status();
-    send(200, page({ tmdbSet: now.tmdb, traktSet: now.trakt, youtubeSet: now.youtube, jellyfinSet: now.jellyfin, jellyfinUrl: jellyfinUrl(), notes, done }));
-    if (done) setTimeout(close, 500); /* the link works once */
+    send(200, page({ title, notes, form: done ? closing() : form() }));
+    if (done && stillOpen()) closeSoon();
   }
 
-  // opens the page (or keeps the one open), for TTL_MS from now: its link, and the QR code's
-  function open() {
+  // opens the page (or keeps the one open), for TTL_MS from now: its link, and the QR code's. It's the keys', or
+  // ("emby") Emby's sign-in, whose server is looked for while the code is scanned.
+  function open(wanted) {
     return new Promise((resolve, reject) => {
       const host = process.env.HOMEPLUS_KEYS_HOST || lanAddress(); /* (tests: 127.0.0.1) */
       if (!host) return reject(new Error(tn('The TV isn’t on a network')));
+      embyServer = wanted === 'emby' ? emby.suggest().catch((e) => { log('keys page', e.message); return ''; }) : null;
       clearTimeout(timer);
       timer = setTimeout(close, TTL_MS);
       if (server) return resolve(status());

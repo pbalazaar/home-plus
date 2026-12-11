@@ -6,7 +6,7 @@ const createSettings = require('../service/settings');
 function settings(updates) {
   return createSettings({ updates, log: () => {}, readConfig: () => ({}), setPrefs: () => {},
     home: async () => ({ mode: 'off', settingsKey: { available: false }, inputKey: {} }), setHome: () => {},
-    apps: async () => [], tvApps: async () => [], accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, tmdb: {} }),
+    apps: async () => [], tvApps: async () => [], accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {} }),
     version: '0.26.0', elevated: () => true });
 }
 

@@ -114,7 +114,7 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
-enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_COUNT };
+enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
 #define SRC_FEATURED (SRC_COUNT + 1)   /* a streaming app's popular titles (TMDB); not an index */
 #define ACCOUNT_YOUTUBE (SRC_COUNT + 2) /* Settings -> Accounts: YouTube's sign-in (SRC_COUNT: Trakt's) */
 #define YOUTUBE_APP "youtube.leanback.v4" /* its Top Shelf has your subscriptions, signed in */
@@ -325,7 +325,7 @@ typedef struct {
     int cc_blur_video, piccap; /* Settings -> Control Center: Blur Over Video (over other apps, with PicCap installed) */
     Uint32 trakt_poll; /* while showing a Trakt code: next status check */
     int youtube_configured, youtube_connected; /* YouTube: its Google client is in (the keys page), signed in */
-    int keys_for_jellyfin; /* the phone page was opened to enter a Jellyfin server address */
+    int keys_for; /* whose row opened the phone's page: SRC_JELLYFIN for a server's address, SRC_EMBY to sign in; else for the keys */
     Uint32 youtube_poll; /* while showing Google's code: next status check */
     /* Stremio Origin (origin.c): Home+ is paired with it; it was asked for a code (Home+ asks for it when it's back),
      * at origin_asked_at; the card whose Play From Beginning asked, played from its start once they're paired; the
@@ -505,8 +505,8 @@ typedef struct {
 
 extern State S;
 
-static const char *const SRC_ID[SRC_COUNT] = { "", "stremio", "jellyfin", "plex" };
-static const char *const SRC_NAME[SRC_COUNT] = { "", "Stremio", "Jellyfin", "Plex" };
+static const char *const SRC_ID[SRC_COUNT] = { "", "stremio", "jellyfin", "plex", "emby" };
+static const char *const SRC_NAME[SRC_COUNT] = { "", "Stremio", "Jellyfin", "Plex", "Emby" };
 
 /* what the Control Center over another app can ask Home+ to open */
 enum { OPEN_SETTINGS = 1, OPEN_RECENTS, OPEN_ACCESSIBILITY, OPEN_GENERAL, OPEN_ACCOUNTS, OPEN_ABOUT, OPEN_UPDATES };

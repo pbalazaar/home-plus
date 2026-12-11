@@ -10,7 +10,7 @@
 [![Downloads](https://img.shields.io/github/downloads/pbalazaar/home-plus/total)](https://github.com/pbalazaar/home-plus/releases)
 [![Platform: rooted LG webOS TVs](https://img.shields.io/badge/platform-rooted%20LG%20webOS%20TVs-blue)](#requirements)
 
-**A home screen replacement for rooted LG webOS TVs.** Set as your home screen, it's there after the TV starts, the Home button goes to it, and closing an app comes back to it. Its Control Center handles the settings you change every day, and it shows no ads. tvOS-style, in a Liquid Glass look, with Continue Watching from Plex, Jellyfin and Stremio. Free and open source.
+**A home screen replacement for rooted LG webOS TVs.** Set as your home screen, it's there after the TV starts, the Home button goes to it, and closing an app comes back to it. Its Control Center handles the settings you change every day, and it shows no ads. tvOS-style, in a Liquid Glass look, with Continue Watching from Plex, Jellyfin, Emby and Stremio. Free and open source.
 
 > **Can I use it?**
 > - Your LG TV is **rooted** and has the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel). Most current LG firmware can't be rooted; the Homebrew Channel's page explains how to check yours.
@@ -25,15 +25,15 @@
 
 *Screenshots show a real LG C3's apps, icons and catalogs; the Control Center over video shows the overlay over a still frame, and Jellyfin uses sample library artwork.*
 
-> **Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or TMDB.** Home+ uses the TMDB API but is not endorsed or certified by TMDB. Home+ is an independent project. tvOS and Liquid Glass are Apple's names for Apple's designs; Home+ only borrows the look. It runs on **rooted** TVs and uses Stremio's, Trakt's and Plex's web APIs unofficially. Use it at your own risk.
+> **Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex, Emby or TMDB.** Home+ uses the TMDB API but is not endorsed or certified by TMDB. Home+ is an independent project. tvOS and Liquid Glass are Apple's names for Apple's designs; Home+ only borrows the look. It runs on **rooted** TVs and uses Stremio's, Trakt's and Plex's web APIs unofficially. Use it at your own risk.
 
 ## What it does
 
-- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin and Plex show what you're partway through; streaming apps show what's popular on them (with a free TMDB key), and YouTube new videos from your subscriptions; other apps get a glow taken from their icon.
+- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin, Plex and Emby show what you're partway through; streaming apps show what's popular on them (with a free TMDB key), and YouTube new videos from your subscriptions; other apps get a glow taken from their icon.
 - **Liquid Glass:** the dock, clock, buttons and menus bend the light at their edges and blur only what sits behind text. Focused tiles lift, sway and catch a moving light. The Magic Remote pointer steers that light.
 - **App tiles:** like iOS 26's, every app can show its own colours, sit on a dark tile, or turn to glass: clear, or tinted in one of ten colours.
 - **Motion and sound:** everything moves on springs, and menus grow out of the button that opened them. A soft click plays when focus moves, played the way tvOS plays its own: deeper on bigger items, softer when you move fast, and from where the focus is, in stereo. **Settings → General → Sounds** turns it off.
-- **Continue Watching:** what you're partway through in Stremio (with your Trakt progress), Jellyfin or Plex, newest first. It turns to the next title every 10 seconds (or stays still: **Settings → Display & OLED → Top Shelf**); press **Up**, then **Left** and **Right**, to step through them. You sign in with a code or a QR code, so no password is typed on the TV.
+- **Continue Watching:** what you're partway through in Stremio (with your Trakt progress), Jellyfin, Plex or Emby, newest first. It turns to the next title every 10 seconds (or stays still: **Settings → Display & OLED → Top Shelf**); press **Up**, then **Left** and **Right**, to step through them. You sign in with a code or a QR code, so no password is typed on the TV (Emby's is typed on your phone).
 - **Control Center, in Home+ and over other apps:** power, sound output, picture mode, OLED brightness, sleep timer, inputs, and HyperHDR / PicCap toggles — from the clock in Home+, or over playing video with the Settings button, its glass taking its colours from the picture behind it.
 - **Fifteen languages:** ships in English and fifteen draft translations across the launcher, Settings, the Control Center over other apps, toasts and TMDB details, switching live without restarting.
 - **Recents:** an App Switcher for the apps you opened that are still running, most recent first. Apps webOS runs by itself (preloaded, or started again in the background) stay out. Open them, close them one by one, or close them all. Press **Back** on the first app to open Recents.
@@ -48,7 +48,7 @@
 - A **rooted** LG TV running **webOS 5 (2020) or later**, with the **[Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)** installed. Whether yours can be rooted depends on its firmware: [CanI.RootMy.TV](https://cani.rootmy.tv/) says. webOS 4 and older can be rooted too, but their Node.js (0.12 or older) can't run Home+'s service.
 - **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli), and runs the service's tests on each one's Node. If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not: on the TV, **Settings → About → Compatibility Report** shows a QR code for the form.
 - **Optional:**
-  - for Continue Watching, any of: a [Stremio](https://www.stremio.com) account and a Stremio app (in [Stremio Origin](#stremio-origin), **OK** plays a title from where you left off); a [Jellyfin](https://jellyfin.org) server and the Jellyfin app; a [Plex](https://www.plex.tv) server and the Plex app;
+  - for Continue Watching, any of: a [Stremio](https://www.stremio.com) account and a Stremio app (in [Stremio Origin](#stremio-origin), **OK** plays a title from where you left off); a [Jellyfin](https://jellyfin.org) server and the Jellyfin app; a [Plex](https://www.plex.tv) server and the Plex app; an [Emby](https://emby.media) server and the Emby app;
   - a [Trakt](https://trakt.tv) account;
   - a free [TMDB](https://www.themoviedb.org) key, for what's popular on streaming apps, and a free Google Cloud project of your own, for your [YouTube subscriptions](#youtube-subscriptions);
   - [lginputhook](https://github.com/Simon34545/lginputhook), for a Home button without a flash, and the Settings and Input buttons, on TVs where Home+ can't add its own key filter (see [Home button](#home-button));
@@ -97,7 +97,7 @@ If something stops it, the screen says what and offers **Try Again**:
 
 **Magic Remote pointer:** Home+ opens with D-pad navigation and the pointer hidden. Move the remote deliberately to point and click. Pressing an arrow hands control back to the keys: then OK presses what the keys focused, wherever the cursor happens to be. Moving the pointer a short way gives it control again.
 
-From the top row, press **Up** to reach the clock at the top right, as on tvOS; **OK** on it opens the Control Center. On Stremio, Jellyfin or Plex, Up goes into Continue Watching first, as the chevron above the dock shows.
+From the top row, press **Up** to reach the clock at the top right, as on tvOS; **OK** on it opens the Control Center. On Stremio, Jellyfin, Plex or Emby, Up goes into Continue Watching first, as the chevron above the dock shows.
 
 The remote's own **Settings** and **Input** keys open LG's menus, and apps never receive them. Where Home+ can catch them (on the C3 by itself; elsewhere, and with [Home Chooser](#with-home-chooser) installed on webOS 6 to 9, with LG Input Hook: see [Home button](#home-button)), **Settings → Remote** can give them to Home+. **Settings Button** makes the Settings key open the Control Center, over Home+ and over any other app or input too, where it opens on top of what's playing and the video carries on underneath (see below). **Input Button** makes the Input key open the Control Center's inputs on their own: **OK** switches to one, and **Back** or the Input key again closes them.
 
@@ -134,7 +134,7 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 | **Control Center** | Blur Over Video (with PicCap installed, where the Settings button opens the Control Center over other apps): pauses PicCap's capture while the Control Center is open over an app, so its glass can blur the video |
 | **General** | Language, focus sounds, a 12-hour or 24-hour clock, and Hidden Apps (once you've hidden one) |
 | **Accessibility** | Reduce Motion, Reduce Transparency |
-| **Accounts** | Stremio, Stremio Origin, Trakt, Jellyfin, Plex, YouTube and TMDB: whether each is connected (Stremio Origin: paired), signing in and signing out |
+| **Accounts** | Stremio, Stremio Origin, Trakt, Jellyfin, Plex, Emby, YouTube and TMDB: whether each is connected (Stremio Origin: paired), signing in and signing out |
 | **TV Settings** | LG's own settings apps |
 | **About** | Version, release checks, whether Home+ is set up, the last remote key it ignored, licence, a QR code for this page (**Home+ on GitHub**) and one for the form that says how Home+ runs on your TV (**Compatibility Report**), **Acknowledgements**, and **Remove Home+** (undoes everything and uninstalls, see below) |
 
@@ -158,11 +158,11 @@ Home+ ships in English and fifteen draft translations (`ca`, `cs`, `de`, `es`, `
 
 ## Continue Watching
 
-Focus Stremio, Jellyfin or Plex in the top row, and the Top Shelf shows what you're partway through there: one title at a time, with its picture, its logo and how far you are, turning to the next every 10 seconds. Press **Up** (the chevron above the dock says you can), then **Left** and **Right**, to step through them.
+Focus Stremio, Jellyfin, Plex or Emby in the top row, and the Top Shelf shows what you're partway through there: one title at a time, with its picture, its logo and how far you are, turning to the next every 10 seconds. Press **Up** (the chevron above the dock says you can), then **Left** and **Right**, to step through them.
 
 ![Continue Watching in the Top Shelf](docs/screenshots/continue-watching.jpg)
 
-Sign in under **Settings → Accounts**, or hold **OK** on the app and choose **Sign In**. The TV shows a code, and a QR code where the service has one; you approve it on your phone or computer, where you're already signed in. No password is typed on the TV.
+Sign in under **Settings → Accounts**, or hold **OK** on the app and choose **Sign In**. The TV shows a code, and a QR code where the service has one; you approve it on your phone or computer, where you're already signed in. No password is typed on the TV: [Emby](#emby), which has no code, takes yours on your phone.
 
 ![Signing in to Plex with a QR code](docs/screenshots/plex-signin.jpg)
 
@@ -232,6 +232,16 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/jellyfinServer '{"ur
 2. Scan the QR code, or go to <https://plex.tv/link> and enter the code.
 
 Home+ then picks your server, one you own first, and reaches it on your network when it can. The titles are the server's Continue Watching (On Deck on older servers). The Accounts row appears once the Plex app is installed.
+
+### Emby
+
+Emby has no code to approve, so you sign in with the user name and password you have on your server (an Emby Connect account won't do), typed on your phone:
+1. Go to **Settings → Accounts → Emby**, and scan the QR code with your phone, on the same network as the TV.
+2. On the page it opens, check your server's address, which Home+ fills in if it finds a server on your network, and enter your user name and password.
+
+Home+ keeps the token your server answers with, not your password. The password isn't encrypted between your phone and the TV, nor between the TV and a server whose address starts with `http://`. So sign in on a network you trust, and use `https://` for a server outside it.
+
+The titles are what you're partway through, then the next episode of each show you're watching. **OK** on one opens the Emby app. The Accounts row appears once the Emby app is installed.
 
 ### Popular on streaming apps (TMDB)
 
@@ -316,7 +326,7 @@ Change the timings, or turn any of these off, in **Settings → Display & OLED**
 **Settings → About → Remove Home+** undoes everything Home+ set up, then uninstalls it:
 - it turns off the Home button takeover, puts back the TV's default Home app, and takes its key filter out of LG's compositor;
 - it deletes its boot script, the boot script's log, and its settings;
-- it deletes its sign-ins and keys (Stremio, Stremio Origin's pairing, Trakt, Jellyfin, Plex, TMDB, YouTube) from the TV. To also end its sessions with Stremio and your Jellyfin server, and its access to YouTube, sign out under **Settings → Accounts** first;
+- it deletes its sign-ins and keys (Stremio, Stremio Origin's pairing, Trakt, Jellyfin, Plex, Emby, TMDB, YouTube) from the TV. To also end its sessions with Stremio and your Jellyfin or Emby server, and its access to YouTube, sign out under **Settings → Accounts** first;
 - it removes its lginputhook keybinds, the Home, Settings and Input keys' (your others stay);
 - it deletes the root access files the Homebrew Channel created.
 
@@ -347,6 +357,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 - **A streaming app shows a glow, not what's popular:** check **Settings → Accounts → TMDB**, and that the app's name is one TMDB lists for your TV's country.
 - **"No Jellyfin server found":** the TV and the server must be on the same network, with the server's auto-discovery on (it is by default). Or give Home+ its address (see [Jellyfin](#jellyfin)).
 - **Plex: "none of your servers answered":** the server must be running and reachable from the TV. If it's only reachable from outside, turn on Remote Access in Plex.
+- **Emby: "Home+ couldn't reach that server":** the server must be running and reachable from the TV, and its address on the phone's page needs `http://` or `https://` and usually a port (Emby's own is 8096).
 
 ## Questions
 
@@ -360,19 +371,19 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 **Why does LG's home screen flash when I press Home?** Without [No Flash](#home-button), Home+ can only replace LG's home screen once it has appeared. With it, the Home button opens Home+ directly.
 
-**Why do I need my own TMDB, Trakt or Google keys?** Home+ doesn't come with keys of its own, so each TV uses its own. They're free, and you paste them on your phone from a QR code, with no typing on the TV. Plex, Jellyfin and Stremio need no key.
+**Why do I need my own TMDB, Trakt or Google keys?** Home+ doesn't come with keys of its own, so each TV uses its own. They're free, and you paste them on your phone from a QR code, with no typing on the TV. Plex, Jellyfin, Emby and Stremio need no key.
 
 **Does it work on my TV?** Maybe. Besides the author's LG C3 (webOS 9.2.1), people have tried it on an LG C1 (webOS 6), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); other models and versions are untested. [COMPATIBILITY.md](COMPATIBILITY.md) has the list, and a report from your TV, good or bad, adds to it.
 
 ## Privacy and security
 
-- **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin server, TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key, and Google (`oauth2.googleapis.com`, `www.googleapis.com`, and `i.ytimg.com` for the videos' pictures) if you sign in to YouTube. Paired with Stremio Origin, Home+ talks to it on the TV itself (`127.0.0.1`, port 8765). With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin and Plex artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start a Jellyfin sign-in.
+- **What Home+ connects to:** Stremio's and Trakt's APIs when you sign in, `plex.tv` and your Plex server, your Jellyfin or Emby server, TMDB (`api.themoviedb.org`, `image.tmdb.org`) if you add a key, and Google (`oauth2.googleapis.com`, `www.googleapis.com`, and `i.ytimg.com` for the videos' pictures) if you sign in to YouTube. Paired with Stremio Origin, Home+ talks to it on the TV itself (`127.0.0.1`, port 8765). With a TMDB key and Top Shelf Details enabled, Home+ sends IMDb IDs from Continue Watching and app recommendation titles to TMDB for genre, rating and synopsis. Stremio artwork comes from `images.metahub.space`; Jellyfin, Plex and Emby artwork comes from your server. Recommendation artwork comes from URLs supplied by the installed apps, so its hosts vary by app. To find a Jellyfin or Emby server, Home+ sends one broadcast on your local network (UDP port 7359), only when you start signing in to one.
 - **Update checks:** a manual check, or an automatic check after you turn it on, reads Home+'s entry in the Homebrew Channel's app list from `repo.webosbrew.org`. It sends no account configuration and downloads no package.
-- **Signing out:** Settings → Accounts signs out of Stremio, ends Home+'s session on your Jellyfin server, and ends its access to your YouTube account at Google. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access. Google lists your YouTube app on [its security settings page](https://security.google.com/settings/security/permissions), where you can remove its access too.
+- **Signing out:** Settings → Accounts signs out of Stremio, ends Home+'s session on your Jellyfin or Emby server, and ends its access to your YouTube account at Google. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access. Google lists your YouTube app on [its security settings page](https://security.google.com/settings/security/permissions), where you can remove its access too.
 - **YouTube:** Home+ uses YouTube API Services, so signing in to YouTube means you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms), and [Google's Privacy Policy](https://policies.google.com/privacy) applies. The videos' list is kept in memory only.
 - **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, and the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB). Both are readable only by root, and **Remove Home+** deletes them.
 - **The local API:** the service runs as root and answers only on `127.0.0.1`. Every request needs a token the service writes into Home+'s app folder, and requests from web pages and other hosts are refused. Home+'s key filter in LG's compositor passes keys on with a token of its own, which is good for nothing else.
-- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt, YouTube or Jellyfin's Enter Address on Phone), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret), your Google client's ID and secret, and a manual Jellyfin server URL, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes.
+- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt, YouTube, Emby or Jellyfin's Enter Address on Phone), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret), your Google client's ID and secret, a manual Jellyfin server URL, or your Emby server's URL, user name and password, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes. The page isn't encrypted, so someone listening in on your network could read what you type there. Home+ sends the Emby password to the server whose URL you entered, and doesn't keep it.
 - **The Control Center over other apps:** its glass is made from frames of the video, which only exist while it's open. They're kept in memory (`/tmp/homeplus-cc`), readable only by root, and deleted when it closes. Nothing is saved or sent anywhere. LG's compositor runs it from Home+'s app folder.
 
 ## Building from source

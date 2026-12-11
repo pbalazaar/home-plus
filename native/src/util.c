@@ -128,6 +128,7 @@ int media_source(const App *a)
     if (contains_ci(a->id, "stremio") || contains_ci(a->title, "stremio")) return SRC_STREMIO;
     if (contains_ci(a->id, "jellyfin") || contains_ci(a->title, "jellyfin")) return SRC_JELLYFIN;
     if (contains_ci(a->id, "plex") || contains_ci(a->title, "plex") || !strcmp(a->id, "cdp-30")) return SRC_PLEX;
+    if (contains_ci(a->id, "emby") || contains_ci(a->title, "emby")) return SRC_EMBY;
     return SRC_NONE;
 }
 

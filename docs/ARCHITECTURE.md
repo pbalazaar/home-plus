@@ -2,7 +2,7 @@
 
 One package, `com.github.pbalazaar.homeplus`, holds three things:
 - **The launcher** (`native/`): C with SDL2 and OpenGL ES 2, using the TV's own libraries. Our renderer ([`native/src/render.c`](../native/src/render.c)) draws the glass, shapes and shadows with shaders. A frame is a few dozen quads, and glass works on a half-resolution copy of the screen. Animations are springs, and nothing is redrawn while nothing moves.
-- **The service** (`service/`): a Node.js webOS service that runs as root once the Homebrew Channel elevates it. It lists, opens and closes apps and serves their icons. It also talks to Stremio, Trakt, Jellyfin, Plex and YouTube, and handles the Home button.
+- **The service** (`service/`): a Node.js webOS service that runs as root once the Homebrew Channel elevates it. It lists, opens and closes apps and serves their icons. It also talks to Stremio, Trakt, Jellyfin, Plex, Emby and YouTube, and handles the Home button.
 - **The boot script** (`init.d/`): makes the Homebrew Channel re-elevate and start the service at every boot. The service links it into the Homebrew Channel's `/var/lib/webosbrew/init.d/`: a link, not a copy, so it goes with the package.
 
 The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It uses the webOS luna bus only to start the service and to ask the Homebrew Channel for root.
@@ -11,24 +11,24 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 |---|---|
 | `GET /api/status` | Version, whether the service is root, setup state, active language (no token needed) |
 | `POST /api/restart` | Once the launcher has had the Homebrew Channel elevate the service: it exits, so its next start runs as root (no token needed; refused once it's root) |
-| `GET /api/events` | A long poll for the launcher: `keys` (the keys page saved one), `wake` (Home+ came to the front), `featured` (YouTube's Top Shelf changed), `language` (the language changed), or none after 15 s |
+| `GET /api/events` | A long poll for the launcher: `keys` (the keys page saved one, or signed in to Emby), `wake` (Home+ came to the front), `featured` (YouTube's Top Shelf changed), `language` (the language changed), or none after 15 s |
 | `GET /api/apps` | App list |
 | `POST /api/launch` | Open an app |
 | `POST /api/resume` | Play a Jellyfin title in its app, or a Stremio one in Stremio Origin: `{"app", "source": "jellyfin"` or `"stremio", "id", "fromStart"}`. Opens the app and answers as `/api/launch` does; the server, or Stremio Origin's receiver (from the start, with `{"cast": 1}`), is told what to play after that. Stremio Origin 1.2+ opens a title from its place by its launch link (`{"contentTarget"}`): a running one is closed first, and `{"superseded": true}` answers an OK that another OK, or another app, came after |
 | `GET /api/stremio-origin/status`, `POST .../pair`, `.../code`, `.../cancel`, `.../forget` | Pairing with Stremio Origin: `{paired, pairing, asking}` (pairing: its code is on its screen; asking: it's still being reached); pair opens it and has it show a code; `{"code"}` is the code typed (`{"paired": true}`, or `{"error": "wrong"}`, `"locked"`, `"expired"`); cancel takes the code off its screen; forget unpairs |
 | `GET` / `POST /api/layout` | Tile order and hidden apps |
-| `GET /api/continue` | Continue Watching from Stremio and Trakt, or with `?source=jellyfin` or `plex` |
+| `GET /api/continue` | Continue Watching from Stremio and Trakt, or with `?source=jellyfin`, `plex` or `emby` |
 | `GET /api/featured?app=<id>` | An app's Top Shelf: new videos from your YouTube subscriptions, the app's own recommendations, or what's popular on it (TMDB) |
 | `GET` / `POST /api/control` | The Control Center: network, sound output, sleep timer and inputs; `{action, value}` acts |
 | `POST /api/overlay` | The Control Center over other apps asks for what it can't do itself: `{"event": "open", "target": "network"}`, or a menu or Settings page for Home+ to open (`"recents"`, `"accessibility"`, `"settings"`, `"general"`, `"accounts"`, `"about"`); `{"event": "open", "app"}` (an app it offered); `{"event": "recents"}` (the apps for its Recents, each icon a `file://` path); `{"event": "closed"}`, `{"event": "failed"}` |
 | `POST /api/settings` | Settings over other apps (`service/settings.js`): the launcher's pages as data, for the panel to draw; `{"row", "dir"}` changes a row first; `frame`: where the open panel's frames are, as they can start with it open |
-| `GET /api/<account>/status`, `POST .../link`, `POST .../disconnect` | Accounts (`stremio`, `trakt`, `jellyfin`, `plex`, `youtube`): state, a sign-in code, signing out |
+| `GET /api/<account>/status`, `POST .../link`, `POST .../disconnect` | Accounts (`stremio`, `trakt`, `jellyfin`, `plex`, `emby`, `youtube`): state, a sign-in code (Emby has none: the keys page signs in to it), signing out |
 | `POST /api/jellyfin/server` | A Jellyfin server's address, for one Home+ can't find |
 | `GET /api/system` | LG's settings apps |
 | `GET /api/running`, `POST /api/close` | Recents, and closing apps |
 | `POST /api/remove` | Deletes an app from the TV (`{"id": ...}`) |
 | `GET` / `POST /api/home` | Home button mode (`chooser` while Home Chooser is installed; `{"chooser":true}` asks it for Home+); `onboarded` marks the welcome steps done |
-| `GET /api/keys`, `POST .../open`, `POST .../close`, `GET .../qr` | The keys page for TMDB, Trakt and YouTube, on the local network: whether it's open, its link, its QR code |
+| `GET /api/keys`, `POST .../open`, `POST .../close`, `GET .../qr` | The keys page for TMDB, Trakt and YouTube, on the local network: whether it's open, its link, its QR code. Opened with `{"for": "emby"}`, it's Emby's sign-in |
 | `GET /api/about/qr/project`, `.../report`, `.../translation` | QR codes (`service/about.js`): Home+'s page on GitHub, the compatibility report's form (version filled in), and the translation correction form (active language and version filled in). Those three addresses only: nothing a caller sends is encoded |
 | `POST /api/key` | The Settings or Input key, from Home+'s key filter in LG's compositor, with the filter's own token (`key-token`, beside `config.json`) |
 | `GET` / `POST /api/prefs` | `sounds`, `dimMinutes`, `offMinutes`, `pixelShift`, `calmColours`, `clock24`, `shelfTurns`, `topShelfDetails`, `iconLook`, `iconTint`, `ccBlurVideo`, `hiddenRecommendations` (the apps whose own recommendations are hidden), `reduceMotion`, `reduceTransparency` |

@@ -49,6 +49,8 @@ Inter-Medium.ttf	31	380	Compact
 Inter-Medium.ttf	31	600	Compatibility Report
 Inter-SemiBold.ttf	30	900	Compatibility Report
 Inter-Medium.ttf	31	380	Connect
+Inter-SemiBold.ttf	30	900	Connect Emby
+Inter-Medium.ttf	26	864	Connect Emby in Settings → Accounts to see Continue Watching
 Inter-Medium.ttf	26	864	Connect Jellyfin in Settings → Accounts to see Continue Watching
 Inter-SemiBold.ttf	30	900	Connect Plex
 Inter-Medium.ttf	26	864	Connect Plex in Settings → Accounts to see Continue Watching
@@ -126,6 +128,7 @@ Inter-Medium.ttf	31	600	Language
 Inter-SemiBold.ttf	30	900	Language
 Inter-Medium.ttf	26	1000	Language, sounds, the clock and hidden apps.
 Inter-Medium.ttf	24	474	Left and Right pick another colour.
+Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Emby
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Netflix
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Plex
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Stremio
@@ -148,12 +151,13 @@ Inter-Medium.ttf	31	600	Not Now
 Inter-Medium.ttf	31	380	Not Paired
 Inter-Medium.ttf	31	380	Not Set Up
 Inter-Medium.ttf	31	380	Not Signed In
-Inter-Medium.ttf	26	900x8	Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin or Plex.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms
+Inter-Medium.ttf	26	900x8	Not affiliated with LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms
 Inter-Medium.ttf	24	760	Notices for the services Home+ works with.
 Inter-Medium.ttf	26	864	OK opens  ·  Hold for options
 Inter-Medium.ttf	26	864	OK opens  ·  Hold for options  ·  Back for Recents
 Inter-Medium.ttf	26	1300	OK opens  ·  Up closes
 Inter-Medium.ttf	26	864	OK opens Control Center  ·  Down returns to your apps
+Inter-Medium.ttf	26	864	OK opens Emby
 Inter-Medium.ttf	26	864	OK opens Jellyfin
 Inter-Medium.ttf	26	864	OK opens Netflix
 Inter-Medium.ttf	26	864	OK opens Plex
@@ -209,6 +213,7 @@ Inter-SemiBold.ttf	24	352	Reset
 Inter-Medium.ttf	24	760	Say how Home+ runs on this TV, from your phone.
 Inter-Medium.ttf	26	900x8	Scan this with your phone to report a wrong line in this translation.\nThe form is on GitHub, with the language and your Home+ version filled in.\nIt needs a GitHub account.
 Inter-Medium.ttf	26	900x8	Scan this with your phone to say how Home+ runs on this TV.\nThe form is on GitHub, with your Home+ version filled in.\nIt needs a GitHub account.
+Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand sign in to your Emby server.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nto add keys for TMDB, Trakt, YouTube or a Jellyfin server.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to\ngithub.com/pbalazaar/home-plus
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to plex.tv/link\nand enter the code below.
@@ -217,6 +222,7 @@ Inter-SemiBold.ttf	30	900	Settings
 Inter-Medium.ttf	31	455	Settings Button
 Inter-Medium.ttf	31	600	Settings Button
 Inter-Medium.ttf	31	600	Show Recommendations
+Inter-Medium.ttf	31	600	Sign In to Emby
 Inter-Medium.ttf	31	600	Sign Out
 Inter-SemiBold.ttf	30	900	Sign Out of Stremio?
 Inter-Medium.ttf	26	900x8	Sign in, and what you’re watching shows in the Top Shelf\nwhen you focus the app in the top row. With a TMDB key,\nstreaming apps show what’s popular on them.

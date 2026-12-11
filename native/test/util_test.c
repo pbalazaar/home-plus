@@ -56,6 +56,8 @@ int main(void)
     check("org.jellyfin.webos", "Jellyfin", SRC_JELLYFIN);
     check("cdp-30", "Plex", SRC_PLEX);
     check("com.plexapp.webos", "Plex: Stream Movies & TV", SRC_PLEX);
+    check("tv.emby.example", "Emby", SRC_EMBY);
+    check("1234", "Emby Theater", SRC_EMBY);
     /* Homebrew Channel's other clients (issue #37: Litefin) */
     check("org.litefin.app", "Litefin", SRC_JELLYFIN);
     check("org.moonfin.webos", "Moonfin", SRC_JELLYFIN);
@@ -65,6 +67,7 @@ int main(void)
     /* and everything else has none */
     check("netflix", "Netflix", SRC_NONE);
     check("org.litefin.app.extra", "Something Else", SRC_NONE);
+    check("com.example.assembly", "Assembly", SRC_NONE); /* (not "emby") */
     if (!media_source(NULL)) printf("ok: no app, no source\n");
     else failures++;
 
