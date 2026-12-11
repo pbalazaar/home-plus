@@ -182,15 +182,19 @@ test('stremio origin: no app at all: pairing says so', async () => {
 const bare = (luna, lines = []) => freshRequire('../service/stremio-origin')({ log: (...a) => lines.push(a.join(' ')),
   readConfig: () => ({}), writeConfig: () => {}, luna });
 
-/* a stand-in app manager: the apps it runs, and one closed stops quitMs later (null: never); its calls, in order */
-function appManager(running, quitMs) {
+/* A stand-in app manager: after a close, report the app running for the given number of polls (null: always). */
+function appManager(running, pollsBeforeQuit) {
   const calls = [];
+  let closing = '', polls = 0;
   const luna = async (uri, params) => {
     const method = uri.slice(uri.lastIndexOf('/') + 1);
-    calls.push({ method, params, t: Date.now() });
-    if (method === 'running') return { returnValue: true, running: running.map((id) => ({ id })) };
+    calls.push({ method, params });
+    if (method === 'running') {
+      if (closing && pollsBeforeQuit !== null && polls++ === pollsBeforeQuit) running = running.filter((id) => id !== closing);
+      return { returnValue: true, running: running.map((id) => ({ id })) };
+    }
     if (method !== 'closeByAppId') return { returnValue: false, errorText: 'not here' };
-    if (quitMs !== null) setTimeout(() => { if (running.indexOf(params.id) >= 0) running.splice(running.indexOf(params.id), 1); }, quitMs);
+    closing = params.id;
     return { returnValue: true };
   };
   return { luna, calls, methods: () => calls.map((c) => c.method) };
@@ -246,12 +250,10 @@ test('stremio origin: before a link, the app is closed if it runs, and waited fo
   assert.deepEqual(idle.methods(), ['running'], 'not running: nothing closed');
   assert.equal(await bare(async () => ({ returnValue: false })).closed(), true, 'no answer: as if not running');
 
-  const am = appManager(['tv.stremioorigin.app', 'netflix'], 300), lines = [];
-  const start = Date.now();
+  const am = appManager(['tv.stremioorigin.app', 'netflix'], 1), lines = [];
   assert.equal(await bare(am.luna, lines).closed(), true);
-  assert.ok(Date.now() - start >= 300, 'once it had stopped');
   assert.deepEqual(am.calls.filter((c) => c.method === 'closeByAppId').map((c) => c.params), [{ id: 'tv.stremioorigin.app' }], 'only it');
-  assert.equal(am.methods()[am.calls.length - 1], 'running', 'asked till it had stopped');
+  assert.deepEqual(am.methods(), ['running', 'closeByAppId', 'running', 'running'], 'polled until the app had stopped');
   assert.match(lines.join('\n'), /closing it/);
 });
 
