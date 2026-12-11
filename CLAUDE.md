@@ -125,6 +125,11 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `draw_face()` (`draw.c`) draws every tile (dock, big tile, Recents), `FS_LOGO` the logo in one colour or for a
   dark tile. `make_logo()` (`tiles.c`) cuts a logo out of its icon's background, edge pixels unblended from it
   (a light icon's logo on a dark tile kept a rim of it); Default's sizes still come from the plain key.
+  A title's picture too small for the screen (`picture.c`: under 960×540; Netflix's are about 380×215) isn't
+  stretched over it: it's a card on the right, 1.5 times its size, and its own colours, blurred, fill the screen: a
+  copy made on the network worker (`prepare_picture()`) and kept in the picture's `Tex` (`soft`, freed with it), so
+  what holds, moves or frees a picture needn't know. Preview: `HOMEPLUS_PREVIEW_RECOMMENDATIONS=small`. Design:
+  `docs/plans/2026-12-11-small-top-shelf-pictures-design.md`.
   Build only against the vendored SDL **2.0.14** headers in `third_party/SDL2` — newer SDL
   functions don't exist on the TV. Design: `docs/plans/2026-10-20-liquid-glass-design.md`.
 - Release checks (`service/updates.js`, `update-release.js`, `/api/updates`; the launcher's `updates.c`):
@@ -204,11 +209,11 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   arm64 libSDL2 by itself). The harness's service believes it's root unless `HOMEPLUS_PREVIEW_UNROOTED`.
 - Tests (`tools/test.sh`, CI: `.github/workflows/ci.yml`): the service's unit tests and HTTP API
   tests in `test/` (Node's test runner; `node --test test/*.test.js`), the launcher's own (`native`:
-  `native/test/`, `make -C native test`: `net.c` against a stand-in service, `icon.c`, `util.c`'s `media_source()`; then
-  `make -C native sanitize`, the same under ASan and UBSan, where the first fault fails them), every preview scene rendered
-  and checked (`screens`, on a desktop only), the .ipk built and checked (`package`: `tools/check-package.mjs` — contents,
-  versions, modes, 32-bit ARM, only SDL 2.0.14 functions). Service modules read their mock URLs from env
-  at load (`HOMEPLUS_TMDB`, `HOMEPLUS_PLEX_TV`, ...), so tests load them with `freshRequire`;
+  `native/test/`, `make -C native test`: `net.c` against a stand-in service, `icon.c`, `picture.c`, `util.c`'s
+  `media_source()`; then `make -C native sanitize`, the same under ASan and UBSan, where the first fault fails them),
+  every preview scene rendered and checked (`screens`, on a desktop only), the .ipk built and checked (`package`:
+  `tools/check-package.mjs` — contents, versions, modes, 32-bit ARM, only SDL 2.0.14 functions). Service modules read
+  their mock URLs from env at load (`HOMEPLUS_TMDB`, `HOMEPLUS_PLEX_TV`, ...), so tests load them with `freshRequire`;
   `HOMEPLUS_CONFIG_DIR` and `HOMEPLUS_PORT` let the service run without root, on another port, and
   `HOMEPLUS_APP_DIR`, `HOMEPLUS_INITD_DIR` and `HOMEPLUS_INPUTHOOK_BINDS` stand in for the app folder,
   Homebrew Channel's init.d and LG Input Hook's binds (`startService` in `test/helpers.js` starts it).
