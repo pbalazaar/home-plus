@@ -3,3 +3,4 @@ dist/
 service/data/
 native/build/
 .claude/
+.idea
