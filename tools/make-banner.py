@@ -54,14 +54,20 @@ def banner(w, h, tv, top=None, words=False, k=2):
     th = sh + 2 * bezel
     tx, ty = (W - tw) // 2, (H - th) // 2 if top is None else round(top * u)
 
-    # around it the picture's own colour, as the light of a TV with ambient LEDs; a cooler light at the top
-    # right; its shadow
-    avg = shot.resize((1, 1), Image.LANCZOS).getpixel((0, 0))
-    im.alpha_composite(light((W, H), (tx - 0.06 * tw, ty + 0.04 * th, tx + 1.06 * tw, ty + 1.04 * th), avg, 150, 80 * u))
-    im.alpha_composite(light((W, H), (0.58 * W, -0.45 * W, 1.3 * W, 0.2 * W), (64, 84, 124), 70, 90 * u))
+    # around it the picture's own edge colours, like an OLED TV with HyperHDR ambient LEDs:
+    # the blurred screen enlarged slightly behind the bezel casts real per-edge colour on the dark wall
+    glow_w, glow_h = round(tw * 1.18), round(th * 1.18)
+    glow_src = shot.resize((48, 27), Image.LANCZOS).resize((glow_w, glow_h), Image.BILINEAR)
+    glow_layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    gx, gy = tx - (glow_w - tw) // 2, ty - (glow_h - th) // 2
+    glow_rgb = glow_src.convert('RGBA')
+    glow_rgb.putalpha(155)
+    glow_layer.paste(glow_rgb, (gx, gy))
+    im.alpha_composite(glow_layer.filter(ImageFilter.GaussianBlur(72 * u)))
+    im.alpha_composite(light((W, H), (0.58 * W, -0.45 * W, 1.3 * W, 0.2 * W), (64, 84, 124), 55, 90 * u))
     shadow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).rounded_rectangle((tx, ty + 12 * u, tx + tw, ty + th + 12 * u), r, fill=(0, 0, 0, 160))
-    im.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(18 * u)))
+    ImageDraw.Draw(shadow).rounded_rectangle((tx, ty + 14 * u, tx + tw, ty + th + 14 * u), r, fill=(0, 0, 0, 185))
+    im.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(22 * u)))
 
     d = ImageDraw.Draw(im)
     if ty + th + 12 * u < H:  # the TV whole: a stand, barely there
