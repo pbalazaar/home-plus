@@ -470,6 +470,13 @@ appears in your own SSH command line** — it kills the session. Use:
   of them has it as `NowPlayingItem` (by `Id`). Home+'s entry shows that address only once it has registered
   (`POST /Sessions/Capabilities`): right after sign-in the entry's address is null, and after a server restart
   there's no entry, whatever it reads. Design: `docs/plans/2026-10-30-top-shelf-resume-design.md`.
+- Emby (`emby.js`) was tried with a real server (4.10.3.0, Docker's `emby/embyserver`, 2026-12-11), not with its LG
+  app, which nobody here has: its id isn't known, so an app with "emby" in its id or its name is taken for it. OK on
+  a card opens the app and no more: the server takes Jellyfin's `POST /Sessions/<id>/Playing` too, but which of its
+  sessions is this TV's isn't known either. On that server `/Users/<id>/Items/Resume` is empty without
+  `mediaTypes=Video`, and lists the next episodes as well; `/Shows/NextUp` is empty unless `LegacyNextUp=true`.
+  Home+ asks both, for a server that keeps them apart. A wrong password or an unknown user is a 401, no user name a
+  400. Design: `docs/plans/2026-12-11-emby-design.md`.
 - Stremio's streaming server is a webOS service of its own (`io.strem.tv.server`, ~30 MB) that keeps
   running after Stremio closes, and webOS's memory manager closes apps, not services: `stremio-server.js`
   stops it once Stremio has been closed for 10 s (Stremio starts it again when it opens).
