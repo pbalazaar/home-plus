@@ -13,7 +13,8 @@
  *   draw.c      shared drawing, the home screen             tiles.c    an icon's logo and cover
  *   util.c      small helpers                               perf.c     frame timing (off unless asked)
  *   origin.c    Stremio Origin: pairing, for its titles from their start
- *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
+ *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S)
+ *   picture.c   a title's picture too small for the screen: its card, and its blurred copy (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
 
@@ -610,7 +611,14 @@ typedef struct {
 } IconPrep;
 IconPrep *icon_prepare(const unsigned char *px, int w, int h);
 void icon_cover(const IconPrep *ip, int vivid, unsigned char *out);
+int cover_base(const unsigned char *px, int w, int h, const unsigned char col[3], float *f);
 void cover_blur(float *f, float *scratch);
+
+/* picture.c */
+int picture_small(int w, int h);
+void picture_card(int w, int h, float *x, float *y, float *cw, float *ch);
+unsigned char *picture_soft(const unsigned char *px, int w, int h);
+void prepare_picture(Result *r);
 
 /* tiles.c */
 void icon_apply(App *a, const IconPrep *ip);

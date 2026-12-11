@@ -7,7 +7,7 @@
 # Compiled against vendored SDL 2.0.14 headers so the binary only uses
 # functions the TV's libSDL2 actually has.
 
-SRC := src/main.c src/util.c src/lang.c src/language.c src/tiles.c src/icon.c src/draw.c src/sheet.c src/recents.c src/cc.c src/cc_list.c src/shelf.c src/apps.c src/setup.c src/accounts.c src/settings.c src/actions.c src/updates.c src/origin.c src/input.c src/idle.c src/results.c src/perf.c src/gfx.c src/render.c src/sound.c src/net.c src/luna.c src/preview.c third_party/cJSON.c
+SRC := src/main.c src/util.c src/lang.c src/language.c src/tiles.c src/icon.c src/picture.c src/draw.c src/sheet.c src/recents.c src/cc.c src/cc_list.c src/shelf.c src/apps.c src/setup.c src/accounts.c src/settings.c src/actions.c src/updates.c src/origin.c src/input.c src/idle.c src/results.c src/perf.c src/gfx.c src/render.c src/sound.c src/net.c src/luna.c src/preview.c third_party/cJSON.c
 CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
           -Ithird_party -Ithird_party/SDL2 -D_REENTRANT
 
@@ -42,11 +42,12 @@ build/%/.assets: $(ASSETS)
 	@rm -rf $(@D)/assets && cp -r assets $(@D)/assets
 	@touch $@
 
-test: $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/util-test $(TEST_OUT)/input-test $(TEST_OUT)/input-sdl-test \
+test: $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/picture-test $(TEST_OUT)/util-test $(TEST_OUT)/input-test $(TEST_OUT)/input-sdl-test \
       $(TEST_OUT)/sound-test $(TEST_OUT)/lang-test $(TEST_OUT)/text-width $(TEST_OUT)/wrap-test
 	@python3 test/make-fixtures.py build/test
 	$(TEST_OUT)/net-test build/test
 	$(TEST_OUT)/icon-test
+	$(TEST_OUT)/picture-test
 	$(TEST_OUT)/util-test
 	$(TEST_OUT)/input-test
 	$(TEST_OUT)/input-sdl-test
@@ -62,6 +63,10 @@ $(TEST_OUT)/net-test: test/net_test.c src/net.c src/luna.c src/*.h
 $(TEST_OUT)/icon-test: test/icon_test.c src/icon.c src/*.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(TEST_FLAGS) -Isrc -o $@ test/icon_test.c src/icon.c -lm
+
+$(TEST_OUT)/picture-test: test/picture_test.c src/picture.c src/icon.c src/*.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(TEST_FLAGS) -Isrc -o $@ test/picture_test.c src/picture.c src/icon.c -lm
 
 $(TEST_OUT)/util-test: test/util_test.c src/util.c src/*.h
 	@mkdir -p $(@D)

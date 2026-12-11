@@ -611,6 +611,7 @@ Tex *r_tex(const unsigned char *rgba, int w, int h)
     t->w = w;
     t->h = h;
     t->serial = ++R.serial;
+    t->soft = NULL;
     R.tex_bytes += (size_t)w * h * 4;
     R.textures++;
     return t;
@@ -619,6 +620,7 @@ Tex *r_tex(const unsigned char *rgba, int w, int h)
 void r_tex_free(Tex **t)
 {
     if (!*t) return;
+    r_tex_free(&(*t)->soft);
     gl.DeleteTextures(1, &(*t)->id);
     R.tex_bytes -= (size_t)(*t)->w * (*t)->h * 4;
     R.textures--;
@@ -684,13 +686,24 @@ void r_logo(const Tex *t, float x, float y, float w, float h, float radius, cons
     quad(&R.logo, x, y, w, h);
 }
 
-void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius)
+/* above: how much of what's cropped off its height comes off the top */
+static void cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius, float above)
 {
     if (!t) return;
     float s = fmaxf(w / t->w, h / t->h);
     float sw = w / s, sh = h / s;
-    float x0 = (t->w - sw) / 2, y0 = (t->h - sh) / 4; /* bias upward, like the old cover crop */
+    float x0 = (t->w - sw) / 2, y0 = (t->h - sh) * above;
     image_uv(t, x, y, w, h, x0 / t->w, y0 / t->h, (x0 + sw) / t->w, (y0 + sh) / t->h, 255, 255, 255, a, radius);
+}
+
+void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius)
+{
+    cover(t, x, y, w, h, a, radius, 0.25f); /* bias upward, like the old cover crop */
+}
+
+void r_cover_middle(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius)
+{
+    cover(t, x, y, w, h, a, radius, 0.5f);
 }
 
 void r_shape(float x, float y, float w, float h, float radius, Uint8 r, Uint8 g, Uint8 b, Uint8 a,

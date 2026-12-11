@@ -15,6 +15,7 @@ typedef struct Tex {
     unsigned id;
     int w, h;
     unsigned serial; /* unique for the texture's life (a freed one's memory may come back as another) */
+    struct Tex *soft; /* a small picture's blurred copy, to fill the screen behind it (freed with it), or NULL */
 } Tex;
 
 /* Call before SDL_CreateWindow: asks for an OpenGL ES 2.0 context. */
@@ -56,6 +57,8 @@ typedef struct {
 void r_logo(const Tex *t, float x, float y, float w, float h, float radius, const LogoLook *l, Uint8 a);
 /* Same, scaled to cover the rect and cropped (biased upward, like the shelf art). */
 void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius);
+/* The same, but its middle: a 4:3 picture's black bars, above and below, are cropped off whole. */
+void r_cover_middle(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius);
 /* Rounded rect (radius = h/2 for a capsule). stroke > 0 draws only a ring that
  * fades from top_a at the top edge to bottom_a at the bottom (both 0..1). */
 void r_shape(float x, float y, float w, float h, float radius, Uint8 r, Uint8 g, Uint8 b, Uint8 a,
