@@ -127,7 +127,7 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby,
       trakt: trakt.status().configured,
       youtube: youtube.status().configured,
       jellyfin: !!jellyfinUrl(),
-      emby: !!emby && emby.status().connected
+      emby: emby.status().connected
     };
   }
 
@@ -143,6 +143,12 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby,
     secret = url = '';
   }
 
+  // The link works once: the page goes as soon as the phone has its answer, unless the TV opens it again first.
+  function closeSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(close, 500);
+  }
+
   async function handle(req, res) {
     const send = (code, html) => {
       res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
@@ -150,24 +156,29 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby,
     };
     const got = Buffer.from(String(req.url || '').split('?')[0]), want = Buffer.from(`/${secret}`);
     if (!secret || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(404, 'Not found');
-    return embyServer ? signIn(req, send) : keys(req, send);
+    /* What's sent may wait seconds for a server's answer. By then the TV may have closed this page, or opened it for
+     * something else: that one isn't this request's to close, or to say is done. */
+    const mine = secret, forEmby = !!embyServer;
+    const stillOpen = () => secret === mine && !!embyServer === forEmby;
+    return forEmby ? signIn(req, send, stillOpen) : keys(req, send, stillOpen);
   }
 
-  async function signIn(req, send) {
+  async function signIn(req, send, stillOpen) {
     const title = tr('Sign In to %s', 'Emby');
     if (req.method !== 'POST') return send(200, page({ title, form: embyForm({ server: await embyServer }) }));
     const f = await readForm(req);
     try {
-      await emby.signIn({ url: f.embyServer, user: f.embyUser, password: f.embyPassword });
+      await emby.signIn({ url: f.embyServer, user: f.embyUser, password: f.embyPassword }, stillOpen);
     } catch (e) {
       return send(200, page({ title, notes: [{ ok: false, text: shown(e) }], form: embyForm({ server: f.embyServer, user: f.embyUser }) }));
     }
+    if (!stillOpen()) return send(404, 'Not found');
     emit('keys');
     send(200, page({ title, notes: [{ ok: true, text: tr('%s connected', 'Emby') }], form: closing() }));
-    setTimeout(close, 500); /* the link works once */
+    closeSoon();
   }
 
-  async function keys(req, send) {
+  async function keys(req, send, stillOpen) {
     const title = tr('Home+ Keys');
     const form = () => {
       const st = status();
@@ -216,11 +227,11 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby,
     const saved = notes.some((n) => n.ok);
     if (saved) {
       log('keys page: saved', notes.filter((n) => n.ok).length);
-      emit('keys');
+      if (stillOpen() || !server) emit('keys'); /* (not with another page on screen) */
     }
     const done = saved && !failed;
     send(200, page({ title, notes, form: done ? closing() : form() }));
-    if (done) setTimeout(close, 500); /* the link works once */
+    if (done && stillOpen()) closeSoon();
   }
 
   // opens the page (or keeps the one open), for TTL_MS from now: its link, and the QR code's. It's the keys', or

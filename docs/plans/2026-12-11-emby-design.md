@@ -52,6 +52,8 @@ Sending the form signs in at once (`signIn()` in `service/emby.js`):
   address and the name as they were and the password empty.
 - **It worked:** the page says so and closes. The launcher hears of it (the `keys` event), says "Emby connected",
   and loads the row.
+- **The TV closed the page first** (Cancel or Back while a slow server had yet to answer), or opened it for the
+  keys: the sign-in isn't kept, and the launcher isn't told, as it would take that for the page it shows now.
 
 Home+ keeps the server's address, the user's id and name, and the token (`emby` in config.json). The password is
 held for that one request: it isn't saved or logged, and it isn't sent back to the phone. A redirect isn't

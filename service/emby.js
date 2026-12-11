@@ -29,8 +29,9 @@ module.exports = function createEmby({ readConfig, writeConfig, log, version }) 
     return [`${protocol}//${host}`].concat(folders).join('/');
   }
 
-  // Signs in, or throws what to say went wrong; the sign-in there was then stays.
-  async function signIn({ url, user, password }) {
+  // Signs in, or throws what to say went wrong. The sign-in there was stays then, and when stillWanted() is false by
+  // the time the server answers.
+  async function signIn({ url, user, password }, stillWanted = () => true) {
     const at = base(url);
     if (!user) throw problem('Wrong user name or password'); /* (Emby's answer would be 400: the password isn't sent for that) */
     let r;
@@ -42,8 +43,10 @@ module.exports = function createEmby({ readConfig, writeConfig, log, version }) 
     }
     const token = r.json && r.json.AccessToken, who = (r.json && r.json.User) || {};
     if (r.status === 200 && token && who.Id) {
-      server.remember({ url: at, name: 'Emby', userId: who.Id, user: who.Name || user, token });
-      server.setServer(at); /* (to suggest next time) */
+      if (stillWanted()) {
+        server.remember({ url: at, name: 'Emby', userId: who.Id, user: who.Name || user, token });
+        server.setServer(at); /* (to suggest next time) */
+      }
       return status();
     }
     log('emby: sign-in failed:', r.status);

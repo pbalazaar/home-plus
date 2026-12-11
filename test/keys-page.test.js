@@ -9,11 +9,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { startService, mockServer, last, sleep, until } = require('./helpers');
+const { startService, mockServer, configStore, quiet, last, sleep, until } = require('./helpers');
 const { URL, URLSearchParams } = require('url');
 const { requestOptions } = require('../service/net');
 const { rmSync } = require('../service/remove');
 const qr = require('../service/qr');
+const createKeysPage = require('../service/keys');
+const createEmby = require('../service/emby');
 
 let svc, dir, tmdbServer;
 const call = (...args) => svc.call(...args);
@@ -33,6 +35,7 @@ function fetchPage(url, form) {
 }
 
 test.before(async () => {
+  process.env.HOMEPLUS_KEYS_HOST = '127.0.0.1';
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-keys-page-'));
   fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix');
   tmdbServer = http.createServer((req, res) => {
@@ -41,7 +44,7 @@ test.before(async () => {
     res.end('{}');
   });
   await new Promise((r) => tmdbServer.listen(0, '127.0.0.1', r));
-  svc = await startService(dir, { HOMEPLUS_KEYS_HOST: '127.0.0.1', HOMEPLUS_TMDB: `http://127.0.0.1:${tmdbServer.address().port}` });
+  svc = await startService(dir, { HOMEPLUS_TMDB: `http://127.0.0.1:${tmdbServer.address().port}` });
 });
 
 test.after(async () => {
@@ -155,7 +158,6 @@ const config = () => JSON.parse(fs.readFileSync(configFile(), 'utf8'));
 
 test('keys: opened for Emby, it signs in to a server instead, and the password goes nowhere else', async (t) => {
   const emby = await embyServer(t);
-  await until(async () => !(await call('GET', '/api/keys')).json.open); /* (the last test's page) */
   fs.writeFileSync(configFile(), JSON.stringify(Object.assign(config(), { embyServer: emby.base }))); /* (signed in there before: none is looked for) */
   const { url, emby: connected } = (await call('POST', '/api/keys/open', { body: { for: 'emby' } })).json;
   assert.equal(connected, false);
@@ -210,4 +212,52 @@ test('keys: opened again after Emby\'s sign-in, it\'s the keys\'', async () => {
   const { html } = await fetchPage(url);
   assert.match(html, /name="tmdbKey"/);
   assert.doesNotMatch(html, /name="embyPassword"/);
+});
+
+test('keys: opened again just after it was used, the page stays open', async (t) => {
+  const emby = await embyServer(t);
+  for (const [wanted, form] of [[{}, { traktClientId: 'an-id' }], [{ for: 'emby' }, { embyServer: emby.base, embyUser: 'ann', embyPassword: PASSWORD }]]) {
+    const { url } = (await call('POST', '/api/keys/open', { body: wanted })).json;
+    assert.match((await fetchPage(url, form)).html, /class="ok"/);
+    const again = (await call('POST', '/api/keys/open')).json;
+    await sleep(800); /* (once used, it closes after 500 ms) */
+    const now = (await call('GET', '/api/keys')).json;
+    assert.deepEqual([now.open, now.url], [true, again.url], form.embyUser ? 'Emby\'s' : 'the keys\'');
+  }
+});
+
+test('keys: a slow answer to a page the TV has since closed, or opened for something else, leaves the new one alone', async (t) => {
+  let answer; /* ends the wait */
+  const slow = await mockServer(() => new Promise((resolve) => { answer = () => resolve({ json: { AccessToken: 'tok', User: { Id: 'u1', Name: 'Ann' } } }); }));
+  t.after(() => slow.close());
+  const store = configStore({ embyServer: slow.base }), told = [], none = { status: () => ({}) };
+  const tmdb = { status: none.status, setKey: () => new Promise((resolve) => { answer = resolve; }) };
+  const emby = createEmby(Object.assign({ log: quiet, version: 'test' }, store));
+  const page = createKeysPage({ tmdb, trakt: none, youtube: none, jellyfin: none, emby, log: quiet, emit: (name) => told.push(name) });
+  t.after(() => page.close());
+  const sends = async (wanted, form) => { /* the phone, and what it's told */
+    answer = null;
+    const told = fetchPage((await page.open(wanted)).url, form).then((r) => r.status, () => 'hung up');
+    await until(() => answer);
+    return { told };
+  };
+  const signIn = ['emby', { embyServer: slow.base, embyUser: 'ann', embyPassword: PASSWORD }], key = [undefined, { tmdbKey: 'a-key' }];
+  for (const [sent, next, closed] of [[signIn, 'emby', true], [signIn, undefined, false], [key, 'emby', true]]) {
+    const phone = await sends(...sent);
+    if (closed) page.close();
+    const { url } = await page.open(next);
+    answer();
+    await sleep(800); /* (once used, a page closes after 500 ms) */
+    assert.deepEqual([page.status().open, page.status().url], [true, url]);
+    assert.equal(await phone.told, closed ? 'hung up' : 404);
+    page.close();
+  }
+  assert.deepEqual(told, [], 'the launcher isn\'t told that the one on screen is done');
+  assert.equal(store.get().emby, undefined, 'the sign-in isn\'t kept: the TV closed its page');
+
+  await sends(...key);
+  page.close();
+  answer();
+  await until(() => told.length, 2000, 'the launcher to be told');
+  assert.deepEqual(told, ['keys'], 'a key is saved all the same: with no page on screen, the launcher hears of it');
 });
