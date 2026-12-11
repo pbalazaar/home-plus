@@ -18,11 +18,11 @@ export HOMEPLUS_TOKEN_FILE=${TMPDIR:-/tmp}/homeplus-api-token
 export HOMEPLUS_LANGUAGE_FILE=${TMPDIR:-/tmp}/homeplus-language
 # ...and its config goes here, so no root is needed
 export HOMEPLUS_CONFIG_DIR=${TMPDIR:-/tmp}/homeplus-preview-config
+export HOMEPLUS_LOCALES_DIR="$ROOT/native/assets/locales"
 if [ -n "${HOMEPLUS_PREVIEW_LANGUAGE:-}" ]; then # the harness puts it in config.json; both read its file from here
   if [ "$OUT" = "$ROOT/preview" ]; then
     echo "HOMEPLUS_PREVIEW_LANGUAGE: preview/ keeps the English pictures. Name another folder with HOMEPLUS_PREVIEW_OUT." >&2; exit 1
   fi
-  export HOMEPLUS_LOCALES_DIR="$ROOT/native/assets/locales"
   if [ "$HOMEPLUS_PREVIEW_LANGUAGE" = qps ]; then # made here: it's no language to ship
     export HOMEPLUS_LOCALES_DIR=${TMPDIR:-/tmp}/homeplus-preview-locales
     node "$ROOT/tools/locales.mjs" pseudo "$HOMEPLUS_LOCALES_DIR" >/dev/null
@@ -46,7 +46,7 @@ chooser() { # the harness service, with Home Chooser installed beside Home+ on a
   echo 'Rockhopper release 9.2.1-1 (preview)' > "$APPS/starfish-release"
   service "$@" HOMEPLUS_APP_DIR="$APPS/com.github.pbalazaar.homeplus" HOMEPLUS_STARFISH_RELEASE="$APPS/starfish-release"
 }
-trap 'kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps" "${TMPDIR:-/tmp}/homeplus-preview-locales"' EXIT
+trap 'kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps" "${TMPDIR:-/tmp}/homeplus-preview-locales" "${TMPDIR:-/tmp}/homeplus-preview-draft"' EXIT
 service HOMEPLUS_PREVIEW=1
 # Prefer a real GLES2 renderer (Mesa under Xvfb) so the glass effects show, like on the TV.
 if command -v xvfb-run >/dev/null; then
@@ -130,13 +130,18 @@ JS
     shot language-home "" 4500
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$(tv 6000)"
     shot language-settings "UODDDDRODDD" 7500
-    # Settings -> General -> Language, the test language a draft again, so Automatic doesn't follow the TV to it: the row,
-    # its list, and the draft picked there
+    # Settings -> General -> Language, the test language a draft again, so Automatic doesn't follow the TV to it:
+    # the one-time offer, the row, its list, the draft picked, and its Report a Wrong Line QR sheet
     node "$ROOT/tools/locales.mjs" pseudo "$LOCALES" >/dev/null
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TV_LANGUAGE=qps
+    shot language-offer "" 3500
+    service HOMEPLUS_PREVIEW=1
     shot language-row "UODDDDRODDDR" 5600
     shot language-list "UODDDDRODDDRO" 6000
     shot language-picked "UODDDDRODDDRODO" 7000 # (the test language is listed before English: "[" sorts first)
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_LANGUAGE=qps
+    shot language-draft-list "UODDDDRODDDRO" 6000
+    shot language-report "UODDDDRODDDRODDDDDUO" 7400
     exit 0 ;;
   remote) shot remote "UODDDDROO" 4800; exit 0 ;;
   remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;
@@ -317,6 +322,30 @@ shot first-run-no-hbc "" 6000
 # the old Home+ (com.github.pmiraka.homeplus, Home+'s id up to 0.14.0) still installed: its service answers
 service HOMEPLUS_PREVIEW_OLD=1
 shot old-home-plus "" 3000
+# Settings -> General -> Language: Automatic, its list, the one-time draft offer (as a notice and in the welcome
+# steps), and a picked draft's note and Report a Wrong Line QR code. In the English run, an empty draft keeps every
+# text in English so text-places.tsv records their room.
+service HOMEPLUS_PREVIEW=1
+shot settings-general "UODDDDRODDDR" 5600
+shot settings-language "UODDDDRODDDRO" 6000
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_LANGUAGE= HOMEPLUS_PREVIEW_TV_LANGUAGE=de-DE
+shot language-offer "" 3500
+service HOMEPLUS_PREVIEW_FRESH=1 HOMEPLUS_PREVIEW_LANGUAGE= HOMEPLUS_PREVIEW_TV_LANGUAGE=de-DE
+shot first-run-language "O" 3500
+if [ -z "${HOMEPLUS_PREVIEW_LANGUAGE:-}" ]; then
+  DRAFT_DIR=${TMPDIR:-/tmp}/homeplus-preview-draft
+  mkdir -p "$DRAFT_DIR"
+  echo '{"name":"Draft","status":"draft","strings":{}}' > "$DRAFT_DIR/xx.json"
+  OLD_LOCALES_DIR=$HOMEPLUS_LOCALES_DIR
+  export HOMEPLUS_LOCALES_DIR="$DRAFT_DIR"
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_LANGUAGE=xx
+else
+  service HOMEPLUS_PREVIEW=1
+fi
+shot language-draft "UODDDDRODDDR" 5600
+shot language-draft-list "UODDDDRODDDRO" 6000
+shot language-report "UODDDDRODDDRODDDDDDDDDDDDDDDDDDDDUO" 8200
+[ -z "${OLD_LOCALES_DIR:-}" ] || export HOMEPLUS_LOCALES_DIR="$OLD_LOCALES_DIR"
 # where each of Home+'s texts was drawn, for measuring a translation there (native/test/text-places.tsv): of
 # the English only, and it fails if one of them had to be cut
 [ -n "${HOMEPLUS_PREVIEW_LANGUAGE:-}" ] || node "$ROOT/tools/locales.mjs" places "$HOMEPLUS_TEXT_PLACES"

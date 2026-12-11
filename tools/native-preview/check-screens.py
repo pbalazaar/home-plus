@@ -41,7 +41,7 @@ for name in scenes:
         white = sum(row[230:]) / sum(row)
         if white < 0.9:
             problems.append(f'{name}: the row in focus is dimmed at the list\'s edge ({white:.0%} of it white)')
-    if name in ('about-github', 'about-report'):
+    if name in ('about-github', 'about-report', 'language-report'):
         # the service's QR code on the sheet's white card: the card's middle is dark modules and light ones,
         # about half each (a picture that never came leaves the card white; with no sheet, it's the dark glass)
         box = (840, 452, 1080, 692) if name == 'about-github' else (840, 473, 1080, 713)
