@@ -281,7 +281,7 @@
   "Not Paired": "Niet gekoppeld",
   "Not Set Up": "Niet ingesteld",
   "Not Signed In": "Niet ingelogd",
-  "Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms": "Niet gelieerd aan LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex of Emby.\nGebruikt de TMDB-API; niet door TMDB goedgekeurd of gecertificeerd.\nGegevens over het streamingaanbod komen van JustWatch.\nGebruikt YouTube API Services: youtube.com/t/terms",
+  "Not affiliated with LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms": "Niet gelieerd aan LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex of Emby.\nGebruikt de TMDB-API; niet door TMDB goedgekeurd of gecertificeerd.\nGegevens over het streamingaanbod komen van JustWatch.\nGebruikt YouTube API Services: youtube.com/t/terms",
   "Note the code at the top of the screen, then press Home and type it in Home+": "Onthoud de code boven in het scherm, druk dan op Home en typ de code in Home+",
   "Nothing Connected": "Niets aangesloten",
   "Nothing to save: fill in a field first.": "Niets te bewaren: vul eerst een veld in.",

@@ -281,7 +281,7 @@
   "Not Paired": "Não Emparelhado",
   "Not Set Up": "Não Configurado",
   "Not Signed In": "Sessão Não Iniciada",
-  "Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms": "Sem vínculo com LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex ou Emby.\nUsa a API do TMDB, mas não é endossado nem certificado pelo TMDB.\nDados de disponibilidade em streaming do JustWatch.\nUsa os Serviços de API do YouTube: youtube.com/t/terms",
+  "Not affiliated with LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms": "Sem vínculo com LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex ou Emby.\nUsa a API do TMDB, mas não é endossado nem certificado pelo TMDB.\nDados de disponibilidade em streaming do JustWatch.\nUsa os Serviços de API do YouTube: youtube.com/t/terms",
   "Note the code at the top of the screen, then press Home and type it in Home+": "Anote o código no alto da tela, depois pressione o botão Home e digite-o no Home+",
   "Nothing Connected": "Nada Conectado",
   "Nothing to save: fill in a field first.": "Nada para salvar: preencha um campo primeiro.",

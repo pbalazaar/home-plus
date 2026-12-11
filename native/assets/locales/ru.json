@@ -281,7 +281,7 @@
   "Not Paired": "Пара не создана",
   "Not Set Up": "Не настроено",
   "Not Signed In": "Вход не выполнен",
-  "Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms": "Не связан с LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex или Emby.\nИспользует TMDB API, но не одобрен и не сертифицирован TMDB.\nДанные о доступности в стриминговых сервисах — JustWatch.\nИспользует YouTube API Services: youtube.com/t/terms",
+  "Not affiliated with LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms": "Не связан с LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex или Emby.\nИспользует TMDB API, но не одобрен и не сертифицирован TMDB.\nДанные о доступности в стриминговых сервисах — JustWatch.\nИспользует YouTube API Services: youtube.com/t/terms",
   "Note the code at the top of the screen, then press Home and type it in Home+": "Запомните код вверху экрана, затем нажмите «Домой» и введите его в Home+",
   "Nothing Connected": "Ничего не подключено",
   "Nothing to save: fill in a field first.": "Нечего сохранять: сначала заполните поле.",

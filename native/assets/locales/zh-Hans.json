@@ -281,7 +281,7 @@
   "Not Paired": "未配对",
   "Not Set Up": "未设置",
   "Not Signed In": "未登录",
-  "Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms": "与 LG、Apple、Google、Stremio、Trakt、Jellyfin、Plex 或 Emby 无关联。\n使用 TMDB API，但未经 TMDB 认可或认证。\n流媒体播放渠道数据由 JustWatch 提供。\n使用 YouTube API 服务：youtube.com/t/terms",
+  "Not affiliated with LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms": "与 LG、Apple、Google、Stremio、Trakt、\nJellyfin、Plex 或 Emby 无关联。\n使用 TMDB API，但未经 TMDB 认可或认证。\n流媒体播放渠道数据由 JustWatch 提供。\n使用 YouTube API 服务：youtube.com/t/terms",
   "Note the code at the top of the screen, then press Home and type it in Home+": "记下屏幕顶部的代码，然后按主页按钮并在 Home+ 中输入",
   "Nothing Connected": "未连接任何设备",
   "Nothing to save: fill in a field first.": "没有可保存的内容：请先填写一项。",

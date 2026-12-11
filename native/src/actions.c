@@ -214,7 +214,7 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_ABOUT_NOTICES: /* the notices About's own lines have no room for */
         sheet_open(T("Acknowledgements"));
-        sheet_body(T("Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex or Emby.\n"
+        sheet_body(T("Not affiliated with LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex or Emby.\n"
                      "Uses the TMDB API but is not endorsed or certified by TMDB.\n"
                      "Streaming availability data from JustWatch.\n"
                      "Uses YouTube API Services: youtube.com/t/terms"));
