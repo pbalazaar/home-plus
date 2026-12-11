@@ -324,11 +324,11 @@ Change the timings, or turn any of these off, in **Settings → Display & OLED**
 
 ```sh
 rm -f /var/lib/webosbrew/init.d/50-homeplus /var/lib/webosbrew/homeplus-boot.log* /var/lib/webosbrew/homeplus-boots.log
-rm -rf /var/lib/homeplus /var/lib/webosbrew/homeplus-default-home
+rm -rf /var/lib/homeplus
 luna-send -n 1 luna://com.webos.appInstallService/dev/remove '{"id":"com.github.pbalazaar.homeplus"}'
 ```
 
-If you added the lginputhook keybinds, delete them in the LG Input Hook app.
+If you added the lginputhook keybinds, delete them in the LG Input Hook app. If you enabled **Default Home App**, leave `/var/lib/webosbrew/homeplus-default-home` in place until the recovery helper has restored LG Home after `dev/remove`.
 
 **If Home+ is removed another way** (from the Homebrew Channel, say), it can't tidy up after itself, but what it leaves behind does nothing. The boot script is a link into Home+'s package, so it goes with Home+, and the Homebrew Channel skips the link left behind. The Home, Settings and Input keybinds check for Home+ first, and without it open LG's home screen, Quick Settings and Input picker, as the buttons do without Home+. Its key filter stays in LG's compositor until the TV restarts, and does the same. What stays, to delete by hand if you like: those keybinds (in the LG Input Hook app), the link and its logs (the first line above), and your settings, sign-ins and pictures (`/var/lib/homeplus`). Keybinds you made yourself for other buttons that open Home+ do nothing once it's gone, so delete those too.
 
