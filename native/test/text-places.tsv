@@ -29,6 +29,8 @@ Inter-Medium.ttf	26	912	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Asking Google for a code…
 Inter-Medium.ttf	26	1300	Asking Plex for a code…
+Inter-Medium.ttf	31	380	Automatic
+Inter-Medium.ttf	31	480	Automatic
 Inter-Medium.ttf	31	600	Automatic Update Checks
 Inter-Medium.ttf	31	474	Blue
 Inter-Medium.ttf	31	600	Blur Over Video
@@ -69,6 +71,7 @@ Inter-Medium.ttf	31	600	Dim After
 Inter-Medium.ttf	29	300	Display & OLED
 Inter-SemiBold.ttf	40	900	Display & OLED
 Inter-Medium.ttf	31	600	Done
+Inter-Medium.ttf	31	380	Draft
 Inter-Medium.ttf	26	900x8	Each app’s Continue Watching, or what’s popular on it,\nshows when you focus it in the top row.
 Inter-Medium.ttf	24	760	Each app’s own colours.
 Inter-Medium.ttf	24	760	Each logo on a dark tile.
@@ -79,6 +82,7 @@ Inter-Medium.ttf	26	900x6	Every remote key so far is one Home+ knows.
 Inter-Medium.ttf	24	300	Expert (Bright)
 Inter-Medium.ttf	24	300	Expert (Dark)
 Inter-Medium.ttf	24	300	Filmmaker Mode
+Inter-Medium.ttf	24	760	Follows the TV’s language. Now: English.
 Inter-SemiBold.ttf	27	864	From Your Subscriptions
 Inter-Medium.ttf	24	760	Frosted glass, with white logos.
 Inter-Medium.ttf	31	380	Full
@@ -99,22 +103,28 @@ Inter-Medium.ttf	26	900x8	Home Chooser sets what the Home button opens. It will 
 Inter-Medium.ttf	26	900x6	Home+ 0.0.0, set up with Homebrew Channel
 Inter-SemiBold.ttf	30	900	Home+ Couldn’t Start
 Inter-Medium.ttf	26	900x8	Home+ can play it in Stremio Origin from the beginning,\nonce they’re paired: Stremio Origin shows a code to type here.
+Inter-Medium.ttf	26	900x8	Home+ has a draft translation for your TV’s language. No native speaker has read it yet, so some lines may be wrong.
 Inter-Medium.ttf	24	677	Home+ in place of LG’s home screen, after apps too.
 Inter-Medium.ttf	26	1000	Home+ itself, and removing it.
 Inter-Medium.ttf	31	600	Home+ on GitHub
 Inter-SemiBold.ttf	30	900	Home+ on GitHub
 Inter-Medium.ttf	26	900x8	Home+ runs on rooted LG TVs with the Homebrew Channel installed.\nInstall it, then try again.
+Inter-Medium.ttf	24	760	Home+ stays in this language, whatever the TV’s is.
 Inter-SemiBold.ttf	30	900	Homebrew Channel Needed
 Inter-Medium.ttf	26	1000	How every app’s tile looks.
 Inter-Medium.ttf	31	494	Input Button
 Inter-Medium.ttf	31	600	Input Button
 Inter-Medium.ttf	26	900x8	Its Continue Watching leaves the Top Shelf until you sign in again.
 Inter-Medium.ttf	26	900x8	Its titles still play from where you left off.\nPlay From Beginning asks to pair again.
+Inter-Medium.ttf	31	600	Keep English
 Inter-Medium.ttf	31	380	LG Home
 Inter-Medium.ttf	26	900x8	LG Input Hook from Homebrew Channel lets the Settings and\nInput buttons open Home+’s Control Center (see the README).
 Inter-Medium.ttf	31	380	LG Input Picker
 Inter-Medium.ttf	31	380	LG Quick Settings
 Inter-Medium.ttf	26	1000	LG’s own settings.
+Inter-Medium.ttf	31	600	Language
+Inter-SemiBold.ttf	30	900	Language
+Inter-Medium.ttf	26	1000	Language, sounds, the clock and hidden apps.
 Inter-Medium.ttf	24	474	Left and Right pick another colour.
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Netflix
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens Plex
@@ -193,8 +203,11 @@ Inter-SemiBold.ttf	30	900	Remote Buttons
 Inter-Medium.ttf	31	600	Remove
 Inter-Medium.ttf	31	600	Remove Home+
 Inter-SemiBold.ttf	30	900	Remove Home+?
+Inter-Medium.ttf	31	600	Report a Wrong Line
+Inter-SemiBold.ttf	30	900	Report a Wrong Line
 Inter-SemiBold.ttf	24	352	Reset
 Inter-Medium.ttf	24	760	Say how Home+ runs on this TV, from your phone.
+Inter-Medium.ttf	26	900x8	Scan this with your phone to report a wrong line in this translation.\nThe form is on GitHub, with the language and your Home+ version filled in.\nIt needs a GitHub account.
 Inter-Medium.ttf	26	900x8	Scan this with your phone to say how Home+ runs on this TV.\nThe form is on GitHub, with your Home+ version filled in.\nIt needs a GitHub account.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nto add keys for TMDB, Trakt, YouTube or a Jellyfin server.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to\ngithub.com/pbalazaar/home-plus
@@ -211,7 +224,6 @@ Inter-Medium.ttf	31	380	Signed In
 Inter-Medium.ttf	31	600	Skip
 Inter-Medium.ttf	20	142	Sound Mode
 Inter-Medium.ttf	31	600	Sounds
-Inter-Medium.ttf	26	1000	Sounds, the clock and hidden apps.
 Inter-Medium.ttf	24	300	Sports
 Inter-Medium.ttf	24	300	Standard
 Inter-Medium.ttf	31	600	Start Using Home+
@@ -236,6 +248,7 @@ Inter-Medium.ttf	24	760	Then the screen fades to black. A key wakes it.
 Inter-Medium.ttf	26	900x8	This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.
 Inter-Medium.ttf	24	753	This TV has not reported support for a default Home app
 Inter-Medium.ttf	26	900x8	This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.
+Inter-Medium.ttf	26	900x8	This translation is a draft: no native speaker has read it yet.
 Inter-Medium.ttf	31	480	Tinted
 Inter-Medium.ttf	31	600	Tinted
 Inter-Medium.ttf	31	600	Top Shelf
@@ -248,8 +261,10 @@ Inter-Medium.ttf	24	760	Undoes everything Home+ set up, then uninstalls it.
 Inter-SemiBold.ttf	30	900	Uninstall the Old Home+
 Inter-Medium.ttf	31	600	Unpair
 Inter-SemiBold.ttf	30	900	Unpair Stremio Origin?
+Inter-Medium.ttf	31	600	Use Deutsch
 Inter-Medium.ttf	31	600	Use Home+
 Inter-SemiBold.ttf	30	900	Use Home+ as Your Home Screen?
+Inter-SemiBold.ttf	30	900	Use Home+ in Deutsch?
 Inter-Medium.ttf	24	300	Vivid
 Inter-SemiBold.ttf	30	900	Welcome to Home+
 Inter-Medium.ttf	26	1000	What the Home, Settings and Input buttons open.
