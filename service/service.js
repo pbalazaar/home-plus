@@ -1528,11 +1528,12 @@ function hexColor(c) {
 
 // Stremio artwork is fetched through the service so the native app needn't do TLS.
 // Only URLs that came back in our own Stremio results can be proxied.
-const remoteImages = new Map(); // key -> url
-function proxied(url) {
-  if (!url) return '';
-  const key = require('crypto').createHash('sha1').update(url).digest('hex').slice(0, 16);
-  remoteImages.set(key, url);
+const remoteImages = new Map(); // key -> { url, fallback, netflixTitleId }
+const imageKey = (url) => crypto.createHash('sha1').update(url).digest('hex').slice(0, 16);
+function proxied(url, { fallback = '', netflixTitleId = '' } = {}) {
+  if (!url && !netflixTitleId) return '';
+  const key = imageKey(netflixTitleId ? `netflix:${netflixTitleId}` : fallback ? `${url}\0${fallback}` : url);
+  remoteImages.set(key, { url, fallback, netflixTitleId });
   return `/img/${key}`;
 }
 
@@ -1557,12 +1558,25 @@ function imageCacheDir() {
   return imageDir;
 }
 
-function sendImage(key, res) {
+function sendImage(key, { url, fallback, netflixTitleId }, res, started = Date.now()) {
+  const alternate = netflixTitleId ? url : fallback;
+  const tryFallback = alternate && (() => {
+    if (Date.now() - started >= IMAGE_DEADLINE_MS) return false;
+    sendImage(imageKey(alternate), { url: alternate }, res, started);
+    return true;
+  });
   let file = '';
   try { file = path.join(imageCacheDir(), key); } catch (e) { /* no cache: straight from the internet */ }
-  if (!file) return fetchRemote(remoteImages.get(key), res);
+  const download = async () => {
+    const picture = netflixTitleId ? await recommendations.netflixBackdrop(netflixTitleId) : url;
+    if (picture) return fetchRemote(picture, res, 0, file, started, tryFallback);
+    if (tryFallback && tryFallback()) return;
+    res.writeHead(404);
+    res.end();
+  };
+  if (!file) return download();
   fs.readFile(file, (err, buf) => {
-    if (err || !buf.length) return fetchRemote(remoteImages.get(key), res, 0, file);
+    if (err || !buf.length) return download();
     const now = new Date();
     fs.utimes(file, now, now, () => {}); /* recently shown */
     res.writeHead(200, { 'Content-Type': buf[0] === 0x89 ? 'image/png' : 'image/jpeg', 'Content-Length': buf.length, 'Cache-Control': 'max-age=86400' });
@@ -1645,12 +1659,17 @@ function lookupOffTV(hostname, opts, cb) {
   });
 }
 
-function fetchRemote(url, res, depth = 0, file = '', started = Date.now()) {
+function fetchRemote(url, res, depth, file, started, tryFallback) {
+  function failed(status) {
+    if (tryFallback && tryFallback()) return;
+    res.writeHead(status);
+    res.end();
+  }
   let u = depth === 0 ? pictureURL(url, undefined, true) : url;
   if (!u) log('image: a picture from the TV itself, or not from a web server, refused');
   try { u = u && new URL(u); } catch (e) { u = null; }
   const mod = u && u.protocol === 'https:' ? https : u && u.protocol === 'http:' ? http : null;
-  if (!mod) { res.writeHead(404); return res.end(); }
+  if (!mod) return failed(404);
   let answered = false; /* a response came: its end says how it went */
   const req = mod.get(requestOptions(u, { timeout: IMAGE_TIMEOUT_MS, lookup: lookupOffTV }), (up) => {
     answered = true;
@@ -1658,16 +1677,14 @@ function fetchRemote(url, res, depth = 0, file = '', started = Date.now()) {
     if (up.statusCode >= 300 && up.statusCode < 400 && up.headers.location && depth < 4) {
       up.resume();
       const next = pictureURL(up.headers.location, url, false);
-      if (next) return fetchRemote(next, res, depth + 1, file, started);
+      if (next) return fetchRemote(next, res, depth + 1, file, started, tryFallback);
       log('image: a redirect to the TV itself, or not to a web server, refused');
-      res.writeHead(502);
-      return res.end();
+      return failed(502);
     }
-    if (up.statusCode !== 200) { up.resume(); res.writeHead(404); return res.end(); }
+    if (up.statusCode !== 200) { up.resume(); return failed(404); }
     if (Number(up.headers['content-length']) > IMAGE_MAX_BYTES) { /* too big to take */
       up.destroy();
-      res.writeHead(502);
-      return res.end();
+      return failed(502);
     }
     res.writeHead(200, { 'Content-Type': up.headers['content-type'] || 'image/jpeg', 'Cache-Control': 'max-age=86400' });
     let got = 0, ended = false;
@@ -1692,8 +1709,7 @@ function fetchRemote(url, res, depth = 0, file = '', started = Date.now()) {
     clearTimeout(late);
     if (answered) return;
     answered = true;
-    res.writeHead(502);
-    res.end();
+    failed(502);
   });
 }
 
@@ -1952,7 +1968,8 @@ async function apiFeatured(id) {
   const own = !(Array.isArray(prefs.hiddenRecommendations) && prefs.hiddenRecommendations.indexOf(id) >= 0);
   const f = await youtube.featured(id) || (own && await recommendations.featured(id, titles[id], detailsEnabled)) ||
     await tmdb.featured(titles[id] ? { id, title: titles[id] } : null, hasArt);
-  return { kind: f.kind, provider: f.provider, items: f.items.map((it) => Object.assign({}, it, { background: proxied(it.background), logo: proxied(it.logo) })) };
+  return { kind: f.kind, provider: f.provider, items: f.items.map(({ backgroundFallback, netflixTitleId, ...it }) =>
+    Object.assign(it, { background: proxied(it.background, { fallback: backgroundFallback, netflixTitleId }), logo: proxied(it.logo) })) };
 }
 
 // Continue Watching from every connected source: Stremio's library and Trakt's
@@ -2299,7 +2316,7 @@ async function handleApi(req, res) {
       return sendJSON(res, 200, { returnValue: true });
     }
     const img = /^\/img\/([0-9a-f]{16})$/.exec(url.pathname);
-    if (img && remoteImages.has(img[1])) return sendImage(img[1], res);
+    if (img && remoteImages.has(img[1])) return sendImage(img[1], remoteImages.get(img[1]), res);
     sendJSON(res, 404, { returnValue: false, errorText: 'not found' });
   } catch (e) {
     log('api error', url.pathname, e.message);

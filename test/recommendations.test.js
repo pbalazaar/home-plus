@@ -142,3 +142,29 @@ test('recommendations prefer image_4k or larger dimensions, and TMDB backdrops w
     'https://image.tmdb.org/t/p/w1280/match.jpg'
   ]);
 });
+
+test('Prime Video recommendations request a 1080p rendition of the same image', async () => {
+  const cdn = 'https://images-eu.ssl-images-amazon.com/images/S/';
+  const card = (titleText, url) => ({ type: 'content', titleText, image: { url },
+    onClick: { targetAppId: 'amazon', contentId: titleText } });
+  const rows = [{ launchPointId: 'amazon_default', contents: [
+    card('Season artwork', cdn + 'pv-target-images/title._UR1920,1080_._QL65_._FMjpg_._UR480,270_.png'),
+    card('Sports artwork', cdn + 'le-target-images-prod/BOXART-16X9/1920x1080._FMjpg_._UR480,270_.jpg'),
+    card('Unrecognized rendition', cdn + 'pv-target-images/title._UR480,360_.png'),
+    card('Other CDN', 'https://example.com/images/S/pv-target-images/title._UR480,270_.jpg'),
+    card('TMDB Match', cdn + 'pv-target-images/title._FMjpg_._UR480,270_.jpg')
+  ] }];
+  const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: rows }
+    : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
+  const tmdbArt = 'https://image.tmdb.org/t/p/w1280/match.jpg';
+  const recommendations = createRecommendations({ luna,
+    tmdb: { detailsByTitle: async (title) => title === 'TMDB Match' ? { background: tmdbArt } : null }, log: () => {} });
+  const shelf = await recommendations.featured('amazon', 'Prime Video');
+  assert.deepEqual(shelf.items.map((it) => [it.background, it.backgroundFallback || '']), [
+    [cdn + 'pv-target-images/title._UR1920,1080_._QL65_._FMjpg_._UR1920,1080_.png', rows[0].contents[0].image.url],
+    [cdn + 'le-target-images-prod/BOXART-16X9/1920x1080._FMjpg_._UR1920,1080_.jpg', rows[0].contents[1].image.url],
+    [rows[0].contents[2].image.url, ''],
+    [rows[0].contents[3].image.url, ''],
+    [tmdbArt, '']
+  ]);
+});
