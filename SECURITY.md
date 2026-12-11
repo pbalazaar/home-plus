@@ -12,7 +12,7 @@ For example:
 
 - anything that lets another app on the TV, a web page, or another device on the network use Home+'s service: its local API on `127.0.0.1:47823` (each request needs a token kept in Home+'s app folder) or its luna methods;
 - a way to read or change files as root through the service (it serves app icons and artwork from apps' own folders);
-- sign-ins or keys (Stremio, Trakt, Jellyfin, Plex, TMDB) leaking from `/var/lib/homeplus`, from logs or over the network;
+- sign-ins or keys (Stremio, Trakt, Jellyfin, Plex, Emby, TMDB) leaking from `/var/lib/homeplus`, from logs or over the network;
 - the boot script, the Home button takeover, or Home+'s LG Input Hook binds doing more than they should.
 
 Report these to their own projects instead: rooting itself, the Homebrew Channel, LG Input Hook, PicCap, HyperHDR and webOS. Problems that need root on the TV already aren't in scope.

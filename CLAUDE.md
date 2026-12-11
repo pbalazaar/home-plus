@@ -21,7 +21,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   apps, recents, and Continue Watching from
   Stremio + Trakt (`service.js`, `trakt.js`; OK on a card opens it in Stremio Origin by its launch link, and Play
   From Beginning plays it there once they're paired, `stremio-origin.js` and the launcher's `origin.c`, see Known TV
-  quirks), Jellyfin (`jellyfin.js`) and Plex (`plex.js`), and what's popular
+  quirks), Jellyfin (`jellyfin.js`), Emby (`emby.js`; what the two do the same is `media-server.js`) and Plex
+  (`plex.js`), and what's popular
   on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`), or an app's own recommendations from LG's
   `getAllContents` (`recommendations.js`; hold OK on the app, Hide Recommendations: prefs
   `hiddenRecommendations`, its ids, and TMDB's are shown instead), or, signed in, new videos from the owner's
@@ -34,8 +35,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   JSON-RPC on 127.0.0.1:8090, PicCap's capture over its luna service); the list on show is `controlCenter`
   in config.json (editable from the launcher: hold OK in the Control Center). Sign-ins
   are codes/QR codes approved on another device (Stremio's link.stremio.com, Jellyfin Quick Connect,
-  Plex's PIN at plex.tv/link, Google's code at google.com/device). `tools/native-preview/harness.js` mocks all three
-  (`HOMEPLUS_PREVIEW_MEDIA`), TMDB (`HOMEPLUS_PREVIEW_TMDB`) and Google (`HOMEPLUS_PREVIEW_YOUTUBE`, on 47903: 47902 is
+  Plex's PIN at plex.tv/link, Google's code at google.com/device), but Emby's, which has none: a user name and a
+  password typed on a phone (First run, the keys page). `tools/native-preview/harness.js` mocks the first three and Emby
+  (`HOMEPLUS_PREVIEW_MEDIA`; Emby's app is there only with `HOMEPLUS_PREVIEW_EMBY`), TMDB (`HOMEPLUS_PREVIEW_TMDB`) and Google (`HOMEPLUS_PREVIEW_YOUTUBE`, on 47903: 47902 is
   the stand-in HyperHDR's). LG's generic backgrounds (`*default_background*`, `*_preview.png`)
   don't count as artwork: those apps get the icon glow.
   Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`; the start before's is
@@ -176,8 +178,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   full width (the fonts here have none). It says how many of the launcher's texts it can measure nowhere (drawn
   without a limit, as a piece of a line, or in no scene), and `--unplaced` lists them. The list is of the words
   as drawn, so a reworded text leaves a place of words Home+ no longer has until the scenes are rendered again
-  (reported, not refused); two scenes differ between two runs of one build and say nothing about a change:
-  `back-focus` (taken 10 ms after the return) and `first-run-add-keys` (its QR code's link is random).
+  (reported, not refused); three scenes differ between two runs of one build and say nothing about a change:
+  `back-focus` (taken 10 ms after the return), `first-run-add-keys` and `signin-emby` (their QR code's link is random).
 
 ## Building
 - Native for the TV needs the Linux toolchain `openlgtv/buildroot-nc4`
@@ -313,7 +315,9 @@ appears in your own SSH command line** — it kills the session. Use:
   form on the LAN (port 0, path of 128 random bits, closed on save, on the sheet's Cancel/Back or after 10 min) and
   the launcher shows its link as a QR code (`service/qr.js`, our own encoder: byte mode, level M, versions 1–10;
   `/api/keys/qr`). A save emits `keys` on `/api/events`. `HOMEPLUS_KEYS_HOST` names the address in the link
-  (tests, the preview).
+  (tests, the preview). Opened with `{"for": "emby"}`, it's Emby's sign-in instead: the server's address (the last
+  one's, else one found on the network), a user name and a password, which goes to that address once, in
+  `signIn()` (`emby.js`), and is never kept or logged; a save is then a sign-in that worked.
 - Settings → Remove Home+ (`POST /api/uninstall`): unmounts the no-flash page, takes the key filter out of
   configd's list, deletes the boot script and its log, lginputhook binds that launch Home+, `/var/lib/homeplus`
   and the elevation files, then `appInstallService/dev/remove`s the package. A plain uninstall (Homebrew Channel)

@@ -18,7 +18,7 @@ Response times vary; there is no guaranteed response time.
 ## The pieces
 
 - `native/`: the launcher, in C. SDL2 for the window and the remote, and Home+'s own OpenGL ES 2 renderer (`src/render.c`).
-- `service/`: the background service, in Node.js. It runs as root on the TV, lists and opens apps, and talks to Stremio, Trakt, Jellyfin, Plex and TMDB. The launcher reaches it over a local HTTP API.
+- `service/`: the background service, in Node.js. It runs as root on the TV, lists and opens apps, and talks to Stremio, Trakt, Jellyfin, Plex, Emby and TMDB. The launcher reaches it over a local HTTP API.
 - `init.d/`: the boot script.
 - `tools/`: building, packaging and installing, and the desktop preview (`tools/native-preview/`), which runs the real service on a stand-in for webOS and renders the launcher on a Linux desktop.
 - `test/`: the service's tests.
@@ -80,7 +80,7 @@ tools/test.sh package       # builds the .ipk and checks it
 tools/test.sh all           # all five
 ```
 
-- **The service's tests** need Node 18 or newer. In PowerShell, run them with `node --test "test/*.test.js"` (Node 22 or newer). `HOMEPLUS_SERVICE_NODE=/path/to/node node --test test/*.test.js` runs service subprocesses and cleanup checks on an older Node while keeping the test runner on the newer one; it also checks that every shipped service module parses on the target runtime. Everything the service talks to (TMDB, Jellyfin, Plex, Stremio, Stremio Origin, YouTube, the TV) is mocked, so they need no network and no TV.
+- **The service's tests** need Node 18 or newer. In PowerShell, run them with `node --test "test/*.test.js"` (Node 22 or newer). `HOMEPLUS_SERVICE_NODE=/path/to/node node --test test/*.test.js` runs service subprocesses and cleanup checks on an older Node while keeping the test runner on the newer one; it also checks that every shipped service module parses on the target runtime. Everything the service talks to (TMDB, Jellyfin, Plex, Emby, Stremio, Stremio Origin, YouTube, the TV) is mocked, so they need no network and no TV.
 - **The Control Center over other apps** is QML that LG's compositor runs (`native/qml`), and the TV keeps no log of its errors. `tools/test.sh qml` loads it on Qt's own QML runtime, with stand-ins for LG's modules (`tools/qml-check/stubs`), opens it with sample controls and goes through it as the remote would; any QML error fails it.
 - **The screens** are rendered on a Linux desktop with Mesa. Elsewhere, `tools/test.sh` renders them in Docker. The check makes sure that every screen was drawn, at 1920×1080, that it isn't blank, and that it isn't just the home screen again. Look at them as well: they're in `build/screens/`.
   - For a new screen, add a `shot` line to `tools/native-preview/run.sh`: the keys to press, and when to take the picture.
