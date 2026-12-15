@@ -57,12 +57,37 @@ function resizedBackdrop(url, origin, path, dimension, size) {
   return u.href;
 }
 
+function escapeRegex(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function lgProxyBackdrop(appId, url) {
+  if (!/^[A-Za-z0-9._-]+$/.test(appId || '') || appId.includes('..')) return '';
+  return resizedBackdrop(url, /^https?:\/\/eic\.imagesvc\.lgtvcommon\.com$/,
+    new RegExp(`^\\/homeprv\\/${escapeRegex(appId)}\\/`), 'h', 1080);
+}
+
 function joynBackdrop(url, thumbnail) {
-  // LG can return a larger JPEG, but Joyn’s own rendition of the same thumbnail keeps more detail.
-  const lg = resizedBackdrop(url, /^https?:\/\/eic\.imagesvc\.lgtvcommon\.com$/, /^\/homeprv\/joyn\//, 'h', 1080);
+  // LG can return a larger JPEG, but Joyn's own rendition of the same thumbnail keeps more detail.
+  const lg = lgProxyBackdrop('joyn', url);
   if (!lg && url !== thumbnail) return '';
   const source = /^(https:\/\/img\.joyn\.de\/ingest\/[\w-]+\/[\w-]+\.(?:jpe?g|png)\/)profile:nextgen-[a-z0-9]+-livestill-([1-9]\d{0,3})x[1-9]\d{0,3}$/.exec(thumbnail);
   return source && Number(source[2]) < 1920 ? source[1] + 'profile:nextgen-web-primarycut-1920x1080' : lg;
+}
+
+function appleTvBackdrop(url) {
+  const m = /^(https:\/\/is[1-9]\d*-ssl\.mzstatic\.com\/image\/thumb\/[^?#]+\/)([1-9]\d{0,3})x([1-9]\d{0,3})(\.(?:jpe?g|png|webp))$/.exec(url);
+  if (!m) return '';
+  const w = Number(m[2]), h = Number(m[3]);
+  if (w >= 1920 || Math.abs(w / h - 16 / 9) > 0.05) return '';
+  return `${m[1]}1920x1080${m[4]}`;
+}
+
+function youtubeBackdrop(url, thumbnail) {
+  const src = /^https:\/\/i\.ytimg\.com\/vi\/([\w-]{11})\/(?:hq|mq|sd)?default\.jpg(?:[?#]|$)/.exec(thumbnail) ||
+    /^https:\/\/i\.ytimg\.com\/vi\/([\w-]{11})\/(?:hq|mq|sd)?default\.jpg(?:[?#]|$)/.exec(url);
+  if (src) return `https://i.ytimg.com/vi/${src[1]}/maxresdefault.jpg`;
+  return lgProxyBackdrop('youtube.leanback.v4', url);
 }
 
 function largerBackdrop(appId, url, thumbnail) {
@@ -71,8 +96,18 @@ function largerBackdrop(appId, url, thumbnail) {
     case 'joyn': return joynBackdrop(url, thumbnail);
     case 'com.disney.disneyplus-prod': return resizedBackdrop(url, /^https:\/\/disney\.images\.edge\.bamgrid\.com$/,
       /^\/ripcut-delivery\/v1\/disney\/disco\/general\/[^/]+\/(?:scale|compose)$/, 'width', 1920);
-    default: return '';
+    case 'com.apple.appletv': return appleTvBackdrop(url);
+    case 'youtube.leanback.v4': return youtubeBackdrop(url, thumbnail);
+    default: return lgProxyBackdrop(appId, url);
   }
+}
+
+function lookupTitle(c) {
+  const cat = c && c.catalog;
+  const title = cat && typeof cat.title === 'string' && cat.title.trim() ? cat.title.trim() : c.titleText;
+  const year = cat && Number.isInteger(cat.release_year) && cat.release_year >= 1900 && cat.release_year <= 2100 &&
+    !(Number(cat.season_number) > 1) ? cat.release_year : 0;
+  return { title, year };
 }
 
 function within(promise, timeout, fallback) {
@@ -135,7 +170,11 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
     }).slice(0, MAX_ITEMS);
     return { kind: 'recommendations', provider: '', items: await Promise.all(items.map(async (c) => {
       const id = itemId(appId, c.titleText);
-      const info = detailsEnabled ? await within(tmdb.detailsByTitle(c.titleText, appTitle), DETAIL_WAIT_MS, null) : null;
+      const q = lookupTitle(c);
+      const info = detailsEnabled ? await within(
+        q.year ? tmdb.detailsByTitle(q.title, appTitle, q.year) : tmdb.detailsByTitle(q.title, appTitle),
+        DETAIL_WAIT_MS, null
+      ) : null;
       const picture = cardImage(c);
       const tmdbArt = info && info.background;
       const larger = tmdbArt ? '' : largerBackdrop(appId, picture, imageUrl(c.image));
