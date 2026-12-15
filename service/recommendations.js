@@ -17,23 +17,25 @@ function imageUrl(img) {
   return typeof img === 'string' ? img.trim() : typeof img.url === 'string' ? img.url.trim() : '';
 }
 
-function imageArea(img) {
-  if (!img || typeof img !== 'object') return 0;
+function imageDims(img) {
+  if (!img || typeof img !== 'object') return { w: 0, h: 0, area: 0 };
   const w = Number(img.width) || 0, h = Number(img.height) || 0;
-  return w > 0 && h > 0 ? w * h : 0;
+  return w > 0 && h > 0 ? { w, h, area: w * h } : { w: 0, h: 0, area: 0 };
 }
 
 // LG Home cards supply a small thumbnail in image (~390x219) and a higher-resolution
 // asset in image_4k (~960x540+); prefer the largest known size, defaulting to image_4k.
-function cardImage(c) {
-  const choices = [c.image_4k, c.image]
-    .map((img) => ({ url: imageUrl(img), area: imageArea(img) }))
+function cardImageInfo(c) {
+  const choices = [
+    { img: c.image_4k, is4k: true },
+    { img: c.image, is4k: false }
+  ].map(({ img, is4k }) => Object.assign({ url: imageUrl(img), is4k }, imageDims(img)))
     .filter((x) => x.url);
-  if (!choices.length) return '';
-  if (choices.length > 1 && choices[0].area > 0 && choices[1].area > 0) {
-    return choices[1].area > choices[0].area ? choices[1].url : choices[0].url;
-  }
-  return choices[0].url;
+  if (!choices.length) return { url: '', small: false };
+  const picked = choices.length > 1 && choices[0].area > 0 && choices[1].area > 0 && choices[1].area > choices[0].area
+    ? choices[1] : choices[0];
+  const small = picked.area > 0 ? (picked.w < 960 || picked.h < 540) : !picked.is4k;
+  return { url: picked.url, small };
 }
 
 // Prime Video puts its resize after any crops, overlays and format directives.
@@ -116,7 +118,7 @@ function within(promise, timeout, fallback) {
     .then((value) => { clearTimeout(timer); return value; }, (error) => { clearTimeout(timer); throw error; });
 }
 
-module.exports = function createRecommendations({ luna, tmdb, log }) {
+module.exports = function createRecommendations({ luna, tmdb, artworkFallback, log }) {
   const supported = new Map();
   let cachedRows = { at: 0, all: [] };
   let rowsBuilding = null;
@@ -175,11 +177,15 @@ module.exports = function createRecommendations({ luna, tmdb, log }) {
         q.year ? tmdb.detailsByTitle(q.title, appTitle, q.year) : tmdb.detailsByTitle(q.title, appTitle),
         DETAIL_WAIT_MS, null
       ) : null;
-      const picture = cardImage(c);
+      const chosen = cardImageInfo(c);
+      const picture = chosen.url;
       const tmdbArt = info && info.background;
       const larger = tmdbArt ? '' : largerBackdrop(appId, picture, imageUrl(c.image));
-      const artwork = { background: tmdbArt || larger || picture };
-      if (larger) artwork.backgroundFallback = picture;
+      const fallbackArt = !tmdbArt && !larger && detailsEnabled && chosen.small && artworkFallback
+        ? await within(artworkFallback.find(q.title, appTitle, q.year), DETAIL_WAIT_MS, '') : '';
+      const best = tmdbArt || larger || fallbackArt;
+      const artwork = { background: best || picture };
+      if (!tmdbArt && best) artwork.backgroundFallback = picture;
       return Object.assign({
         // Namesakes open the app: a refreshed link cannot identify which title was shown.
         id: links.get(id).size === 1 ? id : id.replace('rec:', 'app:'),

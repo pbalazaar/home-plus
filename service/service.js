@@ -1934,7 +1934,8 @@ async function tvRegion() {
   return tvCountry;
 }
 const tmdb = require('./tmdb')({ readConfig, writeConfig, log, region: tvRegion });
-const recommendations = require('./recommendations')({ luna, tmdb, log });
+const artworkFallback = require('./artwork-fallback')({ log });
+const recommendations = require('./recommendations')({ luna, tmdb, artworkFallback, log });
 // Media servers: each one's Continue Watching shows in its own app's Top Shelf.
 const media = {
   jellyfin: require('./jellyfin')({ readConfig, writeConfig, log, version: pkg.version }),

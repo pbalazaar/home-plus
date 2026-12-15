@@ -273,3 +273,33 @@ test('Prime Video catalog metadata supplies clean titles and movie or season-1 r
     ['Stargate', 'Prime Video', 1994]
   ]);
 });
+
+test('small thumbnails without TMDB or CDN upgrades use the keyless artwork fallback', async () => {
+  const calls = [];
+  const rows = [{ launchPointId: 'netflix_default', contents: [
+    { type: 'content', titleText: 'Small Thumb', image: { url: 'https://example.com/thumb.jpg', width: 380, height: 215 },
+      onClick: { targetAppId: 'netflix', contentId: '1' } },
+    { type: 'content', titleText: 'Already HD', image: { url: 'https://example.com/hd.jpg', width: 1280, height: 720 },
+      onClick: { targetAppId: 'netflix', contentId: '2' } },
+    { type: 'content', titleText: 'TMDB Matched', image: { url: 'https://example.com/thumb2.jpg', width: 380, height: 215 },
+      onClick: { targetAppId: 'netflix', contentId: '3' } }
+  ] }];
+  const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: rows }
+    : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
+  const recommendations = createRecommendations({
+    luna,
+    tmdb: { detailsByTitle: async (t) => t === 'TMDB Matched' ? { background: 'https://image.tmdb.org/t/p/w1280/t.jpg' } : null },
+    artworkFallback: { find: async (title, provider) => { calls.push([title, provider]); return 'https://static.tvmaze.com/hd.jpg'; } },
+    log: () => {}
+  });
+  const shelf = await recommendations.featured('netflix', 'Netflix');
+  assert.deepEqual(calls, [['Small Thumb', 'Netflix']]);
+  assert.deepEqual(shelf.items.map((it) => [it.background, it.backgroundFallback || '']), [
+    ['https://static.tvmaze.com/hd.jpg', 'https://example.com/thumb.jpg'],
+    ['https://example.com/hd.jpg', ''],
+    ['https://image.tmdb.org/t/p/w1280/t.jpg', '']
+  ]);
+  const off = await recommendations.featured('netflix', 'Netflix', false);
+  assert.deepEqual(calls, [['Small Thumb', 'Netflix']], 'Details Off skips external fallback lookups');
+  assert.equal(off.items[0].background, 'https://example.com/thumb.jpg');
+});
