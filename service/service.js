@@ -2059,7 +2059,10 @@ let hint = null; /* the toast waiting for its app to open: { message, timer } */
 async function openApp(id, params, toast, recommendationId) {
   clearWake();
   const video = youtube.contentId(id, recommendationId); /* one from the owner's YouTube subscriptions */
-  const direct = video ? await recommendations.open(id, video)
+  // Stock YouTube declares deeplinkingParams ($CONTENTID); YouTube AdFree (webosbrew/youtube-webos)
+  // omits it and reads params.contentTarget directly on launch.
+  const direct = video
+    ? (await recommendations.open(id, video)) || await luna(APPMGR + '/launch', { id, params: { contentTarget: video } })
     : recommendationId ? await recommendations.launch(id, recommendationId) : null;
   const openedTitle = direct && direct.returnValue !== false;
   const r = openedTitle ? direct : await luna(APPMGR + '/launch', params ? { id, params } : { id });

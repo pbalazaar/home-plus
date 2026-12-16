@@ -400,3 +400,32 @@ test('jellyfin: playing a title logs each step, without tokens', async () => {
   assert.ok(lines.some((l) => /^jellyfin: resume m1 .*playing on/.test(l)), lines.join('\n'));
   assert.ok(!lines.some((l) => /tok/.test(l.replace(/token/g, ''))), lines.join('\n'));
 });
+
+test('jellyfin: matches IPv4-mapped IPv6 endpoints, renamed webOS clients and LG model device names', async () => {
+  const variants = [
+    ['IPv4-mapped IPv6 on TV', [HOME, app({ RemoteEndPoint: `::ffff:${AT}` })]],
+    ['IPv4-mapped IPv6 on Home+', [Object.assign({}, HOME, { RemoteEndPoint: `::ffff:${AT}` }), app()]],
+    ['renamed Jellyfin for WebOS device', [HOME, app({ DeviceName: 'Living Room TV', Client: 'Jellyfin for WebOS' })]],
+    ['LG Smart TV with model suffix', [HOME, app({ DeviceName: 'LG Smart TV (OLED65C54LA)', Client: 'Jellyfin Web' })]]
+  ];
+  for (const [what, list] of variants) {
+    server.hits.length = 0;
+    const after = list.map((s) => (s.Id === 'tv' ? Object.assign({}, s, { NowPlayingItem: { Id: 'm1' } }) : s));
+    listing(list, after);
+    const { jf } = makeJellyfin(signedIn());
+    assert.equal(await jf.playOnTV({ id: 'm1' }, wanted, FAST), true, what);
+  }
+});
+
+test('jellyfin: missing TV session logs a compact summary without IP addresses', async () => {
+  const other = app({ DeviceName: 'Living Room', Client: 'Jellyfin Web', RemoteEndPoint: '192.168.1.99' });
+  listing([HOME, other], [HOME, other]);
+  const lines = [];
+  const store = configStore(signedIn());
+  const jf = createJellyfin({ ...store, log: (...a) => lines.push(a.join(' ')), version: 'test' });
+  assert.equal(await jf.playOnTV({ id: 'm1' }, wanted, FAST), false);
+  const miss = lines.find((l) => /no session for this TV/.test(l));
+  assert.ok(miss, lines.join('\n'));
+  assert.match(miss, /me=ok others=\[Jellyfin Web\/Living Room\(remote=true,same=false\)\]/);
+  assert.equal(miss.includes('192.168.1.'), false, 'IP addresses are not logged');
+});

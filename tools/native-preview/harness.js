@@ -401,7 +401,7 @@ global.__stubLuna = (uri, params) => {
       return { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
   }
   if (process.env.HOMEPLUS_PREVIEW_YOUTUBE && uri.endsWith('/getAppInfo') && params.id === YOUTUBE)
-    return { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } }; /* as the C3's YouTube */
+    return { returnValue: true, appInfo: process.env.HOMEPLUS_PREVIEW_YOUTUBE === 'adfree' ? {} : { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } }; /* as the C3's YouTube, or YouTube AdFree without deeplinkingParams */
   if (uri.endsWith('/getAllInputStatus')) {
     return { returnValue: true, arcDevice: true, devices: [
       { id: 'HDMI_1', appId: 'com.webos.app.hdmi1', label: 'HDMI 1', hdmiPlugIn: false },
