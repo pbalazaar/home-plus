@@ -71,8 +71,8 @@
 #define BACK_MS 700                    /* back from another app, the home screen comes into focus */
 #define MAX_DOTS 16                    /* its position, as dots */
 #define OVERVIEW_LINES 4               /* provider synopsis lines in the Top Shelf */
-#define BAR (S.large_text ? 72 : 56)                         /* the clock capsule */
-#define TOP_Y (S.large_text ? 64 : 52)                       /* where tvOS 26 has it */
+#define BAR (S.large_text ? 68 : 56)                         /* the clock capsule (34 + 68 = 102, clear of Settings at y=110) */
+#define TOP_Y (S.large_text ? 34 : 52)                       /* where tvOS 26 has it */
 #define TOP_DOT (BAR - 10)             /* its circle: Settings, where tvOS shows the profile picture */
 #define SW_W 680                       /* App Switcher cards: the app's tile, large */
 #define SW_H (SW_W * TILE_H / TILE_W)
@@ -433,9 +433,9 @@ typedef struct {
     int onboarded, welcome;  /* the welcome steps are done (/api/status), and the one on show (WELCOME_*) */
     int columns, large_text, high_contrast, strong_focus, show_names;
     int hold_ms, slow_repeat, pointer_speed, pointer_off, hide_hints, spoken, preset;
-    int access_pending, welcome_access, preview_look, trial_welcome;
+    int access_pending, welcome_access, preview_look, trial_welcome, home_trial_available;
     char design_request[40], trial_id[96];
-    Uint32 trial_end;
+    Uint32 trial_end, speak_due;
     int reduce_motion, reduce_transparency; /* Settings -> Accessibility (tvOS's names) */
     int clock24, orbit_off, vivid_covers;    /* Settings: 24-hour clock, no pixel shift, brand-colour covers */
     int shelf_still;                         /* Settings: the Top Shelf doesn't turn pages by itself */
@@ -681,14 +681,14 @@ int design_hint(float x, float y, Uint8 alpha);
 void design_page(int page, int index);
 void design_try(int index);
 void design_clear(void);
-Tex *design_glyph(const char *name);
 const char *category_name(int c);
 
 /* access.c */
 void access_page(int page, int index);
-void access_change(Action act, int arg);
+void access_change(Action act, int arg, int dir);
 void access_read(cJSON *o);
 void access_speak(void);
+void access_speak_reset(void);
 const char *preset_name(int i);
 
 /* sheet.c */

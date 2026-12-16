@@ -94,20 +94,23 @@ test('settings: what\'s on by default says so, and turns off', async () => {
   await settings.act('clock', 1);
   assert.equal((await row('general', 'clock')).value, '24-Hour');
   for (const id of ['reduceMotion', 'reduceTransparency']) {
-    assert.equal(await row('accessibility', id), undefined, 'the row moved into a native subpage');
+    assert.equal((await row('accessibility', id)).value, 'Off', 'quick toggle stays available over video');
     await settings.act(id, 1);
-    assert.equal(store.get().prefs[id], true, 'a cached overlay can still change its old row');
+    assert.equal(store.get().prefs[id], true);
+    assert.equal((await row('accessibility', id)).value, 'On');
   }
 });
 
-test('settings: Accessibility opens the chosen section in Home+ and reflects the saved preset', async () => {
+test('settings: Accessibility opens the chosen section in Home+, keeps quick toggles in place, and reflects the saved preset', async () => {
   const { page, row, store, settings } = setup();
   const accessibility = await page('accessibility');
-  assert.deepEqual(accessibility.rows.map((r) => [r.label, r.page]), [
-    ['Presets', 'presets'], ['Text & Display', 'textDisplay'], ['Focus', 'focusSettings'],
-    ['Motion', 'motionSettings'], ['Remote Controls', 'remoteControls'], ['Audio & Hints', 'audioHints']
+  assert.deepEqual(accessibility.rows.map((r) => [r.label, r.kind, r.page || r.id]), [
+    ['Presets', 'home', 'presets'], ['Text & Display', 'home', 'textDisplay'], ['Focus', 'home', 'focusSettings'],
+    ['Motion', 'home', 'motionSettings'], ['Remote Controls', 'home', 'remoteControls'], ['Audio & Hints', 'home', 'audioHints'],
+    ['Reduce Motion', 'step', 'reduceMotion'], ['Reduce Transparency', 'step', 'reduceTransparency']
   ]);
-  assert.ok(accessibility.rows.every((r) => r.kind === 'home' && r.desc && r.icon));
+  assert.ok(accessibility.rows.slice(0, 6).every((r) => r.kind === 'home' && r.desc && r.icon));
+  assert.ok(accessibility.rows.slice(6).every((r) => r.kind === 'step' && r.icon));
   assert.equal((await row('accessibility', 'presets')).value, 'Standard');
   for (const [preset, name] of [['read', 'Easy to Read'], ['calm', 'Calm'], ['navigate', 'Easy to Navigate'], ['custom', 'Custom'], ['invalid', 'Standard']]) {
     store.writeConfig({ prefs: { accessibilityPreset: preset } });

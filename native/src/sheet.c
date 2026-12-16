@@ -239,7 +239,7 @@ static void draw_row(const SheetItem *it, int focused, float bx, float y, float 
         Uint8 c = focused ? 120 : 255, ca2 = (Uint8)(focused || S.high_contrast ? a : (COMPACT_ROWS ? 215 : TEXT_TERTIARY) * a / 255);
         r_image(next, right - aw, y + (BH - ah) / 2 - 2, (float)aw, (float)ah, c, c, focused ? 126 : 255, ca2, 0);
         right -= aw + 16;
-        if (!S.sheet.split || !COMPACT_ROWS) r_image(prev, right - it->vw - 16 - aw, y + (BH - ah) / 2 - 2, (float)aw, (float)ah, c, c, focused ? 126 : 255, ca2, 0);
+        r_image(prev, right - it->vw - 16 - aw, y + (BH - ah) / 2 - 2, (float)aw, (float)ah, c, c, focused ? 126 : 255, ca2, 0);
     }
     if (it->chevron) {
         static Tex *chev;
@@ -258,7 +258,7 @@ static void draw_row(const SheetItem *it, int focused, float bx, float y, float 
 
 void draw_sheet_button(const SheetItem *it, int focused, float bx, float y, float bw, float k, Uint8 ca)
 {
-    draw_row(it, focused, bx, y, bw, SHEET_BH, SHEET_BH / 2, k, ca, 0);
+    draw_row(it, focused, bx, y, bw, SHEET_BH, SHEET_BH / 2, k, ca, settings_steps(it->act));
 }
 
 /* ---- Settings, in two panes: its pages on the left, the one on show on the right */
@@ -352,6 +352,11 @@ static void draw_split(float px, float py, float pw, float ph, Uint8 ca)
         r_image(cc_glyph(S.sheet.cat_icon[c], 0), cx + 24, cy + (CAT_H - is) / 2, is, is, l, l, l, la, 0);
         r_image(S.sheet.cat_tex[c], cx + 24 + is + 18, cy + (CAT_H - S.sheet.cat_h[c]) / 2, (float)S.sheet.cat_w[c],
                 (float)S.sheet.cat_h[c], l, l, l, la, 0);
+    }
+    if (S.large_text && S.sheet.ncat > 8) {
+        float top = py + PAD + S.sheet.th + 32, track = 8 * (CAT_H + SPLIT_CAT_GAP) - SPLIT_CAT_GAP;
+        r_shape(px + SIDE_W - 14, top + track * CAT_FIRST / S.sheet.ncat, 6, track * 8 / S.sheet.ncat, 3,
+                255, 255, 255, (Uint8)((S.high_contrast ? 255 : 140) * ca / 255), 0, 1, 1);
     }
     r_shape(px + SIDE_W, py + PAD, 2, ph - 2 * PAD, 1, 255, 255, 255, (Uint8)(26 * ca / 255), 0, 1, 1);
     /* the page on show: its name, a line on it, its words, its rows */

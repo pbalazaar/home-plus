@@ -334,11 +334,15 @@ static void draw_tile(int i, int backdrop)
     }
     if (!a) {
         static Tex *ht;
-        static int hw, hh;
-        static unsigned seen; /* (made again in another language) */
+        static int hw, hh, ht_cols, ht_large;
+        static unsigned seen; /* (made again in another language, or when grid size / text size changes) */
         r_shape(x, y, w, h, rad, 70, 70, 82, 34, 0, 1, 1);
-        if (lang_stale(&seen)) tex_free(&ht);
-        if (!ht) ht = text_render(S.f_semi, 28, T("\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden"), GRID_W - 32, &hw, &hh);
+        if (lang_stale(&seen) || ht_cols != COLS || ht_large != S.large_text) {
+            tex_free(&ht);
+            ht_cols = COLS;
+            ht_large = S.large_text;
+        }
+        if (!ht) ht = text_render(S.f_semi, S.large_text ? 28 + 4 * S.large_text : 28, T("\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden"), GRID_W - 32, &hw, &hh);
         draw_text(ht, hw, hh, x + (w - hw) / 2, y + (h - hh) / 2, 205);
     } else if (draw_face(a, x, y, w, h, rad, sc * scale, 255, k, backdrop, S.scrolled, S.icon_look)) { /* opaque, the icon's own colour (or a look's) */
     } else if (a->icon_state == 1) { /* its icon is on its way: a placeholder */

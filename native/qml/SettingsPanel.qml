@@ -343,6 +343,15 @@ Item {
                 }
             }
         }
+        Rectangle {
+            visible: panel.pages.length > panel.catFit
+            x: panel.sideW - 14
+            y: panel.catTop + (panel.catFit * panel.catStep - height) * panel.catFirst / Math.max(1, panel.pages.length - panel.catFit)
+            width: 6
+            height: (panel.catFit * panel.catStep) * panel.catFit / Math.max(1, panel.pages.length)
+            radius: width / 2
+            color: panel.view.contrast ? "white" : "#70ffffff"
+        }
         Rectangle { x: panel.sideW; y: panel.pad; width: 2; height: parent.height - 2 * panel.pad; color: Qt.rgba(1, 1, 1, 26 / 255) }
 
         // ---- the page on show: its name, a line on it, its words, its rows, and what the keys do
@@ -453,7 +462,7 @@ Item {
                     Rectangle { // not focused: dark under the glass, so its label reads over anything bright
                         anchors.fill: parent
                         radius: 28
-                        color: panel.view.contrast ? "#222937" : panel.illustrated ? "transparent" : Qt.rgba(12 / 255, 12 / 255, 16 / 255, 95 / 255)
+                        color: panel.view.contrast ? "#222937" : Qt.rgba(12 / 255, 12 / 255, 16 / 255, 95 / 255)
                         visible: !rowItem.f
                         Rectangle { anchors.fill: parent; visible: !panel.view.contrast; radius: 28; color: Qt.rgba(1, 1, 1, 18 / 255) }
                     }
@@ -491,7 +500,7 @@ Item {
                         y: label.y + label.height + 2
                         width: Math.max(0, Math.min(760, rowItem.ends - 24 - x))
                         elide: Text.ElideRight
-                        visible: !!rowItem.r.desc && !panel.big
+                        visible: !!rowItem.r.desc && !panel.extra
                         text: rowItem.r.desc || ""
                         color: rowItem.f ? "#58585e" : "white"
                         opacity: rowItem.f ? 1 : (panel.view.contrast ? 1 : panel.illustrated ? 0.9 : panel.view.textSecondary / 255)
@@ -564,7 +573,7 @@ Item {
                     }
                     Text {
                         id: backArrow
-                        visible: rowItem.stepper && !panel.illustrated
+                        visible: rowItem.stepper
                         anchors.right: value.left
                         anchors.rightMargin: 16
                         anchors.verticalCenter: parent.verticalCenter
@@ -662,7 +671,7 @@ Item {
                 font: keyAction.font
                 opacity: keyAction.opacity
                 color: "white"
-                text: panel.view.tr("Back to Settings")
+                text: panel.view.tr("Back")
             }
         }
     }

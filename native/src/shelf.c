@@ -75,11 +75,10 @@ static void rail_texts_free(RailItem *it)
 /* the big title and details, made only for the card on show */
 static void ensure_rail_texts(RailItem *it)
 {
-    int layout = S.large_text ? S.large_text : DOCK_Y;
+    int layout = (S.large_text << 12) | (DOCK_Y & 0xfff);
     if (it->texts_made == layout) return; /* a name that renders to nothing is cached too */
-    /* In the large layout the episode and time left share the metadata line.
-     * Keep those details ahead of optional genre, rating and synopsis. */
-    int enriched = !S.large_text && rail_enriched(it);
+    /* Extra Large keeps episode/time left ahead of optional genre, rating and synopsis. */
+    int enriched = S.large_text < 2 && rail_enriched(it);
     /* Streaming titles lead with type, genre, year and rating; a paused title
      * keeps its episode and time left on a separate line below the synopsis. */
     char meta[320] = "";
@@ -146,7 +145,7 @@ static void ensure_rail_texts(RailItem *it)
     }
     it->meta_tex = text_render(S.f_medium, S.large_text ? 32 + S.large_text * 6 : 27, meta, RAIL_TEXT_MAX_W, &it->mw, &it->mh);
     if (resume[0]) it->resume_tex = text_render(S.f_medium, HINT_PX, resume, RAIL_TEXT_MAX_W, &it->rw, &it->rh);
-    if (!S.large_text && S.shelf_details == SHELF_DETAILS_FULL && it->overview[0]) {
+    if (S.large_text < 2 && S.shelf_details == SHELF_DETAILS_FULL && it->overview[0]) {
         char capped[sizeof it->overview];
         text_truncate_chars(it->overview, capped, sizeof capped, OVERVIEW_MAX_CHARS);
         char line[256]; /* (a line of Chinese, three bytes a character) */

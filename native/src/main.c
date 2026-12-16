@@ -71,7 +71,7 @@ int update(float dt)
      * Continue Watching: scrolled below the dock, its picture stays behind, blurred */
     if (S.focus < COLS) S.shelf_cur = S.focus;
     /* the chevron shows while Up from the focused app goes into its Continue Watching */
-    int chev = !S.large_text && !S.hide_hints && S.zone == ZONE_GRID && S.focus < COLS && rail_active() && !S.sheet.open && !S.recents.open && !S.moving;
+    int chev = !S.hide_hints && S.zone == ZONE_GRID && S.focus < COLS && rail_active() && !S.sheet.open && !S.recents.open && !S.moving;
     approach(&S.chevron_a, chev ? 1.0f : 0.0f, 8, dt, &anim);
     if (rail_active()) {
         Uint32 now = SDL_GetTicks();
@@ -313,6 +313,7 @@ int main(int argc, char **argv)
         log_remote("native up: renderer=gles2 drawable=%dx%d window=%dx%d idle=%s", dw, dh, ww, wh, S.wl_fd >= 0 ? "poll" : "sdl");
     }
     S.shelf_cur = S.page_app = S.prev_app = S.want_app = -1;
+    S.home_trial_available = 1;
     S.page_rail = S.prev_rail = S.want_rail = -2;
     S.feat_req = -1;
     S.shelf_details = SHELF_DETAILS_FULL;
@@ -411,7 +412,18 @@ int main(int argc, char **argv)
                 if (wake(0)) break;
                 if (S.recents.open) sw_key(e.wheel.y < 0 ? SDLK_RIGHT : SDLK_LEFT);
                 else if (S.sheet.open && design_key(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP)) break;
-                else if (S.sheet.open && S.sheet.split && S.sheet.side) settings_keydown(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP);
+                else if (S.sheet.open && S.sheet.split && (S.sheet.side || (S.ptr_mode && S.sheet.px + SIDE_W > 0))) {
+                    int mx = 0, my = 0;
+                    SDL_GetMouseState(&mx, &my);
+                    to_logical(&mx, &my);
+                    if (S.sheet.side || (mx >= S.sheet.px && mx < S.sheet.px + SIDE_W)) {
+                        int next = S.sheet.cat + (e.wheel.y < 0 ? 1 : -1);
+                        if (next >= 0 && next < S.sheet.ncat) settings_page(PAGE_MAIN, next);
+                    } else {
+                        if (e.wheel.y < 0 && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
+                        else if (e.wheel.y > 0 && S.sheet.index > 0) S.sheet.index--;
+                    }
+                }
                 else if (S.sheet.open) {
                     if (e.wheel.y < 0 && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
                     else if (e.wheel.y > 0 && S.sheet.index > 0) S.sheet.index--;

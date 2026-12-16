@@ -106,6 +106,7 @@ int next_wake_ms(void)
         trial = left > 0 ? S.trial_end - ((left - 1) / 1000) * 1000 : S.trial_end;
     }
     Uint32 due[] = { trial,
+                      visible && S.spoken ? S.speak_due : 0,
                       visible && S.setup == SETUP_DONE && S.onboarded ? S.updates_poll : 0,
                       S.setup_retry, S.next_retry, S.trakt_poll, S.youtube_poll, S.media_poll,
                       S.ok_down && !S.ok_long ? (S.ok_down + HOLD_MS) | 1 : 0, turn,

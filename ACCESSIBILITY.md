@@ -11,7 +11,7 @@ Open **Presets** and move between the options to preview each one. Press OK to a
 - **Calm** reduces motion and transparency and stops the Top Shelf from rotating automatically.
 - **Easy to Navigate** uses five apps per row, visible app names, a stronger outline, slower button repeat, a longer hold and lower pointer sensitivity.
 
-You can adjust individual settings after applying a preset. **Custom** takes you to those controls. Applying a preset keeps your spoken guidance and sound choices.
+You can adjust individual settings after applying a preset. **Custom** takes you to those controls. Applying a preset restores pointer and on-screen tip visibility while keeping your spoken guidance and sound choices.
 
 ## Adjust individual settings
 
@@ -20,6 +20,8 @@ You can adjust individual settings after applying a preset. **Custom** takes you
 - **Motion** reduces animation and scrolling text. You can turn automatic Top Shelf rotation off separately.
 - **Remote Controls** changes how long to hold OK, slows repeated presses and lets you turn off the pointer. Pointer sensitivity controls how far you move the remote before pointing takes over from the arrows.
 - **Audio & Hints** controls focus sounds, spoken guidance and on-screen tips. Spoken guidance uses the TV’s speech service. When available, it reads focused items, settings and their values, and instructions during setup and the remote guide.
+
+When the Control Center is open over another app, **Settings → Accessibility** keeps **Reduce Motion** and **Reduce Transparency** available directly in place so you can toggle them without leaving what you’re watching, alongside links to the full accessibility pages in Home+.
 
 For help finding a button, go to **Settings → Remote & Startup → Learn Your Remote**. If you use Home Chooser, it asks you to confirm changes to the Home button.
 

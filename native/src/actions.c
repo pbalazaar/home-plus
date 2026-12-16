@@ -16,7 +16,7 @@ static void home_mode(const char *mode, int welcome)
 {
     if (S.home_pending) return;
     char body[128];
-    int trial = !strcmp(S.home_mode, "off") && strcmp(mode, "off");
+    int trial = !strcmp(S.home_mode, "off") && strcmp(mode, "off") && S.home_trial_available;
     snprintf(body, sizeof body, "{\"mode\":\"%s\",\"asked\":true%s%s}", mode, trial ? ",\"trial\":\"start\"" : "",
              S.onboarded ? "" : ",\"onboarded\":false");
     S.home_welcome_next = welcome;
@@ -184,7 +184,7 @@ void run_action(Action act, int arg, const char *id)
         if (S.at_page == PAGE_WELCOME) S.welcome_access = 1;
         settings_page(arg, 0);
         break;
-    case ACT_ACCESS_STEP: case ACT_PRESET: access_change(act, arg); break;
+    case ACT_ACCESS_STEP: case ACT_PRESET: access_change(act, arg, 1); break;
     case ACT_GUIDE: design_try(arg); break;
     case ACT_TRIAL: {
         char body[160];

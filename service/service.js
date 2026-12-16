@@ -1931,10 +1931,13 @@ async function homeState() {
   const available = !readConfig().defaultHomeEnabled && await noFlashAvailable();
   const piccap = !!picCapture && await picCapture.available();
   const system = await systemHome.status();
-  const mode = homeMode(readConfig()), active = !!redirectTarget || keyFilter.takes('home');
+  const cfg = readConfig(), mode = homeMode(cfg), active = !!redirectTarget || keyFilter.takes('home');
   const trial = mode !== 'chooser' && homeTrial && homeTrial.until ? homeTrial : null;
+  const trialAvailable = mode === 'off' && !homeTrial && !cfg.defaultHomeEnabled && !active &&
+    !hookHome() && !(await leftRedirect(true));
   return Object.assign({ mode: mode === 'off' && active ? 'redirect' : mode,
     trialId: trial ? trial.id : '', trialSeconds: trial ? Math.max(0, Math.ceil((trial.until - trialClock()) / 1000)) : 0,
+    trialAvailable,
     noFlashActive: active, noFlashAvailable: available && mode !== 'chooser', settingsKey: settingsKeyState(),
     inputKey: keyState(INPUT_KEY), piccap }, system);
 }

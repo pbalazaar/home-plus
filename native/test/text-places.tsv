@@ -49,7 +49,6 @@ Inter-Medium.ttf	24	205	Back
 Inter-Medium.ttf	24	360	Back
 Inter-Medium.ttf	24	475	Back
 Inter-SemiBold.ttf	24	360	Back
-Inter-Medium.ttf	24	475	Back to Settings
 Inter-Medium.ttf	31	474	Blue
 Inter-Medium.ttf	31	600	Blur Over Video
 Inter-Medium.ttf	20	142	Brightness
@@ -161,8 +160,7 @@ Inter-Medium.ttf	24	649	Home Chooser manages this button.
 Inter-Medium.ttf	24	650	Home Chooser will ask you to confirm.
 Inter-SemiBold.ttf	24	650	Home Chooser will ask you to confirm.
 Inter-Bold.ttf	42	860	Home button
-Inter-Bold.ttf	42	890	Home button open?
-Inter-SemiBold.ttf	24	908	Home now opens Home+. If you don’t choose,
+Inter-SemiBold.ttf	24	908x2	Home now opens Home+. If you don’t choose, we’ll restore LG Home in 60 seconds.
 Inter-Medium.ttf	26	900x6	Home+ 0.0.0, set up with Homebrew Channel
 Inter-SemiBold.ttf	30	900	Home+ Couldn’t Start
 Inter-Medium.ttf	24	760	Home+ also opens when you close an app.
@@ -282,6 +280,7 @@ Inter-Medium.ttf	38	586	Presets
 Inter-SemiBold.ttf	24	880	Press once for LG Quick Settings.
 Inter-SemiBold.ttf	24	880	Press once to return to your home screen.
 Inter-Medium.ttf	24	185	Preview
+Inter-Medium.ttf	24	586	Preview changes before you apply them.
 Inter-Medium.ttf	24	736	Preview changes before you apply them.
 Inter-Medium.ttf	20	142	Recents
 Inter-SemiBold.ttf	27	864	Recommended on Netflix
@@ -386,7 +385,7 @@ Inter-Medium.ttf	24	300	Vivid
 Inter-Bold.ttf	42	1520	Welcome to Home+
 Inter-SemiBold.ttf	30	900	Welcome to Home+
 Inter-SemiBold.ttf	38	900	Welcome to Home+
-Inter-Bold.ttf	42	860	What should the
+Inter-Bold.ttf	42	860x2	What should the Home button open?
 Inter-Medium.ttf	24	736	What you’re partway through on your server.
 Inter-Medium.ttf	24	760	What you’re partway through on your server.
 Inter-Medium.ttf	24	760	What you’re partway through, with your Trakt progress.
@@ -397,7 +396,4 @@ Inter-Medium.ttf	24	856	You can change this later in Home Chooser.
 Inter-SemiBold.ttf	24	856	You can change this later in Home Chooser.
 Inter-Medium.ttf	24	856	You can change this later in Settings → Remote & Startup.
 Inter-Medium.ttf	24	620	You can fine-tune it later.
-Inter-SemiBold.ttf	24	908	we’ll restore LG Home in 58 seconds.
-Inter-SemiBold.ttf	24	908	we’ll restore LG Home in 59 seconds.
-Inter-SemiBold.ttf	24	908	we’ll restore LG Home in 60 seconds.
 Inter-Medium.ttf	22	1060	← → change  ·  Back returns to the list

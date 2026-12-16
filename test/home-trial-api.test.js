@@ -140,8 +140,23 @@ test('Home button: a check never takes over another app’s LG Home redirect', a
   const { home, dir } = await fixture(t, { HOMEPLUS_PREVIEW_REDIRECT: '1' });
   const target = path.join(dir, 'lg-home', 'index.html');
   fs.writeFileSync(path.join(dir, 'mountinfo'), '36 25 179:12 /another/index.html ' + target + ' rw - ext4 /dev/a rw\n');
+  assert.equal((await home()).json.trialAvailable, false, 'reports that a temporary check is unavailable');
   assert.equal((await home({ trial: 'start', mode: 'redirect' })).status, 500);
   assert.ok(!fs.existsSync(path.join(dir, 'mount-calls')));
+});
+
+test('Home button: when an existing LG Input Hook bind owns Home, trialAvailable is false and direct mode works', async (t) => {
+  const { home, dir } = await fixture(t);
+  fs.mkdirSync(path.join(dir, 'lginputhook'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'lginputhook', 'keybinds.json'), JSON.stringify({
+    773: { action: 'launch', id: 'com.github.pbalazaar.homeplus' }
+  }));
+  const state = (await home()).json;
+  assert.equal(state.mode, 'off');
+  assert.equal(state.trialAvailable, false, 'launcher skips the temporary check when an existing Home hook is active');
+  assert.equal((await home({ trial: 'start', mode: 'watch', asked: true })).status, 500);
+  const direct = (await home({ mode: 'watch', asked: true })).json;
+  assert.equal(direct.mode, 'watch');
 });
 
 const TTS = 'luna://com.webos.service.tts/speak';

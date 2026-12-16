@@ -650,7 +650,7 @@ Item {
             s.move(0, 1);
             expect(s.row.id === "startupHome" && s.row.kind === "step", "startup changes here");
             s.showPage(s.pageOf("accessibility")); s.enter();
-            expect(s.illustrated && s.shown === 6 && s.row.page === "presets", "all six accessibility sections");
+            expect(s.illustrated && s.shown === 6 && s.rows.length === 8 && s.row.page === "presets", "six accessibility sections plus two quick toggles");
             v.follow({ sounds: false, highContrast: true, largeText: 1, strongFocus: true, reduceMotion: true,
                        spoken: true, slowRepeat: true, pointerOff: true, holdMs: 1000 });
             s.move(0, 1);
@@ -669,7 +669,9 @@ Item {
                 expect(spoken.length === 1 && spoken[0].body.text.indexOf("Text & Display") === 0, "only the settled focus was spoken");
             });
             for (var n = 0; n < 4; n++) s.move(0, 1);
-            expect(s.row.page === "audioHints" && s.first === 2 && s.rowItems.itemAt(5).visible, "last row reachable with large text");
+            expect(s.row.page === "audioHints" && s.first === 2 && s.rowItems.itemAt(5).visible, "sixth row reachable with large text");
+            s.move(0, 1); s.move(0, 1);
+            expect(s.row.id === "reduceTransparency" && s.row.kind === "step" && s.first === 4, "in-place quick toggles stay reachable at bottom");
             s.showPage(s.pageOf("about"));
             expect(s.catFirst === 1, "the last category scrolls into view");
             s.showPage(s.pageOf("remote")); s.enter();

@@ -116,9 +116,17 @@ int design_key(SDL_Keycode k)
         run_action(ACT_TRIAL, 1, "");
         return 1;
     }
-    if (S.sheet.page == PAGE_ADVANCED && S.sheet.it[i].act != ACT_UP && S.sheet.it[i].act != ACT_REMOTE_RESET &&
+    if (S.sheet.page == PAGE_ADVANCED && i >= 0 && i < S.sheet.n &&
+        S.sheet.it[i].act != ACT_UP && S.sheet.it[i].act != ACT_REMOTE_RESET &&
         (k == SDLK_LEFT || k == SDLK_RIGHT)) {
+        snd_play(focus_tick(), focus_x());
         run_action(S.sheet.it[i].act, 0, "");
+        return 1;
+    }
+    if (S.sheet.page >= PAGE_TEXT && S.sheet.page <= PAGE_AUDIO && i >= 0 && i < S.sheet.n &&
+        S.sheet.it[i].act == ACT_ACCESS_STEP && (k == SDLK_LEFT || k == SDLK_RIGHT)) {
+        snd_play(focus_tick(), focus_x());
+        access_change(ACT_ACCESS_STEP, S.sheet.it[i].arg, k == SDLK_RIGHT ? 1 : -1);
         return 1;
     }
     if (S.welcome_access && (S.sheet.page == PAGE_ACCESS || S.sheet.page == PAGE_MAIN) && (is_back(k) || k == SDLK_LEFT)) {
@@ -150,8 +158,10 @@ int design_key(SDL_Keycode k)
     if (k == SDLK_UP) S.sheet.index = S.preview_look;
     else if (k == SDLK_DOWN) S.sheet.index = 4;
     else if (k == SDLK_LEFT || k == SDLK_RIGHT) {
-        int next = S.preview_look + (k == SDLK_RIGHT ? 1 : -1);
-        if (next >= 0 && next < 4) S.sheet.index = S.preview_look = next;
+        if (i < 4) {
+            int next = S.preview_look + (k == SDLK_RIGHT ? 1 : -1);
+            if (next >= 0 && next < 4) S.sheet.index = S.preview_look = next;
+        }
     } else return 0;
     return 1;
 }
@@ -198,7 +208,7 @@ int design_hit(int mx, int my, int apply)
 typedef struct { Tex *t; int w, h, px, limit; char value[512]; } Label;
 static Label labels[48];
 static int cursor;
-static Tex *art, *globe;
+static Tex *art, *badge;
 static Tex *png(const char *dir, const char *name)
 {
     char path[1024], *base = SDL_GetBasePath();
@@ -212,23 +222,26 @@ static Tex *png(const char *dir, const char *name)
     return t;
 }
 
-Tex *design_glyph(const char *name)
-{
-    static const char *const names[] = { "home", "sliders", "text", "focus", "still", "hand", "back" };
-    static Tex *icons[sizeof names / sizeof names[0]];
-    for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
-        if (!strcmp(names[i], name)) {
-            if (!icons[i]) icons[i] = png("qml/glyphs", name);
-            return icons[i];
-        }
-    return NULL;
-}
-
 void design_clear(void)
 {
     for (unsigned i = 0; i < sizeof labels / sizeof labels[0]; i++) tex_free(&labels[i].t);
     tex_free(&art);
-    tex_free(&globe);
+    tex_free(&badge);
+}
+
+static int label_draw(Font *font, int px, int minimum, const char *s, int x, int y, int max, int align, int color, Uint8 alpha)
+{
+    if (cursor >= (int)(sizeof labels / sizeof labels[0])) return 0;
+    Label *l = &labels[cursor++];
+    if (!l->t || px != l->px || max != l->limit || strcmp(l->value, s)) {
+        tex_free(&l->t);
+        snprintf(l->value, sizeof l->value, "%s", s);
+        l->px = px;
+        l->limit = max;
+        l->t = text_fit(font, px, minimum, s, max, &l->w, &l->h);
+    }
+    r_image(l->t, x - align * l->w / 2, y - l->h / 2, l->w, l->h, color, color, color, alpha, 0);
+    return l->w;
 }
 
 static int label_alpha(const char *s, int x, int y, int max, int px, int align, int color, Uint8 alpha)
@@ -237,19 +250,9 @@ static int label_alpha(const char *s, int x, int y, int max, int px, int align, 
      * Headings have space for a smaller increment between adjacent baselines. */
     if (S.large_text && px != ROW_PX)
         px += (px >= 45 ? 3 : px >= 36 ? 4 : 5) * S.large_text;
-    if (cursor >= (int)(sizeof labels / sizeof labels[0])) return 0;
-    Label *l = &labels[cursor++];
-    if (!l->t || px != l->px || max != l->limit || strcmp(l->value, s)) {
-        tex_free(&l->t);
-        snprintf(l->value, sizeof l->value, "%s", s);
-        l->px = px;
-        l->limit = max;
-        Font *font = px >= 45 ? S.f_bold : px >= 31 ? S.f_semi : S.f_medium;
-        int minimum = px >= 60 ? 42 : px >= 45 ? 34 : px < 24 ? px : 24;
-        l->t = text_fit(font, px, minimum, s, max, &l->w, &l->h);
-    }
-    r_image(l->t, x - align * l->w / 2, y - l->h / 2, l->w, l->h, color, color, color, alpha, 0);
-    return l->w;
+    Font *font = px >= 45 ? S.f_bold : px >= 31 ? S.f_semi : S.f_medium;
+    int minimum = px >= 60 ? 42 : px >= 45 ? 34 : px < 24 ? px : 24;
+    return label_draw(font, px, minimum, s, x, y, max, align, color, alpha);
 }
 
 static int label(const char *s, int x, int y, int max, int px, int align, int color)
@@ -262,9 +265,51 @@ static int hint_label(const char *s, int x, int y, int max, int px, int align, i
     return label_alpha(s, x, y, max, px, align, color, (Uint8)(255 * HINT_OPACITY));
 }
 
+/* A full sentence wrapped across up to `lines` baselines, shrinking if needed so translations never split. */
+static void label_wrap(const char *s, int x, int y, int max, int px, int gap, int lines, int align, int color)
+{
+    if (!s || !*s || lines < 1) return;
+    if (lines > 4) lines = 4;
+    if (S.large_text && px != ROW_PX)
+        px += (px >= 45 ? 3 : px >= 36 ? 4 : 5) * S.large_text;
+    Font *font = px >= 45 ? S.f_bold : px >= 31 ? S.f_semi : S.f_medium;
+    int minimum = px >= 60 ? 42 : px >= 45 ? 34 : px < 24 ? px : 24;
+    char parts[4][512];
+    int use_px = px;
+    for (;;) {
+        const char *q = s;
+        for (int i = 0; i < lines && *q; i++)
+            q = text_wrap(font, use_px, max, q, parts[i], sizeof parts[i], 0);
+        if (!*q || use_px <= minimum) break;
+        use_px = use_px - 2 < minimum ? minimum : use_px - 2;
+    }
+    const char *p = s;
+    int used = 0, cut = 0;
+    for (int i = 0; i < lines && *p; i++) {
+        p = text_wrap(font, use_px, max, p, parts[i], sizeof parts[i], i == lines - 1);
+        if (text_width(font, use_px, parts[i]) - 4 > max) cut = 1;
+        used++;
+    }
+    if (*p) cut = 1;
+    int changed = cursor < (int)(sizeof labels / sizeof labels[0]) &&
+        (!labels[cursor].t || use_px != labels[cursor].px || max != labels[cursor].limit || strcmp(labels[cursor].value, parts[0]));
+    text_note_hold(1);
+    for (int i = 0; i < lines; i++) {
+        if (i < used) label_draw(font, use_px, minimum, parts[i], x, y + i * gap, max, align, color, 255);
+        else if (cursor < (int)(sizeof labels / sizeof labels[0])) cursor++;
+    }
+    text_note_hold(0);
+    if (changed) text_note_wrap(font, minimum, max, lines, cut, s);
+}
+
+static void icon_alpha(Tex *t, int x, int y, int size, int c, Uint8 alpha)
+{
+    r_image(t, x - size / 2, y - size / 2, size, size, c, c, c, alpha, 0);
+}
+
 static void icon(Tex *t, int x, int y, int size, int c)
 {
-    r_image(t, x - size / 2, y - size / 2, size, size, c, c, c, 255, 0);
+    icon_alpha(t, x, y, size, c, 255);
 }
 
 static void guide_panel(Box b)
@@ -300,49 +345,53 @@ static void step(int n)
         x += w + 13;
     }
     if (n && !S.hide_hints) {
-        hint_label("‹", 98, 1008, 32, 38, 1, 245);
-        hint_label(T("Back"), 120, 1008, 360, 28, 0, 245);
+        icon_alpha(cc_glyph(ICON_BACK, 0), 96, 1008, 28 + 4*S.large_text, 245, (Uint8)(255 * HINT_OPACITY));
+        hint_label(T("Back"), 122, 1008, 360, 28, 0, 245);
     }
+}
+
+static void keycap_alpha(const char *key, int x, int y, int w, int h, Uint8 alpha)
+{
+    r_shape(x, y - h/2, w, h, 10, 255,255,255,(Uint8)(200 * alpha / 255),2,1,1);
+    label_alpha(key, x + w/2, y, w-8, h-12-5*S.large_text, 1, 255, alpha);
 }
 
 static void keycap(const char *key, int x, int y, int w, int h)
 {
-    r_shape(x, y - h/2, w, h, 10, 255,255,255,200,2,1,1);
-    label(key, x + w/2, y, w-8, h-12-5*S.large_text, 1, 255);
+    keycap_alpha(key, x, y, w, h, 255);
 }
 
 int design_hint(float x, float y, Uint8 alpha)
 {
     if (S.sheet.side || !COMPACT_ROWS) return 0;
-    if (alpha < 200) return 1;
     cursor = 0;
     int h = 32 + 6*S.large_text;
-    keycap(T("OK"), x, y, h+20, h);
-    int dx = hint_label(S.sheet.page == PAGE_HOME ? T("Choose") : T("Open"), x+h+34, y, 335, 24, 0, 244);
+    Uint8 ha = (Uint8)(alpha * HINT_OPACITY);
+    keycap_alpha(T("OK"), x, y, h+20, h, alpha);
+    int dx = label_alpha(S.sheet.page == PAGE_HOME ? T("Choose") : T("Open"), x+h+34, y, 335, 24, 0, 244, ha);
     x += dx+h+90;
-    icon(design_glyph("back"), x, y, h, 244);
-    hint_label(S.welcome_access ? T("Back") : T("Back to Settings"), x+26, y, 475, 24, 0, 244);
+    icon_alpha(cc_glyph(ICON_BACK, 0), x, y, h, 244, ha);
+    label_alpha(T("Back"), x+26, y, 475, 24, 0, 244, ha);
     return 1;
 }
 
 static void hello(void)
 {
     if (!art) art = png("assets", "welcome");
-    if (!globe) globe = png("assets", "globe");
     r_image(art,878,145,164,164,255,255,255,255,36);
     label(T("Welcome to Home+"),960,392,1520,86,1,255);
     label(T("Set up your home screen in two quick steps."),960,484,1530,35,1,226);
     for (int i = 0; i < S.sheet.n; i++) {
         Box b = rect(i);
         int c = button(b, i == S.sheet.index, b.h/2), y = b.y+b.h/2;
-        if (i >= 2) icon(i == 2 ? cc_glyph(ICON_ACCESS,0) : globe,b.x+44,y,30+4*S.large_text,c);
+        if (i >= 2) icon(cc_glyph(i == 2 ? ICON_ACCESS : ICON_GLOBE, 0), b.x+44, y, 30+4*S.large_text, c);
         label(S.sheet.it[i].spoken,b.x+b.w/2+(i >= 2 ? 20 : 0),y,b.w-(i >= 2 ? 104 : 42),i >= 2 ? 26 : 33,1,c);
     }
     step(0);
 }
 
-/* LG OLED55C3AUA / MR23GN. Input is above the wheel, Settings below it.
- * The promotional keys at the bottom vary across markets. */
+/* Original stylised TV remote artwork (tools/make-remote-art.py).
+ * Input is above the scroll wheel, Settings below it, with generic lower keys. */
 static const char *home_about(int i)
 {
     return chooser() ? (i ? T("Keep your current Home Chooser selection.") : T("Home Chooser will ask you to confirm."))
@@ -353,16 +402,15 @@ static void home(void)
 {
     if (!art) art = png("assets", "mr23-home");
     r_image(art,930,0,800,H,255,255,255,255,0);
-    label(T("What should the"),184,254,860,74,0,255);
-    label(T("Home button open?"),184,337,890,74,0,255);
+    label_wrap(T("What should the Home button open?"),184,254,860,74,83,2,0,255);
     label(T("Choose where you go when you press Home."),184,427,930,34,0,232);
     for (int i = 0; i < 2; i++) {
         Box b = rect(i);
         int c = button(b, i == S.sheet.index, 36);
         if (i) icon(cc_glyph(ICON_TV,0),b.x+72,b.y+64,38,c);
         else {
-            if (!globe) globe = png("assets", "welcome");
-            r_image(globe,b.x+36,b.y+28,72,72,255,255,255,255,15);
+            if (!badge) badge = png("assets", "welcome");
+            r_image(badge,b.x+36,b.y+28,72,72,255,255,255,255,15);
         }
         label(S.sheet.it[i].spoken,b.x+134,b.y+39,625,36,0,c);
         label(home_about(i),b.x+134,b.y+91,650,26,0,c == 24 ? 74 : 225);
@@ -401,9 +449,9 @@ static void trial(void)
     guide_panel((Box){466,164,988,752});
     int left = (Sint32)(S.trial_end - SDL_GetTicks());
     int sec = left > 0 ? (left + 999) / 1000 : 0;
-    char count[12], line[240];
+    char count[12], line[320];
     snprintf(count,sizeof count,"%d",sec);
-    text_fmt(line,sizeof line,T("we’ll restore LG Home in %d seconds."),sec);
+    text_fmt(line,sizeof line,T("Home now opens Home+. If you don’t choose, we’ll restore LG Home in %d seconds."),sec);
     r_shape(903,225,114,114,57,255,255,255,55,6,1,1);
     for (int i = 0; i < 2 * sec && i < 120; i++) {
         float a = i * (float)M_PI / 60;
@@ -411,8 +459,7 @@ static void trial(void)
     }
     label(count,960,282,92,46,1,255);
     label(T("Keep this Home button setting?"),960,395,900,51,1,255);
-    label(T("Home now opens Home+. If you don’t choose,"),960,465,908,32,1,230);
-    label(line,960,518,908,32,1,230);
+    label_wrap(line,960,465,908,32,53,2,1,230);
     for (int i = 0; i < 3; i++) {
         Box b = rect(i);
         int c = button(b,i == S.sheet.index,40);
@@ -429,11 +476,11 @@ static KeyHelp key_help(int k)
         S.settings_key ? T("Control Center") : T("LG Quick Settings"),
         S.input_key ? T("Home+ Inputs") : T("LG Input Picker"), T("App options") };
     const char *first[] = { chooser() ? T("Home Chooser decides which app opens.") : T("Press once to return to your home screen."),
-        S.settings_key ? T("Press once to open Control Center") : T("Press once for LG Quick Settings."),
+        S.settings_key ? T("Press once to open Control Center without leaving what you’re watching.") : T("Press once for LG Quick Settings."),
         S.input_key ? T("Press once to see your Home+ inputs.") : T("Press once for the LG Input Picker."),
         T("Hold the wheel on an app to see its options.") };
     const char *second[] = { T("For Control Center, move up to the clock and press OK."),
-        S.settings_key ? T("without leaving what you’re watching.") : T("For Control Center, move up to the clock and press OK."),
+        S.settings_key ? "" : T("For Control Center, move up to the clock and press OK."),
         T("Select a connected device and press OK."), T("Move it, hide it or manage its settings.") };
     return (KeyHelp){title[k],value[k],first[k],second[k]};
 }
@@ -443,7 +490,7 @@ static void guide(void)
     int k = S.sheet.index;
     if (!art) art = png("assets", "mr23-guide");
     r_image(art,110,110,800,860,255,255,255,255,0);
-    /* Centres in the rendered artwork, after its nine-degree tilt. */
+    /* Centres in the rendered artwork (tools/make-remote-art.py), after its nine-degree tilt. */
     static const int key[][2] = { {392,546}, {628,794}, {584,515}, {510,670} };
     int x = key[k][0], y = key[k][1], radius = k == 3 ? 58 : 42;
     for (int i = 0; i < 6; i++) {
@@ -451,18 +498,27 @@ static void guide(void)
         r_shape(x-r,y-r,r*2,r*2,r,56,203,255,24,0,1,1);
     }
     r_shape(x-radius,y-radius,2*radius,2*radius,radius,187,247,255,255,3,1,1);
-    Tex *icons[] = { design_glyph("home"), cc_glyph(ICON_SETTINGS,0), cc_glyph(ICON_INPUT,0) };
+    Tex *icons[] = { cc_glyph(ICON_HOME,0), cc_glyph(ICON_SETTINGS,0), cc_glyph(ICON_INPUT,0) };
     if (k < 3) {
         r_shape(x-33,y-33,66,66,33,255,255,255,255,0,1,1);
         icon(icons[k],x,y,35,23);
     }
-    r_shape(x+radius,y,774-x-radius,3,1,170,225,255,184,0,1,1);
+    int ry = 442 + 100 * k + 43, elbow = 768;
+    if (elbow > x + radius) r_shape(x + radius, y - 1, elbow - x - radius, 3, 1, 170, 225, 255, 184, 0, 1, 1);
+    int y0 = y < ry ? y : ry, y1 = y < ry ? ry : y;
+    if (y1 > y0) r_shape(elbow - 1, y0, 3, y1 - y0 + 2, 1, 170, 225, 255, 184, 0, 1, 1);
+    r_shape(elbow, ry - 1, 814 - elbow, 3, 1, 170, 225, 255, 184, 0, 1, 1);
+    r_shape(810, ry - 4, 8, 8, 4, 187, 247, 255, 230, 0, 1, 1);
     icon(cc_glyph(ICON_REMOTE,0),836,186,30,230);
     label(T("Remote & Startup  ›  Learn Your Remote"),866,186,790,26,0,228);
     KeyHelp selected = key_help(k);
     label(selected.title,820,268,860,60,0,255);
-    label(selected.first,820,340,880,32,0,234);
-    label(selected.second,820,392,880,32,0,234);
+    if (selected.second && selected.second[0]) {
+        label(selected.first,820,340,880,32,0,234);
+        label(selected.second,820,392,880,32,0,234);
+    } else {
+        label_wrap(selected.first,820,340,880,32,52,2,0,234);
+    }
     for (int i = 0; i < 4; i++) {
         Box b = rect(i);
         int c = button(b,k == i,26), cy = b.y + b.h/2;
@@ -477,7 +533,7 @@ static void guide(void)
         hint_label(T("Explore buttons"),914,900,282,24,0,245);
         keycap(T("OK"),1208,900,72,h);
         hint_label(T("Try it"),1294,900,155,24,0,245);
-        icon(design_glyph("back"),1470,900,h-6,244);
+        icon(cc_glyph(ICON_BACK,0),1470,900,h-6,244);
         hint_label(T("Back"),1499,900,205,24,0,244);
     }
 }
@@ -513,17 +569,17 @@ void design_speech(char *line, size_t cap, int entering)
     else if (welcome() && S.welcome == WELCOME_TILES && entering)
         append(line,cap,T("Use the arrows to preview your app tiles."));
     else if (S.sheet.page == PAGE_TRIAL && entering) {
-        char time[240];
+        char msg[320];
         int left = (Sint32)(S.trial_end - SDL_GetTicks());
-        text_fmt(time,sizeof time,T("we’ll restore LG Home in %d seconds."),left > 0 ? (left + 999)/1000 : 0);
-        append(line,cap,T("Home now opens Home+. If you don’t choose,"));
-        append(line,cap," ");
-        append(line,cap,time);
+        text_fmt(msg, sizeof msg, T("Home now opens Home+. If you don’t choose, we’ll restore LG Home in %d seconds."), left > 0 ? (left + 999)/1000 : 0);
+        append(line, cap, msg);
     } else if (S.sheet.page == PAGE_GUIDE && i < 4) {
         KeyHelp help = key_help(i);
-        append(line,cap,help.first);
-        append(line,cap," ");
-        append(line,cap,help.second);
+        append(line, cap, help.first);
+        if (help.second && help.second[0]) {
+            append(line, cap, " ");
+            append(line, cap, help.second);
+        }
     } else if (S.sheet.page == PAGE_PRESETS && i < 5) {
         Preview p = preview(i);
         append(line,cap,T("Preview"));
@@ -543,8 +599,8 @@ static void presets(void)
     label(T("Accessibility  ›  Presets"),277,187,555,27,0,235);
     label(T("Choose a preset"),232,258,622,53,0,255);
     label(T("You can fine-tune it later."),232,315,620,28,0,233);
-    Tex *icons[] = { cc_glyph(ICON_TILES,0), design_glyph("text"), design_glyph("still"),
-                     cc_glyph(ICON_REMOTE,0), design_glyph("sliders") };
+    Tex *icons[] = { cc_glyph(ICON_TILES,0), cc_glyph(ICON_TEXT,0), cc_glyph(ICON_STILL,0),
+                     cc_glyph(ICON_REMOTE,0), cc_glyph(ICON_SLIDERS,0) };
     for (int i = 0; i < 5; i++) {
         Box b = rect(i);
         int c = button(b,k == i,28);
@@ -574,7 +630,7 @@ static void presets(void)
     if (!S.hide_hints) {
         keycap(T("OK"),232,902,72,35+6*S.large_text);
         hint_label(custom ? T("Open") : T("Apply preset"),320,902,300,25,0,240);
-        icon(design_glyph("back"),650,902,28+5*S.large_text,240);
+        icon(cc_glyph(ICON_BACK,0),650,902,28+5*S.large_text,240);
         hint_label(T("Cancel"),684,902,260,25,0,240);
     }
 }

@@ -68,7 +68,8 @@ void text_note_wrap(const Font *f, float px, int max_w, int max_lines, int cut, 
 const char *T(const char *s) { return s; }
 int lang_stale(unsigned *seen) { (void)seen; return 0; }
 const char *lang_tag(void) { return "en"; }
-Uint32 SDL_GetTicks(void) { return 5000; }
+static Uint32 fake_ticks = 5000;
+Uint32 SDL_GetTicks(void) { return fake_ticks; }
 
 void r_set_offset(float dx, float dy) { if (dx == 0 && dy == 0) offset_resets++; }
 Tex *gfx_icon(int kind, int size) { (void)kind; return r_tex(NULL, size, size); }
@@ -135,7 +136,6 @@ void design_clear(void) {}
 void design_speech(char *line, size_t cap, int entering) { (void)line; (void)cap; (void)entering; }
 int design_draw(void) { return 0; }
 int design_hint(float x, float y, Uint8 alpha) { (void)x; (void)y; (void)alpha; return 0; }
-Tex *design_glyph(const char *name) { (void)name; return NULL; }
 void design_page(int page, int index) { (void)page; (void)index; }
 void language_ask(void) {}
 const char *language_name(const char *tag) { (void)tag; return "English"; }
@@ -163,6 +163,8 @@ static void reset(void)
         tex_free(&S.apps[i].art_tex);
         tex_free(&S.apps[i].logo_tex);
         tex_free(&S.apps[i].cover_tex);
+        tex_free(&S.apps[i].label);
+        tex_free(&S.apps[i].big);
     }
     for (int i = 0; i < S.cc.n; i++) {
         tex_free(&S.cc.it[i].title);
@@ -180,7 +182,10 @@ static void reset(void)
     for (int i = 0; i < 6; i++) tex_free(&S.cc.gal_head[i]);
     tex_free(&S.toast_tex);
     memset(&S, 0, sizeof S);
+    S.home_trial_available = 1;
     S.cc.picked = S.cc.ran = -1;
+    fake_ticks = 5000;
+    access_speak_reset();
     live_tex = tex_created = tex_freed = actions_run = posts_sent = offset_resets = 0;
 }
 
@@ -302,43 +307,121 @@ static void test_access_preferences(void)
     access_read(prefs);
     cJSON_Delete(prefs);
     check(!S.large_text && COLS == 6 && HOLD_MS == LONG_PRESS_MS && !S.pointer_speed, "unknown preferences restore safe defaults");
+    /* Re-reading an identical or partial preference object must not drop cached app labels. */
+    S.apps[0].label = r_tex(NULL, 110, 32);
+    S.apps[0].big = r_tex(NULL, 220, 64);
+    S.clock_min = 42;
+    prefs = cJSON_Parse("{\"sounds\":false}");
+    access_read(prefs);
+    cJSON_Delete(prefs);
+    check(S.apps[0].label && S.apps[0].big && S.clock_min == 42, "unchanged layout prefs keep cached labels and clock");
     reset();
 }
 
 static void test_access_actions(void)
 {
     reset();
-    access_change(ACT_PRESET, 1);
+    access_change(ACT_PRESET, 1, 1);
     cJSON *o = cJSON_Parse(posted);
     check(o && S.access_pending && !S.large_text && posts_sent == 1, "preset waits for the service before applying");
     check(jnum(o, "columns") == 4 && jnum(o, "largeText") == 1 && !strcmp(jstr(o, "accessibilityPreset"), "read"),
           "Easy to Read saves the previewed preference set");
+    check(cJSON_IsFalse(cJSON_GetObjectItem(o, "pointerOff")) && cJSON_IsFalse(cJSON_GetObjectItem(o, "hideHints")),
+          "preset resets pointerOff and hideHints back to visible defaults");
     check(!cJSON_GetObjectItem(o, "spoken") && !cJSON_GetObjectItem(o, "iconLook"), "preset preserves speech and tile appearance");
     cJSON_Delete(o);
-    access_change(ACT_PRESET, 2);
+    access_change(ACT_PRESET, 2, 1);
     check(posts_sent == 1, "duplicate presses during a save do not race");
+    /* Backward stepping on multi-value accessibility steppers (Left arrow) */
+    S.access_pending = 0;
+    S.large_text = 0;
+    access_change(ACT_ACCESS_STEP, 0, -1); /* SIZE: 0 -> 2 */
+    o = cJSON_Parse(posted);
+    check(o && jnum(o, "largeText") == 2, "Left steps Text size backward from Standard to Extra Large");
+    cJSON_Delete(o);
+    S.access_pending = 0;
+    S.columns = 6;
+    access_change(ACT_ACCESS_STEP, 4, -1); /* COUNT: 6 -> 4 */
+    o = cJSON_Parse(posted);
+    check(o && jnum(o, "columns") == 4, "Left steps Apps per row backward from 6 to 4");
+    cJSON_Delete(o);
+    S.access_pending = 0;
+    S.hold_ms = LONG_PRESS_MS;
+    access_change(ACT_ACCESS_STEP, 8, -1); /* HOLD: Standard -> Short */
+    o = cJSON_Parse(posted);
+    check(o && jnum(o, "holdMs") == 450, "Left steps Hold OK backward from Standard to Short");
+    cJSON_Delete(o);
+    S.access_pending = 0;
+    S.pointer_speed = 0;
+    access_change(ACT_ACCESS_STEP, 10, -1); /* SPEED: Standard -> Low */
+    o = cJSON_Parse(posted);
+    check(o && jnum(o, "pointerSpeed") == -1, "Left steps Pointer sensitivity backward from Standard to Low");
+    cJSON_Delete(o);
+    S.access_pending = 0;
+
+    /* Spoken guidance: 150 ms trailing debounce, quote escaping, offscreen guard, and special slots */
+    int base_posts = posts_sent;
     S.spoken = 1;
     S.zone = ZONE_RAIL;
     S.nrail = 1;
     strcpy(S.rail[0].name, "A \"title\"");
     access_speak();
+    check(posts_sent == base_posts && S.speak_due != 0, "speech waits for focus to settle before posting");
+    fake_ticks += 100;
+    access_speak();
+    check(posts_sent == base_posts, "speech does not fire before the 150 ms debounce expires");
+    fake_ticks += 60;
+    access_speak();
     access_speak();
     o = cJSON_Parse(posted);
-    check(posts_sent == 2 && !strcmp(jstr(o, "text"), S.rail[0].name), "announce a title once and escape its quotes");
+    check(posts_sent == base_posts + 1 && !strcmp(jstr(o, "text"), S.rail[0].name), "announce a title once after settle and escape its quotes");
     cJSON_Delete(o);
     S.offscreen = 1;
     S.zone = ZONE_TOP;
     access_speak();
-    check(posts_sent == 2, "never announce a hidden interface");
+    fake_ticks += 200;
+    access_speak();
+    check(posts_sent == base_posts + 1, "never announce a hidden interface");
     S.offscreen = 0;
     access_page(PAGE_AUDIO, 1);
     access_speak();
+    fake_ticks += 160;
     access_speak();
-    check(posts_sent == 3 && strstr(posted, "Audio & Hints. Spoken guidance, On"), "announce the page and value once");
+    access_speak();
+    check(posts_sent == base_posts + 2 && strstr(posted, "Audio & Hints. Spoken guidance, On"), "announce the page and value once");
+    /* Rapid row switch during debounce only announces the final settled row */
+    S.sheet.index = 0;
+    access_speak();
+    fake_ticks += 50;
     S.sheet.index = 2;
     access_speak();
-    check(posts_sent == 4 && strstr(posted, "On-screen tips, On") && !strstr(posted, "Audio & Hints"), "do not repeat the heading between rows");
+    fake_ticks += 160;
+    access_speak();
+    check(posts_sent == base_posts + 3 && strstr(posted, "On-screen tips, On") && !strstr(posted, "Audio & Hints"),
+          "only speak the settled row and do not repeat the heading between rows");
     sheet_close();
+    /* Special tiles: Hidden Apps on the grid, + and Reset in CC edit mode */
+    S.zone = ZONE_GRID;
+    S.nitems = 1;
+    S.items[0] = -1;
+    S.focus = 0;
+    access_speak();
+    fake_ticks += 160;
+    access_speak();
+    check(posts_sent == base_posts + 4 && strstr(posted, "Hidden Apps"), "announce the Hidden Apps tile");
+    S.cc.open = 1;
+    S.cc.editing = 1;
+    S.cc.n = 1;
+    S.cc.index = 1;
+    access_speak();
+    fake_ticks += 160;
+    access_speak();
+    check(posts_sent == base_posts + 5 && strstr(posted, "Add a Control"), "announce the CC + slot");
+    S.cc.index = 2;
+    access_speak();
+    fake_ticks += 160;
+    access_speak();
+    check(posts_sent == base_posts + 6 && strstr(posted, "Reset"), "announce the CC Reset slot");
     reset();
 }
 

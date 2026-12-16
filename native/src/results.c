@@ -165,9 +165,10 @@ int handle_result(Result *r)
             S.settings_key = cJSON_IsTrue(cJSON_GetObjectItem(sk, "on"));
             S.settings_key_available = cJSON_IsTrue(cJSON_GetObjectItem(sk, "available"));
             S.input_key = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "inputKey"), "on"));
+            S.home_trial_available = !cJSON_IsFalse(cJSON_GetObjectItem(o, "trialAvailable"));
             if (r->kind != JOB_POST) {
                 snprintf(S.trial_id, sizeof S.trial_id, "%s", jstr(o, "trialId"));
-                S.trial_end = S.trial_id[0] ? SDL_GetTicks() + (Uint32)(1000 * jnum(o, "trialSeconds")) : 0;
+                S.trial_end = S.trial_id[0] ? ((SDL_GetTicks() + (Uint32)(1000 * jnum(o, "trialSeconds"))) | 1) : 0;
             }
             S.piccap = cJSON_IsTrue(cJSON_GetObjectItem(o, "piccap"));
             if (!strcmp(S.home_mode, "redirect") && !S.noflash_active && r->tag == TAG_HOME_SET && r->kind == JOB_POST)

@@ -31,7 +31,8 @@ static const struct { const char *name; int icon; } GLYPHS[] = {
     { "soundMode", ICON_SOUND_MODE }, { "brightness", ICON_BRIGHTNESS }, { "energy", ICON_ENERGY }, { "game", ICON_GAME },
     { "hdr", ICON_HDR }, { "ambient", ICON_AMBIENT }, { "capture", ICON_CAPTURE }, { "controls", ICON_CONTROLS },
     { "plus", ICON_PLUS }, { "remote", ICON_REMOTE }, { "tiles", ICON_TILES }, { "person", ICON_PERSON }, { "tv", ICON_TV },
-    { "info", ICON_INFO },
+    { "info", ICON_INFO }, { "home", ICON_HOME }, { "sliders", ICON_SLIDERS }, { "text", ICON_TEXT }, { "focus", ICON_FOCUS },
+    { "still", ICON_STILL }, { "hand", ICON_HAND }, { "back", ICON_BACK },
 };
 
 int main(int argc, char **argv)

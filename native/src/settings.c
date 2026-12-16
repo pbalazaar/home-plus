@@ -35,7 +35,7 @@ void settings_row(const char *label, const char *value, Action act, int arg, int
     SheetItem row = { 0 }; /* (its value first: its name has the room that leaves) */
     row.chevron = chevron;
     if (value && *value) row.val = text_render(S.f_medium, ROW_PX, value, S.large_text ? 470 : 380, &row.vw, &row.vh);
-    int room = row_room(&row, S.sheet.split && settings_steps(act));
+    int room = row_room(&row, settings_steps(act));
     sheet_add_w(label, act, arg, destructive, S.large_text || room < 600 ? room : 600);
     SheetItem *it = &S.sheet.it[S.sheet.n - 1];
     if (value && *value) text_fmt(it->spoken, sizeof it->spoken, "%s, %s", label, value);
@@ -105,16 +105,17 @@ int settings_steps(Action act)
     case ACT_HOME_TOGGLE: case ACT_HOME_MODE: case ACT_DEFAULT_HOME: case ACT_STARTUP: case ACT_SETTINGS_KEY: case ACT_INPUT_KEY:
     case ACT_DIM: case ACT_OFF: case ACT_ORBIT: case ACT_CALM: case ACT_SHELF: case ACT_SHELF_DETAILS:
     case ACT_UPDATE_AUTO: case ACT_SOUNDS: case ACT_CLOCK: case ACT_REDUCE_MOTION: case ACT_REDUCE_TRANSPARENCY: case ACT_CC_BLUR_VIDEO:
+    case ACT_ACCESS_STEP:
         return 1;
     default:
         return 0;
     }
 }
 
-/* a line on what the last row does, under its name */
+/* a line on what the last row does, under its name (Extra Large drops descriptions so rows stay readable) */
 static void settings_desc(const char *text)
 {
-    if (!S.sheet.n || S.large_text) return;
+    if (!S.sheet.n || S.large_text > 1) return;
     SheetItem *it = &S.sheet.it[S.sheet.n - 1];
     int room = row_room(it, S.sheet.split && settings_steps(it->act));
     tex_free(&it->desc);
@@ -175,7 +176,7 @@ void settings_page(int page, int index)
             row(T("Open Home+ at Startup"), S.startup_enabled ? T("On") : T("Off"), ACT_STARTUP, 0, 0, NULL);
             S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_POWER, 0);
         }
-        S.sheet.it[0].symbol = design_glyph("home");
+        S.sheet.it[0].symbol = cc_glyph(ICON_HOME, 0);
         row(T("Settings Button"), S.settings_key ? T("Control Center") : T("LG Quick Settings"),
             S.settings_key_available ? ACT_SETTINGS_KEY : ACT_DESIGN, PAGE_ADVANCED, !S.settings_key_available, NULL);
         S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_SETTINGS, 0);
@@ -185,7 +186,7 @@ void settings_page(int page, int index)
         row(T("Learn Your Remote"), "", ACT_DESIGN, PAGE_GUIDE, 1, NULL);
         S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_REMOTE, 0);
         row(T("Advanced Settings"), "", ACT_DESIGN, PAGE_ADVANCED, 1, NULL);
-        S.sheet.it[S.sheet.n - 1].symbol = design_glyph("sliders");
+        S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_SLIDERS, 0);
         break;
     case PAGE_DISPLAY:
         row(T("Dim After"), minutes(S.idle_dim_ms, IDLE_DIM_MS, v, sizeof v), ACT_DIM, 0, 0,
@@ -248,10 +249,10 @@ void settings_page(int page, int index)
         row(T("Remote Controls"), "", ACT_DESIGN, PAGE_MOTOR, 1, T("Hold time, button repeat and pointer sensitivity."));
         row(T("Audio & Hints"), "", ACT_DESIGN, PAGE_AUDIO, 1, T("Focus sounds, spoken guidance and on-screen tips."));
         S.sheet.it[0].symbol = cc_glyph(ICON_ACCESS, 0);
-        S.sheet.it[1].symbol = design_glyph("text");
-        S.sheet.it[2].symbol = design_glyph("focus");
-        S.sheet.it[3].symbol = design_glyph("still");
-        S.sheet.it[4].symbol = design_glyph("hand");
+        S.sheet.it[1].symbol = cc_glyph(ICON_TEXT, 0);
+        S.sheet.it[2].symbol = cc_glyph(ICON_FOCUS, 0);
+        S.sheet.it[3].symbol = cc_glyph(ICON_STILL, 0);
+        S.sheet.it[4].symbol = cc_glyph(ICON_HAND, 0);
         S.sheet.it[5].symbol = cc_glyph(ICON_SOUND, 0);
         break;
     case PAGE_ACCOUNTS:

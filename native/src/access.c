@@ -15,20 +15,23 @@ static int yes(cJSON *o, const char *key) { return cJSON_IsTrue(cJSON_GetObjectI
 
 void access_read(cJSON *o)
 {
-    int size = (int)jnum(o, "largeText"), cols = (int)jnum(o, "columns");
+    int raw_size = (int)jnum(o, "largeText"), raw_cols = (int)jnum(o, "columns");
+    int size = raw_size == 1 || raw_size == 2 ? raw_size : 0;
+    int cols = raw_cols == 4 || raw_cols == 5 ? raw_cols : 6;
     int hold = (int)jnum(o, "holdMs"), speed = (int)jnum(o, "pointerSpeed");
-    if (S.columns != cols || S.large_text != size || S.show_names != yes(o, "showNames")) {
+    int names = yes(o, "showNames");
+    if (COLS != cols || S.large_text != size || S.show_names != names) {
         for (int i = 0; i < S.napps; i++) {
             tex_free(&S.apps[i].label);
             if (S.large_text != size) tex_free(&S.apps[i].big);
         }
         S.clock_min = -1;
     }
-    S.large_text = size == 1 || size == 2 ? size : 0;
-    S.columns = cols == 4 || cols == 5 ? cols : 6;
+    S.large_text = size;
+    S.columns = cols;
     S.high_contrast = yes(o, "highContrast");
     S.strong_focus = yes(o, "strongFocus");
-    S.show_names = yes(o, "showNames");
+    S.show_names = names;
     S.hold_ms = hold == 450 || hold == 1000 ? hold : LONG_PRESS_MS;
     S.slow_repeat = yes(o, "slowRepeat");
     S.pointer_speed = speed == -1 || speed == 1 ? speed : 0;
@@ -100,10 +103,11 @@ static void save(cJSON *o)
     cJSON_Delete(o);
 }
 
-void access_change(Action act, int arg)
+void access_change(Action act, int arg, int dir)
 {
     if (S.access_pending) return;
     if (act == ACT_PRESET && arg == 4) { settings_page(PAGE_ACCESS, 1); return; }
+    int back = dir < 0;
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "accessibilityPreset", act == ACT_PRESET ? keys[arg] : "custom");
     if (act == ACT_PRESET) {
@@ -119,11 +123,21 @@ void access_change(Action act, int arg)
         cJSON_AddBoolToObject(o, "slowRepeat", nav);
         cJSON_AddNumberToObject(o, "holdMs", nav ? 1000 : LONG_PRESS_MS);
         cJSON_AddNumberToObject(o, "pointerSpeed", nav ? -1 : 0);
+        cJSON_AddBoolToObject(o, "pointerOff", 0);
+        cJSON_AddBoolToObject(o, "hideHints", 0);
     } else switch (arg) {
-    case SIZE: cJSON_AddNumberToObject(o, "largeText", (S.large_text + 1) % 3); break;
-    case COUNT: cJSON_AddNumberToObject(o, "columns", COLS == 4 ? 6 : COLS - 1); break;
-    case HOLD: cJSON_AddNumberToObject(o, "holdMs", HOLD_MS == 450 ? LONG_PRESS_MS : HOLD_MS == 1000 ? 450 : 1000); break;
-    case SPEED: cJSON_AddNumberToObject(o, "pointerSpeed", S.pointer_speed == 1 ? -1 : S.pointer_speed + 1); break;
+    case SIZE: cJSON_AddNumberToObject(o, "largeText", (S.large_text + (back ? 2 : 1)) % 3); break;
+    case COUNT: cJSON_AddNumberToObject(o, "columns", back ? (COLS == 6 ? 4 : COLS + 1) : (COLS == 4 ? 6 : COLS - 1)); break;
+    case HOLD:
+        cJSON_AddNumberToObject(o, "holdMs", back
+            ? (HOLD_MS == 450 ? 1000 : HOLD_MS == 1000 ? LONG_PRESS_MS : 450)
+            : (HOLD_MS == 450 ? LONG_PRESS_MS : HOLD_MS == 1000 ? 450 : 1000));
+        break;
+    case SPEED:
+        cJSON_AddNumberToObject(o, "pointerSpeed", back
+            ? (S.pointer_speed == -1 ? 1 : S.pointer_speed - 1)
+            : (S.pointer_speed == 1 ? -1 : S.pointer_speed + 1));
+        break;
     case CONTRAST: cJSON_AddBoolToObject(o, "highContrast", !S.high_contrast); break;
     case OPAQUE: cJSON_AddBoolToObject(o, "reduceTransparency", !S.reduce_transparency); break;
     case NAMES: cJSON_AddBoolToObject(o, "showNames", !S.show_names); break;
@@ -140,13 +154,22 @@ void access_change(Action act, int arg)
     save(o);
 }
 
+#define SPEAK_DEBOUNCE_MS 150
+static char speak_seen[512], speak_queued[512];
+static int speak_last_page;
+
+void access_speak_reset(void)
+{
+    speak_seen[0] = speak_queued[0] = 0;
+    speak_last_page = 0;
+    S.speak_due = 0;
+}
+
 void access_speak(void)
 {
-    static char previous[512];
-    static int last_page;
     int page = S.sheet.open ? S.sheet.page : 0;
     char value[256];
-    if (!S.spoken || S.offscreen) { previous[0] = 0; last_page = 0; return; }
+    if (!S.spoken || S.offscreen) { access_speak_reset(); return; }
     const char *text = "";
     if (S.sheet.open) {
         if (S.sheet.side) text = category_name(S.sheet.cat);
@@ -160,9 +183,13 @@ void access_speak(void)
             CCItem *it = &S.cc.it[S.cc.index];
             text = it->name_s[0] ? it->name_s : it->title_s;
             if (it->value_s[0]) {
-                text_fmt(value,sizeof value,"%s, %s", text,it->value_s);
+                text_fmt(value, sizeof value, "%s, %s", text, it->value_s);
                 text = value;
             }
+        } else if (!S.cc.list && S.cc.editing && S.cc.index == S.cc.n) {
+            text = T("Add a Control");
+        } else if (!S.cc.list && S.cc.editing && S.cc.index == S.cc.n + 1) {
+            text = T("Reset");
         }
     } else if (S.recents.open) {
         if (S.recents.close_all) text = T("Close All");
@@ -173,28 +200,42 @@ void access_speak(void)
     } else if (S.zone == ZONE_RAIL && S.rail_index >= 0 && S.rail_index < S.nrail) {
         text = S.rail[S.rail_index].name;
     } else if (S.zone == ZONE_TOP) text = T("Control Center");
-    else if (S.zone == ZONE_GRID) {
+    else if (S.zone == ZONE_GRID && S.focus >= 0 && S.focus < S.nitems) {
         App *a = item_app(S.focus);
-        if (a) text = a->title;
+        text = a ? a->title : T("Hidden Apps");
     }
-    int entering = page != last_page;
-    if (!entering && !strcmp(text, previous)) return;
-    last_page = page;
-    text_fmt(previous, sizeof previous, "%s", text);
-    if (!*text) return;
-    char line[512] = "";
-    if (entering && page && !S.sheet.side) {
-        const char *heading = S.sheet.split ? category_name(S.sheet.cat) : S.sheet.heading;
-        if (*heading && strcmp(heading, text)) text_fmt(line,sizeof line,"%s. ",heading);
+    Uint32 now = SDL_GetTicks();
+    int entering = page != speak_last_page;
+    if (entering || strcmp(text, speak_seen)) {
+        speak_last_page = page;
+        text_fmt(speak_seen, sizeof speak_seen, "%s", text);
+        speak_queued[0] = 0;
+        S.speak_due = 0;
+        if (*text) {
+            if (entering && page && !S.sheet.side) {
+                const char *heading = S.sheet.split ? category_name(S.sheet.cat) : S.sheet.heading;
+                if (*heading && strcmp(heading, text)) text_fmt(speak_queued, sizeof speak_queued, "%s. ", heading);
+            }
+            append(speak_queued, sizeof speak_queued, text);
+            if (S.sheet.open && S.sheet.index >= 0 && S.sheet.index < S.sheet.n &&
+                (page == PAGE_WELCOME || page >= PAGE_GUIDE)) {
+                char extra[512] = "";
+                design_speech(extra, sizeof extra, entering);
+                if (*extra) {
+                    append(speak_queued, sizeof speak_queued, ". ");
+                    append(speak_queued, sizeof speak_queued, extra);
+                }
+            }
+            /* Wait for focus to settle before posting to TTS, matching ControlCenterView.qml. */
+            S.speak_due = (now + SPEAK_DEBOUNCE_MS) | 1;
+        }
     }
-    append(line,sizeof line,text);
-    if (S.sheet.open && S.sheet.index >= 0 && S.sheet.index < S.sheet.n &&
-        (page == PAGE_WELCOME || page >= PAGE_GUIDE)) {
-        append(line,sizeof line,". ");
-        design_speech(line,sizeof line,entering);
-    }
+    if (!S.speak_due || (Sint32)(now - S.speak_due) < 0) return;
+    S.speak_due = 0;
+    if (!speak_queued[0]) return;
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "text", line);
+    cJSON_AddStringToObject(o, "text", speak_queued);
+    speak_queued[0] = 0;
     char *body = cJSON_PrintUnformatted(o);
     if (body) net_post("/api/speak", body, 0);
     free(body);

@@ -40,7 +40,7 @@ FocusScope {
     readonly property int gap: 20
     readonly property int rightEdge: 1872
     readonly property int gridX: rightEdge - 4 * unit - 3 * gap
-    readonly property int gridY: (large ? 64 + 72 : 52 + 56) + 26
+    readonly property int gridY: (large ? 34 + 68 : 52 + 56) + 26
     readonly property int gridW: 4 * unit + 3 * gap
     readonly property int gridRows: 7         // home.h: CC_ROWS
     readonly property color cyan: "#10e8f4"   // tvOS 26's colour for what's on
@@ -823,8 +823,12 @@ FocusScope {
     Timer {
         id: pointerHold
         property int at: -1
+        property bool fired: false
         interval: view.pressMs
-        onTriggered: if (view.pointerEnabled && view.canLongPress() && at === view.focusIndex) view.longPress()
+        onTriggered: if (view.pointerEnabled && view.canLongPress() && at === view.focusIndex) {
+            fired = true;
+            view.longPress();
+        }
     }
 
     Keys.onPressed: {
@@ -1176,13 +1180,18 @@ FocusScope {
                 hoverEnabled: true
                 enabled: view.pointerEnabled && !view.listKind && !view.sheet && !view.closing
                 onPositionChanged: if (view.picked < 0 && view.pointerMoved(parent, mouse.x, mouse.y)) view.focusIndex = index
-                onClicked: { if (view.picked < 0) view.focusIndex = index; view.ok(); }
+                onClicked: {
+                    if (pointerHold.fired) { pointerHold.fired = false; return; }
+                    if (view.picked < 0) view.focusIndex = index;
+                    view.ok();
+                }
                 onPressed: if (view.picked < 0) {
+                    pointerHold.fired = false;
                     view.focusIndex = pointerHold.at = index;
                     pointerHold.restart();
                 }
                 onReleased: pointerHold.stop()
-                onCanceled: pointerHold.stop()
+                onCanceled: { pointerHold.stop(); pointerHold.fired = false; }
                 onExited: if (pointerHold.at === index) pointerHold.stop()
             }
         }

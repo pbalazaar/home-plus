@@ -21,7 +21,7 @@ HOST_SDL ?= $(firstword $(wildcard /usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0 /u
 TEST_OUT := build/host
 TEST_FLAGS :=
 
-ASSETS := $(shell find assets qml/glyphs)
+ASSETS := $(shell find assets)
 
 all: build/host/homeplus build/host/.assets
 
@@ -40,7 +40,6 @@ build/webos/homeplus: $(SRC) src/*.h
 build/%/.assets: $(ASSETS)
 	@mkdir -p $(@D)
 	@rm -rf $(@D)/assets && cp -r assets $(@D)/assets
-	@mkdir -p $(@D)/qml && cp -r qml/glyphs $(@D)/qml/
 	@touch $@
 
 test: $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/util-test $(TEST_OUT)/input-test $(TEST_OUT)/input-sdl-test \

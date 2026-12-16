@@ -197,6 +197,9 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     const preset = p.accessibilityPreset;
     const active = preset === 'read' ? tr('Easy to Read') : preset === 'navigate' ? tr('Easy to Navigate') : preset === 'calm' ? tr('Calm') : '';
     const section = (page, icon, label, desc, value) => Object.assign(inHome(page, label, value || '', desc, page), { icon });
+    const quickToggle = (id, icon, label, on, pref) => Object.assign(
+      step(id, label, on ? tr('On') : tr('Off'), '', () => setPrefs({ [pref]: !on, accessibilityPreset: 'custom' })),
+      { icon });
     list.push({ id: 'accessibility', name: tr('Accessibility'), icon: 'access',
       about: active ? tr('%s is on.', active) : tr('Pick a preset or adjust each setting yourself.'),
       rows: [
@@ -206,7 +209,9 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
         section('focusSettings', 'focus', tr('Focus'), tr('Highlight the selected app or button.')),
         section('motionSettings', 'still', tr('Motion'), tr('Animations, scrolling text and Top Shelf rotation.')),
         section('remoteControls', 'hand', tr('Remote Controls'), tr('Hold time, button repeat and pointer sensitivity.')),
-        section('audioHints', 'sound', tr('Audio & Hints'), tr('Focus sounds, spoken guidance and on-screen tips.'))
+        section('audioHints', 'sound', tr('Audio & Hints'), tr('Focus sounds, spoken guidance and on-screen tips.')),
+        quickToggle('reduceMotion', 'still', tr('Reduce Motion'), !!p.reduceMotion, 'reduceMotion'),
+        quickToggle('reduceTransparency', 'text', tr('Reduce Transparency'), !!p.reduceTransparency, 'reduceTransparency')
       ] });
     list.push(Object.assign({ id: 'accounts', name: tr('Accounts'), about: tr('Continue Watching, and what’s popular on your apps.'), icon: 'person' },
       signIns(accounts(), installed)));
@@ -224,9 +229,6 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
 
   // changes a row, from how things stand now (the panel asks for one at a time, for that)
   async function act(id, dir) {
-    // The compositor can keep a previous SettingsPanel until restart.
-    if (id === 'reduceMotion' || id === 'reduceTransparency')
-      return setPrefs({ [id]: !(readConfig().prefs || {})[id], accessibilityPreset: 'custom' });
     const row = [].concat(...(await pages()).map((p) => p.rows)).find((r) => r.id === id);
     if (!row || !row.set) throw new Error(`not a setting: ${id}`);
     await row.set(dir);
