@@ -19,7 +19,7 @@ You can adjust individual settings after applying a preset. **Custom** takes you
 - **Focus** adds a strong outline around the selection. A dark gap keeps the outline visible on white tiles.
 - **Motion** reduces animation and scrolling text. You can turn automatic Top Shelf rotation off separately.
 - **Remote Controls** changes how long to hold OK, slows repeated presses and lets you turn off the pointer. Pointer sensitivity controls how far you move the remote before pointing takes over from the arrows.
-- **Audio & Hints** controls focus sounds, spoken guidance and on-screen tips. Spoken guidance uses the TV’s speech service (`com.webos.service.tts`), which requires **Audio Guidance** to be turned on in LG’s **TV Settings → General → Accessibility** first. When enabled, it reads focused items, settings and their values, and instructions during setup and the remote guide.
+- **Audio & Hints** controls focus sounds, spoken guidance and on-screen tips. Spoken guidance follows LG’s **Audio Guidance** setting automatically — if Audio Guidance is already on in TV Settings, Home+ speaks right away, and toggling **Spoken guidance** here turns LG’s Audio Guidance on or off directly. When enabled, it reads focused items, settings and their values, and instructions during setup and the remote guide.
 
 When the Control Center is open over another app, **Settings → Accessibility** keeps **Reduce Motion** and **Reduce Transparency** available directly in place so you can toggle them without leaving what you’re watching, alongside links to the full accessibility pages in Home+.
 

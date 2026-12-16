@@ -128,6 +128,7 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"inputs\"")) input_key();
         if (r->body && strstr(r->body, "\"keys\"")) net_get_json("/api/keys", TAG_KEYS_STATUS, 0, 0); /* pasted on a phone */
         if (r->body && strstr(r->body, "\"language\"")) language_ask(); /* the TV's changed, or one was picked over another app */
+        if (r->body && strstr(r->body, "\"prefs\"")) net_get_json("/api/prefs", TAG_PREFS, 0, 0); /* TV Audio Guidance changed */
         if (r->body && strstr(r->body, "\"featured\"")) /* an app's Top Shelf changed (YouTube's subscriptions): asked again when on show */
             for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
         if (r->body) { /* asked for from the Control Center over another app, which brings Home+ to the front */

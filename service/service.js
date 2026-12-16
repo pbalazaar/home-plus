@@ -1942,17 +1942,76 @@ async function homeState() {
     inputKey: keyState(INPUT_KEY), piccap }, system);
 }
 
+// Follow LG's system Audio Guidance setting (TV Settings -> General -> Accessibility -> Audio Guidance).
+// When the TV reports option.audioGuidance ('on'/'off'), Home+'s spoken guidance mirrors it
+// automatically — so users with Audio Guidance already enabled get speech immediately — and
+// toggling Spoken guidance in Home+ flips the TV's own Audio Guidance setting directly.
+let tvAudioGuidance = null; /* true ('on'), false ('off'), or null (not reported by the TV) */
+let audioGuidanceRefused = false;
+function watchAudioGuidance() {
+  if (uninstalling) return;
+  try {
+    const sub = service.subscribe('luna://com.webos.settingsservice/getSystemSettings', {
+      category: 'option', keys: ['audioGuidance'], subscribe: true
+    });
+    sub.on('response', (m) => {
+      if (uninstalling) return;
+      const p = m.payload || {};
+      const val = p.settings && p.settings.audioGuidance;
+      if (val !== 'on' && val !== 'off') {
+        if (p.returnValue === false && !audioGuidanceRefused)
+          log('audio guidance setting unavailable:', p.errorText || 'no reason given');
+        audioGuidanceRefused = audioGuidanceRefused || p.returnValue === false;
+        return;
+      }
+      const on = val === 'on';
+      if (tvAudioGuidance === on) return;
+      tvAudioGuidance = on;
+      log('TV Audio Guidance is', val);
+      emit('prefs');
+    });
+    sub.on('cancel', () => {
+      if (uninstalling) return;
+      log('TV Audio Guidance: subscription cancelled; retrying');
+      const retry = setTimeout(watchAudioGuidance, 3000);
+      if (retry.unref) retry.unref();
+    });
+  } catch (e) {
+    log('audio guidance watch failed:', e.message);
+    const retry = setTimeout(watchAudioGuidance, 10000);
+    if (retry.unref) retry.unref();
+  }
+}
+watchAudioGuidance();
+
+function spokenEnabled(cfg) {
+  return tvAudioGuidance !== null ? tvAudioGuidance : !!((cfg || readConfig()).prefs || {}).spoken;
+}
+
+function effectivePrefs(cfg) {
+  const prefs = Object.assign({}, ((cfg || readConfig()).prefs) || {});
+  if (tvAudioGuidance !== null) prefs.spoken = tvAudioGuidance;
+  return prefs;
+}
+
+const isAudioGuidanceOff = (reply) => !!reply && (String(reply.errorCode) === '8101' || /audio guidance is off/i.test(String(reply.errorText || '')));
+
+async function setTvAudioGuidance(on) {
+  const r = await luna('luna://com.webos.settingsservice/setSystemSettings', {
+    category: 'option', settings: { audioGuidance: on ? 'on' : 'off' }
+  }, Math.min(3000, LUNA_TIMEOUT_MS));
+  return !!(r && r.returnValue);
+}
+
 // webOS.js voiceReadout uses clear:true so moving focus replaces earlier speech. A
 // refusal (including a timeout) leaves the preference off. Do not log the focused text.
-// On webOS (verified on LG C3), tts/speak returns errorCode "8101" ("Audio Guidance is off")
-// unless LG's system Audio Guidance setting is enabled in TV Settings.
+async function speakOnce(text) {
+  return luna('luna://com.webos.service.tts/speak', { text, clear: true }, Math.min(2000, LUNA_TIMEOUT_MS));
+}
+
 async function speak(text) {
-  const reply = await luna('luna://com.webos.service.tts/speak', { text, clear: true }, Math.min(2000, LUNA_TIMEOUT_MS));
-  if (!reply || !reply.returnValue) {
-    if (reply && (String(reply.errorCode) === '8101' || /audio guidance is off/i.test(String(reply.errorText || ''))))
-      throw problem('Turn on Audio Guidance in TV Settings first.');
-    throw problem('Spoken guidance is unavailable.');
-  }
+  const reply = await speakOnce(text);
+  if (!reply || !reply.returnValue) throw problem('Spoken guidance is unavailable.');
   return { returnValue: true };
 }
 
@@ -1960,10 +2019,52 @@ let speechChange = 0;
 async function savePrefs(b) {
   if (typeof b.spoken === 'boolean') {
     const change = ++speechChange;
-    if (b.spoken && (readConfig().prefs || {}).spoken !== true) await speak(tr('Spoken guidance is on.'));
-    if (change !== speechChange) return readConfig().prefs || {}; /* turned off while the sample was playing */
+    if (b.spoken && !spokenEnabled()) {
+      let flippedTv = false;
+      let reply = null;
+      if (tvAudioGuidance === false) {
+        if (!(await setTvAudioGuidance(true))) throw problem('Spoken guidance is unavailable.');
+        flippedTv = true;
+      } else {
+        reply = await speakOnce(tr('Spoken guidance is on.'));
+        if (isAudioGuidanceOff(reply)) {
+          if (!(await setTvAudioGuidance(true))) throw problem('Spoken guidance is unavailable.');
+          flippedTv = true;
+          reply = null;
+        }
+      }
+      if (flippedTv) {
+        // /usr/sbin/tts reloads its Audio Guidance observer asynchronously after setSystemSettings.
+        for (let tries = 0; tries < 12 && change === speechChange; tries++) {
+          reply = await speakOnce(tr('Spoken guidance is on.'));
+          if (reply && reply.returnValue) break;
+          if (!isAudioGuidanceOff(reply)) break;
+          await new Promise((done) => setTimeout(done, 150));
+        }
+      }
+      if (!reply || !reply.returnValue) {
+        if (flippedTv) {
+          await setTvAudioGuidance(false);
+          tvAudioGuidance = false;
+        }
+        throw problem('Spoken guidance is unavailable.');
+      }
+      if (change !== speechChange) {
+        if (flippedTv) {
+          await setTvAudioGuidance(false);
+          tvAudioGuidance = false;
+        }
+        return effectivePrefs(); /* turned off while the sample was starting */
+      }
+      if (flippedTv) tvAudioGuidance = true;
+    } else if (!b.spoken && tvAudioGuidance === true) {
+      if (!(await setTvAudioGuidance(false))) throw problem('Spoken guidance is unavailable.');
+      tvAudioGuidance = false;
+      luna('luna://com.webos.service.tts/stop', {}, 1000).catch(() => {});
+    }
   }
-  return setPrefs(b);
+  setPrefs(b);
+  return effectivePrefs();
 }
 
 function setPrefs(b) {
@@ -1991,7 +2092,7 @@ const overlay = require('./overlay')({
     highContrast: !!prefs.highContrast, strongFocus: !!prefs.strongFocus, showNames: !!prefs.showNames,
     columns: prefs.columns || 6, holdMs: prefs.holdMs || 0, slowRepeat: !!prefs.slowRepeat,
     pointerSpeed: prefs.pointerSpeed || 0, pointerOff: !!prefs.pointerOff, hideHints: !!prefs.hideHints,
-    spoken: prefs.spoken === true, accessibilityPreset: prefs.accessibilityPreset || 'standard'
+    spoken: spokenEnabled({ prefs }), accessibilityPreset: prefs.accessibilityPreset || 'standard'
   }),
   luna,
   log,
@@ -2022,7 +2123,7 @@ const updates = require('./updates').createUpdates({
 updates.start();
 
 const settings = require('./settings')({
-  log, readConfig, setPrefs, home: homeState,
+  log, readConfig: () => Object.assign({}, readConfig(), { prefs: effectivePrefs() }), setPrefs, home: homeState,
   setHome: (b) => (b && b.chooser === true && overlay.isOpen() ? overlay.deferHomeChooser() : setHome(b)),
   apps: apiApps, tvApps: async () => (await apiSystem()).settings,
   accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), emby: media.emby.status(),
@@ -2175,13 +2276,13 @@ async function handleApi(req, res) {
     }
     if (url.pathname === '/api/speak' && req.method === 'POST') {
       const { text } = await readBody(req);
-      if ((readConfig().prefs || {}).spoken !== true || typeof text !== 'string' || text.length > 512 || !text.trim())
+      if (!spokenEnabled() || typeof text !== 'string' || text.length > 512 || !text.trim())
         throw problem('Spoken guidance is unavailable.');
       return sendJSON(res, 200, await speak(text));
     }
     if (url.pathname === '/api/prefs') { // launcher preferences, e.g. {"sounds": false}
       const b = req.method === 'POST' ? await readBody(req) : null;
-      return sendJSON(res, 200, b ? await savePrefs(b) : readConfig().prefs || {});
+      return sendJSON(res, 200, b ? await savePrefs(b) : effectivePrefs());
     }
     if (url.pathname === '/api/log' && req.method === 'POST') {
       const b = await readBody(req);

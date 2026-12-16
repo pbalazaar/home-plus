@@ -14,6 +14,7 @@ function startTogether() { // in the order they're due, each its ms from now, ho
     }, Math.max(0, at + ms - Date.now()));
   }
 }
+let stubAudioGuidance = process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE || '';
 module.exports = class Service {
   constructor() { this.activityManager = { create() {} }; }
   register(method, handler) {
@@ -36,6 +37,13 @@ module.exports = class Service {
     const sysui = uri.startsWith('luna://com.webos.service.systemUIManager/'); // (LG's system UIs on screen, not the app in front)
     if (!sysui && uri.endsWith('/getForegroundAppInfo')) this.front = sub;
     if (!sysui && app && uri.endsWith('/getForegroundAppInfo')) setImmediate(() => sub.emit('response', { payload: { appId: app } }));
+    if (uri.endsWith('/getSystemSettings') && params && Array.isArray(params.keys) && params.keys.includes('audioGuidance')) {
+      this.audioGuidanceSub = sub;
+      if (stubAudioGuidance) {
+        setImmediate(() => sub.emit('response', { payload: { returnValue: true, settings: { audioGuidance: stubAudioGuidance } } }));
+      }
+      return sub;
+    }
     // tests: HOMEPLUS_PREVIEW_SUBSCRIPTIONS, what subscriptions say and when: {"<method>": [[ms, payload], ...]}, the
     // ms from when the service subscribed (each is in HOMEPLUS_PREVIEW_LUNA_LOG too, as it comes); the system UI
     // manager's are "systemUIManager/<method>". Subscriptions it makes in one go (its watches at start-up) count from
@@ -59,7 +67,18 @@ module.exports = class Service {
     }
     // tests: services that never answer, the calls to them matching this regular expression
     if (process.env.HOMEPLUS_PREVIEW_LUNA_SILENT && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_SILENT).test(uri)) return;
-    if (process.env.HOMEPLUS_PREVIEW_TTS_OFF && uri === 'luna://com.webos.service.tts/speak')
+    if (uri.endsWith('/setSystemSettings') && params && params.category === 'option' &&
+        params.settings && typeof params.settings.audioGuidance === 'string') {
+      if (process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE_FAIL)
+        return cb({ payload: { returnValue: false, errorText: 'refused' } });
+      stubAudioGuidance = params.settings.audioGuidance;
+      if (this.audioGuidanceSub) {
+        const val = stubAudioGuidance;
+        setImmediate(() => this.audioGuidanceSub.emit('response', { payload: { returnValue: true, settings: { audioGuidance: val } } }));
+      }
+      return cb({ payload: { returnValue: true } });
+    }
+    if (uri === 'luna://com.webos.service.tts/speak' && (process.env.HOMEPLUS_PREVIEW_TTS_OFF || stubAudioGuidance === 'off'))
       return cb({ payload: { returnValue: false, errorCode: '8101', errorText: 'Audio Guidance is off' } });
     const home = global.__stubHomeCall && global.__stubHomeCall(uri, params, this);
     if (home && typeof home.then === 'function') return void home.then((payload) => cb({ payload }));

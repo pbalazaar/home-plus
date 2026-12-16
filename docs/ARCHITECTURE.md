@@ -11,7 +11,7 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 |---|---|
 | `GET /api/status` | Version, whether the service is root, setup state, active language (no token needed) |
 | `POST /api/restart` | Once the launcher has had the Homebrew Channel elevate the service: it exits, so its next start runs as root (no token needed; refused once it's root) |
-| `GET /api/events` | A long poll for the launcher: `keys` (the keys page saved one, or signed in to Emby), `wake` (Home+ came to the front), `featured` (YouTube's Top Shelf changed), `language` (the language changed), or none after 15 s |
+| `GET /api/events` | A long poll for the launcher: `keys` (the keys page saved one, or signed in to Emby), `wake` (Home+ came to the front), `featured` (YouTube's Top Shelf changed), `language` (the language changed), `prefs` (TV Audio Guidance changed), or none after 15 s |
 | `GET /api/apps` | App list |
 | `POST /api/launch` | Open an app |
 | `POST /api/resume` | Play a Jellyfin title in its app, or a Stremio one in Stremio Origin: `{"app", "source": "jellyfin"` or `"stremio", "id", "fromStart"}`. Opens the app and answers as `/api/launch` does; the server, or Stremio Origin's receiver (from the start, with `{"cast": 1}`), is told what to play after that. Stremio Origin 1.2+ opens a title from its place by its launch link (`{"contentTarget"}`): a running one is closed first, and `{"superseded": true}` answers an OK that another OK, or another app, came after |

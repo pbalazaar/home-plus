@@ -185,10 +185,32 @@ test('Spoken guidance: an unresponsive speech service leaves guidance off', asyn
   assert.ok(!(await call('prefs')).json.spoken);
 });
 
-test('Spoken guidance: webOS error 8101 tells the user to enable Audio Guidance in TV Settings', async (t) => {
-  const { call } = await fixture(t, { HOMEPLUS_PREVIEW_TTS_OFF: '1' });
-  const r = await call('prefs', { spoken: true });
-  assert.equal(r.status, 500);
-  assert.match(r.json.errorText, /Turn on Audio Guidance in TV Settings first/);
-  assert.ok(!(await call('prefs')).json.spoken);
+test('Spoken guidance: webOS Audio Guidance already on enables spoken guidance automatically and toggles off via settingsservice', async (t) => {
+  const { call, log } = await fixture(t, { HOMEPLUS_PREVIEW_AUDIO_GUIDANCE: 'on' });
+  await until(async () => (await call('prefs')).json.spoken === true, 3000, 'TV Audio Guidance to enable spoken guidance');
+  assert.equal((await call('speak', { text: 'Welcome to Home+' })).status, 200);
+  assert.equal((await call('prefs', { spoken: false })).json.spoken, false);
+  const sets = log('luna.log').filter((c) => c.uri.endsWith('/setSystemSettings') && c.params && c.params.category === 'option');
+  assert.ok(sets.some((c) => c.params.settings && c.params.settings.audioGuidance === 'off'), 'turns TV Audio Guidance off');
+});
+
+test('Spoken guidance: turning on enables LG Audio Guidance automatically and reverts it if speech still fails', async (t) => {
+  const ok = await fixture(t, { HOMEPLUS_PREVIEW_AUDIO_GUIDANCE: 'off' });
+  await until(async () => (await ok.call('prefs')).json.spoken === false, 3000, 'initial Audio Guidance state');
+  const enabled = await ok.call('prefs', { spoken: true });
+  assert.equal(enabled.status, 200);
+  assert.equal(enabled.json.spoken, true);
+  const okSets = ok.log('luna.log').filter((c) => c.uri.endsWith('/setSystemSettings') && c.params && c.params.category === 'option');
+  assert.ok(okSets.some((c) => c.params.settings && c.params.settings.audioGuidance === 'on'), 'enables TV Audio Guidance');
+  assert.equal((await ok.call('speak', { text: 'Settings' })).status, 200);
+
+  const fail = await fixture(t, { HOMEPLUS_PREVIEW_AUDIO_GUIDANCE: 'off', HOMEPLUS_PREVIEW_TTS_OFF: '1' });
+  await until(async () => (await fail.call('prefs')).json.spoken === false, 3000, 'initial Audio Guidance state');
+  const refused = await fail.call('prefs', { spoken: true });
+  assert.equal(refused.status, 500);
+  assert.match(refused.json.errorText, /Spoken guidance is unavailable/);
+  assert.equal((await fail.call('prefs')).json.spoken, false);
+  const failSets = fail.log('luna.log').filter((c) => c.uri.endsWith('/setSystemSettings') && c.params && c.params.category === 'option')
+    .map((c) => c.params.settings && c.params.settings.audioGuidance);
+  assert.deepEqual(failSets, ['on', 'off'], 'reverts TV Audio Guidance back to off on TTS failure');
 });
