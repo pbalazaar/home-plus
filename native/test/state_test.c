@@ -230,16 +230,23 @@ static void test_apps_sig_past_4k(void)
 {
     reset();
     /* 128 apps with ~45-byte IDs = ~5.8 KB, exceeding the old 4096-byte apps_sig buffer */
-    char *json1 = malloc(32768), *json2 = malloc(32768);
-    size_t p1 = (size_t)snprintf(json1, 32768, "{\"apps\":["), p2 = (size_t)snprintf(json2, 32768, "{\"apps\":[");
+    const size_t cap = 32768;
+    char *json1 = malloc(cap), *json2 = malloc(cap);
+    size_t p1 = 0, p2 = 0;
+    int n = snprintf(json1, cap, "{\"apps\":[");
+    if (n > 0 && (size_t)n < cap) p1 = (size_t)n;
+    n = snprintf(json2, cap, "{\"apps\":[");
+    if (n > 0 && (size_t)n < cap) p2 = (size_t)n;
     for (int i = 0; i < MAX_APPS; i++) {
-        p1 += (size_t)snprintf(json1 + p1, 32768 - p1, "%s{\"id\":\"com.example.very.long.webos.application.id.%03d\",\"title\":\"App %d\"}",
-                               i ? "," : "", i, i);
-        p2 += (size_t)snprintf(json2 + p2, 32768 - p2, "%s{\"id\":\"com.example.very.long.webos.application.id.%03d%s\",\"title\":\"App %d\"}",
-                               i ? "," : "", i, i == MAX_APPS - 1 ? "x" : "", i);
+        n = snprintf(json1 + p1, cap - p1, "%s{\"id\":\"com.example.very.long.webos.application.id.%03d\",\"title\":\"App %d\"}",
+                     i ? "," : "", i, i);
+        if (n > 0 && (size_t)n < cap - p1) p1 += (size_t)n;
+        n = snprintf(json2 + p2, cap - p2, "%s{\"id\":\"com.example.very.long.webos.application.id.%03d%s\",\"title\":\"App %d\"}",
+                     i ? "," : "", i, i == MAX_APPS - 1 ? "x" : "", i);
+        if (n > 0 && (size_t)n < cap - p2) p2 += (size_t)n;
     }
-    snprintf(json1 + p1, 32768 - p1, "]}");
-    snprintf(json2 + p2, 32768 - p2, "]}");
+    snprintf(json1 + p1, cap - p1, "]}");
+    snprintf(json2 + p2, cap - p2, "]}");
 
     check(parse_apps(json1) == 1 && S.napps == MAX_APPS, "parse_apps loads 128 long-ID apps");
     int g1 = S.generation;
