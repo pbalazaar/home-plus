@@ -280,17 +280,65 @@ void font_free(Font *f)
 }
 
 /* System fonts for what Inter lacks, mapped when a title first needs one. On the
- * TV they're LG's own; on a Linux desktop, common ones. */
-static const char *const FALLBACK_PATHS[] = {
+ * TV they're LG's own; on a Linux desktop, common ones. SC and TC groups swap
+ * order via font_prefer_tc() so zh-Hans and zh-Hant pick their own glyph forms. */
+static const char *const FALLBACK_HEAD[] = {
     "/usr/share/fonts/LG_Smart_UI_AR_HE_TH-SemiBold.ttf", /* Arabic, Hebrew, Thai */
+};
+static const char *const FALLBACK_SC[] = {
+    "/usr/share/fonts/LG_Smart_UI_SC.ttf",
+    "/usr/share/fonts/LG_Smart_UI_SC-SemiBold.ttf",
+    "/usr/share/fonts/LG_Smart_UI_SC-Regular.ttf",
+    "/usr/share/fonts/NotoSansSC-Medium.otf",
+    "/usr/share/fonts/NotoSansSC-Regular.ttf",
+};
+static const char *const FALLBACK_TC[] = {
+    "/usr/share/fonts/LG_Smart_UI_TC.ttf",
+    "/usr/share/fonts/LG_Smart_UI_TC-SemiBold.ttf",
+    "/usr/share/fonts/LG_Smart_UI_TC-Regular.ttf",
+    "/usr/share/fonts/NotoSansTC-Medium.otf",
+    "/usr/share/fonts/NotoSansTC-Regular.ttf",
+};
+static const char *const FALLBACK_TAIL[] = {
+    "/usr/share/fonts/LG_Smart_UI_JP.ttf",
+    "/usr/share/fonts/NanumGothic-Bold.ttf",
+    "/usr/share/fonts/NotoSansCJK-Medium.ttc",
+    "/usr/share/fonts/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/DroidSansFallback.ttf",             /* Chinese, Japanese, Korean */
     "/usr/share/fonts/LG_Smart_UI_Devanagari.ttf",
     "/usr/share/fonts/NotoEmoji-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
 };
-enum { NFALLBACK = sizeof FALLBACK_PATHS / sizeof *FALLBACK_PATHS };
-static Font *fallback[NFALLBACK];
+static Font *fb_head[sizeof FALLBACK_HEAD / sizeof *FALLBACK_HEAD];
+static Font *fb_sc[sizeof FALLBACK_SC / sizeof *FALLBACK_SC];
+static Font *fb_tc[sizeof FALLBACK_TC / sizeof *FALLBACK_TC];
+static Font *fb_tail[sizeof FALLBACK_TAIL / sizeof *FALLBACK_TAIL];
+static int fallback_tc;
+
+void font_prefer_tc(int prefer_tc)
+{
+    fallback_tc = !!prefer_tc;
+}
+
+static void fallback_load(const char *const *paths, Font **fonts, size_t n)
+{
+    for (size_t i = 0; i < n; i++) fonts[i] = font_load(paths[i]);
+}
+
+static Font *fallback_find(Font **fonts, size_t n, int c, int *glyph)
+{
+    for (size_t i = 0; i < n; i++) {
+        int g = fonts[i] ? stbtt_FindGlyphIndex(&fonts[i]->info, c) : 0;
+        if (g) {
+            *glyph = g;
+            return fonts[i];
+        }
+    }
+    return NULL;
+}
 
 /* The font that draws codepoint c, and its glyph: f, else the first fallback that has it. */
 static Font *font_for(Font *f, int c, int *glyph)
@@ -300,16 +348,20 @@ static Font *font_for(Font *f, int c, int *glyph)
     if (*glyph) return f;
     if (!loaded) {
         loaded = 1;
-        for (int i = 0; i < NFALLBACK; i++) fallback[i] = font_load(FALLBACK_PATHS[i]);
+        fallback_load(FALLBACK_HEAD, fb_head, sizeof fb_head / sizeof *fb_head);
+        fallback_load(FALLBACK_SC, fb_sc, sizeof fb_sc / sizeof *fb_sc);
+        fallback_load(FALLBACK_TC, fb_tc, sizeof fb_tc / sizeof *fb_tc);
+        fallback_load(FALLBACK_TAIL, fb_tail, sizeof fb_tail / sizeof *fb_tail);
     }
-    for (int i = 0; i < NFALLBACK; i++) {
-        int g = fallback[i] ? stbtt_FindGlyphIndex(&fallback[i]->info, c) : 0;
-        if (g) {
-            *glyph = g;
-            return fallback[i];
-        }
-    }
-    return f; /* its missing-glyph box */
+    Font *hit = fallback_find(fb_head, sizeof fb_head / sizeof *fb_head, c, glyph);
+    if (!hit) hit = fallback_tc
+        ? fallback_find(fb_tc, sizeof fb_tc / sizeof *fb_tc, c, glyph)
+        : fallback_find(fb_sc, sizeof fb_sc / sizeof *fb_sc, c, glyph);
+    if (!hit) hit = fallback_tc
+        ? fallback_find(fb_sc, sizeof fb_sc / sizeof *fb_sc, c, glyph)
+        : fallback_find(fb_tc, sizeof fb_tc / sizeof *fb_tc, c, glyph);
+    if (!hit) hit = fallback_find(fb_tail, sizeof fb_tail / sizeof *fb_tail, c, glyph);
+    return hit ? hit : f; /* else: its missing-glyph box */
 }
 
 /* Decodes one UTF-8 codepoint; advances *s. Invalid bytes map to '?'. */

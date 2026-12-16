@@ -75,6 +75,11 @@ int main(int argc, char **argv)
     next = text_wrap(f, px, 2000, "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", small, sizeof small, 0); /* éééé */
     expect(!strcmp(small, "\xC3\xA9\xC3\xA9") && !strcmp(next, "\xC3\xA9\xC3\xA9"), "and isn't cut inside a character");
 
+    /* toggling Traditional Chinese fallback preference keeps CJK measurement and wrapping valid */
+    font_prefer_tc(1);
+    expect(text_width(f, px, "\xE8\xA8\xAD\xE5\xAE\x9A") > 0, "Traditional Chinese preference measures text"); /* 設定 */
+    font_prefer_tc(0);
+
     font_free(f);
     printf(failures ? "wrap: %d failed\n" : "wrap: all passed\n", failures);
     return failures != 0;

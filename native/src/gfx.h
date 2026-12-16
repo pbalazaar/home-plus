@@ -28,6 +28,8 @@ typedef struct Font Font;
 
 Font *font_load(const char *path);
 void font_free(Font *f);
+/* Prefer Traditional Chinese (zh-Hant) glyph forms over Simplified (zh-Hans) in CJK fallbacks. */
+void font_prefer_tc(int prefer_tc);
 
 /* Renders UTF-8 text in white at the given pixel height. max_w > 0 truncates
  * with an ellipsis. Returns NULL for empty text. */
