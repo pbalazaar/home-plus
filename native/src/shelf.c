@@ -332,7 +332,7 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
                  (int)jnum(v, "season"), (int)jnum(v, "episode"), (int)jnum(v, "remainingMin"), (int)jnum(v, "year"), hash);
         append(sig, sizeof sig, part);
     }
-    if (!strcmp(sig, S.rail_sig) && S.nrail) return;
+    if (sig[0] && !strcmp(sig, S.rail_sig) && S.nrail) return;
     int same = S.rail_sig[0] != 0; /* a refresh of the same carousel: stay on the same title */
     snprintf(S.rail_sig, sizeof S.rail_sig, "%s", sig);
 

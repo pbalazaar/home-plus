@@ -108,14 +108,20 @@ int wake(int key) { (void)key; return 0; }
 
 void icon_apply(App *a, const IconPrep *ip) { (void)a; (void)ip; }
 void make_logo(App *a, const unsigned char *px, int w, int h) { (void)a; (void)px; (void)w; (void)h; }
-void pic_hold(Pic *p, Tex **tex) { (void)p; if (tex) r_tex_free(tex); }
-void parse_continue(const char *json, int src) { (void)json; (void)src; }
-void parse_featured(const char *json, App *a) { (void)json; (void)a; }
-void recs_parse(cJSON *prefs) { (void)prefs; }
-int is_recs_hidden(const char *id) { (void)id; return 0; }
-void shelf_set_details(int mode) { S.shelf_details = mode; }
-App *shelf_app(void) { return NULL; }
-void rail_request(int src) { (void)src; }
+void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float r)
+{ (void)t; (void)x; (void)y; (void)w; (void)h; (void)a; (void)r; }
+void draw_shelf_text(Tex *t, int w, int h, float x, float y, Uint8 a)
+{ (void)t; (void)w; (void)h; (void)x; (void)y; (void)a; }
+void draw_hint(Tex *t, int w, int h, float x, float y, Uint8 a)
+{ (void)t; (void)w; (void)h; (void)x; (void)y; (void)a; }
+void draw_skeleton(float x, float y, float w, float h, float r, float a)
+{ (void)x; (void)y; (void)w; (void)h; (void)r; (void)a; }
+void draw_scrims(Uint8 a) { (void)a; }
+void draw_big_tile(App *a, float x, float y, float w, float h, float radius, Uint8 alpha, int shadow, int backdrop, float on_blur)
+{ (void)a; (void)x; (void)y; (void)w; (void)h; (void)radius; (void)alpha; (void)shadow; (void)backdrop; (void)on_blur; }
+void ensure_big(App *a) { (void)a; }
+int is_stremio_origin(const App *a) { (void)a; return 0; }
+void net_bump(int tag, int index, int generation) { (void)tag; (void)index; (void)generation; }
 void sw_open(void) {}
 void sw_reset(void) { S.recents.open = 0; }
 void sw_fill(const char *json) { (void)json; }
@@ -181,6 +187,13 @@ static void reset(void)
     }
     for (int i = 0; i < 6; i++) tex_free(&S.cc.gal_head[i]);
     tex_free(&S.toast_tex);
+    rail_clear();
+    tex_free(&S.heading_tex);
+    tex_free(&S.rail_hint);
+    tex_free(&S.rail_browse);
+    tex_free(&S.rail_plays);
+    tex_free(&S.pic_held[0]);
+    tex_free(&S.pic_held[1]);
     memset(&S, 0, sizeof S);
     S.home_trial_available = 1;
     S.cc.picked = S.cc.ran = -1;
@@ -523,6 +536,47 @@ static void test_cc_input_key_gallery_and_pointer(void)
     reset();
 }
 
+static void test_rail_switch_to_empty(void)
+{
+    reset();
+    S.napps = 2;
+    S.nitems = 2;
+    S.items[0] = 0;
+    S.items[1] = 1;
+    snprintf(S.apps[0].id, sizeof S.apps[0].id, "youtube.leanback.v4");
+    snprintf(S.apps[0].title, sizeof S.apps[0].title, "YouTube");
+    snprintf(S.apps[1].id, sizeof S.apps[1].id, "org.jellyfin.webos");
+    snprintf(S.apps[1].title, sizeof S.apps[1].title, "Jellyfin");
+
+    /* Focus YouTube and populate its Subscriptions carousel */
+    S.focus = 0;
+    S.shelf_cur = 0;
+    parse_featured("{\"kind\":\"subscriptions\",\"items\":[{\"id\":\"yt1\",\"name\":\"Video One\"},{\"id\":\"yt2\",\"name\":\"Video Two\"}]}",
+                   &S.apps[0]);
+    check(S.rail_source == SRC_FEATURED && S.nrail == 2 && rail_for(&S.apps[0]),
+          "YouTube subscriptions populate Top Shelf carousel");
+
+    /* Switch to disconnected Jellyfin returning an empty Continue Watching list */
+    S.focus = 1;
+    S.shelf_cur = 1;
+    parse_continue("{\"connected\":false,\"items\":[]}", SRC_JELLYFIN);
+    check(S.nrail == 0 && !rail_for(&S.apps[1]),
+          "switching from YouTube to empty/disconnected Jellyfin clears previous carousel items");
+
+    /* Populated Jellyfin carousel, identical refresh keeps items, empty refresh clears them */
+    parse_continue("{\"connected\":true,\"items\":[{\"id\":\"jf1\",\"name\":\"Movie One\"}]}", SRC_JELLYFIN);
+    check(S.nrail == 1 && rail_for(&S.apps[1]) && !strcmp(S.rail[0].id, "jf1"),
+          "connected Jellyfin populates its own carousel");
+    int gen = S.rail_generation;
+    parse_continue("{\"connected\":true,\"items\":[{\"id\":\"jf1\",\"name\":\"Movie One\"}]}", SRC_JELLYFIN);
+    check(S.nrail == 1 && S.rail_generation == gen,
+          "identical carousel refresh skips rebuilding rail");
+    parse_continue("{\"connected\":true,\"items\":[]}", SRC_JELLYFIN);
+    check(S.nrail == 0 && !rail_for(&S.apps[1]),
+          "same-source refresh with empty items clears carousel");
+    reset();
+}
+
 int main(void)
 {
     test_art_leak_and_bounds();
@@ -532,6 +586,7 @@ int main(void)
     test_access_actions();
     test_cc_adjacent_controls();
     test_cc_input_key_gallery_and_pointer();
+    test_rail_switch_to_empty();
     printf(failures ? "state: %d failed\n" : "state: all passed\n", failures);
     return failures != 0;
 }
