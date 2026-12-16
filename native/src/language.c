@@ -20,6 +20,7 @@ static void settings_in_place(void)
 /* Everything said in the language before goes: made again now (a sheet on show), or as it's next drawn. */
 static void language_changed(void)
 {
+    font_prefer_tc(!strcmp(lang_tag(), "zh-Hant"));
     home_texts();
     shelf_language();
     tex_free(&S.cc.edit_hint), tex_free(&S.cc.move_hint), tex_free(&S.cc.no_room), tex_free(&S.cc.reset); /* (made as drawn) */
