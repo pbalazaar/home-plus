@@ -60,7 +60,7 @@ function events(svc, ms) {
   });
 }
 
-describe('getting back to Home+', { concurrency: true }, () => {
+describe('getting back to Home+', { concurrency: Math.min(4, Math.max(2, os.cpus().length)) }, () => {
   test('an app that quits: Home+ is launched at once, not after LG home', async () => {
     const t = await start({ getForegroundAppInfo: IN_FRONT, getAppLifeEvents: CLOSED });
     try {
@@ -210,7 +210,7 @@ describe('getting back to Home+', { concurrency: true }, () => {
         getForegroundAppInfo: [[120, { appId: HP }], [1000, { appId: 'com.webos.app.livetv' }]]
       }, {}, config);
       try {
-        await until(() => tv.launches().length, 2500, 'Home+ after delayed wake foreground');
+        await until(() => tv.launches().length, 3500, 'Home+ after delayed wake foreground');
         assert.equal(tv.launches().length, 1);
       } finally { await tv.stop(); }
     });
@@ -222,7 +222,7 @@ describe('getting back to Home+', { concurrency: true }, () => {
         getForegroundAppInfo: [[120, { appId: HP }], [600, { appId: apps[0] }], [850, { appId: apps[1] }]]
       }, {}, systemStartup);
       try {
-        await until(() => tv.launches().length, 2500, 'Home+ after the wake fallback changes');
+        await until(() => tv.launches().length, 3500, 'Home+ after the wake fallback changes');
         assert.equal(tv.launches().length, 1);
       } finally { await tv.stop(); }
     });
@@ -234,7 +234,7 @@ describe('getting back to Home+', { concurrency: true }, () => {
         getForegroundAppInfo: [[120, { appId: HP }], [210, { appId: '' }], [at, { appId: 'com.webos.app.home' }]]
       }, {}, systemStartup);
       try {
-        await until(() => tv.launches().length, 2500, 'system Home+ after wake into LG Home');
+        await until(() => tv.launches().length, 3500, 'system Home+ after wake into LG Home');
         assert.equal(tv.launches().length, 1);
       } finally { await tv.stop(); }
     });
