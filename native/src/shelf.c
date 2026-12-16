@@ -719,7 +719,7 @@ static void draw_hint(Tex *t, int w, int h, float x, float y, Uint8 alpha)
 {
     if (!t || !w) return;
     float k = fminf(1 + 0.18f * S.large_text, (float)RAIL_TEXT_MAX_W / w);
-    draw_shelf_text(t, (int)(w * k), (int)(h * k), x, y, alpha);
+    draw_shelf_text(t, (int)(w * k), (int)(h * k), x, y, (Uint8)(alpha * HINT_OPACITY));
 }
 
 static void draw_app_text(App *a, Uint8 alpha, float dy)
@@ -825,7 +825,7 @@ static void draw_large_hints(App *a, Uint8 alpha)
         float y = 513 + 71 * i;
         r_shape(100, y, 78, 51, 14, 255, 255, 255, alpha, 3, 1, 1);
         draw_text(key[i], kw[i], kh[i], 139 - kw[i] / 2, y + (51 - kh[i]) / 2, alpha);
-        draw_shelf_text(action[i], aw[i], ah[i], 200, y + (51 - ah[i]) / 2, alpha);
+        draw_shelf_text(action[i], aw[i], ah[i], 200, y + (51 - ah[i]) / 2, (Uint8)(alpha * HINT_OPACITY));
     }
 }
 
@@ -868,6 +868,7 @@ static void draw_rail_content(App *a, RailItem *cur, Uint8 alpha, float title, f
 {
     if (!cur || !alpha) return;
     ensure_rail_texts(cur);
+    skel *= HINT_OPACITY;
     if (heading_size != S.large_text && S.rail_says[0]) render_heading();
     float x = S.large_text ? LEFT : DOCK_X, pad = S.large_text ? 28 : 24, width = S.hw + 2 * pad;
     panel(backdrop, x, TOP_Y, width, BAR, BAR / 2, 1, 0, alpha / 255.0f);
@@ -917,13 +918,14 @@ static void draw_rail_content(App *a, RailItem *cur, Uint8 alpha, float title, f
         r_shape(LEFT, RAIL_PROGRESS_Y, bw, bh, bh / 2, 255, 255, 255, (Uint8)(ta * 0.28f), 0, 1, 1);
         r_shape(LEFT, RAIL_PROGRESS_Y, bw * cur->progress, bh, bh / 2, 255, 255, 255, ta, 0, 1, 1);
     }
+    float hint_alpha = SHELF_DETAIL_ALPHA * alpha / 255.0f * HINT_OPACITY;
     if (!S.hide_hints && S.zone == ZONE_RAIL) {
         int w = 0, h = 0;
         Tex *browse = browse_hint(&w, &h);
-        if (browse) draw_shelf_text(browse, w, h, LEFT, RAIL_HINT_Y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
+        if (browse) draw_shelf_text(browse, w, h, LEFT, RAIL_HINT_Y, (Uint8)hint_alpha);
     } else if (!S.hide_hints && !full) {
         float cc = 1 - fminf(fmaxf(S.cc.t, 0), 1);
-        draw_shelf_text(S.rail_hint, S.rail_hint_w, S.rail_hint_h, LEFT, RAIL_HINT_Y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255 * cc));
+        draw_shelf_text(S.rail_hint, S.rail_hint_w, S.rail_hint_h, LEFT, RAIL_HINT_Y, (Uint8)(hint_alpha * cc));
     }
     draw_dots(RAIL_DOTS_Y, alpha);
 }
@@ -960,6 +962,7 @@ static void draw_page(int item, int rail, Uint8 alpha, float title, float skel, 
 static void draw_shelf_skeleton(float a, int backdrop)
 {
     panel(backdrop, DOCK_X, TOP_Y, 300, BAR, BAR / 2, 1, 0, a);
+    a *= HINT_OPACITY;
     draw_skeleton(DOCK_X + 24, TOP_Y + (BAR - 14) / 2.0f, 220, 14, 7, a);
     float y = DOCK_Y - 64 - 170;
     draw_skeleton(LEFT, y, 400, 64, 14, a);

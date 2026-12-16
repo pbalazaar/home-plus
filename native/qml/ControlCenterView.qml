@@ -69,6 +69,7 @@ FocusScope {
     readonly property int textStatic: 218
     readonly property int textSecondary: 179
     readonly property int textTertiary: 140
+    readonly property int hintAlpha: 214
     // how long things take (Home+ moves on springs; these are their nearest steps): a press, a frame
     // crossfading; focus, fades, moves, lists, sheets; the panel going out; the panel coming in
     readonly property int quick: 90
