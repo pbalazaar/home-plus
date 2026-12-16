@@ -33,7 +33,7 @@ void toast(const char *text, int ms)
     S.toast_t = S.toast_v = 0;
 }
 
-int toast_on(void) { return S.toast_tex && SDL_GetTicks() < S.toast_until; }
+int toast_on(void) { return S.toast_tex && (Sint32)(S.toast_until - SDL_GetTicks()) > 0; }
 
 /* snprintf for words a person reads: one too long for its buffer ends before the character it would have cut in two
  * (a Cyrillic letter is two bytes, a Chinese character three), never inside it */
@@ -73,7 +73,10 @@ void copy_id(char *dst, const char *src)
 int parse_hex(const char *s, Uint8 out[3])
 {
     unsigned v;
-    if (!s || s[0] != '#' || strlen(s) != 7 || sscanf(s + 1, "%6x", &v) != 1) return 0;
+    if (!s || s[0] != '#' || strlen(s) != 7) return 0;
+    for (int i = 1; i <= 6; i++)
+        if (!isxdigit((unsigned char)s[i])) return 0;
+    if (sscanf(s + 1, "%6x", &v) != 1) return 0;
     out[0] = (v >> 16) & 255;
     out[1] = (v >> 8) & 255;
     out[2] = v & 255;

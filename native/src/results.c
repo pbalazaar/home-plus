@@ -62,16 +62,16 @@ int handle_result(Result *r)
             /* service not up yet (or no apps in its answer): start it, then retry */
             if (S.wake_tries++ < 10) {
                 net_wake_service();
-                S.next_retry = SDL_GetTicks() + 2000;
+                S.next_retry = (SDL_GetTicks() + 2000) | 1;
             }
             if (S.wake_tries > 10 && !S.napps && S.setup == SETUP_DONE) { /* tried: not placeholders for good, but why and Try Again */
-                S.toast_until = 0;
+                S.toast_until = SDL_GetTicks();
                 setup_set(SETUP_FAILED);
             } else {
                 toast(S.wake_tries < 10 ? T("Starting the Home+ service\xE2\x80\xA6") : T("The Home+ service isn\xE2\x80\x99t responding. Restart the TV, or reinstall Home+."), 600000);
             }
         }
-        if (S.service_ok && S.toast_until > SDL_GetTicks() + 100000) S.toast_until = 0;
+        if (S.service_ok && (Sint32)(S.toast_until - SDL_GetTicks()) > 100000) S.toast_until = SDL_GetTicks();
         break;
     case TAG_STREMIO:
         if (r->status == 200) parse_continue(r->body, r->index > SRC_NONE && r->index < SRC_COUNT ? r->index : SRC_STREMIO);
@@ -91,10 +91,9 @@ int handle_result(Result *r)
         break;
     case TAG_FEATURED:
         S.feat_req = -1;
-        if (r->generation == S.generation && r->index >= 0 && r->index < S.napps) {
-            if (r->status == 200) parse_featured(r->body, &S.apps[r->index]);
-            else S.apps[r->index].feat = 3; /* not this time */
-        }
+        if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0;
+        if (r->status == 200) parse_featured(r->body, &S.apps[r->index]);
+        else S.apps[r->index].feat = 3; /* not this time */
         break;
     case TAG_SYSTEM:
         if (r->status == 200) parse_system(r->body);
@@ -209,6 +208,7 @@ int handle_result(Result *r)
             int c24 = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "clock24"));
             if (c24 != S.clock24) S.clock24 = c24, S.clock_min = -1;
             S.orbit_off = o && cJSON_IsFalse(cJSON_GetObjectItem(o, "pixelShift"));
+            if (S.orbit_off) r_set_offset(0, 0);
             int vivid = o && cJSON_IsFalse(cJSON_GetObjectItem(o, "calmColours"));
             if (vivid != S.vivid_covers) { /* (changed in Settings over another app: covers are made from the icons) */
                 S.vivid_covers = vivid;
@@ -273,7 +273,7 @@ int handle_result(Result *r)
         on_keys_status(r);
         break;
     case TAG_ICON:
-        if (r->generation != S.generation || r->index >= S.napps) return 0; /* (an old list's) */
+        if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0; /* (an old list's) */
         {
             App *a = &S.apps[r->index];
             if (r->prep) icon_apply(a, r->prep); /* (worked out as it arrived: prepare_icon) */
@@ -282,22 +282,24 @@ int handle_result(Result *r)
         }
         return app_shown(r->index); /* one off screen redraws nothing */
     case TAG_ART:
-        if (r->generation == S.generation && r->index < S.napps) {
+        if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0;
+        {
             App *a = &S.apps[r->index];
+            tex_free(&a->art_tex);
             a->art_tex = r->rgba ? r_tex(r->rgba, r->w, r->h) : NULL;
             a->art_state = r->rgba ? 2 : 3; /* on show already: it fades in over the glow */
         }
         break;
     case TAG_QR:
-        if (r->generation == S.qr_gen && S.sheet.open && S.sheet_qr_s && r->rgba) {
-            qr_ink(r->rgba, r->w, r->h);
-            tex_free(&S.sheet_qr);
-            S.sheet_qr = r_tex(r->rgba, r->w, r->h);
-        }
+        if (r->generation != S.qr_gen || !S.sheet.open || !S.sheet_qr_s || !r->rgba) return 0;
+        qr_ink(r->rgba, r->w, r->h);
+        tex_free(&S.sheet_qr);
+        S.sheet_qr = r_tex(r->rgba, r->w, r->h);
         break;
     case TAG_RAIL_LOGO:
     case TAG_RAIL_BG:
-        if (r->generation == S.rail_generation && r->index < S.nrail) {
+        if (r->generation != S.rail_generation || r->index < 0 || r->index >= S.nrail) return 0;
+        {
             RailItem *it = &S.rail[r->index];
             Tex *t = r->rgba ? r_tex(r->rgba, r->w, r->h) : NULL;
             if (r->tag == TAG_RAIL_LOGO) {

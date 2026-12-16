@@ -98,12 +98,18 @@ int next_wake_ms(void)
      * picture comes, which wakes the loop) */
     if (turn && (Sint32)(turn - S.drawn_at) <= 0) turn = 0;
     if (page && (Sint32)(page - S.drawn_at) <= 0) page = 0;
-    Uint32 due[13] = { visible ? S.updates_poll : 0, S.setup_retry, S.next_retry, S.trakt_poll, S.youtube_poll, S.media_poll, S.ok_down && !S.ok_long ? S.ok_down + LONG_PRESS_MS : 0, turn,
-                      S.toast_tex && S.toast_until > now ? S.toast_until : 0,
+    Uint32 due[16] = { visible && S.setup == SETUP_DONE && S.onboarded ? S.updates_poll : 0,
+                      S.setup_retry, S.next_retry, S.trakt_poll, S.youtube_poll, S.media_poll,
+                      S.ok_down && !S.ok_long ? (S.ok_down + LONG_PRESS_MS) | 1 : 0, turn,
+                      S.toast_tex && (Sint32)(S.toast_until - now) > 0 ? S.toast_until : 0,
                       S.offscreen || S.idle_stage >= 2 ? 0 : idle_due(dim_ms, off_ms),
-                      snd_active() ? now + 1000 : 0, visible ? now + (60000 - now % 60000) : 0, page };
+                      snd_active() ? (now + 1000) | 1 : 0,
+                      visible && !S.orbit_off ? (now + (60000 - now % 60000)) | 1 : 0, page,
+                      S.launching ? (S.launch_at + 10000) | 1 : 0,
+                      S.recents.open && S.recents.empty_at ? (S.recents.empty_at + 500) | 1 : 0,
+                      S.recents.zooming ? (S.recents.zoom_at + 10000) | 1 : 0 };
     int wait = -1;
-    for (int i = 0; i < 13; i++) {
+    for (int i = 0; i < (int)(sizeof due / sizeof *due); i++) {
         if (!due[i]) continue;
         int d = (Sint32)(due[i] - now) > 0 ? (int)(due[i] - now) : 0;
         if (wait < 0 || d < wait) wait = d;
@@ -157,6 +163,7 @@ void go_offscreen(void)
 {
     if (S.offscreen) return;
     S.ptr_entry = 0;
+    S.ok_down = S.ok_long = S.ptr_press = S.ptr_dismiss = 0;
     S.offscreen = 1;
     S.hidden_at = SDL_GetTicks();
     S.keys_until = 0;

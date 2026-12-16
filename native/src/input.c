@@ -321,7 +321,10 @@ void on_key_down(SDL_KeyboardEvent *e)
         pointer_visibility_changed(k == WEBOS_KEY_CURSOR_SHOW ? SDL_TRUE : SDL_FALSE);
         return;
     }
-    if (k != SDLK_RETURN && k != SDLK_KP_ENTER) keys_take_over();
+    if (k != SDLK_RETURN && k != SDLK_KP_ENTER) {
+        keys_take_over();
+        S.ok_down = S.ok_long = 0;
+    }
     if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_UP || k == SDLK_DOWN) {
         S.tick_armed = 1;
         hide_pointer();
@@ -347,7 +350,8 @@ void on_key_down(SDL_KeyboardEvent *e)
         if (settings_keydown(k)) return;
         if (k == SDLK_UP && S.sheet.index > 0) S.sheet.index--;
         else if (k == SDLK_DOWN && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
-        else if ((k == SDLK_LEFT || k == SDLK_RIGHT) && S.sheet.it[S.sheet.index].swatches) {
+        else if ((k == SDLK_LEFT || k == SDLK_RIGHT) && S.sheet.n > 0 && S.sheet.index >= 0 && S.sheet.index < S.sheet.n &&
+                 S.sheet.it[S.sheet.index].swatches) {
             int i = S.icon_tint + (k == SDLK_RIGHT ? 1 : -1);
             if (i >= 0 && i < NTINTS) icon_tint_set(i), snd_play(focus_tick(), focus_x());
         } else if (is_back(k) && !S.sheet.locked) {
@@ -504,7 +508,9 @@ int pointer_at(int mx, int my, int apply)
         return i >= 0;
     }
     if (S.cc.open) {
-        for (int i = 0; i < S.cc.n + (S.cc.editing ? 2 : 0) && !S.cc.list && S.cc.picked < 0; i++) {
+        if (S.cc.list) return cc_list_pointer(mx, my, apply);
+        if (S.cc.picked >= 0) return 1; /* OK anywhere puts the moved control down */
+        for (int i = 0; i < S.cc.n + (S.cc.editing ? 2 : 0); i++) {
             float x, y, w, h;
             if (!cc_rect(i, &x, &y, &w, &h)) continue;
             x += cc_shift(i); /* (opening, it's still on its way: where it's drawn) */

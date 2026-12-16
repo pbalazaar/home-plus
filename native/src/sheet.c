@@ -24,7 +24,7 @@ void sheet_close(void)
         tex_free(&S.sheet.it[i].tex);
         tex_free(&S.sheet.it[i].val);
         tex_free(&S.sheet.it[i].desc);
-        S.sheet.it[i].chevron = S.sheet.it[i].check = S.sheet.it[i].swatches = S.sheet.it[i].keypad = 0;
+        memset(&S.sheet.it[i], 0, sizeof S.sheet.it[i]);
     }
     S.sheet.open = 0;
     S.sheet.n = 0;

@@ -87,7 +87,7 @@ void sw_update(float dt, int *anim)
         S.recents.n--;
         if (S.recents.index > i) S.recents.index--;
         if (S.recents.index >= S.recents.n) S.recents.index = S.recents.n > 0 ? S.recents.n - 1 : 0;
-        if (!S.recents.n) S.recents.empty_at = SDL_GetTicks();
+        if (!S.recents.n) S.recents.empty_at = SDL_GetTicks() | 1;
         i--;
         *anim = 1;
     }
@@ -146,6 +146,7 @@ static void draw_switcher_card(int i, float t)
         alpha = t;
     }
     if (alpha < 0.004f || x > W || x + w < 0) return;
+    if (alpha > 1.0f) alpha = 1.0f;
     Uint8 al = (Uint8)(255 * alpha);
     if (a) {
         draw_big_tile(a, x, y, w, h, rad, al, c->s > 0.01f && !zoom, 0, t); /* on the blurred home screen */

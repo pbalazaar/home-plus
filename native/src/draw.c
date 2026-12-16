@@ -12,14 +12,18 @@
 
 void update_clock(void)
 {
-    time_t now = time(NULL);
-    struct tm *t = localtime(&now);
-    int m = t->tm_hour * 60 + t->tm_min;
+    static time_t last_epoch_min = -1;
+    time_t now = time(NULL), epoch_min = now / 60;
+    if (epoch_min == last_epoch_min && S.clock_min >= 0 && S.clock_tex) return;
+    last_epoch_min = epoch_min;
+    struct tm lt;
+    if (!localtime_r(&now, &lt)) return;
+    int m = lt.tm_hour * 60 + lt.tm_min;
     if (m == S.clock_min && S.clock_tex) return;
     char buf[48];
-    int h12 = t->tm_hour % 12 ? t->tm_hour % 12 : 12;
-    if (S.clock24) snprintf(buf, sizeof buf, "%02d:%02d", t->tm_hour, t->tm_min);
-    else text_fmt(buf, sizeof buf, "%d:%02d %s", h12, t->tm_min, t->tm_hour < 12 ? T("AM") : T("PM"));
+    int h12 = lt.tm_hour % 12 ? lt.tm_hour % 12 : 12;
+    if (S.clock24) snprintf(buf, sizeof buf, "%02d:%02d", lt.tm_hour, lt.tm_min);
+    else text_fmt(buf, sizeof buf, "%d:%02d %s", h12, lt.tm_min, lt.tm_hour < 12 ? T("AM") : T("PM"));
     tex_free(&S.clock_tex);
     S.clock_tex = text_render(S.f_semi, HEADING_PX, buf, 0, &S.clock_w, &S.clock_h);
     S.clock_min = m;
@@ -315,7 +319,7 @@ static void draw_tile(int i, int backdrop)
     if (S.zone == ZONE_TOP && i == top_down_tile() && !backdrop) /* where Down from the top bar lands */
         r_shape(x, y, w, h, rad, 255, 255, 255, 128, 2.0f, 1, 1);
     if (focused && S.ok_down && !S.ok_long && !S.sheet.open && !S.recents.open && !S.moving && !backdrop) {
-        float p = (SDL_GetTicks() - S.ok_down - 250) / (float)(LONG_PRESS_MS - 250);
+        float p = ((float)(SDL_GetTicks() - S.ok_down) - 250.0f) / (float)(LONG_PRESS_MS - 250);
         if (p > 0) { /* holding OK: a bar fills until the options open */
             float hw = w * 0.5f, hx = x + (w - hw) / 2, hy = y + h + 10;
             r_shape(hx, hy, hw, 4, 2, 255, 255, 255, 60, 0, 1, 1);
@@ -373,7 +377,7 @@ static void draw_scene(int backdrop)
         if (i != S.focus) draw_tile(i, backdrop);
     if (dimmed) r_fill(0, 0, 0, (Uint8)(S.dim * 115)); /* OLED: idle dims all but what has focus */
     if (S.launching && !backdrop) { /* the rest steps back while the app opens */
-        float d = (SDL_GetTicks() - S.launch_at - 250) / 200.0f;
+        float d = ((float)(SDL_GetTicks() - S.launch_at) - 250.0f) / 200.0f;
         if (d > 0) r_fill(0, 0, 0, (Uint8)(77 * fminf(d, 1)));
     }
     if (S.focus < S.nitems) draw_tile(S.focus, backdrop);
@@ -481,9 +485,12 @@ int render(float dt, const char *shot)
     int anim = update(dt);
     perf_updated();
     float in = back_in();
-    draw_backdrop(0);
-    perf_probe(PROBE_ART);
-    if (S.sheet.open || S.ghost.on || S.toast_t > 0.01f || S.recents.t > 0.004f || S.cc.t > 0.004f || in < 1) {
+    if (S.recents.t < 1 && (!S.reduce_transparency || S.scrolled > 0.004f)) {
+        draw_backdrop(0);
+        perf_probe(PROBE_ART);
+    }
+    if (S.recents.t > 0.004f || in < 1 ||
+        (!S.reduce_transparency && (S.sheet.open || S.ghost.on || S.toast_t > 0.01f || S.cc.t > 0.004f))) {
         /* overlays refract the whole scene (and it's what comes into focus) */
         draw_backdrop(1);
         perf_probe(PROBE_BACKDROP);

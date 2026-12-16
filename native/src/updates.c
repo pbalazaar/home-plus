@@ -141,7 +141,7 @@ void updates_result(Result *result)
         if (result->tag == TAG_UPDATE_ACTION) { kept[0] = 0; toast(U.message, 5000); }
     }
     cJSON_Delete(object);
-    S.updates_poll = SDL_GetTicks() + (busy() ? 1000 : 60000);
+    S.updates_poll = (SDL_GetTicks() + (busy() ? 1000 : 60000)) | 1;
     if (was_pending || memcmp(&old, &U, sizeof U)) update_view_dirty = 1;
     if (old.automatic != U.automatic) about_view_dirty = 1;
     refresh_view();

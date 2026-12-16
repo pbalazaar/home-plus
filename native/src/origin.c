@@ -115,7 +115,8 @@ int origin_key(SDL_Keycode k, int digit)
         type_digit(digit);
         return 1;
     }
-    if ((k == SDLK_LEFT || k == SDLK_RIGHT) && S.sheet.it[S.sheet.index].keypad) {
+    if ((k == SDLK_LEFT || k == SDLK_RIGHT) && S.sheet.index >= 0 && S.sheet.index < S.sheet.n &&
+        S.sheet.it[S.sheet.index].keypad) {
         int i = S.origin_key + (k == SDLK_RIGHT ? 1 : -1);
         if (i >= 0 && i < 10) S.origin_key = i, snd_play(focus_tick(), focus_x());
         return 1;

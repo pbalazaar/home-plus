@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -112,6 +113,18 @@ static void hang_up(Job *j, int fd)
     close(fd);
 }
 
+static int send_all(int fd, const char *buf, size_t n)
+{
+    while (n > 0) {
+        ssize_t k = send(fd, buf, n, MSG_NOSIGNAL);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) return 0;
+        buf += k;
+        n -= (size_t)k;
+    }
+    return 1;
+}
+
 /* j: the job it's for (its deadline, and net_drop can stop it), or NULL */
 static int http_once(const char *path, const char *post_body, const char *tok, size_t max, char **body, size_t *len, Job *j)
 {
@@ -141,12 +154,13 @@ static int http_once(const char *path, const char *post_body, const char *tok, s
                       "Content-Length: ", blen);
     /* (MSG_NOSIGNAL: sending on a connection net_drop shut, or the service closed, fails the request
      * rather than ending Home+ with a SIGPIPE) */
-    if (send(fd, head, hn, MSG_NOSIGNAL) != hn || (blen && send(fd, post_body, blen, MSG_NOSIGNAL) != (ssize_t)blen)) {
+    if (hn < 0 || (size_t)hn >= sizeof head || !send_all(fd, head, (size_t)hn) || (blen && !send_all(fd, post_body, blen))) {
         hang_up(j, fd);
         return 0;
     }
 
-    size_t cap = 65536, n = 0;
+    size_t cap = j && j->kind == JOB_IMAGE ? 65536 : 4096, n = 0;
+    if (cap > max) cap = max;
     char *buf = malloc(cap + 1);
     for (;;) {
         if (buf && n == cap) { /* full: room for more, up to max */
@@ -282,29 +296,55 @@ static void put_row(unsigned char *out, const float *acc, int n, float area)
  * around an icon don't darken its edges. NULL when out of memory. */
 static unsigned char *shrink(const unsigned char *px, int w, int h, int nw, int nh)
 {
+    typedef struct { int x0, x1; float w0, w1; } Span;
     float sx = (float)w / nw, sy = (float)h / nh;
-    float *row = malloc(sizeof(float) * 4 * nw), *acc = calloc((size_t)nw * 4, sizeof(float));
+    float *row = malloc(sizeof(float) * 4 * (size_t)nw), *acc = calloc((size_t)nw * 4, sizeof(float));
+    Span *spans = malloc(sizeof *spans * (size_t)nw);
     unsigned char *out = malloc((size_t)nw * nh * 4);
-    if (!row || !acc || !out) {
+    if (!row || !acc || !spans || !out) {
         free(row);
         free(acc);
+        free(spans);
         free(out);
         return NULL;
+    }
+    for (int ox = 0; ox < nw; ox++) {
+        float fx0 = ox * sx, fx1 = fx0 + sx;
+        int x0 = (int)fx0, x1 = (int)ceilf(fx1) - 1;
+        if (x0 >= w) x0 = w - 1;
+        if (x1 < x0) x1 = x0;
+        if (x1 >= w) x1 = w - 1;
+        spans[ox].x0 = x0;
+        spans[ox].x1 = x1;
+        spans[ox].w0 = fminf((float)(x0 + 1), fx1) - fx0;
+        spans[ox].w1 = x1 > x0 ? fminf((float)(x1 + 1), fx1) - (float)x1 : 0;
     }
     int oy = 0;
     for (int y = 0; y < h && oy < nh; y++) {
         /* this source row averaged across into nw pixels */
         const unsigned char *s = px + (size_t)y * w * 4;
         for (int ox = 0; ox < nw; ox++) {
-            float x0 = ox * sx, x1 = x0 + sx, r = 0, g = 0, b = 0, a = 0;
-            for (int x = (int)x0; x < w && x < x1; x++) {
-                float k = (fminf(x + 1, x1) - fmaxf(x, x0)) * s[x * 4 + 3];
-                r += k * s[x * 4];
-                g += k * s[x * 4 + 1];
-                b += k * s[x * 4 + 2];
+            int x0 = spans[ox].x0, x1 = spans[ox].x1;
+            const unsigned char *p = s + (size_t)x0 * 4;
+            float k = spans[ox].w0 * p[3];
+            float r = k * p[0], g = k * p[1], b = k * p[2], a = k;
+            for (int x = x0 + 1; x < x1; x++) {
+                p += 4;
+                k = (float)p[3];
+                r += k * p[0];
+                g += k * p[1];
+                b += k * p[2];
                 a += k;
             }
-            float *d = row + ox * 4;
+            if (x1 > x0) {
+                p += 4;
+                k = spans[ox].w1 * p[3];
+                r += k * p[0];
+                g += k * p[1];
+                b += k * p[2];
+                a += k;
+            }
+            float *d = row + (size_t)ox * 4;
             d[0] = r; d[1] = g; d[2] = b; d[3] = a;
         }
         /* ...then shared between the output rows it overlaps (at most two when shrinking) */
@@ -324,6 +364,7 @@ static unsigned char *shrink(const unsigned char *px, int w, int h, int nw, int 
         }
     }
     if (oy < nh) put_row(out + (size_t)oy * nw * 4, acc, nw, sx * sy); /* float rounding left the last row open */
+    free(spans);
     free(row);
     free(acc);
     return out;
@@ -344,8 +385,9 @@ static Done *done_head, *done_tail;
 static size_t waiting;         /* decoded pictures in the done list, bytes (held, under lock) */
 static int decoding;           /* pictures being decoded now (under lock: one, the decoder sees to it) */
 static NetStats stats;         /* (under lock) */
-static SDL_Thread *threads[WORKERS];
-static int running;
+static SDL_Thread *threads[WORKERS], *events_thread;
+static SDL_atomic_t running;
+static Job events_job;
 static struct { int tag; void (*fn)(Result *r); } preps[4]; /* net_prepare's */
 static int npreps;
 Uint32 net_event = (Uint32)-1;
@@ -361,6 +403,7 @@ static int same_picture(const Job *a, const Job *b)
  * again while it waits isn't queued twice: it keeps its place, or goes ahead if it's wanted sooner now. */
 static void push_job(Job *j)
 {
+    if (!j) return;
     j->fd = -1;
     j->queued_at = SDL_GetTicks();
     SDL_LockMutex(lock);
@@ -474,8 +517,8 @@ static void decode_image(Job *j, Result *r, const unsigned char *body, size_t le
         SDL_UnlockMutex(lock);
         return;
     }
-    while (running && !SDL_AtomicGet(&j->cancel) && waiting && waiting + kept > WAITING_BUDGET) SDL_CondWait(taken, lock);
-    if (!running || SDL_AtomicGet(&j->cancel)) {
+    while (SDL_AtomicGet(&running) && !SDL_AtomicGet(&j->cancel) && waiting && waiting + kept > WAITING_BUDGET) SDL_CondWait(taken, lock);
+    if (!SDL_AtomicGet(&running) || SDL_AtomicGet(&j->cancel)) {
         SDL_UnlockMutex(lock);
         return;
     }
@@ -540,6 +583,44 @@ static void decode_pixels(const Job *j, Result *r, const unsigned char *body, si
     }
 }
 
+/* Runs luna-send directly (no shell) as fallback when libluna-service2 isn't available. */
+static char *run_luna_send(const char *uri, const char *payload, const char *wait_ms, int *exit_ok)
+{
+    int pfd[2];
+    if (exit_ok) *exit_ok = 0;
+    if (pipe(pfd) != 0) return NULL;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return NULL;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        char *argv[] = { "luna-send", "-n", "1", "-w", (char *)wait_ms, (char *)uri, (char *)payload, NULL };
+        execvp("luna-send", argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    size_t cap = 4096, n = 0;
+    char *out = malloc(cap + 1);
+    ssize_t k;
+    char sink[256];
+    while ((k = read(pfd[0], out && n < cap ? out + n : sink, out && n < cap ? cap - n : sizeof sink)) > 0) {
+        if (out && n < cap) n += (size_t)k;
+    }
+    close(pfd[0]);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+    }
+    if (exit_ok) *exit_ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    if (out) out[n] = 0;
+    return out;
+}
+
 /* j's work, its answer into *res */
 static void run_job(Job *j, Result *res)
 {
@@ -559,27 +640,22 @@ static void run_job(Job *j, Result *res)
             *res = r;
             return;
         }
-        char cmd[MAX_PATH_LEN + 600];
-        snprintf(cmd, sizeof cmd, "luna-send -n 1 -w 20000 '%s' '%s' 2>&1", j->path, j->post ? j->post : "{}");
-        FILE *p = popen(cmd, "r");
-        size_t cap = 4096, n = 0;
-        char *out = malloc(cap + 1);
-        if (p) {
-            size_t k;
-            while (n < cap && (k = fread(out + n, 1, cap - n, p)) > 0) n += k;
-            pclose(p);
-        }
-        out[n] = 0;
-        luna_diag("luna-send %s -> %.300s", j->path, out);
+        char *out = run_luna_send(j->path, j->post ? j->post : "{}", "20000", NULL);
+        luna_diag("luna-send %s -> %.300s", j->path, out ? out : "");
         r.body = out;
-        r.status = strstr(out, "\"returnValue\":true") || strstr(out, "\"returnValue\": true") ? 200 : 0;
+        r.status = out && (strstr(out, "\"returnValue\":true") || strstr(out, "\"returnValue\": true")) ? 200 : 0;
         *res = r;
         return;
     }
     if (j->kind == JOB_WAKE) {
         /* any call starts a webOS service; ping it on the bus, else with luna-send */
         int rc = luna_call("luna://" SERVICE_ID "/ping", "{}", 8000, NULL);
-        if (rc < 0) rc = system("luna-send -n 1 -w 5000 luna://" SERVICE_ID "/ping '{}' >/dev/null 2>&1") == 0;
+        if (rc < 0) {
+            int ok = 0;
+            char *out = run_luna_send("luna://" SERVICE_ID "/ping", "{}", "5000", &ok);
+            free(out);
+            rc = ok;
+        }
         r.status = rc == 1 ? 200 : 0;
         *res = r;
         return;
@@ -605,8 +681,8 @@ static int worker(void *arg)
     int w = (int)(intptr_t)arg, actions = w == 0; /* pictures wait behind everything else in the queue: one at its head means only pictures */
     for (;;) {
         SDL_LockMutex(lock);
-        while (running && (!jobs_head || (actions && jobs_head->kind == JOB_IMAGE))) SDL_CondWait(wake, lock);
-        if (!running) {
+        while (SDL_AtomicGet(&running) && (!jobs_head || (actions && jobs_head->kind == JOB_IMAGE))) SDL_CondWait(wake, lock);
+        if (!SDL_AtomicGet(&running)) {
             SDL_UnlockMutex(lock);
             return 0;
         }
@@ -644,7 +720,10 @@ void net_start(void)
     SDL_free(base);
     token_lock = SDL_CreateMutex();
     load_token();
-    running = 1;
+    SDL_AtomicSet(&running, 1);
+    events_job.fd = -1;
+    SDL_AtomicSet(&events_job.cancel, 0);
+    events_thread = NULL;
     for (int i = 0; i < WORKERS; i++) threads[i] = SDL_CreateThread(worker, "homeplus-net", (void *)(intptr_t)i);
 }
 
@@ -656,14 +735,22 @@ static int events_tag;
 static int events_loop(void *arg)
 {
     (void)arg;
-    while (running) {
+    while (SDL_AtomicGet(&running)) {
         Result r = { 0 };
         r.kind = JOB_JSON;
         r.tag = events_tag;
-        r.status = http_request("/api/events", NULL, MAX_JSON_BODY, &r.body, NULL);
+        r.status = http_job("/api/events", NULL, MAX_JSON_BODY, &r.body, NULL, &events_job);
+        if (!SDL_AtomicGet(&running)) {
+            free(r.body);
+            break;
+        }
         if (r.status == 200 && r.body && strstr(r.body, "\"events\":[\"") && deliver(&r)) continue;
         free(r.body);
-        if (r.status != 200) SDL_Delay(2000); /* the service isn't up yet */
+        if (r.status != 200) { /* the service isn't up yet; wake promptly on net_stop */
+            SDL_LockMutex(lock);
+            if (SDL_AtomicGet(&running)) SDL_CondWaitTimeout(wake, lock, 2000);
+            SDL_UnlockMutex(lock);
+        }
     }
     return 0;
 }
@@ -672,24 +759,50 @@ void net_events(int tag)
 {
     if (events_tag) return;
     events_tag = tag;
-    SDL_DetachThread(SDL_CreateThread(events_loop, "homeplus-events", NULL)); /* it may be waiting at exit */
+    events_thread = SDL_CreateThread(events_loop, "homeplus-events", NULL);
 }
 
 void net_stop(void)
 {
     SDL_LockMutex(lock);
-    running = 0;
+    SDL_AtomicSet(&running, 0);
+    SDL_AtomicSet(&events_job.cancel, 1);
+    if (events_job.fd >= 0) shutdown(events_job.fd, SHUT_RDWR);
     SDL_CondBroadcast(wake);
     SDL_CondBroadcast(taken);
     for (int i = 0; i < WORKERS; i++)
         if (active[i] && active[i]->fd >= 0) shutdown(active[i]->fd, SHUT_RDWR); /* (a picture downloading) */
     SDL_UnlockMutex(lock);
     for (int i = 0; i < WORKERS; i++) SDL_WaitThread(threads[i], NULL);
+    if (events_thread) {
+        SDL_WaitThread(events_thread, NULL);
+        events_thread = NULL;
+    }
+    events_tag = 0;
+    SDL_LockMutex(lock);
+    while (jobs_head) {
+        Job *j = jobs_head;
+        jobs_head = j->next;
+        free(j->post);
+        free(j);
+    }
+    jobs_tail = NULL;
+    while (done_head) {
+        Done *d = done_head;
+        done_head = d->next;
+        d->r.held = 0;
+        net_result_free(&d->r);
+        free(d);
+    }
+    done_tail = NULL;
+    waiting = 0;
+    SDL_UnlockMutex(lock);
 }
 
 static Job *new_job(JobKind kind, const char *path, int tag, int index, int generation)
 {
     Job *j = calloc(1, sizeof *j);
+    if (!j) return NULL;
     j->kind = kind;
     j->tag = tag;
     j->index = index;
@@ -706,6 +819,7 @@ void net_get_json(const char *path, int tag, int index, int generation)
 void net_post(const char *path, const char *body, int tag)
 {
     Job *j = new_job(JOB_POST, path, tag, 0, 0);
+    if (!j) return;
     j->post = body ? strdup(body) : NULL;
     push_job(j);
 }
@@ -713,6 +827,7 @@ void net_post(const char *path, const char *body, int tag)
 void net_get_image(const char *path, int tag, int index, int generation, int sample, int fit_w, int fit_h, int prio)
 {
     Job *j = new_job(JOB_IMAGE, path, tag, index, generation);
+    if (!j) return;
     j->sample = sample;
     j->fit_w = fit_w;
     j->fit_h = fit_h;
@@ -801,6 +916,7 @@ int net_drop(int tag, int index, int generation)
 void net_luna(const char *uri, const char *payload, int tag)
 {
     Job *j = new_job(JOB_LUNA, uri, tag, 0, 0);
+    if (!j) return;
     j->post = payload ? strdup(payload) : NULL;
     push_job(j);
 }

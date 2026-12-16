@@ -93,7 +93,7 @@ void on_media_signin(Result *r)
             S.signin_for = src;
             S.sheet.parent = parent, S.sheet.parent_index = parent_index;
         }
-        S.media_poll = SDL_GetTicks() + 3000;
+        S.media_poll = (SDL_GetTicks() + 3000) | 1;
     } else {
         S.media_poll = 0;
         if (code_shown) signin_close();
@@ -144,7 +144,7 @@ void on_trakt_signin(Result *r)
                 sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
             }
         }
-        S.trakt_poll = SDL_GetTicks() + 3000;
+        S.trakt_poll = (SDL_GetTicks() + 3000) | 1;
     } else {
         S.trakt_poll = 0;
         if (r->tag == TAG_TRAKT_LINK) toast(T("Trakt sign-in didn\xE2\x80\x99t start. Check the Client ID (see README)."), 6000);
@@ -185,7 +185,7 @@ void on_youtube_signin(Result *r)
             if (S.at_page == PAGE_ACCOUNTS) /* Cancel goes back there */
                 S.sheet.parent = S.at_page, S.sheet.parent_index = S.at_index;
         }
-        S.youtube_poll = SDL_GetTicks() + 3000;
+        S.youtube_poll = (SDL_GetTicks() + 3000) | 1;
     } else {
         S.youtube_poll = 0;
         if (code_shown) signin_close();

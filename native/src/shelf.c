@@ -512,6 +512,7 @@ static int page_ready(int item, int rail)
 /* carousel title i's picture and logo are in (or failed, or it has none): it can be shown */
 int rail_ready(int i)
 {
+    if (i < 0 || i >= S.nrail) return 0;
     const RailItem *r = &S.rail[i];
     return (r->bg_state >= 2 || !r->bg[0]) && (r->logo_state >= 2 || !r->logo[0]);
 }
@@ -700,16 +701,16 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
 static void draw_pic(Pic p, Uint8 alpha)
 {
     if (!alpha) return;
-    App *a = p.kind == PIC_ART || p.kind == PIC_GLOW || p.kind == PIC_COVER ? &S.apps[p.i] : NULL;
+    App *a = (p.kind == PIC_ART || p.kind == PIC_GLOW || p.kind == PIC_COVER) && p.i >= 0 && p.i < S.napps ? &S.apps[p.i] : NULL;
     Uint8 image_alpha = (Uint8)(alpha * BACKDROP_IMAGE_OPACITY);
-    if (p.kind == PIC_ART) r_cover(a->art_tex, 0, 0, W, H, image_alpha, 0);
+    if (p.kind == PIC_ART && a) r_cover(a->art_tex, 0, 0, W, H, image_alpha, 0);
     else if (a && a->cover_tex) r_cover(a->cover_tex, 0, 0, W, H, image_alpha, 0);
     else if (a) {
         Uint8 r, g, b;
         app_color(a, &r, &g, &b);
         r_shape(0, 0, W, H, 0, r, g, b, (Uint8)(alpha * 0.25f), 0, 1, 1);
-    } else if (p.kind == PIC_RAIL && p.i < S.nrail) r_cover(S.rail[p.i].bg_tex, 0, 0, W, H, image_alpha, 0);
-    else if (p.kind == PIC_HELD) r_cover(S.pic_held[p.i], 0, 0, W, H, image_alpha, 0);
+    } else if (p.kind == PIC_RAIL && p.i >= 0 && p.i < S.nrail) r_cover(S.rail[p.i].bg_tex, 0, 0, W, H, image_alpha, 0);
+    else if (p.kind == PIC_HELD && p.i >= 0 && p.i < 2) r_cover(S.pic_held[p.i], 0, 0, W, H, image_alpha, 0);
 }
 
 /* A picture, rather than an app's plain colour glow. */

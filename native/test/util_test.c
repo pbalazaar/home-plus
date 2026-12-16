@@ -7,7 +7,8 @@
 
 /* what util.c's other helpers reach for, not needed here */
 State S;
-Uint32 SDL_GetTicks(void) { return 0; }
+static Uint32 fake_ticks;
+Uint32 SDL_GetTicks(void) { return fake_ticks; }
 void net_post(const char *path, const char *body, int tag) {}
 void r_tex_free(Tex **t) {}
 Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int *out_h) { return NULL; }
@@ -70,6 +71,47 @@ int main(void)
     check("com.example.assembly", "Assembly", SRC_NONE); /* (not "emby") */
     if (!media_source(NULL)) printf("ok: no app, no source\n");
     else failures++;
+
+    /* parse_hex: strict 6 hex digits */
+    Uint8 rgb[3] = { 0 };
+    if (!parse_hex("#12aBcF", rgb) || rgb[0] != 0x12 || rgb[1] != 0xab || rgb[2] != 0xcf) {
+        printf("  FAIL: valid hex #12aBcF rejected\n");
+        failures++;
+    }
+    if (parse_hex("#123zzz", rgb) || parse_hex("#+12345", rgb) || parse_hex("#12345", rgb) || parse_hex("1234567", rgb)) {
+        printf("  FAIL: invalid hex accepted\n");
+        failures++;
+    }
+
+    /* toast_on: wraparound-safe across 2^32 ms uptime */
+    Tex dummy_tex = { 1, 10, 10, 1 };
+    S.toast_tex = &dummy_tex;
+    fake_ticks = 0xFFFFFFF0u;
+    S.toast_until = fake_ticks + 1000u; /* wraps past 0 */
+    if (!toast_on()) { printf("  FAIL: toast_on failed across wraparound\n"); failures++; }
+    fake_ticks = 0x00000100u;
+    if (!toast_on()) { printf("  FAIL: toast_on failed just after wraparound\n"); failures++; }
+    fake_ticks = 0x00000400u;
+    if (toast_on()) { printf("  FAIL: toast_on stayed on after expiry\n"); failures++; }
+    fake_ticks = 0x80000100u;
+    S.toast_until = fake_ticks; /* cancelled toast */
+    if (toast_on()) { printf("  FAIL: cancelled toast stayed on past 2^31 ms\n"); failures++; }
+    S.toast_tex = NULL;
+
+    /* spring/approach fast-path on already-settled values */
+    float sx = 1.0f, sv = 0.0f, av = 0.5f;
+    int moving = 0;
+    spring(&sx, &sv, 1.0f, 0.35f, 0.7f, 0.016f, &moving);
+    approach(&av, 0.5f, 10.0f, 0.016f, &moving);
+    if (moving || sx != 1.0f || sv != 0.0f || av != 0.5f) {
+        printf("  FAIL: settled spring/approach marked moving\n");
+        failures++;
+    }
+    spring(&sx, &sv, 0.0f, 0.35f, 0.7f, 0.016f, &moving);
+    if (!moving || sx == 1.0f) {
+        printf("  FAIL: active spring did not advance\n");
+        failures++;
+    }
 
     printf(failures ? "util: %d failed\n" : "util: all passed\n", failures);
     return failures != 0;

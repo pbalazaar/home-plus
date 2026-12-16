@@ -16,7 +16,8 @@
 #define GL_FUNCS(X)                                                                                         \
     X(ActiveTexture) X(AttachShader) X(BindAttribLocation) X(BindBuffer) X(BindFramebuffer) X(BindTexture)   \
     X(BlendFuncSeparate) X(BufferData) X(CheckFramebufferStatus) X(Clear) X(ClearColor) X(CompileShader)     \
-    X(CreateProgram) X(CreateShader) X(DeleteFramebuffers) X(DeleteShader) X(DeleteTextures) X(Disable)       \
+    X(CreateProgram) X(CreateShader) X(DeleteBuffers) X(DeleteFramebuffers) X(DeleteProgram) X(DeleteShader) \
+    X(DeleteTextures) X(Disable)                                                                            \
     X(DrawArrays) X(Enable)                                                                                 \
     X(Finish)                                                                                               \
     X(EnableVertexAttribArray) X(FramebufferTexture2D) X(GenBuffers) X(GenFramebuffers) X(GenTextures)       \
@@ -299,6 +300,8 @@ typedef struct {
     GLuint id;
     GLint rect, view, uv, offset, color, radius, tex, stroke, grad, shape, blur, halfpix;
     GLint sharp, soft, lens, legible, light, focus, tint, alpha, mono, behind;
+    float off_x, off_y, uv_cur[4];
+    int off_set;
 } Prog;
 
 typedef struct {
@@ -317,7 +320,9 @@ static struct {
     float tx, ty;           /* r_translate(), on every target */
     float ox, oy;       /* offset for the current target */
     Prog tex, logo, shape, shadow, rim, down, up, glass, sheen;
-    const Prog *cur;
+    Prog *cur;
+    int active_unit, vp_w, vp_h;
+    GLuint bound_tex[2], cur_fbo;
     GLuint quad;
     Tex white;          /* 1x1, for untextured image draws */
     Target backdrop[2], soft[2]; /* what glass refracts, and its blurred copy: the Top Shelf's picture; the scene */
@@ -377,7 +382,11 @@ static int program(Prog *p, const char *fs)
 {
     memset(p, 0, sizeof *p);
     GLuint v = compile(GL_VERTEX_SHADER, VS, NULL), f = compile(GL_FRAGMENT_SHADER, FS_HEAD, fs);
-    if (!v || !f) return 0;
+    if (!v || !f) {
+        if (v) gl.DeleteShader(v);
+        if (f) gl.DeleteShader(f);
+        return 0;
+    }
     p->id = gl.CreateProgram();
     gl.AttachShader(p->id, v);
     gl.AttachShader(p->id, f);
@@ -391,6 +400,8 @@ static int program(Prog *p, const char *fs)
         char log[1024];
         gl.GetProgramInfoLog(p->id, sizeof log, NULL, log);
         fprintf(stderr, "homeplus: link: %s\n", log);
+        gl.DeleteProgram(p->id);
+        p->id = 0;
         return 0;
     }
 #define U(field, name) p->field = gl.GetUniformLocation(p->id, name);
@@ -402,15 +413,17 @@ static int program(Prog *p, const char *fs)
     U(behind, "u_behind")
 #undef U
     gl.UseProgram(p->id);
+    R.cur = p;
     gl.Uniform2f(p->view, (float)R.lw, (float)R.lh);
     gl.Uniform4f(p->uv, 0, 0, 1, 1);
+    p->uv_cur[0] = 0; p->uv_cur[1] = 0; p->uv_cur[2] = 1; p->uv_cur[3] = 1;
     gl.Uniform1i(p->tex, 0);
     gl.Uniform1i(p->sharp, 0);
     gl.Uniform1i(p->soft, 1);
     return 1;
 }
 
-static void use(const Prog *p)
+static void use(Prog *p)
 {
     if (R.cur != p) {
         gl.UseProgram(p->id);
@@ -420,15 +433,32 @@ static void use(const Prog *p)
 
 static void bind_tex(int unit, GLuint id)
 {
-    gl.ActiveTexture(GL_TEXTURE0 + unit);
+    if (R.bound_tex[unit] == id) return;
+    if (R.active_unit != unit) {
+        gl.ActiveTexture(GL_TEXTURE0 + unit);
+        R.active_unit = unit;
+    }
     gl.BindTexture(GL_TEXTURE_2D, id);
+    R.bound_tex[unit] = id;
+}
+
+static void forget_tex(GLuint id)
+{
+    if (!id) return;
+    if (R.bound_tex[0] == id) R.bound_tex[0] = 0;
+    if (R.bound_tex[1] == id) R.bound_tex[1] = 0;
 }
 
 static GLuint new_texture(int w, int h, const void *px)
 {
     GLuint t;
     gl.GenTextures(1, &t);
+    if (R.active_unit != 0) {
+        gl.ActiveTexture(GL_TEXTURE0);
+        R.active_unit = 0;
+    }
     gl.BindTexture(GL_TEXTURE_2D, t);
+    R.bound_tex[0] = t;
     gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -445,9 +475,11 @@ static int target(Target *t, int w, int h)
     t->tex = new_texture(w, h, NULL);
     gl.GenFramebuffers(1, &t->fbo);
     gl.BindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+    R.cur_fbo = t->fbo;
     gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
     int ok = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    R.cur_fbo = 0;
     return ok;
 }
 
@@ -458,10 +490,14 @@ enum { NTARGETS = sizeof ALL_TARGETS / sizeof *ALL_TARGETS };
 static void drop_targets(void)
 {
     gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    R.cur_fbo = 0;
     for (int i = 0; i < NTARGETS; i++) {
         Target *t = ALL_TARGETS[i];
         if (t->fbo) gl.DeleteFramebuffers(1, &t->fbo);
-        if (t->tex) gl.DeleteTextures(1, &t->tex);
+        if (t->tex) {
+            forget_tex(t->tex);
+            gl.DeleteTextures(1, &t->tex);
+        }
         t->fbo = t->tex = 0;
     }
     R.targets = 0;
@@ -496,22 +532,45 @@ static int make_targets(void)
 
 static void bind_target(const Target *t)
 {
+    GLuint fbo = t ? t->fbo : 0;
+    int vw = t ? t->w : R.dw, vh = t ? t->h : R.dh;
+    if (R.cur_fbo != fbo) {
+        gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        R.cur_fbo = fbo;
+    }
+    if (R.vp_w != vw || R.vp_h != vh) {
+        gl.Viewport(0, 0, vw, vh);
+        R.vp_w = vw;
+        R.vp_h = vh;
+    }
     if (t) {
-        gl.BindFramebuffer(GL_FRAMEBUFFER, t->fbo);
-        gl.Viewport(0, 0, t->w, t->h);
         R.ox = R.oy = 0;
     } else {
-        gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
-        gl.Viewport(0, 0, R.dw, R.dh);
         R.ox = R.orbit_x;
         R.oy = R.orbit_y;
     }
 }
 
-static void quad(const Prog *p, float x, float y, float w, float h)
+static void set_uv(Prog *p, float u0, float v0, float u1, float v1)
 {
+    if (p->uv_cur[0] == u0 && p->uv_cur[1] == v0 && p->uv_cur[2] == u1 && p->uv_cur[3] == v1) return;
+    gl.Uniform4f(p->uv, u0, v0, u1, v1);
+    p->uv_cur[0] = u0;
+    p->uv_cur[1] = v0;
+    p->uv_cur[2] = u1;
+    p->uv_cur[3] = v1;
+}
+
+static void quad(Prog *p, float x, float y, float w, float h)
+{
+    float ox = R.ox + R.tx, oy = R.oy + R.ty;
     gl.Uniform4f(p->rect, x, y, w, h);
-    gl.Uniform2f(p->offset, R.ox + R.tx, R.oy + R.ty);
+    if (!p->off_set || p->off_x != ox || p->off_y != oy) {
+        gl.Uniform2f(p->offset, ox, oy);
+        p->off_x = ox;
+        p->off_y = oy;
+        p->off_set = 1;
+    }
     gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -549,10 +608,17 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
     GL_FUNCS(X)
 #undef X
     SDL_GL_GetDrawableSize(win, &R.dw, &R.dh);
+    R.vp_w = R.vp_h = -1;
+    R.cur_fbo = 0;
+    R.active_unit = 0;
+    R.bound_tex[0] = R.bound_tex[1] = 0;
+    gl.ActiveTexture(GL_TEXTURE0);
 
     if (!program(&R.tex, FS_TEX) || !program(&R.logo, FS_LOGO) || !program(&R.shape, FS_SHAPE) || !program(&R.shadow, FS_SHADOW) || !program(&R.rim, FS_RIM) ||
-        !program(&R.down, FS_DOWN) || !program(&R.up, FS_UP) || !program(&R.glass, FS_GLASS) || !program(&R.sheen, FS_SHEEN))
+        !program(&R.down, FS_DOWN) || !program(&R.up, FS_UP) || !program(&R.glass, FS_GLASS) || !program(&R.sheen, FS_SHEEN)) {
+        r_shutdown();
         return 0;
+    }
 
     static const float unit[8] = { 0, 0, 1, 0, 0, 1, 1, 1 };
     gl.GenBuffers(1, &R.quad);
@@ -565,7 +631,10 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
     R.white.id = new_texture(1, 1, white);
     R.white.w = R.white.h = 1;
 
-    if (!make_targets()) return 0;
+    if (!make_targets()) {
+        r_shutdown();
+        return 0;
+    }
 
     gl.Enable(GL_BLEND);
     gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -574,8 +643,28 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
 
 void r_shutdown(void)
 {
-    if (R.ctx) SDL_GL_DeleteContext(R.ctx);
+    if (R.ctx) {
+        if (R.targets) drop_targets();
+        if (R.white.id) {
+            forget_tex(R.white.id);
+            gl.DeleteTextures(1, &R.white.id);
+            R.white.id = 0;
+        }
+        if (R.quad) {
+            gl.DeleteBuffers(1, &R.quad);
+            R.quad = 0;
+        }
+        Prog *progs[] = { &R.tex, &R.logo, &R.shape, &R.shadow, &R.rim, &R.down, &R.up, &R.glass, &R.sheen };
+        for (size_t i = 0; i < sizeof progs / sizeof *progs; i++) {
+            if (progs[i]->id) {
+                gl.DeleteProgram(progs[i]->id);
+                progs[i]->id = 0;
+            }
+        }
+        SDL_GL_DeleteContext(R.ctx);
+    }
     R.ctx = NULL;
+    R.cur = NULL;
 }
 
 void r_frame_begin(Uint8 r, Uint8 g, Uint8 b)
@@ -619,6 +708,7 @@ Tex *r_tex(const unsigned char *rgba, int w, int h)
 void r_tex_free(Tex **t)
 {
     if (!*t) return;
+    forget_tex((*t)->id);
     gl.DeleteTextures(1, &(*t)->id);
     R.tex_bytes -= (size_t)(*t)->w * (*t)->h * 4;
     R.textures--;
@@ -655,7 +745,7 @@ static void image_uv(const Tex *t, float x, float y, float w, float h, float u0,
     if (noting(1, t, (float[]){ x, y, w, h, u0, v0, u1, v1, r, g, b, a, radius }, 13)) return;
     use(&R.tex);
     bind_tex(0, t->id);
-    gl.Uniform4f(R.tex.uv, u0, v0, u1, v1);
+    set_uv(&R.tex, u0, v0, u1, v1);
     gl.Uniform4f(R.tex.color, r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
     gl.Uniform1f(R.tex.radius, radius);
     quad(&R.tex, x, y, w, h);
@@ -783,7 +873,10 @@ unsigned r_backdrops_drawn(int which) { return R.drawn[which]; }
 
 void r_backdrop_begin(int which)
 {
-    if (!R.targets) make_targets(); /* (let go while hidden: made again for the first frame back) */
+    if (!R.targets && !make_targets()) { /* (let go while hidden: made again for the first frame back) */
+        R.drawing = -1;
+        return;
+    }
     R.drawing = which;
     R.drawn[which]++;
     bind_target(&R.backdrop[which]);
@@ -795,19 +888,20 @@ void r_use_backdrop(int which) { R.used = which; }
 
 /* one full-target blur pass; FBO textures are bottom-up, hence the flipped v. The clear first tells a
  * tiled GPU (the C3's Mali) it needn't load what the target held: the pass covers all of it. */
-static void blur_pass(const Prog *p, const Target *src, const Target *dst)
+static void blur_pass(Prog *p, const Target *src, const Target *dst)
 {
     bind_target(dst);
     gl.Clear(GL_COLOR_BUFFER_BIT);
     use(p);
     bind_tex(0, src->tex);
     gl.Uniform2f(p->halfpix, 0.5f / src->w, 0.5f / src->h);
-    gl.Uniform4f(p->uv, 0, 1, 1, 0);
+    set_uv(p, 0, 1, 1, 0);
     quad(p, 0, 0, (float)R.lw, (float)R.lh);
 }
 
 void r_backdrop_end(void)
 {
+    if (!R.targets || R.drawing < 0) return;
     gl.Disable(GL_BLEND);
     blur_pass(&R.down, &R.backdrop[R.drawing], &R.d1);
     blur_pass(&R.down, &R.d1, &R.d2);
@@ -822,15 +916,15 @@ void r_backdrop_image(int blurred, Uint8 alpha, Uint8 dim)
 {
     if (!alpha) return;
     if (noting(6, NULL, (float[]){ blurred, alpha, dim, R.used }, 4)) return;
+    if (!R.targets) return;
     const Target *t = blurred ? &R.soft[R.used] : &R.backdrop[R.used];
     float k = alpha == 255 ? 1 - dim / 255.0f : 1; /* over nothing: dimmed as it's drawn, no fill over the screen */
     use(&R.tex);
     bind_tex(0, t->tex);
-    gl.Uniform4f(R.tex.uv, 0, 1, 1, 0); /* FBO textures are bottom-up */
+    set_uv(&R.tex, 0, 1, 1, 0); /* FBO textures are bottom-up */
     gl.Uniform4f(R.tex.color, k, k, k, alpha / 255.0f);
     gl.Uniform1f(R.tex.radius, 0);
     quad(&R.tex, 0, 0, (float)R.lw, (float)R.lh);
-    gl.Uniform4f(R.tex.uv, 0, 0, 1, 1);
     if (alpha < 255 && dim) r_fill(0, 0, 0, dim);
 }
 
@@ -840,6 +934,7 @@ void r_glass(const Glass *g)
     if (noting(7, NULL, (float[]){ g->x, g->y, g->w, g->h, g->radius, g->legible, g->lens, g->light_x, g->light_y, g->focus,
                                    g->alpha, g->tr, g->tg, g->tb, g->ta, g->blurred, g->dimmed, R.used }, 18))
         return;
+    if (!R.targets) return;
     use(&R.glass);
     bind_tex(1, R.soft[R.used].tex);
     bind_tex(0, R.backdrop[R.used].tex);

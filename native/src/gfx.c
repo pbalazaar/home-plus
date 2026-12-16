@@ -482,15 +482,19 @@ static void reverse(int *a, int n)
 }
 
 /* reverses each run of characters matching want, with the neutrals inside it;
- * keep_numbers: numbers inside a run still read left to right */
-static void reverse_runs(int *c, int n, int (*want)(int), int keep_numbers)
+ * keep_numbers: numbers inside a run still read left to right. Returns 1 when any run was reversed. */
+static int reverse_runs(int *c, int n, int (*want)(int), int keep_numbers)
 {
+    int changed = 0;
     for (int i = 0; i < n; i++) {
         if (!want(c[i])) continue;
         int end = i;
         for (int j = i + 1; j < n && (want(c[j]) || is_neutral(c[j])); j++)
             if (want(c[j])) end = j;
-        reverse(c + i, end - i + 1);
+        if (end > i) {
+            reverse(c + i, end - i + 1);
+            changed = 1;
+        }
         for (int k = i; keep_numbers && k <= end; k++) {
             int e = k;
             while (e <= end && is_digit(c[e])) e++;
@@ -499,22 +503,21 @@ static void reverse_runs(int *c, int n, int (*want)(int), int keep_numbers)
         }
         i = end;
     }
+    return changed;
 }
 
 static int is_ltr_word(int c) { return !is_rtl(c) && (!is_neutral(c) || is_digit(c)); }
 
-static void visual_order(int *c, int n)
+static int visual_order(int *c, int n)
 {
     int first = 0; /* the line's direction: its first strong character */
     for (int i = 0; i < n && !first; i++)
         if (is_rtl(c[i])) first = 'R';
         else if (!is_neutral(c[i])) first = 'L';
-    if (first != 'R') {
-        reverse_runs(c, n, is_rtl, 1);
-    } else {
-        reverse(c, n);
-        reverse_runs(c, n, is_ltr_word, 0); /* Latin words and numbers read left to right */
-    }
+    if (first != 'R') return reverse_runs(c, n, is_rtl, 1);
+    reverse(c, n);
+    reverse_runs(c, n, is_ltr_word, 0); /* Latin words and numbers read left to right */
+    return 1;
 }
 
 /* ---- layout */
@@ -530,10 +533,10 @@ typedef struct {
 /* Picks each character's font and fills pos[0..n] with pen positions (pos[n] = width). */
 static float layout_line(Font *f, float px, const int *cps, int n, Glyph *gl, float *pos)
 {
-    float pen = 0;
+    float pen = 0, base_scale = stbtt_ScaleForMappingEmToPixels(&f->info, px);
     for (int i = 0; i < n; i++) {
         gl[i].f = font_for(f, cps[i], &gl[i].g);
-        gl[i].scale = stbtt_ScaleForMappingEmToPixels(&gl[i].f->info, px);
+        gl[i].scale = gl[i].f == f ? base_scale : stbtt_ScaleForMappingEmToPixels(&gl[i].f->info, px);
     }
     for (int i = 0; i < n; i++) {
         int adv, lsb;
@@ -611,6 +614,11 @@ static void line_of(const char *from, const char *end, char *line, size_t cap, i
 
 const char *text_wrap(Font *f, float px, int w, const char *from, char *line, size_t cap, int last)
 {
+    if (!cap) return from;
+    if (cap <= 4) {
+        line[0] = 0;
+        return from;
+    }
     while (*from == ' ') from++;
     const char *best = NULL, *first = NULL;
     int prev = 0;
@@ -692,18 +700,23 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
     static Glyph gl[MAX_CPS + 1];
     static float pos[MAX_CPS + 2];
     int m = shape(src, n, cps);
-    int cut = max_w > 0 && layout_line(f, px, cps, m, gl, pos) > max_w;
-    if (cut) {
-        while (n > 1) {
-            n--;
-            src[n - 1] = 0x2026;
-            m = shape(src, n, cps);
-            if (layout_line(f, px, cps, m, gl, pos) <= max_w) break;
+    int cut = 0;
+    if (max_w > 0) {
+        cut = layout_line(f, px, cps, m, gl, pos) > max_w;
+        if (cut) {
+            while (n > 1) {
+                n--;
+                src[n - 1] = 0x2026;
+                m = shape(src, n, cps);
+                if (layout_line(f, px, cps, m, gl, pos) <= max_w) break;
+            }
         }
+        if (!note_held) note_place(f, px, max_w, 0, cut, utf8);
+        if (visual_order(cps, m)) layout_line(f, px, cps, m, gl, pos);
+    } else {
+        visual_order(cps, m);
+        layout_line(f, px, cps, m, gl, pos);
     }
-    if (max_w > 0 && !note_held) note_place(f, px, max_w, 0, cut, utf8);
-    visual_order(cps, m);
-    layout_line(f, px, cps, m, gl, pos);
 
     /* the line box fits every font used */
     int asc, desc, gap;
@@ -719,6 +732,14 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
     int h = (int)ceilf(top - bottom) + 4;
     int baseline = (int)roundf(top) + 2;
     unsigned char *cov = calloc((size_t)w * h, 1);
+    unsigned char *rgba = cov ? malloc((size_t)w * h * 4) : NULL;
+    if (!cov || !rgba) {
+        free(cov);
+        free(rgba);
+        return NULL;
+    }
+    unsigned char stack_g[4096], *heap_g = NULL;
+    size_t heap_cap = 0;
     for (int i = 0; i < m; i++) {
         float x = pos[i] + 1;
         int ix = (int)floorf(x);
@@ -727,7 +748,17 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
         stbtt_GetGlyphBitmapBoxSubpixel(info, gl[i].g, gl[i].scale, gl[i].scale, x - ix, 0, &x0, &y0, &x1, &y1);
         int gw = x1 - x0, gh = y1 - y0;
         if (gw <= 0 || gh <= 0) continue;
-        unsigned char *g = malloc((size_t)gw * gh);
+        size_t need = (size_t)gw * gh;
+        unsigned char *g = stack_g;
+        if (need > sizeof stack_g) {
+            if (need > heap_cap) {
+                unsigned char *grown = realloc(heap_g, need);
+                if (!grown) continue;
+                heap_g = grown;
+                heap_cap = need;
+            }
+            g = heap_g;
+        }
         stbtt_MakeGlyphBitmapSubpixel(info, g, gw, gh, gw, gl[i].scale, gl[i].scale, x - ix, 0, gl[i].g);
         for (int yy = 0; yy < gh; yy++) {
             int ty = baseline + y0 + yy;
@@ -739,10 +770,9 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
                 cov[ty * w + tx] = v > 255 ? 255 : (unsigned char)v;
             }
         }
-        free(g);
     }
+    free(heap_g);
 
-    unsigned char *rgba = malloc((size_t)w * h * 4);
     for (int i = 0; i < w * h; i++) {
         rgba[i * 4 + 0] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = 255;
         rgba[i * 4 + 3] = cov[i];

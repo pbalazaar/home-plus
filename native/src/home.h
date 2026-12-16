@@ -272,7 +272,8 @@ typedef struct {
 
     App apps[MAX_APPS];
     int napps, generation; /* generation: bumps when the app list is rebuilt */
-    char apps_sig[4096];
+    Uint64 apps_sig;
+    int apps_sig_n;
     int items[MAX_APPS + 1], nitems; /* indices into apps; -1 = "Hidden" tile */
 
     char order[MAX_APPS][ID_LEN];
@@ -534,6 +535,7 @@ enum {
 
 static inline float approach(float *v, float target, float speed, float dt, int *moving)
 {
+    if (*v == target) return *v;
     float d = target - *v;
     if (fabsf(d) < 0.0005f) {
         *v = target;
@@ -548,6 +550,7 @@ static inline float approach(float *v, float target, float speed, float dt, int 
  * seconds, damping 1 settles without overshoot, below 1 bounces a little. */
 static inline void spring(float *x, float *v, float target, float response, float damping, float dt, int *moving)
 {
+    if (*x == target && *v == 0) return;
     if (S.reduce_motion && damping < 1) damping = 1; /* Reduce Motion: settle without overshoot */
     float k = 2 * (float)M_PI / response, c = 4 * (float)M_PI * damping / response;
     k *= k;
@@ -694,6 +697,7 @@ void cc_list_texts(void);
 void cc_list_open(int which);
 void cc_list_key(SDL_Keycode k);
 void cc_list_ok(void);
+int cc_list_pointer(int mx, int my, int apply);
 void draw_cc_list(float a, float in);
 void draw_cc_gallery(float a, float in);
 
