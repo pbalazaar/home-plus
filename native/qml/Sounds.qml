@@ -13,9 +13,9 @@ Item {
     // as sound.c: 7 dB down when moves come 90 ms or less apart, nothing from 350 ms, a line in dB between
     function softer(dt) { return dt >= 350 ? 1 : Math.pow(10, -7 * Math.min(1, (350 - dt) / 260) / 20); }
     function tick(large) {
-        var now = Date.now(), dt = now - moved;
+        var now = Date.now(), dt = Math.max(0, now - moved);
         moved = now;
-        if (now - last < 60) return;
+        if (now >= last && now - last < 60) return;
         last = now;
         var s = large ? largeTick : tickSound;
         s.volume = softer(dt);

@@ -370,3 +370,19 @@ test('blank boot waits for Active rather than dropping startup while the panel i
     assert.equal(t.model.foreground, APP);
   } finally { clearTimeout(timer); t.close(); }
 });
+
+test('startup replaces a pre-created symlink marker instead of skipping boot launch', {
+  skip: process.platform === 'win32' && 'needs POSIX symlinks'
+}, async () => {
+  const t = fixture();
+  try {
+    const cfg = t.readConfig(); cfg.startupEnabled = true; t.writeConfig(cfg);
+    t.model.foreground = 'com.webos.app.hdmi2';
+    const marker = path.join(t.dir, 'runtime', 'homeplus-startup-requested');
+    fs.symlinkSync(path.join(t.dir, 'does-not-exist'), marker);
+    assert.deepEqual(await t.home.startup(), { launched: true });
+    assert.equal(t.model.foreground, APP);
+    assert.equal(fs.lstatSync(marker).isFile(), true, 'marker replaced with regular file');
+    assert.deepEqual(await t.home.startup(), { launched: false }, 'second startup call still skipped once claimed');
+  } finally { t.close(); }
+});

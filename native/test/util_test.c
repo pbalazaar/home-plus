@@ -7,7 +7,8 @@
 
 /* what util.c's other helpers reach for, not needed here */
 State S;
-Uint32 SDL_GetTicks(void) { return 0; }
+static Uint32 fake_ticks;
+Uint32 SDL_GetTicks(void) { return fake_ticks; }
 void net_post(const char *path, const char *body, int tag) {}
 void r_tex_free(Tex **t) {}
 Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int *out_h) { return NULL; }
@@ -39,6 +40,18 @@ static void fmt(size_t cap, const char *text, const char *want)
     }
 }
 
+/* text_truncate_chars into cap bytes with max_chars gives want */
+static void trunc_check(size_t cap, int max_chars, const char *text, const char *want)
+{
+    char buf[128];
+    memset(buf, 'x', sizeof buf);
+    text_truncate_chars(text, buf, cap, max_chars);
+    if (strcmp(buf, want)) {
+        failures++;
+        printf("  FAIL: trunc(%zu, %d, \"%s\") = \"%s\", want \"%s\"\n", cap, max_chars, text, buf, want);
+    }
+}
+
 int main(void)
 {
     /* text_fmt: a text cut short ends before a character it would cut in two */
@@ -50,6 +63,18 @@ int main(void)
     fmt(7, "\xE8\xAE\xBE\xE7\xBD\xAE\xE7\x94\xB5", "\xE8\xAE\xBE\xE7\xBD\xAE"); /* in 6: "设置", whole */
     fmt(3, "a\xF0\x9F\x93\xBA", "a");                                       /* a four-byte one */
     fmt(1, "abc", "");
+
+    /* text_truncate_chars: word-boundary + UTF-8 cap with ellipsis only when cut */
+    trunc_check(64, 20, "Short synopsis.", "Short synopsis.");
+    trunc_check(64, 15, "Short synopsis.   ", "Short synopsis.");
+    trunc_check(64, 24, "  First line.\n\nSecond line. ", "First line. Second line.");
+    trunc_check(64, 10, "one two three four", "one two\xE2\x80\xA6");
+    trunc_check(64, 13, "one two three four", "one two three\xE2\x80\xA6");
+    trunc_check(64, 13, "hello, world, more words", "hello, world\xE2\x80\xA6");
+    trunc_check(64, 3, "\xE8\xAE\xBE\xE7\xBD\xAE\xE5\x9C\xA8\xE7\x94\xB5\xE8\xA7\x86", "\xE8\xAE\xBE\xE7\xBD\xAE\xE5\x9C\xA8\xE2\x80\xA6"); /* 设置在电视 -> 设置在… */
+    trunc_check(10, 50, "abcdefghijk", "abcdef\xE2\x80\xA6");
+    trunc_check(9, 50, "a\xE8\xAE\xBE\xE7\xBD\xAE\xE7\x94\xB5", "a\xE8\xAE\xBE\xE2\x80\xA6"); /* buffer cut between UTF-8 chars */
+    trunc_check(4, 10, "abcdef", "");
     /* by name, as the store's builds differ */
     check("io.strem.tv", "Stremio", SRC_STREMIO);
     check(STREMIO_ORIGIN_APP, "Stremio Origin", SRC_STREMIO); /* (Homebrew Channel's: its Top Shelf is Stremio's too) */
@@ -70,6 +95,47 @@ int main(void)
     check("com.example.assembly", "Assembly", SRC_NONE); /* (not "emby") */
     if (!media_source(NULL)) printf("ok: no app, no source\n");
     else failures++;
+
+    /* parse_hex: strict 6 hex digits */
+    Uint8 rgb[3] = { 0 };
+    if (!parse_hex("#12aBcF", rgb) || rgb[0] != 0x12 || rgb[1] != 0xab || rgb[2] != 0xcf) {
+        printf("  FAIL: valid hex #12aBcF rejected\n");
+        failures++;
+    }
+    if (parse_hex("#123zzz", rgb) || parse_hex("#+12345", rgb) || parse_hex("#12345", rgb) || parse_hex("1234567", rgb)) {
+        printf("  FAIL: invalid hex accepted\n");
+        failures++;
+    }
+
+    /* toast_on: wraparound-safe across 2^32 ms uptime */
+    Tex dummy_tex = { 1, 10, 10, 1 };
+    S.toast_tex = &dummy_tex;
+    fake_ticks = 0xFFFFFFF0u;
+    S.toast_until = fake_ticks + 1000u; /* wraps past 0 */
+    if (!toast_on()) { printf("  FAIL: toast_on failed across wraparound\n"); failures++; }
+    fake_ticks = 0x00000100u;
+    if (!toast_on()) { printf("  FAIL: toast_on failed just after wraparound\n"); failures++; }
+    fake_ticks = 0x00000400u;
+    if (toast_on()) { printf("  FAIL: toast_on stayed on after expiry\n"); failures++; }
+    fake_ticks = 0x80000100u;
+    S.toast_until = fake_ticks; /* cancelled toast */
+    if (toast_on()) { printf("  FAIL: cancelled toast stayed on past 2^31 ms\n"); failures++; }
+    S.toast_tex = NULL;
+
+    /* spring/approach fast-path on already-settled values */
+    float sx = 1.0f, sv = 0.0f, av = 0.5f;
+    int moving = 0;
+    spring(&sx, &sv, 1.0f, 0.35f, 0.7f, 0.016f, &moving);
+    approach(&av, 0.5f, 10.0f, 0.016f, &moving);
+    if (moving || sx != 1.0f || sv != 0.0f || av != 0.5f) {
+        printf("  FAIL: settled spring/approach marked moving\n");
+        failures++;
+    }
+    spring(&sx, &sv, 0.0f, 0.35f, 0.7f, 0.016f, &moving);
+    if (!moving || sx == 1.0f) {
+        printf("  FAIL: active spring did not advance\n");
+        failures++;
+    }
 
     printf(failures ? "util: %d failed\n" : "util: all passed\n", failures);
     return failures != 0;

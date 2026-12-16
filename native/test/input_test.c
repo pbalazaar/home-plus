@@ -9,6 +9,39 @@ void setup_retry_now(void) {}
 void perf_check(void) {}
 void perf_back(void) {}
 void origin_back(void) {}
+void perf_memory(const char *when) { (void)when; }
+void sw_reset(void) {}
+void snd_suspend(void) {}
+int snd_active(void) { return 0; }
+void shelf_load(void) {}
+int shelf_jump(void) { return 0; }
+void r_tex_free(Tex **t) { if (t) *t = NULL; }
+int pic_rail(int i) { (void)i; return 0; }
+App *item_app(int item) { (void)item; return NULL; }
+void sw_key(SDL_Keycode k) { (void)k; }
+int origin_key(SDL_Keycode k, int digit) { (void)k; (void)digit; return 0; }
+int settings_keydown(SDL_Keycode k) { (void)k; return 0; }
+void icon_tint_set(int i) { (void)i; }
+void snd_play(int which, float x) { (void)which; (void)x; }
+void updates_keep(void) {}
+void language_offer_answer(int use) { (void)use; }
+void keys_close(void) {}
+void settings_page(int page, int index) { (void)page; (void)index; }
+void sheet_dismiss(void) {}
+void cc_list_key(SDL_Keycode k) { (void)k; }
+void cc_move(int dx, int dy) { (void)dx; (void)dy; }
+void cc_save(void) {}
+void cc_pack(void) {}
+void cc_close(void) {}
+int cc_rect(int i, float *x, float *y, float *w, float *h) { (void)i; (void)x; (void)y; (void)w; (void)h; return 0; }
+void sw_open(void) {}
+void open_settings_sheet(void) {}
+void open_app_sheet(void) {}
+void save_layout(void) {}
+void move_item_to(int to) { (void)to; }
+int rail_active(void) { return 0; }
+void rail_focus(int i) { (void)i; }
+void log_remote(const char *fmt, ...) { (void)fmt; }
 
 #ifdef INPUT_WEBOS_CURSOR
 static int visible = 1;
@@ -114,6 +147,52 @@ int main(void)
     cursor_set(0); S.cursor_up = 0;
     check(!pointer_moved(1064, 618), "thirty pixels after an arrow still leave keys in charge");
     check(pointer_moved(1080, 600), "forty pixels restore pointing after an arrow too");
+
+    /* go_offscreen clears held OK / pointer press state; arrow/Back key clears held OK */
+    memset(&S, 0, sizeof S);
+    S.ok_down = SDL_GetTicks() | 1;
+    S.ok_long = 1;
+    S.ptr_press = 1;
+    S.ptr_dismiss = 1;
+    go_offscreen();
+    check(!S.ok_down && !S.ok_long && !S.ptr_press && !S.ptr_dismiss, "go_offscreen clears held OK and pointer press state");
+
+    memset(&S, 0, sizeof S);
+    S.ok_down = SDL_GetTicks() | 1;
+    S.ok_long = 0;
+    SDL_KeyboardEvent ke = { 0 };
+    ke.keysym.sym = SDLK_RIGHT;
+    on_key_down(&ke);
+    check(!S.ok_down && !S.ok_long, "arrow key cancels held OK so long-press does not fire on next tile");
+
+    /* next_wake_ms includes Recents empty auto-close, launch timeout, and respects orbit_off / onboarded */
+    memset(&S, 0, sizeof S);
+    S.setup = SETUP_DONE;
+    S.onboarded = 1;
+    S.last_input = SDL_GetTicks();
+    S.orbit_off = 1;
+    S.recents.open = 1;
+    S.recents.empty_at = SDL_GetTicks() | 1;
+    int w_empty = next_wake_ms();
+    check(w_empty >= 0 && w_empty <= 520, "next_wake_ms wakes within 500 ms for empty Recents auto-close");
+
+    memset(&S, 0, sizeof S);
+    S.setup = SETUP_DONE;
+    S.onboarded = 1;
+    S.last_input = SDL_GetTicks();
+    S.launching = 1;
+    S.launch_at = SDL_GetTicks();
+    int w_launch = next_wake_ms();
+    check(w_launch >= 0 && w_launch <= 10100, "next_wake_ms wakes for 10 s launch timeout");
+
+    memset(&S, 0, sizeof S);
+    S.setup = SETUP_DONE;
+    S.onboarded = 0; /* not onboarded yet: stale updates_poll must not force 0 ms busy-loop */
+    S.last_input = SDL_GetTicks();
+    S.updates_poll = SDL_GetTicks() - 1000;
+    int w_unonboarded = next_wake_ms();
+    check(w_unonboarded > 0, "next_wake_ms ignores updates_poll before onboarding");
+
     SDL_Quit();
     printf(failures ? "input: %d failed\n" : "input: all passed\n", failures);
     return failures != 0;

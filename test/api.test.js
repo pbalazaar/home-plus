@@ -69,6 +69,8 @@ test('api: web pages and other hosts are turned away, even with the token', asyn
   assert.equal((await call('GET', '/api/apps', { headers: { Origin: 'http://example.com' } })).status, 403);
   assert.equal((await call('GET', '/api/status', { auth: false, headers: { Origin: 'http://example.com' } })).status, 403);
   assert.equal((await call('GET', '/api/apps', { headers: { Host: 'evil.example.com' } })).status, 403, 'DNS rebinding');
+  assert.equal((await call('GET', '/api/status', { auth: false, headers: { Host: 'evil.example.com' } })).status, 403, 'DNS rebinding on /api/status');
+  assert.equal((await call('POST', '/api/restart', { auth: false, headers: { Host: 'evil.example.com' } })).status, 403, 'DNS rebinding on /api/restart');
 });
 
 test('api: Continue Watching from Stremio, with every account\'s state for Settings', async () => {
@@ -382,4 +384,39 @@ test('api: choosing LG default Home removes the Home+ binding but preserves star
   assert.equal(r.json.mode, 'off');
   assert.equal(r.json.startupEnabled, true);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { 241: other });
+});
+
+test('api: persisted key-token works immediately at startup and readBody preserves split UTF-8 chunks', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-api-keytok-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  fs.mkdirSync(path.join(d, 'config'), { recursive: true });
+  const keyTok = '0123456789abcdef0123456789abcdef0123456789abcdef';
+  fs.writeFileSync(path.join(d, 'config', 'key-token'), keyTok);
+  const s = await startService(d, {
+    HOMEPLUS_PREVIEW_FOREGROUND: 'com.github.pbalazaar.homeplus'
+  });
+  try {
+    // Immediate POST /api/key using persisted key-token before the 1.5s homeModeTimer fires
+    const r = await s.call('POST', '/api/key', { auth: false, headers: { 'X-Homeplus-Token': keyTok }, body: { key: 'settings' } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, { opened: 'controlCenter' });
+
+    // Multi-byte UTF-8 character ("é" = 0xc3 0xa9) split across TCP chunks in POST /api/log
+    const payload = Buffer.from(JSON.stringify({ message: 'café' }), 'utf8');
+    const splitAt = payload.indexOf(0xc3) + 1;
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1', port: s.port, path: '/api/log', method: 'POST',
+        headers: { 'X-Homeplus-Token': s.token, 'Content-Type': 'application/json', 'Content-Length': payload.length }
+      }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+      req.on('error', reject);
+      req.write(payload.slice(0, splitAt));
+      setTimeout(() => req.end(payload.slice(splitAt)), 20);
+    });
+    assert.equal(status, 200);
+    await until(() => fs.readFileSync(path.join(d, 'service.log'), 'utf8').includes('native: café'), 2000, 'UTF-8 log line');
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

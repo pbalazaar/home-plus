@@ -17,6 +17,7 @@ Item {
     property int index: 0
     property int first: 0          // the row at the top of the list
     property var changes: []       // what's been pressed and not yet answered: the first is on its way
+    property int openings: 0       // an answer to an older opening is let be
     property string problem: ""    // a change that didn't work says so in the hint's place
     property alias rowItems: rowRepeater
 
@@ -39,7 +40,7 @@ Item {
     readonly property int step: splitRow + splitGap
 
     readonly property var page: pages[cat] || ({ id: "", name: "", about: "", body: "", rows: [] })
-    readonly property var rows: page.rows
+    readonly property var rows: page.rows || []
     readonly property var row: rows[index] || ({})
     readonly property string hint: side ? view.tr("OK or → opens  ·  Back closes Settings")
         : row.kind === "step" ? view.tr("← → change  ·  Back returns to the list")
@@ -62,14 +63,16 @@ Item {
 
     // Settings, on the list of pages, or with the focus in page `to`
     function open(to) {
+        var mine = ++openings;
+        changes = [];
         view.host.call("settings", {}, function (a) {
-            if (view.closing) return;
-            if (a.returnValue === false) {
+            if (mine !== openings || view.closing || (view.listKind && view.listKind !== 4)) return;
+            if (a.returnValue === false || !a.pages || !a.pages.length) {
                 view.problem = view.tr("The TV didn’t do that");
                 return;
             }
             pages = a.pages;
-            view.follow(a.prefs, a.frame);
+            if (a.prefs) view.follow(a.prefs, a.frame);
             problem = "";
             showPage(Math.max(0, pageOf(to)));
             if (pageOf(to) >= 0) enter();
@@ -89,9 +92,10 @@ Item {
 
     // the pages again: on the same row, if it's still there (a look's choice comes and goes)
     function load(a) {
+        if (!a || !a.pages) return;
         var was = page.id, at = row.id;
         pages = a.pages;
-        view.follow(a.prefs, a.frame);
+        if (a.prefs) view.follow(a.prefs, a.frame);
         cat = Math.max(0, pageOf(was));
         index = rowOf(at) >= 0 ? rowOf(at) : Math.max(0, Math.min(index, rows.length - 1));
         keep();
@@ -106,11 +110,16 @@ Item {
     }
 
     function sendChange() {
-        var c = changes[0];
+        if (!changes.length) return;
+        var c = changes[0], mine = openings;
         view.host.call("settings", { row: c.row, dir: c.dir }, function (a) {
+            if (mine !== openings || view.closing) {
+                if (view.closing) changes = [];
+                return;
+            }
             changes.shift();
-            if (a.returnValue === false) problem = view.tr("The TV didn’t do that"); // (as it was: nothing has changed)
-            else if (c.closes) return view.close(); // (what it opened is under the panel; what's still to send goes with it)
+            if (a.returnValue === false || (!c.closes && !a.pages)) problem = view.tr("The TV didn’t do that"); // (as it was: nothing has changed)
+            else if (c.closes) { changes = []; view.close(); return; } // (what it opened is under the panel; what's still to send goes with it)
             else load(a);
             if (changes.length) sendChange();
         });
@@ -135,6 +144,7 @@ Item {
 
     // from the list into the page on show (App Tiles: on the look that's on)
     function enter() {
+        if (!rows.length) return;
         var on = 0;
         for (var i = 0; i < rows.length; i++) if (rows[i].kind === "check" && rows[i].on) on = i;
         side = false;
@@ -148,19 +158,26 @@ Item {
             if (dy && cat + dy >= 0 && cat + dy < pages.length) {
                 showPage(cat + dy);
                 view.tick();
-            } else if (dx > 0) {
+            } else if (dx > 0 && rows.length) {
                 enter();
+                view.tick();
             }
         } else if (dy) {
             var to = Math.max(0, Math.min(rows.length - 1, index + dy));
             if (to !== index) view.tick();
             index = to;
             keep();
-        } else if (row.kind === "step" || row.kind === "tint") {
+        } else if (row.kind === "step") {
             view.tick();
             change(row, dx);
+        } else if (row.kind === "tint") {
+            if (row.colours && row.on + dx >= 0 && row.on + dx < row.colours.length) {
+                view.tick();
+                change(row, dx);
+            }
         } else if (dx < 0) {
             side = true;
+            view.tick();
         }
     }
 
@@ -189,7 +206,7 @@ Item {
         anchors.fill: parent
         color: "black"
         opacity: 80 / 255 * panel.t
-        MouseArea { anchors.fill: parent; hoverEnabled: true } // clicks behind it do nothing
+        MouseArea { anchors.fill: parent; hoverEnabled: true; enabled: panel.view.listKind === 4 && !panel.view.closing } // clicks behind it do nothing
     }
 
     Item {
@@ -218,6 +235,8 @@ Item {
             id: title
             x: panel.pad + 24
             y: panel.pad
+            width: Math.min(implicitWidth, panel.splitSide - panel.pad - 40)
+            elide: Text.ElideRight
             text: panel.view.tr("Settings")
             color: "white"
             opacity: panel.view.textStatic / 255
@@ -276,7 +295,7 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: !panel.view.sheet && !panel.view.closing
+                    enabled: panel.view.listKind === 4 && !panel.view.sheet && !panel.view.closing
                     onPositionChanged: if (panel.view.pointerMoved(parent, mouse.x, mouse.y) && (!panel.side || panel.cat !== index)) panel.showPage(index)
                     onClicked: { panel.showPage(index); panel.view.ok(); }
                 }
@@ -290,6 +309,8 @@ Item {
             id: pageName
             x: pane.x
             y: panel.pad
+            width: Math.min(pane.width, 900)
+            elide: Text.ElideRight
             text: panel.page.name
             color: "white"
             opacity: panel.view.textStatic / 255
@@ -301,6 +322,8 @@ Item {
             id: pageAbout
             x: pane.x
             y: pageName.y + pageName.height + 8
+            width: Math.min(pane.width, 1000)
+            elide: Text.ElideRight
             text: panel.page.about
             color: "white"
             opacity: panel.view.textSecondary / 255
@@ -333,7 +356,7 @@ Item {
             x: panel.splitSide + panel.pad
             y: panel.listTop
             width: parent.width - panel.pad - x
-            height: panel.shown * panel.step - panel.splitGap
+            height: Math.max(0, panel.shown * panel.step - panel.splitGap)
 
             Repeater {
                 id: rowRepeater
@@ -358,7 +381,7 @@ Item {
                     // where what's on its right begins (a tick, the colours, its value and arrows): its name and the line
                     // under it end 24 px before that, as Home+'s (settings.c: row_room)
                     property real ends: checkMark.visible ? checkMark.x
-                        : r.kind === "tint" ? width - 36 - panel.swatchD - (r.colours.length - 1) * panel.swatchPitch - 6
+                        : r.kind === "tint" && r.colours && r.colours.length ? width - 36 - panel.swatchD - (r.colours.length - 1) * panel.swatchPitch - 6
                         : backArrow.visible ? backArrow.x : value.visible ? value.x : forward.visible ? forward.x : width - 36
 
                     y: ry
@@ -423,14 +446,14 @@ Item {
                         font.pixelSize: panel.view.sheetButtonPx
                     }
                     Repeater { // the colours, the one that's on ringed in the label's colour
-                        model: rowItem.r.kind === "tint" ? rowItem.r.colours.length : 0
+                        model: rowItem.r.kind === "tint" && rowItem.r.colours ? rowItem.r.colours.length : 0
                         delegate: Rectangle {
-                            x: rowItem.width - 36 - panel.swatchD - (rowItem.r.colours.length - 1 - index) * panel.swatchPitch
+                            x: rowItem.width - 36 - panel.swatchD - ((rowItem.r.colours ? rowItem.r.colours.length : 0) - 1 - index) * panel.swatchPitch
                             anchors.verticalCenter: parent.verticalCenter
                             width: panel.swatchD
                             height: width
                             radius: width / 2
-                            color: rowItem.r.colours[index]
+                            color: (rowItem.r.colours && rowItem.r.colours[index]) || "transparent"
                             Rectangle {
                                 visible: index === rowItem.r.on
                                 anchors.centerIn: parent
@@ -463,6 +486,8 @@ Item {
                         anchors.right: forward.visible ? forward.left : parent.right
                         anchors.rightMargin: rowItem.stepper ? 16 : rowItem.chevron ? 14 : 36
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, 380)
+                        elide: Text.ElideRight
                         text: rowItem.r.value || ""
                         color: rowItem.f ? "#58585e" : "white"
                         opacity: rowItem.f ? 1 : panel.view.textTertiary / 255
@@ -485,11 +510,12 @@ Item {
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: rowItem.k > 0.4 && !panel.view.sheet && !panel.view.closing
+                        enabled: panel.view.listKind === 4 && rowItem.k > 0.4 && !panel.view.sheet && !panel.view.closing
                         onPositionChanged: {
                             if (!panel.view.pointerMoved(parent, mouse.x, mouse.y)) return;
                             panel.side = false;
                             panel.index = index;
+                            panel.keep();
                         }
                         onClicked: { panel.side = false; panel.index = index; panel.view.ok(); }
                     }
@@ -500,6 +526,8 @@ Item {
             id: hintText
             x: pane.x
             y: parent.height - panel.pad - height
+            width: pane.width
+            elide: Text.ElideRight
             text: panel.problem || panel.hint
             color: "white"
             opacity: (panel.problem ? panel.view.textStatic : panel.view.textTertiary) / 255

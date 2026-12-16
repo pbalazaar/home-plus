@@ -329,6 +329,7 @@ void cc_save(void)
 static void cc_move_picked(int dx, int dy)
 {
     int i = S.cc.picked, to = i + dx;
+    if (i < 0 || i >= S.cc.n) return;
     if (dy) {
         const CCItem *c = &S.cc.it[i];
         int row = dy > 0 ? c->row + c->h : c->row - 1, best = -1;
@@ -678,7 +679,19 @@ void input_key(void)
         return;
     }
     int was_open = S.cc.open;
-    if (!was_open) settings_key(); /* opens the Control Center, as the Settings key does */
+    if (!was_open) {
+        settings_key(); /* opens the Control Center, as the Settings key does */
+    } else {
+        if (S.sheet.open) sheet_dismiss();
+        if (S.cc.picked >= 0) {
+            S.cc.picked = -1;
+            cc_save();
+        }
+        if (S.cc.editing) {
+            S.cc.editing = 0;
+            cc_pack();
+        }
+    }
     cc_list_open(2);
     S.cc.list_only = !was_open;
 }

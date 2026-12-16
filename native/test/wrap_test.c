@@ -7,9 +7,11 @@
 #include <stdio.h>
 #include <string.h>
 
+static int render_calls;
 Tex *r_tex(const unsigned char *rgba, int w, int h) /* (the text is laid out, and drawn nowhere) */
 {
     (void)rgba, (void)w, (void)h;
+    render_calls++;
     return NULL;
 }
 
@@ -79,6 +81,27 @@ int main(int argc, char **argv)
     font_prefer_tc(1);
     expect(text_width(f, px, "\xE8\xA8\xAD\xE5\xAE\x9A") > 0, "Traditional Chinese preference measures text"); /* 設定 */
     font_prefer_tc(0);
+
+    /* tiny buffer cap <= 4 does not underflow or crash */
+    char tiny[4] = "xyz";
+    next = text_wrap(f, px, 200, "hello world", tiny, sizeof tiny, 1);
+    expect(tiny[0] == 0 && !strcmp(next, "hello world"), "cap <= 4 returns cleanly without underflow");
+
+    /* text_render width matches text_width for LTR, RTL, mixed, and truncated strings */
+    int rw = 0, rh = 0;
+    int tw = text_width(f, px, "Hello World");
+    render_calls = 0;
+    text_render(f, px, "Hello World", 0, &rw, &rh);
+    expect(render_calls == 1 && rw == tw && rh > 0, "LTR text_render width matches text_width");
+    rw = rh = 0;
+    text_render(f, px, "Hello World", tw + 10, &rw, &rh);
+    expect(rw == tw && rh > 0, "LTR text_render with max_w skips redundant layout identically");
+    rw = rh = 0;
+    text_render(f, px, "Hello World", tw / 2, &rw, &rh);
+    expect(rw > 0 && rw <= tw / 2 + 4 && rh > 0, "truncated text_render respects max_w");
+    rw = rh = 0;
+    text_render(f, px, "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D 123", 400, &rw, &rh); /* שלום 123 */
+    expect(rw > 0 && rh > 0, "RTL + digits text_render lays out cleanly");
 
     font_free(f);
     printf(failures ? "wrap: %d failed\n" : "wrap: all passed\n", failures);

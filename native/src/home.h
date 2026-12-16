@@ -61,7 +61,7 @@
 #define SKEL_MS 250                    /* a wait longer than this shows placeholders (a skeleton) */
 #define BACK_MS 700                    /* back from another app, the home screen comes into focus */
 #define MAX_DOTS 16                    /* its position, as dots */
-#define OVERVIEW_LINES 5               /* provider synopsis lines in the Top Shelf */
+#define OVERVIEW_LINES 4               /* provider synopsis lines in the Top Shelf */
 #define BAR 56                         /* the clock capsule */
 #define TOP_Y 52                       /* where tvOS 26 has it */
 #define TOP_DOT (BAR - 10)             /* its circle: Settings, where tvOS shows the profile picture */
@@ -272,7 +272,8 @@ typedef struct {
 
     App apps[MAX_APPS];
     int napps, generation; /* generation: bumps when the app list is rebuilt */
-    char apps_sig[4096];
+    Uint64 apps_sig;
+    int apps_sig_n;
     int items[MAX_APPS + 1], nitems; /* indices into apps; -1 = "Hidden" tile */
 
     char order[MAX_APPS][ID_LEN];
@@ -534,6 +535,7 @@ enum {
 
 static inline float approach(float *v, float target, float speed, float dt, int *moving)
 {
+    if (*v == target) return *v;
     float d = target - *v;
     if (fabsf(d) < 0.0005f) {
         *v = target;
@@ -548,6 +550,7 @@ static inline float approach(float *v, float target, float speed, float dt, int 
  * seconds, damping 1 settles without overshoot, below 1 bounces a little. */
 static inline void spring(float *x, float *v, float target, float response, float damping, float dt, int *moving)
 {
+    if (*x == target && *v == 0) return;
     if (S.reduce_motion && damping < 1) damping = 1; /* Reduce Motion: settle without overshoot */
     float k = 2 * (float)M_PI / response, c = 4 * (float)M_PI * damping / response;
     k *= k;
@@ -585,6 +588,7 @@ void log_remote(const char *fmt, ...);
 void toast(const char *text, int ms);
 int toast_on(void);
 int text_fmt(char *buf, size_t cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+void text_truncate_chars(const char *src, char *dst, size_t cap, int max_chars);
 void append(char *dst, size_t cap, const char *src);
 void copy_id(char *dst, const char *src);
 int parse_hex(const char *s, Uint8 out[3]);
@@ -694,6 +698,7 @@ void cc_list_texts(void);
 void cc_list_open(int which);
 void cc_list_key(SDL_Keycode k);
 void cc_list_ok(void);
+int cc_list_pointer(int mx, int my, int apply);
 void draw_cc_list(float a, float in);
 void draw_cc_gallery(float a, float in);
 

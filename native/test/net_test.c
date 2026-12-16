@@ -367,6 +367,39 @@ static void not_pictures(void)
     CHECK(n == 4, "%d of 4 gave no picture", n);
 }
 
+static void oversized_header_and_events(void)
+{
+    puts("an oversized request path fails cleanly without over-read; events thread stops promptly");
+    char big[1024];
+    memset(big, 'a', sizeof big - 1);
+    big[0] = '/';
+    big[sizeof big - 1] = 0;
+    char *body = NULL;
+    size_t len = 0;
+    int st = http_request(big, NULL, 4096, &body, &len);
+    CHECK(st == 0 && !body && len == 0, "oversized path returned status %d", st);
+    free(body);
+
+    /* verify shrunk uhd.png (3840x2160 solid 80,120,40 -> 640x360) has exact RGB/alpha */
+    net_get_image("/img/uhd.png", 95, 0, 1, 0, 640, 360, PRIO_NOW);
+    Result r;
+    int got = take(95, 8000, &r);
+    CHECK(got && r.rgba && r.w == 640 && r.h == 360, "shrunk uhd -> %dx%d (got=%d)", r.w, r.h, got);
+    if (got && r.rgba) {
+        size_t last = ((size_t)359 * 640 + 639) * 4;
+        CHECK(r.rgba[0] == 80 && r.rgba[1] == 120 && r.rgba[2] == 40 && r.rgba[3] == 255 &&
+              r.rgba[last] == 80 && r.rgba[last + 1] == 120 && r.rgba[last + 2] == 40 && r.rgba[last + 3] == 255,
+              "shrunk uhd corner rgba (%u,%u,%u,%u) / (%u,%u,%u,%u)",
+              r.rgba[0], r.rgba[1], r.rgba[2], r.rgba[3],
+              r.rgba[last], r.rgba[last + 1], r.rgba[last + 2], r.rgba[last + 3]);
+    }
+    if (got) net_result_free(&r);
+
+    /* start events_loop and ensure net_stop() joins it cleanly without hanging */
+    net_events(99);
+    SDL_Delay(50);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -401,7 +434,10 @@ int main(int argc, char **argv)
     order();
     drop_answered();
     not_pictures();
+    oversized_header_and_events();
+    Uint32 t0 = SDL_GetTicks();
     net_stop();
+    CHECK(SDL_GetTicks() - t0 < 1500, "net_stop took %u ms", SDL_GetTicks() - t0);
     printf(failures ? "net: %d failed\n" : "net: all passed\n", failures);
     return failures ? 1 : 0;
 }

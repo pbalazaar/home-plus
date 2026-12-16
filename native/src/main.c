@@ -78,10 +78,10 @@ int update(float dt)
         int turning = !S.shelf_still && S.zone == ZONE_GRID && S.nrail > 1 && !S.sheet.open && !S.recents.open && !S.moving &&
                       S.idle_stage == 0;
         if (!turning) S.rail_next = 0;
-        else if (!S.rail_next) S.rail_next = now + ROTATE_MS;
-        else if (now >= S.rail_next && rail_ready(nx)) { /* the next's pictures are in (not merely not loading: let go, they'd be waited for) */
+        else if (!S.rail_next) S.rail_next = (now + ROTATE_MS) | 1;
+        else if ((Sint32)(now - S.rail_next) >= 0 && rail_ready(nx)) { /* the next's pictures are in (not merely not loading: let go, they'd be waited for) */
             rail_focus(nx);
-            S.rail_next = now + ROTATE_MS;
+            S.rail_next = (now + ROTATE_MS) | 1;
         }
     }
     shelf_load();
@@ -108,11 +108,19 @@ int update(float dt)
     spring(&S.cc.t, &S.cc.tv, S.cc.open ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : S.cc.open ? 0.42f : 0.3f, 1.0f, dt, &anim);
     if (S.cc.marquee && S.cc.open) anim = 1; /* a long name is scrolling */
     Uint32 tick = SDL_GetTicks();
+    int cc_vis = S.cc.open || S.cc.t > 0.004f;
     for (int i = 0; i < S.cc.n; i++) {
         CCItem *c = &S.cc.it[i];
         int f = S.cc.open && S.cc.index == i && !S.cc.list;
         spring(&c->s, &c->sv, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
-        if ((c->shake && tick - c->shake < 450) || (c->flash && tick - c->flash < 1800)) anim = 1; /* a shake; a value showing */
+        if (c->shake) {
+            if (tick - c->shake < 450) { if (cc_vis) anim = 1; }
+            else c->shake = 0;
+        }
+        if (c->flash) {
+            if (tick - c->flash < 1800) { if (cc_vis) anim = 1; }
+            else c->flash = 0;
+        }
     }
     spring(&S.cc.plus_s, &S.cc.plus_v, S.cc.editing && S.cc.index == S.cc.n ? on : 0.0f, 0.35f, 0.7f, dt, &anim);
     spring(&S.cc.reset_s, &S.cc.reset_v, S.cc.editing && S.cc.index == S.cc.n + 1 ? on : 0.0f, 0.35f, 0.7f, dt, &anim);
@@ -150,17 +158,18 @@ int update(float dt)
      * a moving light (from the pointer if it moved lately), then it settles. The
      * carousel's titles count as focus only while you step through them: the Top
      * Shelf turning by itself moves nothing */
-    int layer = S.recents.open ? 2 : S.sheet.open ? 1 : 0; /* home, a sheet, the App Switcher */
+    int layer = S.recents.open ? 2 : S.sheet.open ? 1 : S.cc.open ? 3 : 0; /* home, a sheet, Recents, Control Center */
     int key = layer == 2 ? 2000000 + S.recents.index * 2 + S.recents.close_all
             : layer == 1 ? 1000000 + (S.sheet.split && S.sheet.side ? 1000 + S.sheet.cat : S.sheet.index)
+            : layer == 3 ? 3000000 + (S.cc.list ? 1000 + S.cc.list * 100 + S.cc.list_index : S.cc.index)
                          : S.zone * 100000 + S.focus * 1000 + S.top_index * 100 + (S.zone == ZONE_RAIL ? S.rail_index : 0);
     if (key != S.focus_key) {
         /* a tick when a key moved focus: not when a layer opens or closes, nor
          * when the pointer or a reset moves it */
         if (S.tick_armed && layer == S.focus_key / 1000000) snd_play(focus_tick(), focus_x());
         S.focus_key = key;
-        /* only focus landing on the home screen sways it: moving through a sheet or Recents swayed the tile
-         * under them, and redrew and blurred the scene behind them for 1.6 s a move */
+        /* only focus landing on the home screen sways it: moving through a sheet, Recents or the Control
+         * Center swayed the tile under them, and redrew and blurred the scene behind them for 1.6 s a move */
         if (!layer) S.sway_t = 0;
     }
     S.tick_armed = 0;
@@ -168,6 +177,8 @@ int update(float dt)
     if (S.ptr_at && SDL_GetTicks() - S.ptr_at < 3000) {
         bx = S.ptr_x;
         by = S.ptr_y;
+    } else if (S.ptr_at) {
+        S.ptr_at = 0;
     }
     float amp = 0;
     if (S.reduce_motion) S.sway_t = 1.6f; /* no sway, the light stays put */
@@ -219,6 +230,8 @@ static float frame_dt(int resting)
             s[j] = gaps[i];
         }
         refresh = s[N / 2];
+        if (refresh < 1.0 / 240.0) refresh = 1.0 / 240.0;
+        else if (refresh > 0.1) refresh = 0.1;
         n = floor(gap / refresh + 0.5);
     }
     last = now;
@@ -395,6 +408,9 @@ int main(int argc, char **argv)
                 else if (S.sheet.open) {
                     if (e.wheel.y < 0 && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
                     else if (e.wheel.y > 0 && S.sheet.index > 0) S.sheet.index--;
+                } else if (S.cc.open) {
+                    if (S.cc.list) cc_list_key(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP);
+                    else cc_move(0, e.wheel.y < 0 ? 1 : -1);
                 } else move_focus(0, e.wheel.y < 0 ? 1 : -1);
                 break;
             case SDL_APP_DIDENTERBACKGROUND:
@@ -434,7 +450,7 @@ int main(int argc, char **argv)
         }
 
         Uint32 now = SDL_GetTicks();
-        if (rest_ms && now - start >= rest_ms - 10000) rest_wakes++;
+        if (rest_ms && (rest_ms <= 10000 || now - start >= rest_ms - 10000)) rest_wakes++;
         if (rest_ms && now - start >= rest_ms) {
             printf("at rest: %.1f wakes/s, %.1f frames/s, drawing %u%% of the time\n", rest_wakes / 10.0, rest_frames / 10.0,
                    rest_drawing_ms / 100);
@@ -458,37 +474,49 @@ int main(int argc, char **argv)
             }
             dirty = 1;
         }
-        if (S.trakt_poll && now >= S.trakt_poll) {
+        if (S.trakt_poll && (Sint32)(now - S.trakt_poll) >= 0) {
             S.trakt_poll = 0;
             net_get_json("/api/trakt/status", TAG_TRAKT_STATUS, 0, 0);
         }
-        if (S.youtube_poll && now >= S.youtube_poll) {
+        if (S.youtube_poll && (Sint32)(now - S.youtube_poll) >= 0) {
             S.youtube_poll = 0;
             net_get_json("/api/youtube/status", TAG_YOUTUBE_STATUS, 0, 0);
         }
-        if (S.media_poll && now >= S.media_poll) {
+        if (S.media_poll && (Sint32)(now - S.media_poll) >= 0) {
             char path[48];
             S.media_poll = 0;
             snprintf(path, sizeof path, "/api/%s/status", SRC_ID[S.media_poll_src]);
             net_get_json(path, TAG_MEDIA_STATUS, 0, 0);
         }
-        if (S.setup_retry && now >= S.setup_retry) {
+        if (S.setup_retry && (Sint32)(now - S.setup_retry) >= 0) {
             S.setup_retry = 0;
             net_wake_service();
             setup_check();
         }
-        if (S.next_retry && now >= S.next_retry) {
+        if (S.next_retry && (Sint32)(now - S.next_retry) >= 0) {
             S.next_retry = 0;
             net_get_json("/api/apps", TAG_APPS, 0, 0);
             rail_request(SRC_STREMIO);
             if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
         }
         if (shot || rest_ms) homeplus_preview_input(now - start);
-        if (S.toast_tex && now < S.toast_until + 100) dirty = 1;
+        if (S.toast_tex) { /* redraw only while fading in or out, not at 60 fps while it sits still */
+            if (toast_on()) {
+                if (S.toast_t < 0.999f) dirty = 1;
+            } else if (S.toast_t > 0.004f) {
+                dirty = 1;
+            } else {
+                tex_free(&S.toast_tex);
+            }
+        }
         {
-            time_t tt = time(NULL);
-            struct tm *lt = localtime(&tt);
-            if (lt->tm_hour * 60 + lt->tm_min != S.clock_min) dirty = 1;
+            static time_t last_clock_min = -1;
+            time_t tt = time(NULL), epoch_min = tt / 60;
+            if (epoch_min != last_clock_min || S.clock_min < 0) {
+                last_clock_min = epoch_min;
+                struct tm lt;
+                if (localtime_r(&tt, &lt) && lt.tm_hour * 60 + lt.tm_min != S.clock_min) dirty = 1;
+            }
         }
         /* OLED: idle stages, and a 1 px step of the pixel orbit every minute (within +-4 px) */
         {
@@ -504,7 +532,7 @@ int main(int argc, char **argv)
                 S.orbit_k = k;
                 int still = shot || S.orbit_off; /* Settings -> Display & OLED -> Pixel Shift */
                 r_set_offset(still ? 0 : roundf(4 * sinf(k * 0.61f)), still ? 0 : roundf(4 * sinf(k * 0.37f + 1.0f)));
-                dirty = 1;
+                if (!still) dirty = 1;
             }
         }
         /* woken for what a frame does (the Top Shelf turning, its next page): draw one */
@@ -517,7 +545,7 @@ int main(int argc, char **argv)
             /* (screenshots are taken at a time: there it's the time that went by) */
             float dt = shot ? fminf((now - last) / 1000.0f, 0.1f) : frame_dt(!animating);
             if (S.settle) dt = 2, S.settle = 0; /* (springs and fades end well within 2 s) */
-            int take = shot && now >= shot_at;
+            int take = shot && (Sint32)(now - shot_at) >= 0;
             animating = render(dt, take ? shot : NULL);
             if (!animating) { /* at rest */
                 perf_rest();
@@ -525,7 +553,7 @@ int main(int argc, char **argv)
             }
             drew = 1;
             S.drawn_at = now;
-            if (rest_ms && now - start >= rest_ms - 10000) rest_frames++, rest_drawing_ms += SDL_GetTicks() - now;
+            if (rest_ms && (rest_ms <= 10000 || now - start >= rest_ms - 10000)) rest_frames++, rest_drawing_ms += SDL_GetTicks() - now;
             if (take) running = 0;
         }
         last = now;

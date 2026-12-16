@@ -333,6 +333,10 @@ int settings_keydown(SDL_Keycode k)
         return 1;
     }
     if (k != SDLK_LEFT && k != SDLK_RIGHT) return 0;
+    if (S.sheet.index < 0 || S.sheet.index >= S.sheet.n) {
+        if (k == SDLK_LEFT) settings_page(PAGE_MAIN, S.sheet.cat);
+        return 1;
+    }
     SheetItem *it = &S.sheet.it[S.sheet.index];
     if (it->swatches) return 0; /* Tinted's colours: input.c */
     if (settings_steps(it->act)) settings_step(k == SDLK_RIGHT ? 1 : -1);

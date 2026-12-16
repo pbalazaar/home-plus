@@ -54,7 +54,7 @@ void run_action(Action act, int arg, const char *id)
         cc_add(arg);
         break;
     case ACT_CC_SIZE:
-        if (S.cc.index < S.cc.n && (arg == 1 || arg == 2 || arg == 4)) {
+        if (S.cc.index >= 0 && S.cc.index < S.cc.n && (arg == 1 || arg == 2 || arg == 4)) {
             CCItem *c = &S.cc.it[S.cc.index];
             const char size[2] = { (char)arg, 0 };
             if (!cc_fit(S.cc.index, size, cc_placed())) { /* it, or one after it, would leave the grid */
@@ -69,7 +69,7 @@ void run_action(Action act, int arg, const char *id)
         }
         break;
     case ACT_CC_REMOVE:
-        if (S.cc.index < S.cc.n) {
+        if (S.cc.index >= 0 && S.cc.index < S.cc.n) {
             CCItem *c = &S.cc.it[S.cc.index];
             tex_free(&c->title);
             tex_free(&c->value);
@@ -391,6 +391,7 @@ void run_action(Action act, int arg, const char *id)
     }
     case ACT_ORBIT:
         S.orbit_off = !S.orbit_off;
+        if (S.orbit_off) r_set_offset(0, 0);
         net_post("/api/prefs", S.orbit_off ? "{\"pixelShift\":false}" : "{\"pixelShift\":true}", 0);
         settings_again();
         break;

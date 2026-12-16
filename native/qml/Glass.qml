@@ -21,11 +21,11 @@ Item {
     property real screenX: 0       // where it is on the screen, before any movement
     property real screenY: 0
     property real pic: live && !solid ? 1 : 0 // the picture, over the tint
-    Behavior on pic { NumberAnimation { duration: 240; easing.type: Easing.InOutQuad } }
+    Behavior on pic { NumberAnimation { duration: glass.solid ? 0 : 120; easing.type: Easing.OutQuad } }
 
     ShaderEffect {
         anchors.fill: parent
-        visible: glass.pic > 0
+        visible: glass.pic > 0 && width > 0 && height > 0
         opacity: glass.pic
         property variant srcA: glass.sourceA
         property variant srcB: glass.sourceB
@@ -49,7 +49,7 @@ Item {
                 return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
             }
             lowp vec3 picture(highp vec2 sp) {
-                highp vec2 uv = area.xy + (sp / box + 0.5) * area.zw;
+                highp vec2 uv = clamp(area.xy + (sp / box + 0.5) * area.zw, vec2(0.0), vec2(1.0));
                 return mix(texture2D(srcA, uv).rgb, texture2D(srcB, uv).rgb, fade) * (1.0 - dim);
             }
             lowp vec3 dimmed(lowp vec3 col) {
@@ -91,7 +91,7 @@ Item {
     }
     ShaderEffect {
         anchors.fill: parent
-        visible: glass.pic < 1
+        visible: glass.pic < 1 && width > 0 && height > 0
         property real radius: Math.min(glass.radius, Math.min(width, height) / 2)
         property size box: Qt.size(width, height)
         fragmentShader: "

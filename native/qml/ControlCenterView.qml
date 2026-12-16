@@ -81,6 +81,7 @@ FocusScope {
 
     property int focusIndex: 0     // a control (0..n-1); while editing, the + slot (n) and Reset (n + 1)
     property int listKind: 0       // in the Control Center's place: 1 picture modes, 2 inputs, 3 the gallery, 4 Settings, 5 Recents
+    property int lastListKind: 1   // 1 or 2, kept while the list fades out (cc_list.c: list_kind)
     property bool listOnly: false  // opened by the Input key on the inputs alone: Back closes it (cc.c: list_only)
     property int listIndex: 0
     property var listItems: []
@@ -119,6 +120,7 @@ FocusScope {
     // a sheet over it, as Home+'s: {title, body, items: [{label, act, arg, destructive, check}]}
     property var sheet: null
     property int sheetIndex: 0
+    onSheetChanged: if (sheet) sheetBox.lastSheet = sheet
 
     FontLoader { id: medium; source: "../assets/fonts/Inter-Medium.ttf" }
     FontLoader { id: semi; source: "../assets/fonts/Inter-SemiBold.ttf" }
@@ -126,16 +128,17 @@ FocusScope {
     readonly property string fontSemi: semi.name
 
     // ---- the picture behind, for the glass: the service's frames of the video while this is open
-    // (see the service: three a second at most, and only a picture that changed), loaded in
-    // turn into two images, blurred hard and small so the glass carries the video's colours rather
-    // than its detail (which would show the delay), the newer faded in over the older. The service
+    // (see the service: up to ten a second, and only a picture that changed), loaded in
+    // turn into two small images (96x54, exact 1/20th of 1080p), blurred hard so the glass carries
+    // the video's colours rather than its detail, the newer faded in over the older. The service
     // answers an ask for the next frame when it's taken, so each shows at once, and only new ones
-    // load. A blur runs when its frame comes, not every frame. No frame (none yet, or the video
-    // can't be captured): the glass is clear over what's there.
+    // load. No frame (none yet, or the video can't be captured): the glass is clear over what's there.
+    readonly property int frameW: 96
+    readonly property int frameH: 54
     property real fade: 0          // 0: frame A on show, 1: frame B
     property int frameN: 0         // the service's number for the picture on show (or none)
     property bool hasFrame: false
-    property bool frameDue: false  // a new one came while the last was fading in
+    property bool frameDue: false  // a new one came while the last had just started fading in
     property var asking: ({ on: true }) // off once it closes: an answer that comes later is let be
     Component.onDestruction: asking.on = false
     function askFrame() {
@@ -144,7 +147,7 @@ FocusScope {
         a.waiting = true;
         host.call("overlay", { event: "frame", after: frameN }, function (r) {
             a.waiting = false;
-            if (!a.on) return;
+            if (!a.on || closing || solid) return;
             if (r.n === undefined) { askAgain.start(); return; } // (no answer: in a moment)
             if (r.n !== frameN) {
                 frameN = r.n;
@@ -156,31 +159,39 @@ FocusScope {
     Timer { id: askAgain; interval: 500; onTriggered: view.askFrame() }
     onSolidChanged: askFrame() // (Reduce Transparency turned off in Settings)
     function loadFrame() {
-        if (fade > 0.001 && fade < 0.999) { frameDue = true; return; } // after this fade
-        frameDue = false;
+        if (closing || solid || !cc.frame) return;
+        if (fadeTo.running) {
+            if (Math.abs(fade - fadeTo.to) >= 0.35) { frameDue = true; return; }
+            frameDue = false;
+            fadeTo.stop();
+            fade = fadeTo.to;
+        } else {
+            frameDue = false;
+        }
         (fade < 0.5 ? frameB : frameA).source = cc.frame + "?n=" + frameN;
     }
     Image {
         id: frameA
-        visible: false; width: 160; height: 90; sourceSize: Qt.size(160, 90); cache: false; asynchronous: true
-        onStatusChanged: if (status === Image.Ready) view.show(0); else if (status === Image.Error) view.hasFrame = false
+        visible: false; width: view.frameW; height: view.frameH; sourceSize: Qt.size(view.frameW, view.frameH); cache: false; asynchronous: false
+        onStatusChanged: if (status === Image.Ready) view.show(0); else if (status === Image.Error && frameB.status !== Image.Ready) view.hasFrame = false
     }
     Image {
         id: frameB
-        visible: false; width: 160; height: 90; sourceSize: Qt.size(160, 90); cache: false; asynchronous: true
-        onStatusChanged: if (status === Image.Ready) view.show(1); else if (status === Image.Error) view.hasFrame = false
+        visible: false; width: view.frameW; height: view.frameH; sourceSize: Qt.size(view.frameW, view.frameH); cache: false; asynchronous: false
+        onStatusChanged: if (status === Image.Ready) view.show(1); else if (status === Image.Error && frameA.status !== Image.Ready) view.hasFrame = false
     }
-    NumberAnimation { id: fadeTo; target: view; property: "fade"; duration: view.quick; easing.type: Easing.InOutQuad
-        onStopped: if (view.frameDue) view.loadFrame() }
+    NumberAnimation { id: fadeTo; target: view; property: "fade"; duration: view.still ? 0 : 65; easing.type: Easing.OutQuad
+        onStopped: if (view.frameDue && !view.closing && !view.solid) view.loadFrame() }
     function show(which) { // the first frame at once; then each fades in
-        if (!hasFrame) fade = which;
+        if (closing || solid) return;
+        if (!hasFrame || still) fade = which;
         else { fadeTo.to = which; fadeTo.restart(); }
         hasFrame = true;
     }
-    FastBlur { id: blurA; width: 160; height: 90; source: frameA; radius: 32; visible: false }
-    FastBlur { id: blurB; width: 160; height: 90; source: frameB; radius: 32; visible: false }
-    ShaderEffectSource { id: glassA; sourceItem: blurA; width: 160; height: 90; visible: false; smooth: true }
-    ShaderEffectSource { id: glassB; sourceItem: blurB; width: 160; height: 90; visible: false; smooth: true }
+    FastBlur { id: blurA; width: view.frameW; height: view.frameH; source: frameA; radius: 20; visible: false }
+    FastBlur { id: blurB; width: view.frameW; height: view.frameH; source: frameB; radius: 20; visible: false }
+    ShaderEffectSource { id: glassA; sourceItem: blurA; width: view.frameW; height: view.frameH; visible: false; smooth: true }
+    ShaderEffectSource { id: glassB; sourceItem: blurB; width: view.frameW; height: view.frameH; visible: false; smooth: true }
     readonly property Item pictureA: glassA // (for the panels of their own)
     readonly property Item pictureB: glassB
 
@@ -203,7 +214,7 @@ FocusScope {
         return {
             cid: c.id, size: c.size || "small", kind: c.kind || "", icon: c.icon || "controls", title: c.title || "",
             name: c.name || c.title || "", // the whole name (the tile's may be short): its options' title
-            value: c.value || "", active: c.on === true, disc: c.kind === "switch" && c.on === false,
+            value: c.value || "", active: c.on === true, disc: c.kind === "switch" && c.on === false && c.available !== false,
             available: c.available !== false
         };
     }
@@ -223,7 +234,7 @@ FocusScope {
             }
         }
         relayout();
-        if (focusIndex >= focusCount()) focusIndex = 0;
+        if (focusIndex >= focusCount() || (tiles.count && !rectOf(focusIndex))) focusIndex = 0;
     }
 
     // Places the controls in order on the four-unit grid, each in the first space it fits; the +
@@ -295,6 +306,7 @@ FocusScope {
         if (on && !sounds) {
             var sc = Qt.createComponent("Sounds.qml");
             if (sc.status === Component.Ready) sounds = sc.createObject(view);
+            else if (sc.status === Component.Error && host && host.reportError) host.reportError("Sounds.qml: " + sc.errorString().trim());
         } else if (!on && sounds) {
             sounds.destroy();
             sounds = null;
@@ -319,7 +331,7 @@ FocusScope {
         soundsOn(cc.sounds !== false);
         load(cc);
         var net = find("network"); // nearest the clock, and harmless (unlike Power Off)
-        if (net >= 0) focusIndex = net;
+        if (net >= 0 && rectOf(net)) focusIndex = net;
         if (listOnly) openList(2);
         idle.restart();
         settled.start();
@@ -340,6 +352,7 @@ FocusScope {
         problem = "";
         var asked = edits;
         host.call("control", body, function (r) {
+            if (closing) return;
             if (r.returnValue === false) {
                 problem = tr("The TV didn’t do that"); // as Home+ says it (the service's log has why)
                 var t = grid.itemAt(focusIndex);
@@ -352,6 +365,7 @@ FocusScope {
                 r.debugFps = cc.debugFps;
                 r.reduceMotion = cc.reduceMotion;
                 r.reduceTransparency = cc.reduceTransparency;
+                r.sounds = cc.sounds;
                 cc = r;
                 load(r);
             }
@@ -394,9 +408,10 @@ FocusScope {
         case "settings": openSettings(""); return;
         }
         if (t.kind === "stepper" || t.kind === "switch") {
-            run({ action: "run", value: t.cid }, function () {
-                var again = grid.itemAt(i);
-                if (again && t.kind === "stepper" && again.small) again.flash();
+            var cid = t.cid, kind = t.kind;
+            run({ action: "run", value: cid }, function () {
+                var idx = find(cid), again = idx >= 0 ? grid.itemAt(idx) : null;
+                if (again && kind === "stepper" && again.small) again.flash();
             });
         }
     }
@@ -474,8 +489,9 @@ FocusScope {
 
     // a control from the gallery, at the end in the first of its sizes that fits (cc.c: cc_add)
     function add(e) {
+        if (!e || !e.sizes || !e.sizes.length) return;
         var had = placed();
-        var o = tileOf({ id: e.id, size: e.sizes[0], kind: e.kind, icon: e.icon, title: e.title, available: true });
+        var o = tileOf({ id: e.id, size: e.sizes[0], kind: e.kind, icon: e.icon, title: e.title, name: e.name || e.title, available: true });
         o.col = -1; o.row = -1; o.w = 1; o.h = 1;
         tiles.append(o);
         listKind = 0;
@@ -519,14 +535,16 @@ FocusScope {
     }
 
     function sheetOk() {
+        if (!sheet) return;
         var it = sheet.items[sheetIndex], at = sheet.cid ? find(sheet.cid) : focusIndex;
         sheet = null;
-        if (!it || at < 0) return;
+        if (!it) return;
         if (it.act === "edit") {
             editing = true;
             picked = -1;
             relayout();
         } else if (it.act === "size") {
+            if (at < 0 || at >= tiles.count) return;
             edits++;
             if (!fit(at, [it.arg], placed())) { // it, or one after it, would leave the grid
                 problem = tr("No room for it at that size");
@@ -534,6 +552,7 @@ FocusScope {
             }
             save();
         } else if (it.act === "remove") {
+            if (at < 0 || at >= tiles.count) return;
             edits++;
             tiles.remove(at, 1);
             relayout();
@@ -542,13 +561,20 @@ FocusScope {
         } else if (it.act === "reset") {
             run({ action: "reset" });
         } else if (it.act === "closeAll") {
-            recents.closeEverything();
+            if (recents) recents.closeEverything();
         }
     }
 
     // ---- the lists (cc_list.c: cc_list_open, cc_list_ok)
 
-    function openList(kind) {
+    function openList(kind, keepIndex) {
+        sheet = null;
+        if (picked >= 0) { picked = -1; save(); }
+        if (editing && (kind === 1 || kind === 2)) {
+            editing = false;
+            relayout();
+            if (focusIndex >= tiles.count) focusIndex = Math.max(0, tiles.count - 1);
+        }
         var items = [], i;
         if (kind === 1) {
             var p = cc.picture || {}, modes = p.modes || [];
@@ -561,8 +587,13 @@ FocusScope {
                              detail: inputs[i].plugged ? "" : tr("Nothing Connected"), ticked: false });
         }
         listItems = items;
-        listIndex = 0;
-        for (i = 0; i < items.length; i++) if (items[i].ticked) listIndex = i;
+        if (keepIndex) {
+            listIndex = items.length ? Math.max(0, Math.min(listIndex, items.length - 1)) : 0;
+        } else {
+            listIndex = 0;
+            for (i = 0; i < items.length; i++) if (items[i].ticked) listIndex = i;
+        }
+        lastListKind = kind;
         listKind = kind;
     }
 
@@ -570,7 +601,7 @@ FocusScope {
         var it = listItems[listIndex];
         if (!it) return;
         if (listKind === 1) {
-            run({ action: "pictureMode", value: it.id }, function () { openList(1); });
+            run({ action: "pictureMode", value: it.id }, function () { if (listKind === 1 && !closing) openList(1, true); });
         } else {
             overlay({ event: "open", app: it.id });
             close();
@@ -633,7 +664,11 @@ FocusScope {
     property var recents: null     // RecentsStrip.qml
     function make(file) {
         var c = Qt.createComponent(file), o = c.status === Component.Ready ? c.createObject(panels, { "view": view }) : null;
-        if (!o) console.warn("[Home+] Control Center: " + c.errorString());
+        if (!o) {
+            var err = (c.errorString() || "couldn't create " + file).trim();
+            if (host && host.reportError) host.reportError(file + ": " + err);
+            else console.warn("[Home+] Control Center: " + err);
+        }
         return o;
     }
     function menu() { return listKind === 4 ? settings : listKind === 5 ? recents : null; }
@@ -716,6 +751,7 @@ FocusScope {
     function close() {
         if (closing) return;
         closing = true;
+        hold.stop();
         asking.on = false;
         sheet = null;
         if (picked >= 0) { picked = -1; save(); } // one being moved stays where it is now
@@ -727,6 +763,7 @@ FocusScope {
     Timer { id: idle; interval: 60000; onTriggered: view.close() } // left open, untouched
 
     function back() {
+        hold.stop();
         if (sheet) sheet = null;
         else if (menu()) menu().back();
         else if (listKind && listOnly) close();
@@ -740,6 +777,7 @@ FocusScope {
     }
 
     function isOk(k) { return k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Select; }
+    function canLongPress() { return !sheet && !listKind && picked < 0 && !closing && (!editing || focusIndex < tiles.count); }
     Timer { id: hold; interval: 550; onTriggered: view.longPress() } // holding OK
 
     Keys.onPressed: {
@@ -749,10 +787,14 @@ FocusScope {
         if (closing) return;
         var k = event.key, dx = k === Qt.Key_Left ? -1 : k === Qt.Key_Right ? 1 : 0, dy = k === Qt.Key_Up ? -1 : k === Qt.Key_Down ? 1 : 0;
         if (isOk(k)) {
-            if (!event.isAutoRepeat) hold.restart(); // OK acts when it's let go, unless it's held
+            if (!event.isAutoRepeat) {
+                if (canLongPress()) hold.restart(); // OK acts when it's let go, unless it's held
+                else ok();                          // nowhere long-press applies: a slow press still acts
+            }
         } else if (k === 0x1200003 || k === Qt.Key_Escape || k === Qt.Key_Back) { // LG's Back (0x1200003)
             back();
         } else if (dx || dy) {
+            hold.stop();
             keysTakeOver();
             if (sheet) {
                 if (dy) sheetIndex = Math.max(0, Math.min(sheet.items.length - 1, sheetIndex + dy));
@@ -800,7 +842,7 @@ FocusScope {
     // no picture to go by, the corner dims a little, always.
 
     property real live: hasFrame && !solid ? 1 : 0 // the picture, for the corner as for the glass
-    Behavior on live { NumberAnimation { duration: view.standard; easing.type: Easing.InOutQuad } }
+    Behavior on live { NumberAnimation { duration: view.still ? 0 : 120; easing.type: Easing.OutQuad } }
     ShaderEffect {
         x: view.rightEdge - 80 - 760; y: 0; width: view.width - x; height: 80 + 560
         visible: view.live > 0
@@ -826,7 +868,7 @@ FocusScope {
             }
             void main() {
                 highp vec2 uv = area.xy + qt_TexCoord0 * area.zw;
-                highp vec2 px = vec2(1.0 / 160.0, 1.0 / 90.0); // a pixel of a frame: four around, softened
+                highp vec2 px = vec2(1.0 / 96.0, 1.0 / 54.0); // a pixel of a frame: four around, softened
                 lowp float l = 0.25 * (lum(uv + px * vec2(-0.75, -0.75)) + lum(uv + px * vec2(0.75, -0.75))
                                      + lum(uv + px * vec2(-0.75, 0.75)) + lum(uv + px * vec2(0.75, 0.75)));
                 highp float r = length((qt_TexCoord0 - centre) / reach); // 0 at the clock, 1 at the edge
@@ -861,7 +903,7 @@ FocusScope {
             font.weight: Font.DemiBold
             font.pixelSize: 27
             text: view.clockText()
-            Timer { interval: 5000; running: true; repeat: true
+            Timer { interval: 5000; running: !view.closing; repeat: true
                 onTriggered: time.text = view.clockText() }
         }
         DropShadow {
@@ -912,8 +954,8 @@ FocusScope {
             visible: model.row >= 0 // no room for it
             x: view.gridX + Math.max(0, model.col) * (view.unit + view.gap)
             y: view.gridY + Math.max(0, model.row) * (view.unit + view.gap)
-            Behavior on x { enabled: !view.opening; NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
-            Behavior on y { enabled: !view.opening; NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
+            Behavior on x { enabled: !view.opening && !view.still; NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
+            Behavior on y { enabled: !view.opening && !view.still; NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
             width: model.w * view.unit + (model.w - 1) * view.gap
             height: model.h * view.unit + (model.h - 1) * view.gap
             z: isPicked ? 3 : focused ? 2 : 1
@@ -935,7 +977,7 @@ FocusScope {
             ]
 
             NumberAnimation { id: popIn; target: tile; property: "pop"; from: 0.4; to: 1; duration: view.standard; easing.type: Easing.OutBack }
-            Component.onCompleted: if (!view.opening) popIn.start()
+            Component.onCompleted: if (!view.opening && !view.still) popIn.start()
 
             SequentialAnimation {
                 id: shaking // the TV said no (a shake has its own steps, as the marquee does)
@@ -1059,8 +1101,10 @@ FocusScope {
             Text {
                 id: flashText
                 visible: tile.small
-                anchors.horizontalCenter: parent.horizontalCenter
+                x: Math.min((parent.width - width) / 2, view.width - 16 - tile.x - width)
                 y: parent.height + 8
+                width: Math.min(implicitWidth, 260)
+                elide: Text.ElideRight
                 text: model.value
                 color: "white"
                 font.family: medium.name
@@ -1082,9 +1126,9 @@ FocusScope {
                 anchors.fill: parent
                 hoverEnabled: true
                 enabled: !view.listKind && !view.sheet && !view.closing
-                onEntered: if (view.picked < 0) view.focusIndex = index
-                onClicked: { view.focusIndex = index; view.ok(); }
-                onPressAndHold: { view.focusIndex = index; view.longPress(); }
+                onPositionChanged: if (view.picked < 0 && view.pointerMoved(parent, mouse.x, mouse.y)) view.focusIndex = index
+                onClicked: { if (view.picked < 0) view.focusIndex = index; view.ok(); }
+                onPressAndHold: if (view.picked < 0) { view.focusIndex = index; view.longPress(); }
             }
         }
     }
@@ -1097,8 +1141,8 @@ FocusScope {
         visible: view.editing && view.plusRow >= 0 && !view.listKind
         x: view.gridX + Math.max(0, view.plusCol) * (view.unit + view.gap)
         y: view.gridY + Math.max(0, view.plusRow) * (view.unit + view.gap)
-        Behavior on x { NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
-        Behavior on y { NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
+        Behavior on x { enabled: view.editing && !view.opening && !view.still; NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
+        Behavior on y { enabled: view.editing && !view.opening && !view.still; NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
         opacity: view.fadeIn(view.rowIn(view.plusRow))
         transform: Translate { x: view.slideX(view.rowIn(view.plusRow), view.gridX) } // in and out with its row
         width: view.unit; height: view.unit
@@ -1111,7 +1155,12 @@ FocusScope {
         }
         Image { id: plusGlyph; anchors.centerIn: parent; width: 34; height: 34; source: "glyphs/plus.png"; smooth: true; mipmap: true; visible: false }
         Tint { anchors.fill: plusGlyph; src: plusGlyph; color: plus.focused ? view.ink : "white" }
-        MouseArea { anchors.fill: parent; hoverEnabled: true; enabled: !view.sheet && !view.listKind && !view.closing; onEntered: view.focusIndex = tiles.count; onClicked: { view.focusIndex = tiles.count; view.ok(); } }
+        MouseArea {
+            anchors.fill: parent; hoverEnabled: true
+            enabled: view.editing && !view.sheet && !view.listKind && !view.closing
+            onPositionChanged: if (view.picked < 0 && view.pointerMoved(parent, mouse.x, mouse.y)) view.focusIndex = tiles.count
+            onClicked: { if (view.picked < 0) view.focusIndex = tiles.count; view.ok(); }
+        }
     }
     // under the grid, the row after the last (rowIn): what OK does, Reset, and what went wrong
     readonly property real underIn: rowIn(rows)
@@ -1119,6 +1168,8 @@ FocusScope {
         visible: view.editing && !view.listKind && view.problem === ""
         x: view.rightEdge - width + view.slideX(view.underIn, view.gridX)
         y: view.gridY + view.rows * (view.unit + view.gap) + 4
+        width: Math.min(implicitWidth, view.rightEdge - view.width / 2)
+        elide: Text.ElideRight
         text: view.tr(view.picked >= 0 ? "Arrows move it  ·  OK puts it down"
             : view.plusRow < 0 ? "No room  ·  Hold OK on one for options" : "OK picks it up  ·  Hold for options")
         color: "white"
@@ -1148,13 +1199,21 @@ FocusScope {
         Rectangle { anchors.fill: parent; radius: height / 2; color: view.white; visible: reset.focused }
         Text {
             anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width - 72)
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
             text: view.tr("Reset")
             color: reset.focused ? view.redOnWhite : view.red
             font.family: semi.name
             font.weight: Font.DemiBold
             font.pixelSize: 24
         }
-        MouseArea { anchors.fill: parent; hoverEnabled: true; enabled: !view.sheet && !view.listKind && !view.closing; onEntered: view.focusIndex = tiles.count + 1; onClicked: { view.focusIndex = tiles.count + 1; view.ok(); } }
+        MouseArea {
+            anchors.fill: parent; hoverEnabled: true
+            enabled: view.editing && !view.sheet && !view.listKind && !view.closing
+            onPositionChanged: if (view.picked < 0 && view.pointerMoved(parent, mouse.x, mouse.y)) view.focusIndex = tiles.count + 1
+            onClicked: { if (view.picked < 0) view.focusIndex = tiles.count + 1; view.ok(); }
+        }
     }
 
     // what went wrong, in the hint's place under the grid, as Home+ says it
@@ -1188,7 +1247,7 @@ FocusScope {
         readonly property int shown: Math.min(view.listItems.length, 8)
         readonly property int first: Math.max(0, Math.min(view.listIndex - 4, view.listItems.length - shown))
         x: view.gridX + view.slideX(view.shown, view.gridX)
-        y: view.gridY - 12 * (1 - t)
+        y: view.gridY - (view.still ? 0 : 12 * (1 - t))
         width: view.gridW
         height: head + (shown ? shown * (rowH + rowGap) - rowGap : 40) + 14
         opacity: t * view.fadeIn(view.shown)
@@ -1206,7 +1265,9 @@ FocusScope {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             y: (list.head - height) / 2 + 3
-            text: view.tr(view.listKind === 1 ? "Picture Mode" : "Inputs")
+            width: Math.min(implicitWidth, parent.width - 76)
+            elide: Text.ElideRight
+            text: view.tr(view.lastListKind === 1 ? "Picture Mode" : "Inputs")
             color: "white"
             font.family: semi.name
             font.weight: Font.DemiBold
@@ -1226,7 +1287,7 @@ FocusScope {
                 Text {
                     x: 24
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(300, parent.width - 48 - detail.width)
+                    width: Math.max(0, Math.min(300, parent.width - 48 - (detail.text ? detail.width + 16 : 0)))
                     text: parent.it.label || ""
                     color: parent.f ? view.ink : "white"
                     opacity: parent.f ? 1 : view.textStatic / 255
@@ -1240,6 +1301,8 @@ FocusScope {
                     anchors.right: parent.right
                     anchors.rightMargin: 24
                     anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, 200)
+                    elide: Text.ElideRight
                     text: parent.it.ticked ? "✓" : parent.it.detail || ""
                     color: parent.f ? view.ink : "white"
                     opacity: parent.it.ticked ? (parent.f ? 1 : view.textStatic / 255) : view.textSecondary / 255
@@ -1250,9 +1313,9 @@ FocusScope {
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: !view.sheet && !view.closing
-                    onEntered: view.listIndex = parent.i
-                    onClicked: { view.listIndex = parent.i; view.listOk(); }
+                    enabled: (view.listKind === 1 || view.listKind === 2) && !view.sheet && !view.closing
+                    onPositionChanged: if (view.pointerMoved(parent, mouse.x, mouse.y)) view.listIndex = parent.i
+                    onClicked: { view.listIndex = parent.i; view.ok(); }
                 }
             }
         }
@@ -1265,7 +1328,7 @@ FocusScope {
         property real t: view.listKind === 3 ? 1 : 0 // (closing, it goes with the panel)
         Behavior on t { NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
         x: view.rightEdge - view.galW + view.slideX(view.shown, view.rightEdge - view.galW)
-        y: view.gridY - 12 * (1 - t)
+        y: view.gridY - (view.still ? 0 : 12 * (1 - t))
         width: view.galW
         height: view.galleryH
         opacity: t * view.fadeIn(view.shown)
@@ -1283,6 +1346,8 @@ FocusScope {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             y: (view.galHead - height) / 2 + 3
+            width: Math.min(implicitWidth, view.galW - 2 * view.galPad)
+            elide: Text.ElideRight
             text: view.tr("Add a Control")
             color: "white"
             font.family: semi.name
@@ -1293,6 +1358,9 @@ FocusScope {
             visible: !view.gallery.length
             anchors.horizontalCenter: parent.horizontalCenter
             y: view.galHead + 14
+            width: view.galW - 2 * view.galPad
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
             text: view.tr("Every control this TV has is placed.")
             color: "white"
             opacity: view.textSecondary / 255
@@ -1303,9 +1371,12 @@ FocusScope {
         Repeater { // each group's name, small, on the left like iOS's
             model: view.galleryHeads.length
             delegate: Text {
+                property var head: view.galleryHeads[index] || ({ y: 0, text: "" })
                 x: view.galPad + 8
-                y: view.galleryHeads[index].y + view.galGroupTop
-                text: view.galleryHeads[index].text
+                y: head.y + view.galGroupTop
+                width: view.galW - 2 * view.galPad - 8
+                elide: Text.ElideRight
+                text: head.text
                 color: "white"
                 opacity: view.textTertiary / 255
                 font.family: semi.name
@@ -1316,7 +1387,7 @@ FocusScope {
         Repeater {
             model: view.gallery.length
             delegate: Item {
-                property var it: view.gallery[index]
+                property var it: view.gallery[index] || ({ x: 0, y: 0, entry: { icon: "controls", title: "" } })
                 property bool f: index === view.listIndex
                 x: it.x; y: it.y
                 width: view.galBtn; height: view.galBtn
@@ -1342,14 +1413,15 @@ FocusScope {
                     font.pixelSize: view.galNamePx
                     wrapMode: Text.WordWrap
                     maximumLineCount: 2
+                    elide: Text.ElideRight
                     lineHeight: 0.9
                 }
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: !view.sheet && !view.closing
-                    onEntered: view.listIndex = index
-                    onClicked: { view.listIndex = index; view.galleryOk(); }
+                    enabled: view.listKind === 3 && !view.sheet && !view.closing
+                    onPositionChanged: if (view.pointerMoved(parent, mouse.x, mouse.y)) view.listIndex = index
+                    onClicked: { view.listIndex = index; view.ok(); }
                 }
             }
         }
@@ -1371,17 +1443,18 @@ FocusScope {
     }
     Item {
         id: sheetBox
-        property var s: view.sheet || ({ title: "", body: "", items: [] })
+        property var lastSheet: ({ title: "", body: "", items: [] }) // kept while fading out so buttons don't vanish on frame 1
+        property var s: view.sheet || lastSheet
         property real t: view.sheet ? 1 : 0
         Behavior on t { NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
         readonly property real buttonsY: (sheetBody.visible ? sheetBody.y + sheetBody.height : sheetTitle.y + sheetTitle.height) + 24 // its buttons
         readonly property real rad: view.sheetBtn / 2 + view.sheetPad // corners concentric with the buttons
         width: Math.max(view.sheetW, sheetTitle.width + 2 * view.sheetPad, sheetBody.width + 2 * view.sheetPad)
-        height: buttonsY + s.items.length * (view.sheetBtn + view.sheetGap) - view.sheetGap + view.sheetPad
+        height: buttonsY + Math.max(0, s.items.length * (view.sheetBtn + view.sheetGap) - view.sheetGap) + view.sheetPad
         x: (view.width - width) / 2
         y: (view.height - height) / 2
         opacity: t
-        scale: 0.96 + 0.04 * t
+        scale: view.still ? 1 : 0.96 + 0.04 * t
         visible: t > 0.01
 
         Glass {
@@ -1434,7 +1507,7 @@ FocusScope {
         Repeater {
             model: sheetBox.s.items.length
             delegate: Item {
-                property var it: sheetBox.s.items[index]
+                property var it: sheetBox.s.items[index] || ({ label: "" })
                 property bool f: index === view.sheetIndex
                 property color labelColor: it.destructive ? (f ? view.redOnWhite : view.red) : f ? view.ink : "white"
                 property real labelOpacity: f ? 1 : view.textStatic / 255
@@ -1486,8 +1559,9 @@ FocusScope {
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
+                    enabled: !!view.sheet && !view.closing
                     onPositionChanged: if (view.pointerMoved(parent, mouse.x, mouse.y)) view.sheetIndex = index
-                    onClicked: { view.sheetIndex = index; view.sheetOk(); }
+                    onClicked: { view.sheetIndex = index; view.ok(); }
                 }
             }
         }

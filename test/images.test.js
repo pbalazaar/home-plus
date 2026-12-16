@@ -216,3 +216,26 @@ test('images: a picture from the TV itself is refused, not fetched', () => refus
 /* Linux connects 0.0.0.0, and so [::ffff:0.0.0.0], to the machine itself, where the test's server listens */
 test('images: also when its address is IPv4-mapped ([::ffff:0.0.0.0])', () =>
   refusedFromTheTV(`http://[::ffff:0.0.0.0]:${new URL(art.base).port}`));
+
+test('images: remoteImages map is bounded with LRU eviction while keeping active keys valid', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-images-cap-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'stremio|Stremio');
+  const imgSrv = await mockServer((req, url) => ({ body: `pic:${url.pathname}`, type: 'image/jpeg' }));
+  const s = await startService(d, {
+    HOMEPLUS_PREVIEW_ART: imgSrv.base,
+    HOMEPLUS_REMOTE_IMAGES_MAX: '5'
+  });
+  try {
+    // /api/continue registers 5 items x 3-4 URLs (>5 total keys); each item's background points at imgSrv.base
+    const items = (await s.call('GET', '/api/continue')).json.items;
+    assert.ok(items.length >= 5, `expected >=5 items, got ${items.length}`);
+    const evicted = items[0].background;
+    const recent = items[items.length - 1].background;
+    assert.equal((await get(evicted, s)).status, 404, 'oldest item key evicted past cap');
+    assert.equal((await get(recent, s)).status, 200, 'most recent item background stays valid');
+  } finally {
+    await s.stop();
+    await imgSrv.close();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

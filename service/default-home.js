@@ -6,6 +6,7 @@ const { tr, tn } = require('./lang');
 const crypto = require('crypto');
 const recovery = require('./default-home-guard');
 const { mkdirSync } = require('./mkdir');
+const tmp = require('./tmp');
 const APP = 'com.github.pbalazaar.homeplus';
 const MANAGER = 'luna://com.webos.applicationManager/';
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -180,7 +181,7 @@ module.exports = function defaultHome(options) {
     busy = true;
     try {
       const marker = path.join(options.runtimeDir || '/tmp', 'homeplus-startup-requested');
-      try { fs.closeSync(fs.openSync(marker, 'wx', 0o600)); } catch (e) { if (e.code === 'EEXIST') return { launched: false }; throw e; }
+      if (!tmp.claim(marker)) return { launched: false };
       const end = Date.now() + 20000;
       const powerBefore = options.power && options.power();
       do {

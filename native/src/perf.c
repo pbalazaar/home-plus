@@ -87,7 +87,7 @@ void perf_window(const SDL_Event *e)
                      : e->window.event == SDL_WINDOWEVENT_RESTORED ? "restored" : e->window.event == SDL_WINDOWEVENT_MINIMIZED ? "minimized"
                      : e->window.event == SDL_WINDOWEVENT_MAXIMIZED ? "maximized" : NULL;
     if (!name) return;
-    double at = wall_ms() - (double)(SDL_GetTicks() - e->common.timestamp); /* (SDL stamped it with its ticks) */
+    double at = wall_ms() - (double)(Sint32)(SDL_GetTicks() - e->common.timestamp); /* (SDL stamped it with its ticks) */
     int back = e->type == SDL_APP_DIDENTERFOREGROUND || (e->type == SDL_WINDOWEVENT && (e->window.event == SDL_WINDOWEVENT_SHOWN ||
                e->window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e->window.event == SDL_WINDOWEVENT_RESTORED));
     if (B.on && at - B.event > 5000) back_line(); /* (one that never settled) */

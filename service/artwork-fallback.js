@@ -15,6 +15,7 @@ const METAHUB = process.env.HOMEPLUS_METAHUB || 'https://images.metahub.space';
 const LIST_MS = 12 * 3600 * 1000;
 const RETRY_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 2000;
+const CACHE_MAX = Math.max(1, Number(process.env.HOMEPLUS_ARTWORK_CACHE_MAX) || 512);
 
 function norm(s) {
   return String(s || '').toLowerCase().replace(/\+/g, 'plus').replace(/[^a-z0-9]+/g, '');
@@ -123,7 +124,11 @@ module.exports = function createArtworkFallback({ log = () => {} } = {}) {
     const year = strictYear ? 0 : (Number.isInteger(hintYear) && hintYear >= 1900 && hintYear <= 2100 ? hintYear : 0);
     const cacheId = `${norm(providerTitle)}:${titleKey}:${strictYear}:${year}`;
     const kept = cache.get(cacheId);
-    if (kept && Date.now() < kept.until) return kept.url;
+    if (kept && Date.now() < kept.until) {
+      cache.delete(cacheId);
+      cache.set(cacheId, kept);
+      return kept.url;
+    }
     if (!building.has(cacheId)) {
       building.set(cacheId, (async () => {
         let failed = false, sawSeries = false;
@@ -146,9 +151,12 @@ module.exports = function createArtworkFallback({ log = () => {} } = {}) {
         }
         return { url: '', failed };
       })().then(({ url, failed }) => {
-        cache.set(cacheId, { until: Date.now() + (failed && !url ? RETRY_MS : LIST_MS), url: url || (kept ? kept.url : '') });
+        const entry = { until: Date.now() + (failed && !url ? RETRY_MS : LIST_MS), url: url || (kept ? kept.url : '') };
+        if (cache.has(cacheId)) cache.delete(cacheId);
+        cache.set(cacheId, entry);
+        while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
         building.delete(cacheId);
-        return cache.get(cacheId).url;
+        return entry.url;
       }));
     }
     return building.get(cacheId);

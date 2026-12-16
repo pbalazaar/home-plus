@@ -20,10 +20,12 @@ StarfishSystemUIWindow {
     // `overlay` does what this can't (open an app, say that it closed or failed).
     property int port: 47823
     property string token: ""
+    property var alive: ({ on: true }) // off once destroyed: an in-flight answer never touches a gone window
+    Component.onDestruction: alive.on = false
     function call(what, body, done) {
-        var x = new XMLHttpRequest();
+        var a = alive, x = new XMLHttpRequest();
         x.onreadystatechange = function () {
-            if (x.readyState !== XMLHttpRequest.DONE || !done) return;
+            if (x.readyState !== XMLHttpRequest.DONE || !done || !a.on) return;
             var r = null;
             try { r = JSON.parse(x.responseText); } catch (e) { r = null; }
             if (x.status !== 200 || !r) r = { returnValue: false, errorText: (r && r.errorText) || "Home+ didn't answer" };
@@ -35,7 +37,17 @@ StarfishSystemUIWindow {
         x.send(JSON.stringify(body || {}));
     }
 
+    function reportError(why) {
+        var msg = String(why || "unknown error");
+        console.warn("[Home+] Control Center: " + msg);
+        if (token) call("log", { "message": "overlay: " + msg });
+    }
+
     function open(params) {
+        if (!params) {
+            quit();
+            return;
+        }
         if (params.preload) { // compiled now, so the first time it opens is as quick as the rest
             if (view) return; // (it's open: leave it be)
             ["ControlCenterView.qml", "SettingsPanel.qml", "RecentsStrip.qml"].forEach(function (file) {
@@ -48,6 +60,7 @@ StarfishSystemUIWindow {
         port = params.port || port;
         token = params.token || token;
         if (view) { // the Settings key again; the Input key again
+            if (view.closing) return;
             if (params.again === "input" && view.listKind !== 2) view.openList(2);
             else view.close();
             return;
@@ -56,32 +69,40 @@ StarfishSystemUIWindow {
             leave({ "event": "closed" });
             return;
         }
-        webOSShell.setWindowProperty("_WEBOS_ACCESS_POLICY_KEYS_BACK", "true"); // Back is ours: out of a sheet, editing, then closed
-        webOSShell.setWindowProperty("delayCloseWindowTimeout", 1000);          // time to animate out when LG closes it
-        var c = Qt.createComponent("ControlCenterView.qml");
-        if (c.status !== Component.Ready) {
-            failed(c.errorString());
-            return;
+        try {
+            webOSShell.setWindowProperty("_WEBOS_ACCESS_POLICY_KEYS_BACK", "true"); // Back is ours: out of a sheet, editing, then closed
+            webOSShell.setWindowProperty("delayCloseWindowTimeout", 1000);          // time to animate out when LG closes it
+            var c = Qt.createComponent("ControlCenterView.qml");
+            if (c.status !== Component.Ready) {
+                failed(c.errorString());
+                return;
+            }
+            var state = params.state || {};
+            state.frame = params.frame || ""; // where the service puts frames of the video, for the glass
+            // words: the panel's own texts in the language in use (none in English), which stay as the state changes
+            view = c.createObject(root, { "cc": state, "host": root, "listOnly": params.list === "inputs", "words": params.words || ({}) });
+            if (!view) {
+                failed(c.errorString() || "couldn't create the panel");
+                return;
+            }
+            view.closed.connect(root.quit);
+            root.show();
+            view.forceActiveFocus();
+            shown.start();
+        } catch (e) {
+            failed(e);
         }
-        var state = params.state || {};
-        state.frame = params.frame || ""; // where the service puts frames of the video, for the glass
-        // words: the panel's own texts in the language in use (none in English), which stay as the state changes
-        view = c.createObject(root, { "cc": state, "host": root, "listOnly": params.list === "inputs", "words": params.words || ({}) });
-        if (!view) {
-            failed("couldn't create the panel");
-            return;
-        }
-        view.closed.connect(root.quit);
-        root.show();
-        view.forceActiveFocus();
-        shown.start();
     }
-    Timer { id: shown; interval: 16; onTriggered: root.call("overlay", { "event": "opened" }) } // after its first frame
+    Timer { id: shown; interval: 16; onTriggered: if (root.view && !root.view.closing && !leaving.running) root.call("overlay", { "event": "opened" }) } // after its first frame
 
     // gone: the service stops taking frames of the video
     function quit() {
         if (view) leave({ "event": "closed" });
-        else root.exit();
+        else {
+            shown.stop();
+            root.hide();
+            root.exit();
+        }
     }
 
     function failed(why) {
@@ -91,8 +112,11 @@ StarfishSystemUIWindow {
 
     // Tells the service, and goes once that has gone out (300 ms at most): the compositor may drop a
     // request still on its way when the window goes, and the service would think it's still open.
+    // Hides first so another overlay (Home Chooser) isn't covered while the request completes.
     function leave(body) {
         if (leaving.running) return; // (on its way out already)
+        shown.stop();
+        root.hide();
         leaving.start();
         call("overlay", body, function () { if (leaving && leaving.running) { leaving.stop(); root.exit(); } });
     }

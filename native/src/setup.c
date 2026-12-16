@@ -77,7 +77,7 @@ void on_status(Result *r)
         /* nothing answered: start the service (luna starts it on demand) and look again */
         if (S.setup_tries++ < 12) {
             net_wake_service();
-            S.setup_retry = SDL_GetTicks() + 2000;
+            S.setup_retry = (SDL_GetTicks() + 2000) | 1;
             if (S.setup != SETUP_RESTARTING) setup_set(SETUP_STARTING);
         } else {
             setup_set(SETUP_FAILED);
@@ -110,7 +110,7 @@ void on_status(Result *r)
         return;
     }
     if (S.setup == SETUP_RESTARTING && S.setup_tries++ < 6) {
-        S.setup_retry = SDL_GetTicks() + 1500; /* still the old, unelevated process: give it a moment */
+        S.setup_retry = (SDL_GetTicks() + 1500) | 1; /* still the old, unelevated process: give it a moment */
         return;
     }
     if (S.elevate_tries++ < 2) {
@@ -128,7 +128,7 @@ void on_elevate(Result *r)
         S.setup_tries = 0;
         setup_set(SETUP_RESTARTING);
         net_post("/api/restart", "{}", TAG_RESTART);
-        S.setup_retry = SDL_GetTicks() + 1500;
+        S.setup_retry = (SDL_GetTicks() + 1500) | 1;
         return;
     }
     const char *out = r->body ? r->body : "";

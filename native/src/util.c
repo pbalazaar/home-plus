@@ -33,7 +33,7 @@ void toast(const char *text, int ms)
     S.toast_t = S.toast_v = 0;
 }
 
-int toast_on(void) { return S.toast_tex && SDL_GetTicks() < S.toast_until; }
+int toast_on(void) { return S.toast_tex && (Sint32)(S.toast_until - SDL_GetTicks()) > 0; }
 
 /* snprintf for words a person reads: one too long for its buffer ends before the character it would have cut in two
  * (a Cyrillic letter is two bytes, a Chinese character three), never inside it */
@@ -62,6 +62,81 @@ void append(char *dst, size_t cap, const char *src)
     if (n + 1 < cap) text_fmt(dst + n, cap - n, "%s", src);
 }
 
+/* Copies at most max_chars UTF-8 characters of src into dst (capacity cap), collapsing
+ * line breaks and runs of spaces, breaking at the last whole word when cut short, and
+ * appending an ellipsis only when truncated. */
+void text_truncate_chars(const char *src, char *dst, size_t cap, int max_chars)
+{
+    if (!cap) return;
+    dst[0] = 0;
+    if (!src || max_chars <= 0) return;
+
+    size_t out = 0, last_space = 0;
+    int chars = 0, truncated = 0, at_word_end = 0, in_space = 1;
+    const unsigned char *p = (const unsigned char *)src;
+
+    while (*p) {
+        if (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+            p++;
+            if (!in_space) {
+                if (chars >= max_chars || out + 1 >= cap) {
+                    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+                    if (*p) {
+                        truncated = 1;
+                        at_word_end = 1;
+                    }
+                    break;
+                }
+                last_space = out;
+                dst[out++] = ' ';
+                chars++;
+                in_space = 1;
+            }
+            continue;
+        }
+        in_space = 0;
+        size_t clen = *p >= 0xF0 ? 4 : *p >= 0xE0 ? 3 : *p >= 0xC0 ? 2 : 1;
+        size_t avail = 0;
+        while (avail < clen && p[avail]) avail++;
+        if (chars >= max_chars || out + avail >= cap) {
+            truncated = 1;
+            break;
+        }
+        memcpy(dst + out, p, avail);
+        out += avail;
+        p += avail;
+        chars++;
+    }
+
+    while (out > 0 && dst[out - 1] == ' ') out--;
+    if (!truncated) {
+        dst[out] = 0;
+        return;
+    }
+
+    if (cap <= 4) {
+        dst[0] = 0;
+        return;
+    }
+    size_t max_body = cap - 4;
+    if (out > max_body) {
+        out = max_body;
+        while (out > 0 && ((unsigned char)dst[out] & 0xC0) == 0x80) out--;
+        at_word_end = 0;
+    }
+
+    int next_sep = at_word_end || !*p || *p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' ||
+                   *p == ',' || *p == '.' || *p == ';' || *p == ':' || *p == '!' || *p == '?';
+    if (!next_sep && last_space > 0 && last_space <= out && last_space >= out / 2)
+        out = last_space;
+
+    while (out > 0 && (dst[out - 1] == ' ' || dst[out - 1] == ',' || dst[out - 1] == ';' ||
+                       dst[out - 1] == ':' || dst[out - 1] == '-' || dst[out - 1] == '.'))
+        out--;
+
+    memcpy(dst + out, "\xE2\x80\xA6", 4);
+}
+
 void copy_id(char *dst, const char *src)
 {
     size_t n = strlen(src);
@@ -73,7 +148,10 @@ void copy_id(char *dst, const char *src)
 int parse_hex(const char *s, Uint8 out[3])
 {
     unsigned v;
-    if (!s || s[0] != '#' || strlen(s) != 7 || sscanf(s + 1, "%6x", &v) != 1) return 0;
+    if (!s || s[0] != '#' || strlen(s) != 7) return 0;
+    for (int i = 1; i <= 6; i++)
+        if (!isxdigit((unsigned char)s[i])) return 0;
+    if (sscanf(s + 1, "%6x", &v) != 1) return 0;
     out[0] = (v >> 16) & 255;
     out[1] = (v >> 8) & 255;
     out[2] = v & 255;

@@ -9,9 +9,7 @@
 #define FEATURED_TITLE_Y 210
 #define FEATURED_META_Y 415
 #define FEATURED_OVERVIEW_Y 465
-#define CONTINUE_RESUME_Y 665
-#define CONTINUE_PROGRESS_Y 710
-#define CONTINUE_DOTS_Y 748
+#define OVERVIEW_MAX_CHARS 250 /* cap long synopses in Full mode so they read cleanly with an ellipsis */
 #define BACKDROP_IMAGE_OPACITY 0.8f
 #define TITLE_PX 66
 #define TITLE_LONG_PX 56 /* a title too long for a line (a video's): two lines, a size down */
@@ -137,8 +135,10 @@ static void ensure_rail_texts(RailItem *it)
     it->meta_tex = text_render(S.f_medium, 27, meta, RAIL_TEXT_MAX_W, &it->mw, &it->mh);
     if (resume[0]) it->resume_tex = text_render(S.f_medium, HINT_PX, resume, RAIL_TEXT_MAX_W, &it->rw, &it->rh);
     if (S.shelf_details == SHELF_DETAILS_FULL && it->overview[0]) {
+        char capped[sizeof it->overview];
+        text_truncate_chars(it->overview, capped, sizeof capped, OVERVIEW_MAX_CHARS);
         char line[256]; /* (a line of Chinese, three bytes a character) */
-        const char *next = it->overview;
+        const char *next = capped;
         for (int l = 0; l < OVERVIEW_LINES && *next; l++) {
             next = text_wrap(S.f_medium, HINT_PX, RAIL_TEXT_MAX_W, next, line, sizeof line, l == OVERVIEW_LINES - 1);
             it->overview_tex[l] = text_render(S.f_medium, HINT_PX, line, RAIL_TEXT_MAX_W, &it->ow[l], &it->oh[l]);
@@ -512,6 +512,7 @@ static int page_ready(int item, int rail)
 /* carousel title i's picture and logo are in (or failed, or it has none): it can be shown */
 int rail_ready(int i)
 {
+    if (i < 0 || i >= S.nrail) return 0;
     const RailItem *r = &S.rail[i];
     return (r->bg_state >= 2 || !r->bg[0]) && (r->logo_state >= 2 || !r->logo[0]);
 }
@@ -700,16 +701,16 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
 static void draw_pic(Pic p, Uint8 alpha)
 {
     if (!alpha) return;
-    App *a = p.kind == PIC_ART || p.kind == PIC_GLOW || p.kind == PIC_COVER ? &S.apps[p.i] : NULL;
+    App *a = (p.kind == PIC_ART || p.kind == PIC_GLOW || p.kind == PIC_COVER) && p.i >= 0 && p.i < S.napps ? &S.apps[p.i] : NULL;
     Uint8 image_alpha = (Uint8)(alpha * BACKDROP_IMAGE_OPACITY);
-    if (p.kind == PIC_ART) r_cover(a->art_tex, 0, 0, W, H, image_alpha, 0);
+    if (p.kind == PIC_ART && a) r_cover(a->art_tex, 0, 0, W, H, image_alpha, 0);
     else if (a && a->cover_tex) r_cover(a->cover_tex, 0, 0, W, H, image_alpha, 0);
     else if (a) {
         Uint8 r, g, b;
         app_color(a, &r, &g, &b);
         r_shape(0, 0, W, H, 0, r, g, b, (Uint8)(alpha * 0.25f), 0, 1, 1);
-    } else if (p.kind == PIC_RAIL && p.i < S.nrail) r_cover(S.rail[p.i].bg_tex, 0, 0, W, H, image_alpha, 0);
-    else if (p.kind == PIC_HELD) r_cover(S.pic_held[p.i], 0, 0, W, H, image_alpha, 0);
+    } else if (p.kind == PIC_RAIL && p.i >= 0 && p.i < S.nrail) r_cover(S.rail[p.i].bg_tex, 0, 0, W, H, image_alpha, 0);
+    else if (p.kind == PIC_HELD && p.i >= 0 && p.i < 2) r_cover(S.pic_held[p.i], 0, 0, W, H, image_alpha, 0);
 }
 
 /* A picture, rather than an app's plain colour glow. */
@@ -789,35 +790,37 @@ static void draw_rail_content(RailItem *cur, Uint8 alpha, float title, float ske
     float cc = 1 - fminf(fmaxf(S.cc.t, 0), 1); /* the Control Center, open, says what OK does */
     int hint_w = 0, hint_h = 0;
     Tex *browse = browse_hint(&hint_w, &hint_h);
-    if (full) y = FEATURED_OVERVIEW_Y;
-    float resume_y = CONTINUE_RESUME_Y;
     if (full) {
-        float line_y = y;
+        float line_y = FEATURED_OVERVIEW_Y;
         for (int l = 0; l < OVERVIEW_LINES; l++) if (cur->overview_tex[l]) {
             draw_shelf_text(cur->overview_tex[l], cur->ow[l], cur->oh[l], LEFT, line_y, (Uint8)(SHELF_DETAIL_ALPHA * ta / 255));
             line_y += cur->oh[l] + 3;
         }
-        resume_y = fmaxf(resume_y, line_y + 5);
+        y = line_y + 18;
+        if (S.rail_source == SRC_STREMIO && cur->resume_tex) {
+            draw_shelf_text(cur->resume_tex, cur->rw, cur->rh, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * ta / 255));
+            y += cur->rh + 14;
+        }
+        if (S.rail_source == SRC_STREMIO && cur->progress > 0) {
+            const float bw = 240, bh = 5;
+            r_shape(LEFT, y, bw, bh, bh / 2, 255, 255, 255, (Uint8)(ta * 0.28f), 0, 1, 1);
+            r_shape(LEFT, y, bw * cur->progress, bh, bh / 2, 255, 255, 255, ta, 0, 1, 1);
+            y += bh + 18;
+        }
         if (S.zone == ZONE_RAIL && browse) {
-            float limit = S.rail_source == SRC_STREMIO ? resume_y : DOCK_Y - 64 - (n > 1 ? 32 : 0) + 22;
-            float hint_y = line_y + 7;
-            if (hint_y + hint_h + 8 > limit) hint_y = TOP_Y + BAR + 22;
+            float dots_reserve = n > 1 ? 26 : 0;
+            float hint_y = y;
+            if (hint_y + hint_h + dots_reserve > DOCK_Y - 16) hint_y = TOP_Y + BAR + 22;
+            else y = hint_y + hint_h + 16;
             draw_shelf_text(browse, hint_w, hint_h, LEFT, hint_y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
         }
+        if (S.rail_source != SRC_STREMIO) y = fmaxf(y, DOCK_Y - 64 - (n > 1 ? 32 : 0) + 22);
     } else {
         if (S.zone == ZONE_RAIL && browse)
             draw_shelf_text(browse, hint_w, hint_h, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
         else draw_shelf_text(S.rail_hint, S.rail_hint_w, S.rail_hint_h, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255 * cc)); /* (from the tile: OK opens the app) */
+        y += S.rail_hint_h + 22;
     }
-    if (full && S.rail_source == SRC_STREMIO && cur->resume_tex)
-        draw_shelf_text(cur->resume_tex, cur->rw, cur->rh, LEFT, resume_y, (Uint8)(SHELF_DETAIL_ALPHA * ta / 255));
-    if (full && S.rail_source == SRC_STREMIO && cur->progress > 0) {
-        const float bw = 240, bh = 5;
-        r_shape(LEFT, CONTINUE_PROGRESS_Y, bw, bh, bh / 2, 255, 255, 255, (Uint8)(ta * 0.28f), 0, 1, 1);
-        r_shape(LEFT, CONTINUE_PROGRESS_Y, bw * cur->progress, bh, bh / 2, 255, 255, 255, ta, 0, 1, 1);
-    }
-    y = full && S.rail_source == SRC_STREMIO ? CONTINUE_DOTS_Y :
-        full ? DOCK_Y - 64 - (n > 1 ? 32 : 0) + 22 : y + S.rail_hint_h + 22;
     int browsing = S.zone == ZONE_RAIL;
     for (int i = 0; n > 1 && i < n; i++) {
         int on = i == (S.rail_index < n ? S.rail_index : n - 1);

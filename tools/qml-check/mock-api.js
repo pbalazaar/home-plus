@@ -20,6 +20,7 @@ const CATALOG = [ /* as check.qml's sample */
 const GLYPH = `file://${path.join(__dirname, '../../native/qml/glyphs/settings.png')}`; /* an app's icon, as a file */
 const prefs = { dimMinutes: 5, reduceMotion: false, reduceTransparency: false, sounds: false, clock24: false };
 let look = 'default';
+let tint = 0;
 const step = (id, label, value) => ({ id, kind: 'step', label, value, desc: `What ${label} does.` });
 const pages = () => [
   { id: 'display', name: 'Display & OLED', about: 'Looking after the screen while Home+ is on it.', icon: 'brightness',
@@ -27,7 +28,7 @@ const pages = () => [
   { id: 'tiles', name: 'App Tiles', about: 'How every app’s tile looks.', icon: 'tiles', rows: [
     { id: 'look-default', kind: 'check', label: 'Default', desc: 'Each app’s own colours.', on: look === 'default' },
     { id: 'look-tinted', kind: 'check', label: 'Tinted', desc: 'Glass in a colour.', on: look === 'tinted' }
-  ].concat(look === 'tinted' ? [{ id: 'tint', kind: 'tint', label: 'Red', desc: 'Left and Right pick another colour.', colours: ['#ff453a', '#ff9f0a'], on: 0 }] : []) },
+  ].concat(look === 'tinted' ? [{ id: 'tint', kind: 'tint', label: 'Red', desc: 'Left and Right pick another colour.', colours: ['#ff453a', '#ff9f0a'], on: tint }] : []) },
   { id: 'accessibility', name: 'Accessibility', about: 'Less motion, and less see-through glass.', icon: 'access', rows: [
     step('reduceMotion', 'Reduce Motion', prefs.reduceMotion ? 'On' : 'Off'), step('reduceTransparency', 'Reduce Transparency', prefs.reduceTransparency ? 'On' : 'Off')
   ] },
@@ -48,6 +49,7 @@ function changeSetting(row, dir) {
   if (row === 'dimAfter') prefs.dimMinutes += dir === -1 ? -1 : 1;
   if (row === 'reduceMotion' || row === 'reduceTransparency' || row === 'clock24') prefs[row] = !prefs[row];
   if (row.startsWith('look-')) look = row.slice(5);
+  if (row === 'tint') tint = dir === 'next' ? (tint + 1) % 2 : Math.max(0, Math.min(1, tint + dir));
 }
 const RECENTS = { returnValue: true, front: 'youtube', apps: [
   { id: 'youtube', title: 'YouTube', color: '#ff0000', icon: GLYPH }, { id: 'stremio', title: 'Stremio', color: '', icon: GLYPH },

@@ -216,3 +216,9 @@ test('qml sizes: one red for what can\'t be undone, on glass and on white, in bo
   });
   assert.deepEqual([...new Set(reds)].sort(), ['d72828', 'ff5a50'], 'no other red in the overlay');
 });
+
+test('qml hygiene: pointer hover uses pointerMoved() everywhere in the overlay', () => {
+  for (const [file, src] of [['ControlCenterView.qml', QML], ['SettingsPanel.qml', SETTINGS], ['RecentsStrip.qml', RECENTS]]) {
+    assert.doesNotMatch(src, /\bonEntered\s*:/, `${file}: use onPositionChanged + pointerMoved() so resting pointer cannot steal focus`);
+  }
+});

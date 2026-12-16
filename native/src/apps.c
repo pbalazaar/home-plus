@@ -30,8 +30,8 @@ void save_layout(void)
 {
     /* order = what's on screen, then hidden apps (their position doesn't matter) */
     S.norder = 0;
-    for (int i = 0; i < S.nitems; i++) if (S.items[i] >= 0) copy_id(S.order[S.norder++], S.apps[S.items[i]].id);
-    for (int i = 0; i < S.napps; i++) if (is_hidden(S.apps[i].id)) copy_id(S.order[S.norder++], S.apps[i].id);
+    for (int i = 0; i < S.nitems && S.norder < MAX_APPS; i++) if (S.items[i] >= 0) copy_id(S.order[S.norder++], S.apps[S.items[i]].id);
+    for (int i = 0; i < S.napps && S.norder < MAX_APPS; i++) if (is_hidden(S.apps[i].id)) copy_id(S.order[S.norder++], S.apps[i].id);
 
     cJSON *o = cJSON_CreateObject(), *ord = cJSON_AddArrayToObject(o, "order"), *hid = cJSON_AddArrayToObject(o, "hidden");
     for (int i = 0; i < S.norder; i++) cJSON_AddItemToArray(ord, cJSON_CreateString(S.order[i]));
@@ -80,17 +80,22 @@ int parse_apps(const char *json)
         return 0;
     }
 
-    /* skip the rebuild when nothing changed: keeps textures and focus */
-    char sig[4096] = "";
+    /* skip the rebuild when nothing changed: keeps textures and focus (64-bit FNV-1a over all IDs: never truncates) */
+    Uint64 sig = 1469598103934665603ULL;
+    int sig_n = 0;
     cJSON_ArrayForEach(v, arr) {
-        append(sig, sizeof sig, jstr(v, "id"));
-        append(sig, sizeof sig, ",");
+        if (sig_n >= MAX_APPS) break;
+        for (const unsigned char *p = (const unsigned char *)jstr(v, "id"); *p; p++)
+            sig = (sig ^ *p) * 1099511628211ULL;
+        sig = (sig ^ 255u) * 1099511628211ULL;
+        sig_n++;
     }
-    if (S.napps && !strcmp(sig, S.apps_sig)) {
+    if (S.napps && sig_n == S.apps_sig_n && sig == S.apps_sig) {
         cJSON_Delete(o);
         return 1;
     }
-    snprintf(S.apps_sig, sizeof S.apps_sig, "%s", sig);
+    S.apps_sig = sig;
+    S.apps_sig_n = sig_n;
 
     char keep[ID_LEN] = "";
     App *fa = item_app(S.focus);
@@ -99,8 +104,8 @@ int parse_apps(const char *json)
     /* the Top Shelf's picture stays until one from the new list covers it */
     for (int l = 0; l < 2; l++) {
         Pic *p = l ? &S.pic_top : &S.pic_under;
-        if (p->kind == PIC_ART) pic_hold(p, &S.apps[p->i].art_tex);
-        else if (p->kind == PIC_GLOW || p->kind == PIC_COVER) pic_hold(p, &S.apps[p->i].cover_tex);
+        if (p->kind == PIC_ART) pic_hold(p, p->i >= 0 && p->i < S.napps ? &S.apps[p->i].art_tex : NULL);
+        else if (p->kind == PIC_GLOW || p->kind == PIC_COVER) pic_hold(p, p->i >= 0 && p->i < S.napps ? &S.apps[p->i].cover_tex : NULL);
     }
     S.page_app = S.prev_app = -1;
     for (int i = 0; i < S.napps; i++) free_app(&S.apps[i]);
