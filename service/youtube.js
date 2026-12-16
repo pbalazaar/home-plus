@@ -232,7 +232,13 @@ module.exports = function createYouTube({ readConfig, writeConfig, log, emit = (
       if (pending !== p) return;
       const j = (r && r.json) || {};
       if (r && r.status === 200 && j.access_token) {
-        saveTokens(j);
+        try {
+          saveTokens(j);
+        } catch (e) {
+          log('youtube: save tokens error', e.message);
+          pending = null;
+          return;
+        }
         pending = null;
         log('youtube: connected');
         refresh().catch(() => {}); /* its Top Shelf, now */

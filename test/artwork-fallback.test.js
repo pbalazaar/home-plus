@@ -96,3 +96,27 @@ test('artwork-fallback: failed lookups retry after the short backoff', async (t)
   t.mock.method(Date, 'now', () => now + 6 * 60 * 1000);
   assert.equal(await fb.find('Glass Onion', 'Netflix'), 'https://images.metahub.space/background/large/tt11564570/img');
 });
+
+test('artwork-fallback: cache is bounded with LRU eviction', async () => {
+  process.env.HOMEPLUS_ARTWORK_CACHE_MAX = '2';
+  try {
+    const fb = makeFallback();
+    const searches = () => server.hits.filter((h) => h.path === '/tvmaze/search/shows').length;
+    const before = searches();
+    await fb.find('Stranger Things', 'Netflix');
+    await fb.find('No Images Show', 'Netflix');
+    assert.equal(searches(), before + 2);
+    // Touch Stranger Things so No Images Show becomes LRU
+    await fb.find('Stranger Things', 'Netflix');
+    assert.equal(searches(), before + 2, 'cached hit');
+    // Third unique title evicts No Images Show
+    await fb.find('Obscure Show', 'Netflix');
+    assert.equal(searches(), before + 3);
+    await fb.find('Stranger Things', 'Netflix');
+    assert.equal(searches(), before + 3, 'recently touched title stays cached');
+    await fb.find('No Images Show', 'Netflix');
+    assert.equal(searches(), before + 4, 'LRU entry evicted and re-fetched');
+  } finally {
+    delete process.env.HOMEPLUS_ARTWORK_CACHE_MAX;
+  }
+});

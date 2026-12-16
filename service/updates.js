@@ -66,9 +66,10 @@ function createUpdates(options) {
       candidate = null;
       failed = e;
       view = Object.assign({}, view, { phase: 'error', title: tn('Home+ Update Status'), summary: '', message: plain(e.message) });
-      save({ nextCheck: now() + RETRY });
+      try { save({ nextCheck: now() + RETRY }); } catch (se) { /* keep error state without wedging checking */ }
+    } finally {
+      checking = false;
     }
-    checking = false;
   }
 
   try {
@@ -83,7 +84,7 @@ function createUpdates(options) {
       save({ automatic: body.enabled, nextCheck: body.enabled ? 0 : prefs().nextCheck });
       return state();
     }
-    if (body.action === 'check') { check(); return state(); }
+    if (body.action === 'check') { check().catch(() => {}); return state(); }
     if (body.action === 'keep') {
       if (!candidate || body.version !== candidate.version) throw new Error(tn('The current release has changed'));
       const ignoredVersion = ignored(prefs());
@@ -98,7 +99,7 @@ function createUpdates(options) {
     const tick = () => {
       timer = null;
       if (closed) return;
-      if (automatic() && now() >= (prefs().nextCheck || 0)) check();
+      if (automatic() && now() >= (prefs().nextCheck || 0)) check().catch(() => {});
       timer = setTimeout(tick, RETRY);
       if (timer.unref) timer.unref();
     };

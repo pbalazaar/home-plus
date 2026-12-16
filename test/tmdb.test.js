@@ -425,3 +425,27 @@ test('tmdb: localized season suffixes, year hints and slow logos still resolve b
   assert.equal(info.logo, '');
   assert.ok(Date.now() - started < 2500, 'a stalled logo request does not drop the title backdrop');
 });
+
+test('tmdb: details cache is bounded with LRU eviction', async () => {
+  process.env.HOMEPLUS_TMDB_DETAILS_MAX = '2';
+  try {
+    const { tmdb } = makeTmdb();
+    const finds = () => tmdbServer.hits.filter((h) => h.path.startsWith('/3/find/')).length;
+    const before = finds();
+    await tmdb.detailsByImdb('tt1111111', 'movie');
+    await tmdb.detailsByImdb('tt2222222', 'movie');
+    assert.equal(finds(), before + 2);
+    // Touch tt1111111 so tt2222222 becomes least-recently-used
+    await tmdb.detailsByImdb('tt1111111', 'movie');
+    assert.equal(finds(), before + 2, 'cached hit');
+    // Adding tt3333333 evicts tt2222222 while keeping tt1111111
+    await tmdb.detailsByImdb('tt3333333', 'movie');
+    assert.equal(finds(), before + 3);
+    await tmdb.detailsByImdb('tt1111111', 'movie');
+    assert.equal(finds(), before + 3, 'recently touched entry stays cached');
+    await tmdb.detailsByImdb('tt2222222', 'movie');
+    assert.equal(finds(), before + 4, 'LRU entry was evicted and re-fetched');
+  } finally {
+    delete process.env.HOMEPLUS_TMDB_DETAILS_MAX;
+  }
+});

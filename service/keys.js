@@ -101,14 +101,20 @@ button{margin-top:20px;width:100%;padding:14px;font-size:17px;font-weight:600;bo
 
 function readForm(req) {
   return new Promise((resolve) => {
-    let buf = '';
-    req.on('data', (c) => { if (buf.length < 8192) buf += c; });
-    req.on('end', () => {
-      const p = new URLSearchParams(buf), o = {};
+    let buf = '', settled = false;
+    const done = (raw) => {
+      if (settled) return;
+      settled = true;
+      const p = new URLSearchParams(raw), o = {};
       for (const k of ['tmdbKey', 'traktClientId', 'traktClientSecret', 'youtubeClientId', 'youtubeClientSecret', 'jellyfinServer', 'embyServer', 'embyUser']) o[k] = String(p.get(k) || '').trim();
       o.embyPassword = String(p.get('embyPassword') || ''); /* (a space may be part of it) */
       resolve(o);
-    });
+    };
+    req.setEncoding('utf8');
+    req.on('data', (c) => { if (buf.length < 8192) buf += c; });
+    req.on('end', () => done(buf));
+    req.on('aborted', () => done(''));
+    req.on('error', () => done(''));
   });
 }
 

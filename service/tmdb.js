@@ -24,6 +24,23 @@ const LIST_MS = 12 * 3600 * 1000;
 const PROVIDERS_MS = 24 * 3600 * 1000;
 const GENRE_RETRY_MS = 5 * 60 * 1000;
 const MIN_ITEMS = 3; // fewer than this, and the app keeps its glow
+const LISTS_MAX = Math.max(1, Number(process.env.HOMEPLUS_TMDB_LISTS_MAX) || 128);
+const DETAILS_MAX = Math.max(1, Number(process.env.HOMEPLUS_TMDB_DETAILS_MAX) || 512);
+const GENRES_MAX = 16;
+
+function cacheGet(map, key) {
+  if (!map.has(key)) return undefined;
+  const v = map.get(key);
+  map.delete(key);
+  map.set(key, v);
+  return v;
+}
+
+function cacheSet(map, key, val, max) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > max) map.delete(map.keys().next().value);
+}
 
 // "Disney+" is "Disney Plus", "RaiPlay" is "Rai Play": compared without spaces
 function norm(s) {
@@ -117,7 +134,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
 
   // Shared with Continue Watching, so every caller starts it with the same short timeout.
   async function genres(asks) {
-    const kept = genreLists.get(asks);
+    const kept = cacheGet(genreLists, asks);
     if (kept && Date.now() < kept.until) return kept;
     if (!genreBuilding.has(asks)) {
       genreBuilding.set(asks, Promise.all(['tv', 'movie'].map(async (kind) => {
@@ -128,7 +145,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
         log('tmdb:', e.message);
         return Object.assign(kept || { tv: new Map(), movie: new Map() }, { until: Date.now() + GENRE_RETRY_MS });
       }).then((found) => {
-        genreLists.set(asks, found);
+        cacheSet(genreLists, asks, found, GENRES_MAX);
         return found;
       }));
     }
@@ -187,11 +204,11 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
 
   async function list(p) {
     const asks = language(), id = `${asks}:${p ? p.id : 'trending'}`;
-    const c = lists.get(id);
+    const c = cacheGet(lists, id);
     if (c && Date.now() - c.at < LIST_MS) return c.items;
     if (!building.has(id)) {
       building.set(id, build(p, asks).then((items) => {
-        lists.set(id, { at: Date.now(), items });
+        cacheSet(lists, id, { at: Date.now(), items }, LISTS_MAX);
         building.delete(id);
         return items;
       }, (e) => { building.delete(id); throw e; }));
@@ -229,7 +246,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
   async function detailsByImdb(id, type) {
     if (!key() || !/^tt\d+$/.test(id) || (type !== 'movie' && type !== 'series')) return null;
     const asks = language(), cacheId = `${asks}:${type}:${id}`;
-    const c = details.get(cacheId);
+    const c = cacheGet(details, cacheId);
     if (c && Date.now() - c.at < LIST_MS) return c.value;
     if (!detailsBuilding.has(cacheId)) {
       detailsBuilding.set(cacheId, (async () => {
@@ -248,12 +265,12 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
           overview: String(m.overview || '').replace(/\s+/g, ' ').trim()
         };
       })().then((value) => {
-        details.set(cacheId, { at: Date.now(), value });
+        cacheSet(details, cacheId, { at: Date.now(), value }, DETAILS_MAX);
         detailsBuilding.delete(cacheId);
         return value;
       }, (e) => {
         log('tmdb: IMDb details', e.message);
-        details.set(cacheId, { at: Date.now() - LIST_MS + GENRE_RETRY_MS, value: c ? c.value : null });
+        cacheSet(details, cacheId, { at: Date.now() - LIST_MS + GENRE_RETRY_MS, value: c ? c.value : null }, DETAILS_MAX);
         detailsBuilding.delete(cacheId);
         return c ? c.value : null;
       }));
@@ -326,7 +343,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
     const reg = providerTitle ? await region() : '';
     const yearHint = dated ? 0 : (Number.isInteger(hintYear) && hintYear >= 1900 && hintYear <= 2100 ? hintYear : 0);
     const asks = language(), cacheId = `${asks}:${norm(providerTitle)}:${reg}:${titleKey}:${dated ? dated[1] : ''}:${yearHint || ''}`;
-    const c = titleDetails.get(cacheId);
+    const c = cacheGet(titleDetails, cacheId);
     if (c && Date.now() - c.at < LIST_MS) return c.value;
     if (!titleBuilding.has(cacheId)) {
       titleBuilding.set(cacheId, (async () => {
@@ -363,12 +380,12 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
           logo: logo || ''
         };
       })().then((value) => {
-        titleDetails.set(cacheId, { at: Date.now(), value });
+        cacheSet(titleDetails, cacheId, { at: Date.now(), value }, DETAILS_MAX);
         titleBuilding.delete(cacheId);
         return value;
       }, (e) => {
         log('tmdb: title details', e.message);
-        titleDetails.set(cacheId, { at: Date.now() - LIST_MS + GENRE_RETRY_MS, value: c ? c.value : null });
+        cacheSet(titleDetails, cacheId, { at: Date.now() - LIST_MS + GENRE_RETRY_MS, value: c ? c.value : null }, DETAILS_MAX);
         titleBuilding.delete(cacheId);
         return c ? c.value : null;
       }));

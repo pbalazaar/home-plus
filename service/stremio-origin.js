@@ -112,7 +112,10 @@ function open() {
       buf = Buffer.concat([buf, d]);
       if (!up) {
         const end = buf.indexOf('\r\n\r\n');
-        if (end < 0) return;
+        if (end < 0) {
+          if (buf.length > 65536) sock.destroy();
+          return;
+        }
         const head = buf.slice(0, end).toString('latin1');
         buf = buf.slice(end + 4);
         if (!/^HTTP\/1\.1 101 /.test(head) || head.indexOf(accept) < 0) {

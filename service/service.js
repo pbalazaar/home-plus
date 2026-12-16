@@ -42,7 +42,10 @@ const LOG = process.env.HOMEPLUS_LOG || '/tmp/homeplus-service.log';
 try { tmp.write(LOG + '.1', tmp.read(LOG)); } catch (e) { /* none yet in this start-up */ }
 try { tmp.write(LOG, ''); } catch (e) { /* ignore */ }
 function log(...parts) {
-  const line = new Date().toISOString() + ' ' + parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join(' ') + '\n';
+  const line = new Date().toISOString() + ' ' + parts.map((p) => {
+    if (typeof p === 'string') return p;
+    try { return JSON.stringify(p); } catch (e) { return String(p); }
+  }).join(' ') + '\n';
   try { tmp.append(LOG, line, 256 * 1024); } catch (e) { /* ignore */ }
 }
 log('start', { version: pkg.version, uid: process.getuid ? process.getuid() : null, node: process.version });
@@ -133,6 +136,7 @@ function writeConfig(cfg) {
   writeFileAtomic(findConfigPath(), JSON.stringify(cfg, null, 2), 0o600); /* sign-ins: root's only */
 }
 
+const POST_JSON_MAX = 4 * 1024 * 1024;
 function postJSON(url, body) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
@@ -143,7 +147,13 @@ function postJSON(url, body) {
     }), (res) => {
       let buf = '';
       res.setEncoding('utf8');
-      res.on('data', (c) => { buf += c; });
+      res.on('data', (c) => {
+        if (buf.length + c.length > POST_JSON_MAX) {
+          req.destroy(new Error('Response too large from ' + url));
+          return;
+        }
+        buf += c;
+      });
       res.on('end', () => {
         if (res.complete === false) return; /* cut short: Node 12 ends it all the same ('close' rejects) */
         try { resolve(JSON.parse(buf)); } catch (e) { reject(new Error('Bad response from ' + url)); }
@@ -788,7 +798,16 @@ function inputPicker() {
 const SYSUI = 'luna://com.webos.service.systemUIManager';
 const OVERLAY_ID = 'com.github.pbalazaar.homeplus.cc';
 const OVERLAY_QML = path.join(APP_DIR, 'qml', 'ControlCenter.qml');
+const OVERLAY_OPENED_TIMEOUT_MS = Number(process.env.HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS) || 3000; /* tests: shorter */
+const HOME_CHOOSER_CLOSE_TIMEOUT_MS = Number(process.env.HOMEPLUS_HOME_CHOOSER_CLOSE_MS) || 1200; /* tests: shorter */
+const HOME_CHOOSER_EXIT_DELAY_MS = process.env.HOMEPLUS_HOME_CHOOSER_EXIT_DELAY_MS !== undefined
+  ? Math.max(0, Number(process.env.HOMEPLUS_HOME_CHOOSER_EXIT_DELAY_MS) || 0)
+  : 60;
 let overlayOpen = false;
+let overlayShown = false; /* true once ControlCenter.qml reports event: 'opened' */
+let overlayFallbackSent = false; /* avoids double-fallback if failed arrives after the opened-timeout */
+let overlayOpenedTimer = null;
+let pendingHomeChooser = null; /* { timer, delayTimer, flushed }: deferred Home Chooser request while overlay closes */
 let overlayGen = 0; /* counts each open, and each thing that cancels one on its way (another app in front) */
 let overlayBusy = false; /* an open on its way */
 let overlayAsked = 0; /* when it was asked for: how long it takes to show is logged */
@@ -796,13 +815,70 @@ let overlayInputs = []; /* the inputs it offered: the only apps it may open */
 let overlayList = ''; /* opened on a list of its own ('inputs': the Input key): if it fails, LG's picker for it */
 let overlayFrames = ''; /* the open panel's frames' folder (none with Reduce Transparency on) */
 
+function clearOverlayOpenedTimer() {
+  if (overlayOpenedTimer) clearTimeout(overlayOpenedTimer);
+  overlayOpenedTimer = null;
+}
+
+function cancelPendingHomeChooser() {
+  if (!pendingHomeChooser) return;
+  clearTimeout(pendingHomeChooser.timer);
+  clearTimeout(pendingHomeChooser.delayTimer);
+  pendingHomeChooser = null;
+}
+
+function runPendingHomeChooser() {
+  if (uninstalling) return;
+  homeChooser.request(NATIVE_ID).catch((e) => log('Home Chooser:', e.message));
+}
+
+// Home Button inside the Control Center overlay when Home Chooser is installed: Home Chooser opens
+// a transparent overlay window of its own, which stayed under our panel when launched before it closed.
+// Defer homeChooser.request(NATIVE_ID) until event: 'closed' arrives (with a safety timer if missed).
+function deferHomeChooser() {
+  if (!homeChooser.installed()) throw new Error(tn("Home Chooser isn't installed"));
+  cancelPendingHomeChooser();
+  const pending = pendingHomeChooser = { timer: null, delayTimer: null, flushed: false };
+  pending.timer = setTimeout(() => {
+    if (pendingHomeChooser !== pending) return;
+    pendingHomeChooser = null;
+    log('Home Chooser: overlay close event missed; closing overlay and asking Home Chooser');
+    closeOverlay();
+    runPendingHomeChooser();
+  }, HOME_CHOOSER_CLOSE_TIMEOUT_MS);
+  if (pending.timer.unref) pending.timer.unref();
+}
+
+function flushPendingHomeChooser() {
+  if (!pendingHomeChooser || pendingHomeChooser.flushed) return;
+  const pending = pendingHomeChooser;
+  pending.flushed = true;
+  clearTimeout(pending.timer);
+  pending.timer = null;
+  if (HOME_CHOOSER_EXIT_DELAY_MS === 0) {
+    pendingHomeChooser = null;
+    setImmediate(runPendingHomeChooser);
+    return;
+  }
+  pending.delayTimer = setTimeout(() => {
+    if (pendingHomeChooser !== pending) return;
+    pendingHomeChooser = null;
+    runPendingHomeChooser();
+  }, HOME_CHOOSER_EXIT_DELAY_MS);
+  if (pending.delayTimer.unref) pending.delayTimer.unref();
+}
+
 // false: cancelled on the way (another app came to the front). list: 'inputs' opens it on them alone
 async function openOverlay(list = '') {
   if (!fs.existsSync(OVERLAY_QML)) throw new Error('not installed');
+  const closing = overlayOpen && overlayShown; /* a second Settings press while on screen closes it */
+  clearOverlayOpenedTimer();
+  cancelPendingHomeChooser();
   const gen = ++overlayGen;
   overlayBusy = true;
   overlayAsked = Date.now();
   overlayList = list;
+  overlayFallbackSent = false;
   let frames = '', asked = false, opened = false, over = false; /* its frames' folder; the panel asked for; on screen; not to be */
   const live = () => gen === overlayGen && !over && (!opened || overlayOpen); /* (not closed, nor opened again) */
   try {
@@ -836,8 +912,26 @@ async function openOverlay(list = '') {
       return false;
     }
     overlayOpen = opened = true;
+    overlayShown = false;
     overlayFrames = frames;
     if (frames) framesLoop = framesLoop.then(() => captureFrames(gen, frames, snapshot));
+    if (!closing) {
+      overlayOpenedTimer = setTimeout(() => {
+        overlayOpenedTimer = null;
+        if (uninstalling || !overlayOpen || overlayShown || gen !== overlayGen) return;
+        log('control center overlay: never reported opened; falling back');
+        overlayOpen = false;
+        overlayShown = false;
+        overlayAsked = 0;
+        overlayFrames = '';
+        overlayFallbackSent = true;
+        frameChanged(false);
+        overlayGen++; /* stops captureFrames (whose finally cleans up framesDir and resumes PicCap) */
+        luna(SYSUI + '/closeByAppId', { appId: OVERLAY_ID });
+        (overlayList === 'inputs' ? inputPicker() : quickSettings()).catch((e) => log('control center overlay fallback failed:', e.message));
+      }, OVERLAY_OPENED_TIMEOUT_MS);
+      if (overlayOpenedTimer.unref) overlayOpenedTimer.unref();
+    }
     return true;
   } finally {
     overlayBusy = false;
@@ -865,7 +959,10 @@ try { /* left by a service that stopped (only its own) */
     if (st.isDirectory() && process.getuid && st.uid === process.getuid()) remove.rmSync(p, { recursive: true, force: true });
   }
 } catch (e) { /* nothing there */ }
-const settle = (promise, ms) => Promise.race([promise, new Promise((done) => setTimeout(done, ms, null))]);
+const settle = (promise, ms) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => resolve(null), ms);
+  promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+});
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const PANEL = { x0: 0.75, x1: 0.98, y0: 0.04, y1: 0.93 }; /* where the panel is (ControlCenterView.qml) */
@@ -1062,9 +1159,12 @@ function preloadOverlay() {
 const preloadTimer = !process.env.HOMEPLUS_PREVIEW ? setTimeout(preloadOverlay, 20000) : null;
 
 function closeOverlay() {
+  clearOverlayOpenedTimer();
   overlayGen++; /* also one still on its way */
   if (!overlayOpen) return;
   overlayOpen = false;
+  overlayShown = false;
+  overlayFrames = '';
   luna(SYSUI + '/closeByAppId', { appId: OVERLAY_ID });
 }
 
@@ -1094,14 +1194,26 @@ async function overlayEvent(p) {
   if (p.event === 'frame') return nextFrame(Number(p.after) || 0); /* (answered when there's a newer one) */
   if (p.event === 'recents') return overlayRecents();
   if (p.event === 'opened') {
+    clearOverlayOpenedTimer();
+    if (overlayOpen) overlayShown = true;
     if (overlayAsked) log('control center overlay: on screen', Date.now() - overlayAsked, 'ms after the key');
     overlayAsked = 0;
   } else if (p.event === 'closed') {
+    clearOverlayOpenedTimer();
     overlayOpen = false;
+    overlayShown = false;
+    overlayFrames = '';
+    flushPendingHomeChooser();
   } else if (p.event === 'failed') {
+    clearOverlayOpenedTimer();
     overlayOpen = false;
+    overlayShown = false;
+    overlayFrames = '';
     log('control center overlay failed:', String(p.error || '').replace(/\s+/g, ' ').slice(0, 300));
-    await (overlayList === 'inputs' ? inputPicker() : quickSettings());
+    if (!overlayFallbackSent) {
+      overlayFallbackSent = true;
+      await (overlayList === 'inputs' ? inputPicker() : quickSettings());
+    }
   } else if (p.event === 'open' && p.app) {
     if (!(await overlayOffers(p.app))) throw new Error(`not an app it offered: ${p.app}`);
     clearWake();
@@ -1120,16 +1232,24 @@ async function overlayEvent(p) {
 // launcher keeps a request open (GET /api/events), answered when something happens or after 15 s.
 
 const listeners = new Set();
+const UNHEARD_MS = 3000;
+const UNHEARD_MAX = 64;
 let unheard = []; /* events while the launcher had no request open (it sends the next at once) */
 
 function emit(name) {
-  if (!listeners.size) return unheard.push({ name, at: Date.now() });
+  if (!listeners.size) {
+    const now = Date.now();
+    unheard = unheard.filter((e) => now - e.at < UNHEARD_MS);
+    if (unheard.length >= UNHEARD_MAX) unheard.splice(0, unheard.length - UNHEARD_MAX + 1);
+    unheard.push({ name, at: now });
+    return;
+  }
   for (const res of listeners) sendJSON(res, 200, { events: [name] });
   listeners.clear();
 }
 
 function listen(req, res) {
-  const recent = unheard.filter((e) => Date.now() - e.at < 3000).map((e) => e.name);
+  const recent = unheard.filter((e) => Date.now() - e.at < UNHEARD_MS).map((e) => e.name);
   unheard = [];
   if (recent.length) return sendJSON(res, 200, { events: recent });
   listeners.add(res);
@@ -1162,6 +1282,8 @@ function stopBackgroundSetup() {
   clearTimeout(preloadTimer);
   clearTimeout(bindsTimer);
   clearTimeout(bindsRetryTimer);
+  clearOverlayOpenedTimer();
+  cancelPendingHomeChooser();
   if (bindsWatcher) {
     try { bindsWatcher.close(); } catch (e) { /* closed */ }
     bindsWatcher = null;
@@ -1461,7 +1583,7 @@ function watchPower() {
           wakePending = false;
           wakeDirect = direct;
           if (wakeFallback(lastForeground, readConfig())) maybeHomeAfterWake(lastForeground);
-        });
+        }).catch((e) => log('powerOnHome error:', e.message));
       }
       setTimeout(() => {
         if (wakeUntil === until && wakeFallback(lastForeground, readConfig())) maybeHomeAfterWake(lastForeground);
@@ -1483,7 +1605,7 @@ function watchForeground() {
       const p = m.payload || {};
       const info = Array.isArray(p.foregroundAppInfo) ? p.foregroundAppInfo : null;
       if (p.appId === '' || (info && !info.length)) return onNoForeground(); /* (no app in front: one may have quit) */
-      onForeground(p.appId || (info && info[0] && info[0].appId));
+      onForeground(p.appId || (info && info[0] && info[0].appId)).catch((e) => log('foreground error:', e.message));
     });
     sub.on('cancel', () => { log('foreground subscription cancelled; retrying'); setTimeout(watchForeground, 3000); });
   } catch (e) {
@@ -1528,12 +1650,18 @@ function hexColor(c) {
 
 // Stremio artwork is fetched through the service so the native app needn't do TLS.
 // Only URLs that came back in our own Stremio results can be proxied.
+// Bounded LRU map so weeks of TV uptime cannot leak memory while active shelf/continue/featured keys stay valid.
+const REMOTE_IMAGES_MAX = Math.max(1, Number(process.env.HOMEPLUS_REMOTE_IMAGES_MAX) || 1024);
 const remoteImages = new Map(); // key -> { url, fallback }
 const imageKey = (url) => crypto.createHash('sha1').update(url).digest('hex').slice(0, 16);
 function proxied(url, fallback = '') {
   if (!url) return '';
   const key = imageKey(fallback ? `${url}\0${fallback}` : url);
+  if (remoteImages.has(key)) remoteImages.delete(key);
   remoteImages.set(key, { url, fallback });
+  while (remoteImages.size > REMOTE_IMAGES_MAX) {
+    remoteImages.delete(remoteImages.keys().next().value);
+  }
   return `/img/${key}`;
 }
 
@@ -1859,11 +1987,15 @@ const tokenIs = (req, want) => {
   return w.length > 0 && got.length === w.length && crypto.timingSafeEqual(got, w);
 };
 
+function isLocalHost(req) {
+  return /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || ''));
+}
+
 function allowed(req) {
-  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(String(req.headers.host || ''))) return false;
+  if (!isLocalHost(req)) return false;
   if (req.headers.origin) return false;
   if (tokenIs(req, TOKEN)) return true;
-  return req.method === 'POST' && req.url === '/api/key' && tokenIs(req, KEY_TOKEN); /* (the key filter's) */
+  return req.method === 'POST' && req.url === '/api/key' && tokenIs(req, keyToken()); /* (the key filter's) */
 }
 
 function sendJSON(res, code, obj) {
@@ -1874,9 +2006,13 @@ function sendJSON(res, code, obj) {
 
 function readBody(req) {
   return new Promise((resolve) => {
-    let buf = '';
+    let buf = '', settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    req.setEncoding('utf8');
     req.on('data', (c) => { if (buf.length < 65536) buf += c; });
-    req.on('end', () => { try { resolve(JSON.parse(buf || '{}')); } catch (e) { resolve({}); } });
+    req.on('end', () => { try { done(JSON.parse(buf || '{}')); } catch (e) { done({}); } });
+    req.on('aborted', () => done({}));
+    req.on('error', () => done({}));
   });
 }
 
@@ -2155,7 +2291,9 @@ const updates = require('./updates').createUpdates({
 updates.start();
 
 const settings = require('./settings')({
-  log, readConfig, setPrefs, home: homeState, setHome, apps: apiApps, tvApps: async () => (await apiSystem()).settings,
+  log, readConfig, setPrefs, home: homeState,
+  setHome: (b) => (b && b.chooser === true && overlayOpen ? deferHomeChooser() : setHome(b)),
+  apps: apiApps, tvApps: async () => (await apiSystem()).settings,
   accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), emby: media.emby.status(),
     tmdb: tmdb.status(), youtube: youtube.status(), stremioOrigin: stremioOrigin.status() }),
   version: pkg.version, elevated: isRoot, updates, language: languageState
@@ -2315,7 +2453,12 @@ async function handleApi(req, res) {
       return sendJSON(res, 200, { returnValue: true });
     }
     const img = /^\/img\/([0-9a-f]{16})$/.exec(url.pathname);
-    if (img && remoteImages.has(img[1])) return sendImage(img[1], remoteImages.get(img[1]), res);
+    if (img && remoteImages.has(img[1])) {
+      const entry = remoteImages.get(img[1]);
+      remoteImages.delete(img[1]);
+      remoteImages.set(img[1], entry);
+      return sendImage(img[1], entry, res);
+    }
     sendJSON(res, 404, { returnValue: false, errorText: 'not found' });
   } catch (e) {
     log('api error', url.pathname, e.message);
@@ -2324,47 +2467,53 @@ async function handleApi(req, res) {
 }
 
 const imageServer = http.createServer(async (req, res) => {
-  /* without the token: only whether Home+ is set up (the launcher asks before it has one) */
-  if ((req.url || '') === '/api/status' && !req.headers.origin) {
-    tokenWritten = writeToken(); /* again: installing the launcher replaces its folder */
-    writeLanguage();
-    const cfg = readConfig();
-    return sendJSON(res, 200, {
-      id: pkg.name, /* (the launcher checks it's its own: the old Home+'s, still installed, takes the same port) */
-      version: pkg.version, elevated: isRoot(), token: tokenWritten,
-      bootScript: fs.existsSync(INITD), homeAsked: !!cfg.homeAsked, homeMode: homeMode(cfg), onboarded: onboarded(cfg),
-      tmdbConfigured: !!cfg.tmdbKey,
-      language: lang.tag() /* (before the launcher asks for anything else: what it shows next is in it) */
+  try {
+    /* without the token: only whether Home+ is set up (the launcher asks before it has one) */
+    if ((req.url || '') === '/api/status' && isLocalHost(req) && !req.headers.origin) {
+      tokenWritten = writeToken(); /* again: installing the launcher replaces its folder */
+      writeLanguage();
+      const cfg = readConfig();
+      return sendJSON(res, 200, {
+        id: pkg.name, /* (the launcher checks it's its own: the old Home+'s, still installed, takes the same port) */
+        version: pkg.version, elevated: isRoot(), token: tokenWritten,
+        bootScript: fs.existsSync(INITD), homeAsked: !!cfg.homeAsked, homeMode: homeMode(cfg), onboarded: onboarded(cfg),
+        tmdbConfigured: !!cfg.tmdbKey,
+        language: lang.tag() /* (before the launcher asks for anything else: what it shows next is in it) */
+      });
+    }
+    /* the launcher just had Homebrew Channel elevate us: exit so the next start runs as root.
+     * Refused once elevated, so it can't be used to knock a working service over. */
+    if ((req.url || '') === '/api/restart' && req.method === 'POST' && isLocalHost(req) && !req.headers.origin && !isRoot()) {
+      log('restart requested (not elevated yet)');
+      sendJSON(res, 200, { returnValue: true });
+      setTimeout(() => process.exit(0), 200);
+      return;
+    }
+    if (!allowed(req)) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
+    if (/^\/(api|img)\//.test(req.url || '')) return handleApi(req, res);
+    const m = /^\/(icon|art)\/([^/?]+)/.exec(req.url || '');
+    let id = null;
+    try { id = m ? decodeURIComponent(m[2]) : null; } catch (e) { /* malformed: not found */ }
+    const file = id ? await imageFile(m[1], id) : null;
+    if (!file) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'max-age=604800'
     });
+    fs.createReadStream(file).on('error', () => res.end()).pipe(res);
+  } catch (e) {
+    log('http error:', e.message);
+    if (!res.headersSent) sendJSON(res, 500, { returnValue: false, errorText: 'internal error' });
+    else res.end();
   }
-  /* the launcher just had Homebrew Channel elevate us: exit so the next start runs as root.
-   * Refused once elevated, so it can't be used to knock a working service over. */
-  if ((req.url || '') === '/api/restart' && req.method === 'POST' && !req.headers.origin && !isRoot()) {
-    log('restart requested (not elevated yet)');
-    sendJSON(res, 200, { returnValue: true });
-    setTimeout(() => process.exit(0), 200);
-    return;
-  }
-  if (!allowed(req)) {
-    res.writeHead(403);
-    res.end();
-    return;
-  }
-  if (/^\/(api|img)\//.test(req.url || '')) return handleApi(req, res);
-  const m = /^\/(icon|art)\/([^/?]+)/.exec(req.url || '');
-  let id = null;
-  try { id = m ? decodeURIComponent(m[2]) : null; } catch (e) { /* malformed: not found */ }
-  const file = id ? await imageFile(m[1], id) : null;
-  if (!file) {
-    res.writeHead(404);
-    res.end();
-    return;
-  }
-  res.writeHead(200, {
-    'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-    'Cache-Control': 'max-age=604800'
-  });
-  fs.createReadStream(file).on('error', () => res.end()).pipe(res);
 });
 imageServer.headersTimeout = 10000; /* a request never sent whole doesn't keep its socket (Node 16 sets no limit; */
 imageServer.requestTimeout = 30000; /* Node 8 has neither, but closes a socket idle for 2 minutes) */
@@ -2531,6 +2680,8 @@ async function stremioSignOut() {
   delete cfg.stremioEmail;
   writeConfig(cfg);
   cache = { at: 0, items: null };
+  clearTimeout(stremioLink.timer);
+  stremioLink.timer = null;
   stremioLink.pending = null;
   return stremioStatus();
 }
@@ -2541,7 +2692,7 @@ register('stremioStatus', (msg) => {
 });
 
 register('stremioLogin', async (msg) => {
-  const { email, password } = msg.payload;
+  const { email, password } = msg.payload || {};
   if (!email || !password) return fail(msg, 'email and password are required');
   try {
     const r = await stremio('login', { type: 'Login', email, password, facebook: false });
@@ -2558,8 +2709,12 @@ register('stremioLogin', async (msg) => {
 });
 
 register('stremioLogout', async (msg) => {
-  await stremioSignOut();
-  msg.respond({ returnValue: true, connected: false });
+  try {
+    await stremioSignOut();
+    msg.respond({ returnValue: true, connected: false });
+  } catch (e) {
+    fail(msg, e.message);
+  }
 });
 
 // A Jellyfin server Home+ can't find by itself (another network, a reverse proxy); "" forgets it.

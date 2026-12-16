@@ -9,13 +9,22 @@
 'use strict';
 
 const crypto = require('crypto');
+const { URL } = require('url');
 const { tr } = require('./lang');
-const { requestJSON } = require('./net');
+const { requestJSON, onThisTV } = require('./net');
 const { sortStable } = require('./sort');
 
 // The preview harness points these at a mock; on the TV they're Plex's.
 const PLEX_TV = process.env.HOMEPLUS_PLEX_TV || 'https://plex.tv';
 const PLEX_CLIENTS = process.env.HOMEPLUS_PLEX_CLIENTS || 'https://clients.plex.tv';
+const ALLOW_LOOPBACK = !!process.env.HOMEPLUS_PLEX_CLIENTS && !process.env.HOMEPLUS_PLEX_STRICT;
+
+function validServerUri(uri) {
+  let u;
+  try { u = new URL(uri); } catch (e) { return false; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  return ALLOW_LOOPBACK || !onThisTV(u.hostname);
+}
 
 module.exports = function createPlex({ readConfig, writeConfig, log, version }) {
   let pending = null; // { id, code, expires_at }
@@ -67,6 +76,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
       const conns = sortStable((s.connections || []).slice(), (a, b) =>
         (a.relay ? 2 : a.local ? 0 : 1) - (b.relay ? 2 : b.local ? 0 : 1));
       for (const c of conns) {
+        if (!c || !validServerUri(c.uri)) continue;
         try {
           const id = await requestJSON('GET', `${c.uri}/identity`, { headers: headers(s.accessToken || token), timeout: 4000 });
           if (id.status === 200) return { url: c.uri.replace(/\/+$/, ''), server: s.name, serverToken: s.accessToken || token };
@@ -133,6 +143,8 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
     const cfg = readConfig();
     delete cfg.plex;
     writeConfig(cfg);
+    clearTimeout(pollTimer);
+    pollTimer = null;
     pending = null;
     error = '';
     cache = { at: 0, items: null };

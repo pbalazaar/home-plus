@@ -33,6 +33,8 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
     // 10.9 and later; older servers have the per-user route
     resumeRoutes: (userId) => [`/UserItems/Resume?userId=${userId}&`, `/Users/${userId}/Items/Resume?`],
     forgotten: () => {
+      clearTimeout(pollTimer);
+      pollTimer = null;
       pending = null;
       error = '';
       notFound = false;

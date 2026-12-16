@@ -16,6 +16,7 @@ const OOB = 'urn:ietf:wg:oauth:2.0:oob';
 const LOCALHOST = 'http://localhost';
 const META = 'https://images.metahub.space';
 
+const TRAKT_MAX_BYTES = 4 * 1024 * 1024;
 function request(method, path, { body, clientId, token } = {}) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : '';
@@ -30,7 +31,13 @@ function request(method, path, { body, clientId, token } = {}) {
     const req = https.request(requestOptions(API + path, { method, headers, timeout: 15000 }), (res) => {
       let buf = '';
       res.setEncoding('utf8');
-      res.on('data', (c) => { buf += c; });
+      res.on('data', (c) => {
+        if (buf.length + c.length > TRAKT_MAX_BYTES) {
+          req.destroy(new Error('Trakt response too large'));
+          return;
+        }
+        buf += c;
+      });
       res.on('end', () => {
         if (res.complete === false) return; /* cut short: Node 12 ends it all the same ('close' rejects) */
         let json = null;
@@ -142,6 +149,8 @@ module.exports = function createTrakt({ readConfig, writeConfig, log }) {
     delete cfg.traktRefresh;
     delete cfg.traktExpires;
     writeConfig(cfg);
+    clearTimeout(pollTimer);
+    pollTimer = null;
     pending = null;
     cache = { at: 0, items: null };
     return status();

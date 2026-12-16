@@ -132,3 +132,23 @@ test('only check, automatic and keep actions exist', async () => {
     await assert.rejects(controller.act({ action: 'install', version: state.upstreamVersion }), /Unknown/);
   } finally { controller.close(); }
 });
+
+test('a writeConfig failure during error handling does not permanently wedge update checks', async () => {
+  let failWrite = true, failFetch = true;
+  const store = configStore();
+  const f = fixture({
+    readConfig: store.readConfig,
+    writeConfig: (c) => { if (failWrite) throw new Error('disk full'); store.writeConfig(c); },
+    fetchRelease: async () => { if (failFetch) throw new Error('offline'); return listed('0.27.0'); }
+  });
+  const controller = createUpdates(f.options);
+  try {
+    let state = await check(controller);
+    assert.strictEqual(state.phase, 'error');
+    failWrite = false;
+    failFetch = false;
+    state = await check(controller);
+    assert.strictEqual(state.phase, 'ready');
+    assert.strictEqual(state.upstreamVersion, '0.27.0');
+  } finally { controller.close(); }
+});

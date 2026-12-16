@@ -57,5 +57,25 @@ module.exports = {
   // there, and the service's own
   has: (file) => {
     try { return using(file, O_RDONLY, () => true); } catch (e) { return false; }
+  },
+  // creates file as the service's own if it isn't already: true if claimed, false if already ours
+  claim: (file) => {
+    try {
+      const fd = fs.openSync(file, O_WRONLY | O_CREAT | O_EXCL | NOFOLLOW | NONBLOCK, 0o600);
+      fs.closeSync(fd);
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+    if (module.exports.has(file)) return false;
+    try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    try {
+      const fd = fs.openSync(file, O_WRONLY | O_CREAT | O_EXCL | NOFOLLOW | NONBLOCK, 0o600);
+      fs.closeSync(fd);
+      return true;
+    } catch (e) {
+      if (e.code === 'EEXIST' && module.exports.has(file)) return false;
+      throw e;
+    }
   }
 };

@@ -104,3 +104,19 @@ test('plex: sign-in with a PIN picks your own server, at the first address that 
   await until(() => plex.status().connected, 10000, 'the sign-in');
   assert.deepEqual(store.get().plex, { token: 'acct', user: 'ann', url: `${server.base}/mine`, server: 'Mine', serverToken: 'srv' });
 });
+
+test('plex: server discovery rejects loopback URIs to prevent SSRF and token leaks', async () => {
+  process.env.HOMEPLUS_PLEX_STRICT = '1';
+  const beforeHits = server.hits.filter((h) => h.path.endsWith('/identity')).length;
+  try {
+    const { plex, store } = makePlex({ plexClient: 'client1' });
+    await plex.startLink();
+    mode.approved = true;
+    await until(() => !plex.status().pending && plex.status().error, 10000, 'discovery finished with no valid non-loopback server');
+    assert.equal(store.get().plex, undefined, 'loopback server was not connected');
+    const afterHits = server.hits.filter((h) => h.path.endsWith('/identity')).length;
+    assert.equal(afterHits, beforeHits, 'loopback /identity was never probed with X-Plex-Token');
+  } finally {
+    delete process.env.HOMEPLUS_PLEX_STRICT;
+  }
+});
