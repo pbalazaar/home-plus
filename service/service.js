@@ -1944,9 +1944,15 @@ async function homeState() {
 
 // webOS.js voiceReadout uses clear:true so moving focus replaces earlier speech. A
 // refusal (including a timeout) leaves the preference off. Do not log the focused text.
+// On webOS (verified on LG C3), tts/speak returns errorCode "8101" ("Audio Guidance is off")
+// unless LG's system Audio Guidance setting is enabled in TV Settings.
 async function speak(text) {
   const reply = await luna('luna://com.webos.service.tts/speak', { text, clear: true }, Math.min(2000, LUNA_TIMEOUT_MS));
-  if (!reply || !reply.returnValue) throw new Error(tn('Spoken guidance is unavailable.'));
+  if (!reply || !reply.returnValue) {
+    if (reply && (String(reply.errorCode) === '8101' || /audio guidance is off/i.test(String(reply.errorText || ''))))
+      throw problem('Turn on Audio Guidance in TV Settings first.');
+    throw problem('Spoken guidance is unavailable.');
+  }
   return { returnValue: true };
 }
 
@@ -2170,7 +2176,7 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/speak' && req.method === 'POST') {
       const { text } = await readBody(req);
       if ((readConfig().prefs || {}).spoken !== true || typeof text !== 'string' || text.length > 512 || !text.trim())
-        throw new Error(tn('Spoken guidance is unavailable.'));
+        throw problem('Spoken guidance is unavailable.');
       return sendJSON(res, 200, await speak(text));
     }
     if (url.pathname === '/api/prefs') { // launcher preferences, e.g. {"sounds": false}

@@ -358,6 +358,34 @@ static void test_access_actions(void)
     check(o && jnum(o, "pointerSpeed") == -1, "Left steps Pointer sensitivity backward from Standard to Low");
     cJSON_Delete(o);
     S.access_pending = 0;
+    /* Verify boolean toggles flip polarity in both directions (regression for On-screen tips / HINTS) */
+    S.hide_hints = 0;
+    access_change(ACT_ACCESS_STEP, 14, 1); /* HINTS: On -> Off (hideHints: true) */
+    o = cJSON_Parse(posted);
+    check(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "hideHints")), "On-screen tips toggles from On to Off (hideHints: true)");
+    access_read(o);
+    cJSON_Delete(o);
+    check(S.hide_hints == 1, "access_read applies hideHints: true");
+    S.access_pending = 0;
+    access_change(ACT_ACCESS_STEP, 14, 1); /* HINTS: Off -> On (hideHints: false) */
+    o = cJSON_Parse(posted);
+    check(o && cJSON_IsFalse(cJSON_GetObjectItem(o, "hideHints")), "On-screen tips toggles back from Off to On (hideHints: false)");
+    access_read(o);
+    cJSON_Delete(o);
+    check(S.hide_hints == 0, "access_read applies hideHints: false");
+    S.access_pending = 0;
+    S.pointer_off = 0;
+    access_change(ACT_ACCESS_STEP, 11, 1); /* POINTER: On -> Off (pointerOff: true) */
+    o = cJSON_Parse(posted);
+    check(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "pointerOff")), "Use pointer toggles to pointerOff: true");
+    cJSON_Delete(o);
+    S.access_pending = 0;
+    S.sounds_off = 0;
+    access_change(ACT_ACCESS_STEP, 12, 1); /* SOUND: On -> Off (sounds: false) */
+    o = cJSON_Parse(posted);
+    check(o && cJSON_IsFalse(cJSON_GetObjectItem(o, "sounds")), "Focus sounds toggles to sounds: false");
+    cJSON_Delete(o);
+    S.access_pending = 0;
 
     /* Spoken guidance: 150 ms trailing debounce, quote escaping, offscreen guard, and special slots */
     int base_posts = posts_sent;

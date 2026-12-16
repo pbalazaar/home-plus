@@ -184,3 +184,11 @@ test('Spoken guidance: an unresponsive speech service leaves guidance off', asyn
   assert.match(r.json.errorText, /Spoken guidance is unavailable/);
   assert.ok(!(await call('prefs')).json.spoken);
 });
+
+test('Spoken guidance: webOS error 8101 tells the user to enable Audio Guidance in TV Settings', async (t) => {
+  const { call } = await fixture(t, { HOMEPLUS_PREVIEW_TTS_OFF: '1' });
+  const r = await call('prefs', { spoken: true });
+  assert.equal(r.status, 500);
+  assert.match(r.json.errorText, /Turn on Audio Guidance in TV Settings first/);
+  assert.ok(!(await call('prefs')).json.spoken);
+});

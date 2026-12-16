@@ -59,6 +59,8 @@ module.exports = class Service {
     }
     // tests: services that never answer, the calls to them matching this regular expression
     if (process.env.HOMEPLUS_PREVIEW_LUNA_SILENT && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_SILENT).test(uri)) return;
+    if (process.env.HOMEPLUS_PREVIEW_TTS_OFF && uri === 'luna://com.webos.service.tts/speak')
+      return cb({ payload: { returnValue: false, errorCode: '8101', errorText: 'Audio Guidance is off' } });
     const home = global.__stubHomeCall && global.__stubHomeCall(uri, params, this);
     if (home && typeof home.then === 'function') return void home.then((payload) => cb({ payload }));
     if (home) return cb({ payload: home });

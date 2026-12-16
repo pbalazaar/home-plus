@@ -84,6 +84,7 @@ void access_page(int page, int index)
         toggle(T("Use pointer"), !S.pointer_off, POINTER);
         break;
     case PAGE_AUDIO:
+        sheet_body(T("Spoken guidance uses the TV’s Audio Guidance setting."));
         toggle(T("Focus sounds"), !S.sounds_off, SOUND);
         toggle(T("Spoken guidance"), S.spoken, SPEECH);
         toggle(T("On-screen tips"), !S.hide_hints, HINTS);
@@ -148,7 +149,7 @@ void access_change(Action act, int arg, int dir)
     case POINTER: cJSON_AddBoolToObject(o, "pointerOff", !S.pointer_off); break;
     case SOUND: cJSON_AddBoolToObject(o, "sounds", S.sounds_off); break;
     case SPEECH: cJSON_AddBoolToObject(o, "spoken", !S.spoken); break;
-    case HINTS: cJSON_AddBoolToObject(o, "hideHints", S.hide_hints); break;
+    case HINTS: cJSON_AddBoolToObject(o, "hideHints", !S.hide_hints); break;
     default: cJSON_Delete(o); return;
     }
     save(o);

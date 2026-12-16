@@ -97,7 +97,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   **Learn Your Remote** and preset previews live in `src/design.c` (its unbranded remote art, `mr23-home.png` and
   `mr23-guide.png`, is generated reproducibly from `gfx.c` glyphs and Inter by `tools/make-remote-art.py`).
   Accessibility presets, per-section controls and optional spoken guidance (`POST /api/speak`, 150 ms trailing
-  debounce so focus settles before TTS speaks) live in `src/access.c`.
+  debounce so focus settles before TTS speaks) live in `src/access.c`. On webOS (verified on the C3),
+  `com.webos.service.tts/speak` runs locally offline but refuses with `errorCode: "8101"` (`"Audio Guidance is off"`)
+  unless LG's **TV Settings → General → Accessibility → Audio Guidance** (`option.audioGuidance`) is on; Home+
+  leaves that system setting untouched and tells the user to enable it first.
   Frame timing (`perf.c`), off unless `/tmp/homeplus-perf` exists in Home+'s jail
   (`/var/palm/jail/com.github.pbalazaar.homeplus/tmp/`, `HOMEPLUS_PERF=1` in the preview): each run of frames is
   then a `perf:` line in the service's log (fps, the gaps in refreshes, late frames, CPU per frame, the first dt,
