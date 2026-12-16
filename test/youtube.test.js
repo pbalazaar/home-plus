@@ -528,3 +528,23 @@ test('youtube api: its Top Shelf through the service, a video opened in YouTube,
     rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('youtube api: YouTube AdFree without deeplinkingParams opens a video via contentTarget params', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-youtube-adfree-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix,youtube.leanback.v4|YouTube');
+  const log = path.join(d, 'luna.log');
+  const s = await startService(d, { HOMEPLUS_PREVIEW_YOUTUBE: 'adfree', HOMEPLUS_PREVIEW_LUNA_LOG: log });
+  const events = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  try {
+    const shelf = (await s.call('GET', `/api/featured?app=${APP}`)).json;
+    assert.equal(shelf.kind, 'subscriptions');
+    const opened = await s.call('POST', '/api/launch', { body: { id: APP, recommendationId: shelf.items[0].id, toast: 'Search for it in YouTube' } });
+    assert.equal(opened.json.returnValue, true);
+    const launches = events().filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params);
+    assert.deepEqual(launches, [{ id: APP, params: { contentTarget: 'v=previewvid0' } }]);
+    assert.equal(events().some((l) => l.uri === 'luna://com.webos.notification/createToast'), false, 'no fallback toast when video launched directly');
+  } finally {
+    await s.stop();
+    rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

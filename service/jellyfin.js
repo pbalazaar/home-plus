@@ -128,15 +128,34 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
     return r.json;
   }
 
-  // This TV's sessions in the server's list: the ones named as Jellyfin's app names a TV, reaching the server
-  // from the address Home+ does. Home+'s own entry shows that address, which Docker or a proxy can make
-  // something other than the TV's. Client can't say which they are (it depends on when the app signed in), nor
-  // can DeviceId (the TV's two sessions don't share one). The address is empty on an entry that hasn't
-  // registered, and two empty ones aren't one address.
+  // Normalize IPv4-mapped IPv6 addresses (::ffff:192.168.1.50 -> 192.168.1.50) so dual-stack
+  // connections between Home+ (Node) and the TV's Jellyfin app match the same host.
+  const endpoint = (ep) => String(ep || '').trim().toLowerCase().replace(/^::ffff:/, '');
+
+  function isTvSession(s) {
+    if (!s || s.DeviceId === deviceId()) return false;
+    const dev = String(s.DeviceName || ''), client = String(s.Client || '');
+    return dev === TV_DEVICE || dev.indexOf(TV_DEVICE) === 0 || /\bwebos\b/i.test(dev) || /webos/i.test(client);
+  }
+
+  // This TV's sessions in the server's list: LG/webOS TV sessions reaching the server from the address
+  // Home+ does. Home+'s own entry shows that address, which Docker or a proxy can make something other
+  // than the TV's. The address is empty on an entry that hasn't registered, and two empty ones aren't
+  // one address.
   function tvSessions(list) {
     const me = list.find((s) => s.DeviceId === deviceId());
-    if (!me || !me.RemoteEndPoint) return [];
-    return list.filter((s) => s.DeviceName === TV_DEVICE && s.RemoteEndPoint === me.RemoteEndPoint);
+    const mine = me ? endpoint(me.RemoteEndPoint) : '';
+    if (!mine) return [];
+    return list.filter((s) => isTvSession(s) && endpoint(s.RemoteEndPoint) === mine);
+  }
+
+  // Compact, non-sensitive summary for the log when no matching TV session appeared.
+  function describeSessions(list) {
+    const me = list.find((s) => s.DeviceId === deviceId());
+    const mine = me ? endpoint(me.RemoteEndPoint) : '';
+    const others = list.filter((s) => s && s.DeviceId !== deviceId()).slice(0, 6).map((s) =>
+      `${s.Client || '?'}/${s.DeviceName || '?'}(remote=${!!s.SupportsRemoteControl},same=${!!(mine && endpoint(s.RemoteEndPoint) === mine)})`);
+    return `me=${me ? (mine ? 'ok' : 'no-ip') : 'missing'} others=[${others.join(', ')}]`;
   }
 
   // OK on a title (item: { id, fromStart }): tells Jellyfin's app on this TV to play it, from where it stopped.
@@ -161,10 +180,11 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
         return false;
       }
       const end = Date.now() + sessionMs;
-      let session, doubled = false;
+      let session, doubled = false, lastList = [];
       for (;;) {
         if (!stillWanted()) return false;
-        const open = tvSessions(await sessions(a)).filter((s) => s.SupportsRemoteControl);
+        lastList = await sessions(a);
+        const open = tvSessions(lastList).filter((s) => s.SupportsRemoteControl);
         if (open.length === 1) {
           session = open[0];
           break;
@@ -174,7 +194,7 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
           say('two sessions at this address: picking neither');
         }
         if (Date.now() >= end) {
-          say('no session for this TV');
+          say('no session for this TV;', describeSessions(lastList));
           return false;
         }
         await sleep(pollMs);
