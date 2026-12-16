@@ -61,7 +61,7 @@
 #define SKEL_MS 250                    /* a wait longer than this shows placeholders (a skeleton) */
 #define BACK_MS 700                    /* back from another app, the home screen comes into focus */
 #define MAX_DOTS 16                    /* its position, as dots */
-#define OVERVIEW_LINES 5               /* provider synopsis lines in the Top Shelf */
+#define OVERVIEW_LINES 4               /* provider synopsis lines in the Top Shelf */
 #define BAR 56                         /* the clock capsule */
 #define TOP_Y 52                       /* where tvOS 26 has it */
 #define TOP_DOT (BAR - 10)             /* its circle: Settings, where tvOS shows the profile picture */
@@ -588,6 +588,7 @@ void log_remote(const char *fmt, ...);
 void toast(const char *text, int ms);
 int toast_on(void);
 int text_fmt(char *buf, size_t cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+void text_truncate_chars(const char *src, char *dst, size_t cap, int max_chars);
 void append(char *dst, size_t cap, const char *src);
 void copy_id(char *dst, const char *src);
 int parse_hex(const char *s, Uint8 out[3]);

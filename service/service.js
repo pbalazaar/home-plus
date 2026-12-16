@@ -1012,7 +1012,7 @@ async function capture(dir, method, go) {
     return { file, r: { returnValue: false, errorText: 'not taken' } };
   }
   captureAt = Date.now();
-  const answer = luna('luna://com.webos.service.capture/executeOneShot', { path: file, method, format: 'PNG', width: 160, height: 90 });
+  const answer = luna('luna://com.webos.service.capture/executeOneShot', { path: file, method, format: 'PNG', width: 96, height: 54 });
   answer.then(free, free);
   const r = await settle(answer, CAPTURE_TIMEOUT_MS);
   const drop = () => remove.rm(file, { force: true }, () => {});
@@ -1049,18 +1049,18 @@ async function grab(dir, method, go, live) {
 
 // One opening's frames at a time: the next one's start once the last one's have stopped (as soon as
 // it closed, or its capture on the way has come), so PicCap, paused for one, stays paused for the next
-// (ambient.js starts it again only a while after). At most three frames a second, counted from when
-// the last capture started (on the C3 one takes ~350 ms, so this seldom waits); with no picture, soon
-// again at first (the video was dark a moment, or PicCap is letting go of the capture), then less and
-// less often.
+// (ambient.js starts it again only a while after). At most ten frames a second, counted from when
+// the last capture started (on the TV the capture itself paces slower paths, so this adds no extra wait);
+// with no picture, soon again at first (the video was dark a moment, or PicCap is letting go of the
+// capture), then less and less often.
 let framesLoop = Promise.resolve();
 let frameBlur = false; /* Blur Over Video, as it is now: it can change in the panel's Settings */
-const CAPTURE_MS = 1000 / (Number(process.env.HOMEPLUS_CAPTURE_RATE) || 3); /* tests: more */
+const CAPTURE_MS = 1000 / (Number(process.env.HOMEPLUS_CAPTURE_RATE) || 10); /* tests: override */
 const RETRY_MS = (process.env.HOMEPLUS_CAPTURE_RETRY_MS || '1500,3000,5000').split(',').map(Number); /* tests: shorter */
 
-// waits ms, or less if live() says it's over: closed, or there's something else to do (looked at every 100 ms)
+// waits ms, or less if live() says it's over: closed, or there's something else to do (looked at every 25 ms)
 async function nap(ms, live) {
-  for (const end = Date.now() + ms; live() && Date.now() < end;) await sleep(Math.min(end - Date.now(), 100));
+  for (const end = Date.now() + ms; live() && Date.now() < end;) await sleep(Math.min(end - Date.now(), 25));
 }
 
 async function captureFrames(gen, dir, snapshot) {
@@ -1100,7 +1100,7 @@ async function captureFrames(gen, dir, snapshot) {
         video = false;
       }
       none++;
-      wait = (got === 'dark' && none <= 3) || (paused && n - pausedAt < 10) ? 300 : RETRY_MS[Math.min(slow++, RETRY_MS.length - 1)];
+      wait = (got === 'dark' && none <= 3) || (paused && n - pausedAt < 10) ? 150 : RETRY_MS[Math.min(slow++, RETRY_MS.length - 1)];
     }
   } catch (e) {
     log('control center frames:', e.message);

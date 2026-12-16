@@ -128,16 +128,17 @@ FocusScope {
     readonly property string fontSemi: semi.name
 
     // ---- the picture behind, for the glass: the service's frames of the video while this is open
-    // (see the service: three a second at most, and only a picture that changed), loaded in
-    // turn into two images, blurred hard and small so the glass carries the video's colours rather
-    // than its detail (which would show the delay), the newer faded in over the older. The service
+    // (see the service: up to ten a second, and only a picture that changed), loaded in
+    // turn into two small images (96x54, exact 1/20th of 1080p), blurred hard so the glass carries
+    // the video's colours rather than its detail, the newer faded in over the older. The service
     // answers an ask for the next frame when it's taken, so each shows at once, and only new ones
-    // load. A blur runs when its frame comes, not every frame. No frame (none yet, or the video
-    // can't be captured): the glass is clear over what's there.
+    // load. No frame (none yet, or the video can't be captured): the glass is clear over what's there.
+    readonly property int frameW: 96
+    readonly property int frameH: 54
     property real fade: 0          // 0: frame A on show, 1: frame B
     property int frameN: 0         // the service's number for the picture on show (or none)
     property bool hasFrame: false
-    property bool frameDue: false  // a new one came while the last was fading in
+    property bool frameDue: false  // a new one came while the last had just started fading in
     property var asking: ({ on: true }) // off once it closes: an answer that comes later is let be
     Component.onDestruction: asking.on = false
     function askFrame() {
@@ -159,32 +160,38 @@ FocusScope {
     onSolidChanged: askFrame() // (Reduce Transparency turned off in Settings)
     function loadFrame() {
         if (closing || solid || !cc.frame) return;
-        if (fade > 0.001 && fade < 0.999) { frameDue = true; return; } // after this fade
-        frameDue = false;
+        if (fadeTo.running) {
+            if (Math.abs(fade - fadeTo.to) >= 0.35) { frameDue = true; return; }
+            frameDue = false;
+            fadeTo.stop();
+            fade = fadeTo.to;
+        } else {
+            frameDue = false;
+        }
         (fade < 0.5 ? frameB : frameA).source = cc.frame + "?n=" + frameN;
     }
     Image {
         id: frameA
-        visible: false; width: 160; height: 90; sourceSize: Qt.size(160, 90); cache: false; asynchronous: true
+        visible: false; width: view.frameW; height: view.frameH; sourceSize: Qt.size(view.frameW, view.frameH); cache: false; asynchronous: false
         onStatusChanged: if (status === Image.Ready) view.show(0); else if (status === Image.Error && frameB.status !== Image.Ready) view.hasFrame = false
     }
     Image {
         id: frameB
-        visible: false; width: 160; height: 90; sourceSize: Qt.size(160, 90); cache: false; asynchronous: true
+        visible: false; width: view.frameW; height: view.frameH; sourceSize: Qt.size(view.frameW, view.frameH); cache: false; asynchronous: false
         onStatusChanged: if (status === Image.Ready) view.show(1); else if (status === Image.Error && frameA.status !== Image.Ready) view.hasFrame = false
     }
-    NumberAnimation { id: fadeTo; target: view; property: "fade"; duration: view.quick; easing.type: Easing.InOutQuad
+    NumberAnimation { id: fadeTo; target: view; property: "fade"; duration: view.still ? 0 : 65; easing.type: Easing.OutQuad
         onStopped: if (view.frameDue && !view.closing && !view.solid) view.loadFrame() }
     function show(which) { // the first frame at once; then each fades in
         if (closing || solid) return;
-        if (!hasFrame) fade = which;
+        if (!hasFrame || still) fade = which;
         else { fadeTo.to = which; fadeTo.restart(); }
         hasFrame = true;
     }
-    FastBlur { id: blurA; width: 160; height: 90; source: frameA; radius: 32; visible: false }
-    FastBlur { id: blurB; width: 160; height: 90; source: frameB; radius: 32; visible: false }
-    ShaderEffectSource { id: glassA; sourceItem: blurA; width: 160; height: 90; visible: false; smooth: true }
-    ShaderEffectSource { id: glassB; sourceItem: blurB; width: 160; height: 90; visible: false; smooth: true }
+    FastBlur { id: blurA; width: view.frameW; height: view.frameH; source: frameA; radius: 20; visible: false }
+    FastBlur { id: blurB; width: view.frameW; height: view.frameH; source: frameB; radius: 20; visible: false }
+    ShaderEffectSource { id: glassA; sourceItem: blurA; width: view.frameW; height: view.frameH; visible: false; smooth: true }
+    ShaderEffectSource { id: glassB; sourceItem: blurB; width: view.frameW; height: view.frameH; visible: false; smooth: true }
     readonly property Item pictureA: glassA // (for the panels of their own)
     readonly property Item pictureB: glassB
 
@@ -835,7 +842,7 @@ FocusScope {
     // no picture to go by, the corner dims a little, always.
 
     property real live: hasFrame && !solid ? 1 : 0 // the picture, for the corner as for the glass
-    Behavior on live { NumberAnimation { duration: view.standard; easing.type: Easing.InOutQuad } }
+    Behavior on live { NumberAnimation { duration: view.still ? 0 : 120; easing.type: Easing.OutQuad } }
     ShaderEffect {
         x: view.rightEdge - 80 - 760; y: 0; width: view.width - x; height: 80 + 560
         visible: view.live > 0
@@ -861,7 +868,7 @@ FocusScope {
             }
             void main() {
                 highp vec2 uv = area.xy + qt_TexCoord0 * area.zw;
-                highp vec2 px = vec2(1.0 / 160.0, 1.0 / 90.0); // a pixel of a frame: four around, softened
+                highp vec2 px = vec2(1.0 / 96.0, 1.0 / 54.0); // a pixel of a frame: four around, softened
                 lowp float l = 0.25 * (lum(uv + px * vec2(-0.75, -0.75)) + lum(uv + px * vec2(0.75, -0.75))
                                      + lum(uv + px * vec2(-0.75, 0.75)) + lum(uv + px * vec2(0.75, 0.75)));
                 highp float r = length((qt_TexCoord0 - centre) / reach); // 0 at the clock, 1 at the edge

@@ -21,7 +21,7 @@ Item {
     property real screenX: 0       // where it is on the screen, before any movement
     property real screenY: 0
     property real pic: live && !solid ? 1 : 0 // the picture, over the tint
-    Behavior on pic { NumberAnimation { duration: 240; easing.type: Easing.InOutQuad } }
+    Behavior on pic { NumberAnimation { duration: glass.solid ? 0 : 120; easing.type: Easing.OutQuad } }
 
     ShaderEffect {
         anchors.fill: parent
