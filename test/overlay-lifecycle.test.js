@@ -192,5 +192,5 @@ test('overlay lifecycle: syncFrames restarts backdrop frames only once both high
   assert.strictEqual(f.ov.frameFile(), '', 'highContrast:true keeps frames stopped');
 
   f.ov.syncFrames({ reduceTransparency: false, highContrast: false });
-  assert.ok(f.ov.frameFile().endsWith('/frame.png'), 'turning off both solid modes starts backdrop frames');
+  assert.ok(/[\\/]frame\.png$/.test(f.ov.frameFile()), 'turning off both solid modes starts backdrop frames');
 });

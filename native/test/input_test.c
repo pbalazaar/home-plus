@@ -268,9 +268,9 @@ int main(void)
     memset(&S, 0, sizeof S);
     S.ok_down = S.last_input = SDL_GetTicks() | 1;
     S.orbit_off = 1;
-    S.hold_ms = 1250;
+    S.hold_ms = 950; /* longer than default LONG_PRESS_MS (650), below the 1005 ms clock-minute floor */
     int w_hold = next_wake_ms();
-    check(w_hold > 1200 && w_hold < 1260, "a longer OK hold also reschedules the idle wait");
+    check(w_hold > 900 && w_hold < 960, "a longer OK hold also reschedules the idle wait");
 
     S.ok_down = 0;
     S.drawn_at = SDL_GetTicks();
