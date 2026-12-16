@@ -16,7 +16,7 @@ static int row_room(const SheetItem *it, int stepper)
 {
     static int arrow, tick;
     if (!arrow) arrow = text_width(S.f_semi, 34, "\xE2\x80\xBA"), tick = text_width(S.f_medium, SHEET_BUTTON_PX, "\xE2\x9C\x93");
-    int w = S.sheet.split ? SPLIT_W - SPLIT_SIDE - 2 * PAD : (S.sheet.wide ? 900 : SHEET_W) - 2 * PAD, right = 0;
+    int w = S.sheet.split ? SPLIT_W - SIDE_W - 2 * PAD : (S.sheet.wide ? 900 : SHEET_W) - 2 * PAD, right = 0;
     if (it->swatches) {
         right = SWATCH_D + (NTINTS - 1) * SWATCH_PITCH + 6; /* (the ring round the one that's on) */
     } else if (it->check) {
@@ -26,7 +26,7 @@ static int row_room(const SheetItem *it, int stepper)
         else if (it->chevron) right = arrow + (it->val ? 14 : 0);
         if (it->val) right += it->vw;
     }
-    return w - 2 * 36 - (right ? right + 24 : 0);
+    return w - (S.sheet.split && COMPACT_ROWS ? 56 : 0) - 2 * 36 - (right ? right + 24 : 0);
 }
 
 void settings_row(const char *label, const char *value, Action act, int arg, int chevron, int destructive)
@@ -34,10 +34,11 @@ void settings_row(const char *label, const char *value, Action act, int arg, int
     if (S.sheet.n >= MAX_SHEET) return;
     SheetItem row = { 0 }; /* (its value first: its name has the room that leaves) */
     row.chevron = chevron;
-    if (value && *value) row.val = text_render(S.f_medium, SHEET_BUTTON_PX, value, 380, &row.vw, &row.vh);
-    int room = row_room(&row, S.sheet.split && settings_steps(act));
-    sheet_add_w(label, act, arg, destructive, room < 600 ? room : 600);
+    if (value && *value) row.val = text_render(S.f_medium, ROW_PX, value, S.large_text ? 470 : 380, &row.vw, &row.vh);
+    int room = row_room(&row, settings_steps(act));
+    sheet_add_w(label, act, arg, destructive, S.large_text || room < 600 ? room : 600);
     SheetItem *it = &S.sheet.it[S.sheet.n - 1];
+    if (value && *value) text_fmt(it->spoken, sizeof it->spoken, "%s, %s", label, value);
     it->chevron = chevron;
     it->val = row.val, it->vw = row.vw, it->vh = row.vh;
 }
@@ -51,12 +52,12 @@ static const char *minutes(Uint32 ms, Uint32 dflt, char *buf, size_t cap)
 
 /* Settings' pages, in the list on the left: each with its glyph and a line on what's in it */
 static const struct { int page; const char *name, *about; int icon; } CATS[] = {
-    { PAGE_HOME, TN("Remote"), TN("What the Home, Settings and Input buttons open."), ICON_REMOTE },
+    { PAGE_HOME, TN("Remote & Startup"), TN("Choose what your buttons open and how your TV starts."), ICON_REMOTE },
     { PAGE_DISPLAY, TN("Display & OLED"), TN("Looking after the screen while Home+ is on it."), ICON_BRIGHTNESS },
     { PAGE_ICONS, TN("App Tiles"), TN("How every app\xE2\x80\x99s tile looks."), ICON_TILES },
     { PAGE_CC, TN("Control Center"), TN("The Control Center over other apps."), ICON_CONTROLS },
     { PAGE_GENERAL, TN("General"), TN("Sounds, the clock and hidden apps."), ICON_SETTINGS },
-    { PAGE_ACCESS, TN("Accessibility"), TN("Less motion, and less see-through glass."), ICON_ACCESS },
+    { PAGE_ACCESS, TN("Accessibility"), TN("Pick a preset or adjust each setting yourself."), ICON_ACCESS },
     { PAGE_ACCOUNTS, TN("Accounts"), TN("Continue Watching, and what\xE2\x80\x99s popular on your apps."), ICON_PERSON },
     { PAGE_TV, TN("TV Settings"), TN("LG\xE2\x80\x99s own settings."), ICON_TV },
     { PAGE_ABOUT, TN("About"), TN("Home+ itself, and removing it."), ICON_INFO },
@@ -71,6 +72,12 @@ static int cat_shown(int page)
     return 1;
 }
 
+const char *category_name(int c)
+{
+    for (int i = 0; i < NCATS; i++) if (CATS[i].page == S.sheet.cat_page[c]) return T(CATS[i].name);
+    return "";
+}
+
 static void cats_build(void)
 {
     S.sheet.ncat = 0;
@@ -79,7 +86,7 @@ static void cats_build(void)
         int c = S.sheet.ncat++;
         S.sheet.cat_page[c] = CATS[i].page;
         S.sheet.cat_icon[c] = CATS[i].icon;
-        S.sheet.cat_tex[c] = text_render(S.f_medium, 29, T(CATS[i].name), SPLIT_SIDE - PAD - PAD / 2 - 76 - 24, &S.sheet.cat_w[c], &S.sheet.cat_h[c]);
+        S.sheet.cat_tex[c] = text_render(S.f_medium, S.large_text ? 35 : 29, T(CATS[i].name), SIDE_W - PAD - PAD / 2 - 76 - 14, &S.sheet.cat_w[c], &S.sheet.cat_h[c]);
     }
 }
 
@@ -98,16 +105,17 @@ int settings_steps(Action act)
     case ACT_HOME_TOGGLE: case ACT_HOME_MODE: case ACT_DEFAULT_HOME: case ACT_STARTUP: case ACT_SETTINGS_KEY: case ACT_INPUT_KEY:
     case ACT_DIM: case ACT_OFF: case ACT_ORBIT: case ACT_CALM: case ACT_SHELF: case ACT_SHELF_DETAILS:
     case ACT_UPDATE_AUTO: case ACT_SOUNDS: case ACT_CLOCK: case ACT_REDUCE_MOTION: case ACT_REDUCE_TRANSPARENCY: case ACT_CC_BLUR_VIDEO:
+    case ACT_ACCESS_STEP:
         return 1;
     default:
         return 0;
     }
 }
 
-/* a line on what the last row does, under its name */
+/* a line on what the last row does, under its name (Extra Large drops descriptions so rows stay readable) */
 static void settings_desc(const char *text)
 {
-    if (!S.sheet.n) return;
+    if (!S.sheet.n || S.large_text > 1) return;
     SheetItem *it = &S.sheet.it[S.sheet.n - 1];
     int room = row_room(it, S.sheet.split && settings_steps(it->act));
     tex_free(&it->desc);
@@ -124,6 +132,7 @@ static void row(const char *label, const char *value, Action act, int arg, int c
  * focus on page index (shown on the right); any other page has focus on its row index. */
 void settings_page(int page, int index)
 {
+    if (page >= PAGE_GUIDE) { design_page(page, index); return; }
     if (page == PAGE_WELCOME) { /* the welcome steps (setup.c): their choices are Settings' own */
         welcome_page(index);
         return;
@@ -142,43 +151,42 @@ void settings_page(int page, int index)
     int side = cat_of(page) < 0, cat = side ? index : cat_of(page);
     if (cat < 0 || cat >= S.sheet.ncat) cat = 0;
     page = S.sheet.cat_page[cat];
+    S.sheet.cat = cat;
+    S.sheet.px = (W - SPLIT_W) / 2;
+    S.sheet.py = (H - SPLIT_H) / 2;
     if (side) index = 0;
     int languages = S.nlanguages > 1; /* (English and another: General has a Language row) */
     for (int i = 0; i < NCATS; i++) {
         if (CATS[i].page != page) continue;
         const char *about = page == PAGE_GENERAL && languages ? T("Language, sounds, the clock and hidden apps.") : T(CATS[i].about);
-        S.sheet.ptitle = text_render(S.f_semi, SPLIT_TITLE_PX, T(CATS[i].name), 900, &S.sheet.ptw, &S.sheet.pth);
-        S.sheet.psub = text_render(S.f_medium, SHEET_BODY_PX, about, 1000, &S.sheet.psw, &S.sheet.psh);
+        if (page == PAGE_ACCESS && S.preset && S.preset != 4) {
+            text_fmt(v2, sizeof v2, T("%s is on."), preset_name(S.preset));
+            about = v2;
+        }
+        S.sheet.ptitle = text_render(S.f_semi, S.large_text ? 52 : 44, T(CATS[i].name), 900, &S.sheet.ptw, &S.sheet.pth);
+        S.sheet.psub = text_render(S.f_medium, S.large_text ? 32 : SHEET_BODY_PX, about, SPLIT_W - SIDE_W - 2 * PAD, &S.sheet.psw, &S.sheet.psh);
     }
     switch (page) {
     case PAGE_HOME:
-        if (chooser) { /* Home Chooser sets what the Home button opens: OK asks it to use Home+ (no Left and Right) */
-            row(T("Home Button"), "Home Chooser", ACT_HOME_CHOOSER, 0, 0, T("Home Chooser sets what it opens. OK asks it to use Home+."));
+        if (chooser) {
+            row(T("Home Button"), "Home Chooser", ACT_HOME_CHOOSER, 0, 1, T("Home Chooser manages this button."));
         } else {
-            row(T("Home Button"), home_on ? T("Opens Home+") : T("Opens LG Home"), ACT_HOME_TOGGLE, 0, 0,
-                T("Home+ in place of LG\xE2\x80\x99s home screen, after apps too."));
-            row(T("Default Home App"), S.default_home_enabled ? "Home+" : T("LG Home"), ACT_DEFAULT_HOME, 0, 0,
-                !S.default_home_available ? (S.default_home_reason[0] ? S.default_home_reason :
-                T("Default Home+ isn\xE2\x80\x99t available on this TV.")) :
-                T("Home+ as the TV\xE2\x80\x99s default Home app. LG Home stays available."));
-            row(T("Open Home+ at Startup"), S.startup_enabled ? T("On") : T("Off"), ACT_STARTUP, 0, 0,
-                T("Open Home+ after the TV starts. Off leaves startup to the TV."));
-            if (home_on && S.noflash_available && !S.default_home_enabled)
-                row(T("No Flash"), S.noflash_active ? T("On") : T("Off"), ACT_HOME_MODE, 0, 0,
-                    T("LG\xE2\x80\x99s home screen never shows, not even for a moment."));
+            row(T("Home Button"), home_on ? "Home+" : T("LG Home"), ACT_DESIGN, PAGE_HOME_CHOICE, 1,
+                home_on ? T("Home+ also opens when you close an app.") : T("Open Home+ from your apps."));
+            row(T("Open Home+ at Startup"), S.startup_enabled ? T("On") : T("Off"), ACT_STARTUP, 0, 0, NULL);
+            S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_POWER, 0);
         }
-        if (S.settings_key_available) { /* Home+'s key filter or LG Input Hook catches the keys */
-            row(T("Settings Button"), S.settings_key ? T("Control Center") : T("LG Quick Settings"), ACT_SETTINGS_KEY, 0, 0,
-                T("The Control Center, over other apps too."));
-            row(T("Input Button"), S.input_key ? T("Home+ Inputs") : T("LG Input Picker"), ACT_INPUT_KEY, 0, 0,
-                T("The Control Center\xE2\x80\x99s inputs, over other apps too."));
-        }
-        if (chooser && !S.settings_key_available) /* (on webOS 6 to 9 Home+'s key filter stays out of Home Chooser's list) */
-            sheet_body(T("LG Input Hook from Homebrew Channel lets the Settings and\n"
-                         "Input buttons open Home+\xE2\x80\x99s Control Center (see the README)."));
-        else if (!S.noflash_available && !S.settings_key_available)
-            sheet_body(T("On this TV, LG Input Hook from Homebrew Channel opens Home+\n"
-                         "without LG\xE2\x80\x99s home screen showing first (see the README)."));
+        S.sheet.it[0].symbol = cc_glyph(ICON_HOME, 0);
+        row(T("Settings Button"), S.settings_key ? T("Control Center") : T("LG Quick Settings"),
+            S.settings_key_available ? ACT_SETTINGS_KEY : ACT_DESIGN, PAGE_ADVANCED, !S.settings_key_available, NULL);
+        S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_SETTINGS, 0);
+        row(T("Input Button"), S.input_key ? T("Home+ Inputs") : T("LG Input Picker"),
+            S.settings_key_available ? ACT_INPUT_KEY : ACT_DESIGN, PAGE_ADVANCED, !S.settings_key_available, NULL);
+        S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_INPUT, 0);
+        row(T("Learn Your Remote"), "", ACT_DESIGN, PAGE_GUIDE, 1, NULL);
+        S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_REMOTE, 0);
+        row(T("Advanced Settings"), "", ACT_DESIGN, PAGE_ADVANCED, 1, NULL);
+        S.sheet.it[S.sheet.n - 1].symbol = cc_glyph(ICON_SLIDERS, 0);
         break;
     case PAGE_DISPLAY:
         row(T("Dim After"), minutes(S.idle_dim_ms, IDLE_DIM_MS, v, sizeof v), ACT_DIM, 0, 0,
@@ -234,10 +242,18 @@ void settings_page(int page, int index)
         }
         break;
     case PAGE_ACCESS:
-        row(T("Reduce Motion"), S.reduce_motion ? T("On") : T("Off"), ACT_REDUCE_MOTION, 0, 0,
-            T("Menus appear in place, without growing or sliding."));
-        row(T("Reduce Transparency"), S.reduce_transparency ? T("On") : T("Off"), ACT_REDUCE_TRANSPARENCY, 0, 0,
-            T("Glass is less see-through, so text stands out."));
+        row(T("Presets"), preset_name(S.preset), ACT_DESIGN, PAGE_PRESETS, 1, T("Preview changes before you apply them."));
+        row(T("Text & Display"), "", ACT_DESIGN, PAGE_TEXT, 1, T("Text size, contrast, app labels and transparency."));
+        row(T("Focus"), "", ACT_DESIGN, PAGE_FOCUS, 1, T("Highlight the selected app or button."));
+        row(T("Motion"), "", ACT_DESIGN, PAGE_MOTION, 1, T("Animations, scrolling text and Top Shelf rotation."));
+        row(T("Remote Controls"), "", ACT_DESIGN, PAGE_MOTOR, 1, T("Hold time, button repeat and pointer sensitivity."));
+        row(T("Audio & Hints"), "", ACT_DESIGN, PAGE_AUDIO, 1, T("Focus sounds, spoken guidance and on-screen tips."));
+        S.sheet.it[0].symbol = cc_glyph(ICON_ACCESS, 0);
+        S.sheet.it[1].symbol = cc_glyph(ICON_TEXT, 0);
+        S.sheet.it[2].symbol = cc_glyph(ICON_FOCUS, 0);
+        S.sheet.it[3].symbol = cc_glyph(ICON_STILL, 0);
+        S.sheet.it[4].symbol = cc_glyph(ICON_HAND, 0);
+        S.sheet.it[5].symbol = cc_glyph(ICON_SOUND, 0);
         break;
     case PAGE_ACCOUNTS:
         if (S.rail_stremio || stremio_installed())
@@ -349,17 +365,20 @@ int settings_keydown(SDL_Keycode k)
 int settings_pointer(int mx, int my, int apply)
 {
     float px = S.sheet.px, py = S.sheet.py;
-    if (mx >= px + PAD && mx < px + SPLIT_SIDE - PAD / 2) {
+    if (mx >= px + PAD && mx < px + SIDE_W - PAD / 2) {
         float top = py + PAD + S.sheet.th + 32;
-        int c = (int)floorf((my - top) / (SPLIT_CAT + SPLIT_CAT_GAP));
-        if (my < top || c < 0 || c >= S.sheet.ncat) return 0;
+        int c = CAT_FIRST + (int)floorf((my - top) / (CAT_H + SPLIT_CAT_GAP));
+        if (my < top || c < 0 || (S.large_text && c >= CAT_FIRST + 8) || c >= S.sheet.ncat) return 0;
         if (apply && (!S.sheet.side || S.sheet.cat != c)) settings_page(PAGE_MAIN, c);
         return 1;
     }
     if (mx < S.sheet.lx || mx > S.sheet.lx + S.sheet.lw || my < S.sheet.ly) return 0;
-    float step = SPLIT_ROW + SPLIT_GAP, r = (my - S.sheet.ly) / step + S.sheet.scroll;
-    int i = (int)floorf(r), rows = split_rows();
-    if (r - i > SPLIT_ROW / step || i < 0 || i >= S.sheet.n || (my - S.sheet.ly) / step >= rows) return 0;
+    int i, rows = split_rows();
+    for (i = 0; i < S.sheet.n; i++) {
+        float y = split_row_y(i);
+        if (my >= y && my < y + split_height(i) && i - S.sheet.scroll < rows) break;
+    }
+    if (i == S.sheet.n) return 0;
     if (apply) {
         if (S.sheet.side) {
             int first = S.sheet.first;

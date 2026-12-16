@@ -50,11 +50,13 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   system UI, as it runs LG's Quick Settings, opened by the service on the Settings key when Home+ isn't in
   front (`systemUIManager/launch` with our own `main` and `windowType: _WEBOS_SYSTEM_UI_TYPE_OVERLAY`; the
   video keeps playing). `ControlCenter.qml` is the window (lifecycle, the API calls), `ControlCenterView.qml`
-  the panel (Home+'s sizes, editing, lists, gallery, sheets), `SettingsPanel.qml` Settings' two panes and
+  the panel (Home+'s sizes, editing, lists, gallery, sheets), `SettingsPanel.qml` Settings' two panes (with
+  `Reduce Motion` and `Reduce Transparency` kept in-place under Accessibility so they can toggle over playing
+  video, alongside the six section handoffs to Home+) and
   `RecentsStrip.qml` Recents, over the video too (made the first time they're wanted; if one can't be, its tile
   opens Home+ as before), `service/settings.js` the pages they draw (the launcher's words: `test/qml-sizes.test.js`
   compares them; what needs Home+'s own screen, like a sign-in's QR code, opens it on that page), `Glass.qml` its glass, `Tint.qml` a glyph's
-  colour, `Marquee.qml` a long name; `glyphs/` are Home+'s icons as PNGs (`tools/make-glyphs.sh`), `sounds/` its
+  colour, `Marquee.qml` a long name; `glyphs/` are Home+'s procedural SDF icons from `gfx.c` as PNGs (`tools/make-glyphs.sh`), `sounds/` its
   focus sounds (`tools/make-sounds.py`). Found on the C3:
   - The compositor keeps every QML file it has loaded, by URL, until the TV restarts: the service opens it
     from a link named for the files' time (`qml-<time> -> qml` in the app folder), so updates load.
@@ -91,7 +93,16 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   with the focus, each mixed into what's still playing; `docs/plans/2026-11-28-focus-sounds-design.md`).
   The launcher itself is a file per feature (`src/home.h` lists them, with the layout, types and the one
   global state `S` they share): OLED idle stages and pixel orbit are in
-  `main.c`'s `update()`, the wait for the next stage in `idle.c`.
+  `main.c`'s `update()`, the wait for the next stage in `idle.c`. Guided setup, the 60-second Home button check,
+  **Learn Your Remote** and preset previews live in `src/design.c` (its unbranded remote art, `mr23-home.png` and
+  `mr23-guide.png`, is generated reproducibly from `gfx.c` glyphs and Inter by `tools/make-remote-art.py`).
+  Accessibility presets, per-section controls and optional spoken guidance (`POST /api/speak`, 150 ms trailing
+  debounce so focus settles before TTS speaks) live in `src/access.c`. On webOS (verified on the C3),
+  `com.webos.service.tts/speak` runs locally offline and is gated by LG's `option.audioGuidance` setting
+  (returning `8101` `"Audio Guidance is off"` when off): the service subscribes to
+  `settingsservice/getSystemSettings` for `option.audioGuidance` so Home+ mirrors it automatically (emitting
+  `prefs` on `/api/events`), and toggling **Spoken guidance** in Home+ updates `option.audioGuidance` via
+  `setSystemSettings` (reverting it if TTS still fails).
   Frame timing (`perf.c`), off unless `/tmp/homeplus-perf` exists in Home+'s jail
   (`/var/palm/jail/com.github.pbalazaar.homeplus/tmp/`, `HOMEPLUS_PERF=1` in the preview): each run of frames is
   then a `perf:` line in the service's log (fps, the gaps in refreshes, late frames, CPU per frame, the first dt,
@@ -307,9 +318,11 @@ appears in your own SSH command line** — it kills the session. Use:
   its own with a fresh snapshot. On 5 and 10+ it doesn't touch the list, and the filter may take Settings and Input,
   never Home. Install order on a TV with Home+'s filter in the list: update Home+ first, then Home Chooser. Tests:
   `test/home-chooser.test.js`; preview: `HOMEPLUS_PREVIEW_SCENE=remote-chooser`.
-- Once set up, the first open shows the welcome steps (`welcome_page()`, `setup.c`; `PAGE_WELCOME`): Welcome
-  (Get Started or Skip), the Home question, the remote's buttons (with the key filter or LG Input Hook), Continue Watching sign-ins
-  (apps on the TV), App Tiles, then a tip or two. Their choices are Settings' own actions. Done or skipped, they're
+- Once set up, the first open shows the guided welcome steps (`welcome_page()`, `setup.c`, drawn by `design.c`;
+  `PAGE_WELCOME`): Welcome (Get Started, Skip, Accessibility, and Language when translations are installed), the
+  Home button chooser (starting a 60-second reversible check via `POST /api/home {"trial":"start"}` when
+  `trialAvailable` is true, or asking Home Chooser when installed), and live App Tiles preview (**Start Using
+  Home+** saves the chosen look). Done or skipped, they're
   `onboarded` in config.json (`POST /api/home {"onboarded":true}`; the Home answer sends `false` with it);
   without the field, `homeAsked` counts, so an update from before them doesn't show them.
 - TMDB's key and Trakt's Client ID (plus an older app's optional Secret) are pasted on a phone (`service/keys.js`): `POST /api/keys/open` serves a

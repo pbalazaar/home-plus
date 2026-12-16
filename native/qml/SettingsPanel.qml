@@ -37,18 +37,50 @@ Item {
     readonly property int catPx: 29
     readonly property int pad: view.sheetPad
     readonly property int rad: 28 + pad // corners concentric with the rows
-    readonly property int step: splitRow + splitGap
 
     readonly property var page: pages[cat] || ({ id: "", name: "", about: "", body: "", rows: [] })
     readonly property var rows: page.rows || []
     readonly property var row: rows[index] || ({})
+    readonly property string focusedText: problem || (side ? page.name : (row.label || "")
+        + (row.value ? ". " + row.value : "") + (row.desc ? ". " + row.desc : ""))
     readonly property string hint: side ? view.tr("OK or → opens  ·  Back closes Settings")
         : row.kind === "step" ? view.tr("← → change  ·  Back returns to the list")
         : row.kind === "home" ? view.tr("OK opens Home+  ·  Back returns to the list") : view.tr("OK selects  ·  Back returns to the list")
 
-    // as many rows as fit above the hint (sheet.c: split_rows)
-    readonly property real listTop: pageAbout.y + pageAbout.height + 28 + (body.visible ? body.height + 6 + 18 : 0)
-    readonly property int fit: Math.floor((box.height - pad - hintText.height - 20 - listTop + splitGap) / step)
+    // Larger type reflows both panes. Each icon page has a taller first row and thin
+    // dividers between groups at normal size. With larger type use four equal rows.
+    readonly property bool big: view.large > 0
+    readonly property bool extra: view.large > 1
+    readonly property bool remote: page.id === "remote"
+    readonly property bool illustrated: rows.length > 0 && !!rows[0].icon
+    readonly property bool compact: illustrated && !big
+    readonly property int sideW: extra ? 550 : big ? 510 : splitSide
+    readonly property int sectionPx: extra ? 38 : big ? 35 : catPx
+    readonly property int catH: big ? 76 : splitCat
+    readonly property int catStep: catH + (big ? 8 : splitCatGap)
+    readonly property int catTop: pad + title.height + 32
+    readonly property int catFit: Math.max(1, Math.floor((splitH - pad - catTop + catStep - catH) / catStep))
+    readonly property int catFirst: Math.max(0, cat + 1 - catFit)
+    readonly property int rowH: extra ? 128 : big ? 118 : compact ? (remote ? 77 : 85) : splitRow
+    readonly property int rowGap: big ? 24 : compact ? 10 : splitGap
+    readonly property int step: rowH + rowGap
+    readonly property int mainPx: extra ? 42 : big ? 37 : view.sheetButtonPx
+    readonly property int subPx: extra ? 38 : big ? 34 : illustrated ? 28 : view.sheetBodyPx
+    readonly property real listTop: pageAbout.y + pageAbout.height + (big && illustrated ? 46 : compact && !remote ? 21 : 28)
+        + (body.visible ? body.height + 24 : 0)
+    function divider(i) {
+        if (!compact || i < 1 || i >= rows.length) return 0;
+        if (!remote) return i === 1 ? 20 : 0;
+        return rows[i].id === "settingsButton" || rows[i].id === "remoteGuide" ? 24 : 0;
+    }
+    function offset(i) {
+        if (!compact || i <= 0) return 0;
+        var y = (remote ? 96 : 92) - rowH;
+        for (var j = 1; j <= i; j++) y += divider(j);
+        return y;
+    }
+    readonly property real listRoom: box.height - pad - hintText.height - (illustrated ? 12 : 20) - listTop
+    readonly property int fit: Math.floor((listRoom + rowGap - offset(rows.length)) / step)
     readonly property int shown: rows.length < fit ? rows.length : Math.max(fit, 1)
 
     property real scroll: first
@@ -205,8 +237,8 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "black"
-        opacity: 80 / 255 * panel.t
-        MouseArea { anchors.fill: parent; hoverEnabled: true; enabled: panel.view.listKind === 4 && !panel.view.closing } // clicks behind it do nothing
+        opacity: (panel.view.contrast ? 0.6 : 80 / 255) * panel.t
+        MouseArea { anchors.fill: parent; hoverEnabled: true; enabled: panel.view.pointerEnabled && panel.view.listKind === 4 && !panel.view.closing } // clicks behind it do nothing
     }
 
     Item {
@@ -227,7 +259,13 @@ Item {
             screenX: box.x
             screenY: box.y
         }
-        Rectangle { anchors.fill: parent; radius: panel.rad; color: Qt.rgba(16 / 255, 16 / 255, 20 / 255, 0.35) } // darker, as sheets are
+        Rectangle {
+            anchors.fill: parent
+            radius: panel.rad
+            color: panel.view.contrast ? "#07090e" : Qt.rgba(16 / 255, 16 / 255, 20 / 255, 0.35)
+            border.width: panel.view.contrast ? 2 : 0
+            border.color: "#deefff"
+        }
 
         // ---- the list of pages, under Settings' name
 
@@ -235,14 +273,14 @@ Item {
             id: title
             x: panel.pad + 24
             y: panel.pad
-            width: Math.min(implicitWidth, panel.splitSide - panel.pad - 40)
+            width: Math.min(implicitWidth, panel.sideW - panel.pad - 40)
             elide: Text.ElideRight
             text: panel.view.tr("Settings")
             color: "white"
-            opacity: panel.view.textStatic / 255
+            opacity: (panel.view.contrast || panel.illustrated ? 1 : panel.view.textStatic / 255)
             font.family: panel.view.fontSemi
             font.weight: Font.DemiBold
-            font.pixelSize: panel.view.sheetTitlePx
+            font.pixelSize: panel.big ? 38 : panel.illustrated ? 32 : panel.view.sheetTitlePx
         }
         Repeater {
             model: panel.pages.length
@@ -250,9 +288,10 @@ Item {
                 property var p: panel.pages[index] || ({})
                 property bool f: panel.side && index === panel.cat
                 x: panel.pad
-                y: panel.pad + title.height + 32 + index * (panel.splitCat + panel.splitCatGap)
-                width: panel.splitSide - panel.pad - panel.pad / 2
-                height: panel.splitCat
+                visible: index >= panel.catFirst && index < panel.catFirst + panel.catFit
+                y: panel.catTop + (index - panel.catFirst) * panel.catStep
+                width: panel.sideW - panel.pad - panel.pad / 2
+                height: panel.catH
                 RectangularGlow { // focused, it lifts
                     visible: parent.f
                     x: 0; y: 8; width: parent.width; height: parent.height
@@ -263,14 +302,17 @@ Item {
                 Rectangle { // focused: white; the page on show, while the focus is in it: a tint
                     anchors.fill: parent
                     radius: height / 2
-                    color: parent.f ? panel.view.white : "white"
-                    opacity: parent.f ? 1 : index === panel.cat ? 34 / 255 : 0
+                    color: parent.f ? panel.view.white : panel.view.contrast ? "#34445d" : "white"
+                    border.width: !parent.f && panel.view.contrast ? 2 : 0
+                    border.color: "#deefff"
+                    opacity: parent.f ? 1 : index !== panel.cat ? 0 : panel.view.contrast ? 1 : 0.15
                 }
+                FocusRing { visible: panel.view.strong && parent.f; corner: parent.height / 2; spread: 6 }
                 Image {
                     id: catGlyph
                     x: 24
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 34; height: 34
+                    width: panel.big ? 38 : 34; height: width
                     source: "glyphs/" + (parent.p.icon || "settings") + ".png"
                     smooth: true; mipmap: true; visible: false
                 }
@@ -278,30 +320,39 @@ Item {
                     anchors.fill: catGlyph
                     src: catGlyph
                     color: parent.f ? panel.view.ink : "white"
-                    opacity: parent.f ? 1 : panel.view.textStatic / 255
+                    opacity: parent.f ? 1 : (panel.view.contrast || panel.illustrated ? 1 : panel.view.textStatic / 255)
                 }
                 Text {
-                    x: 24 + 34 + 18
+                    x: catGlyph.x + catGlyph.width + 18
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.max(0, parent.width - x - 24) // (in its pill, as Home+'s: settings.c)
                     elide: Text.ElideRight
                     text: parent.p.name || ""
                     color: parent.f ? panel.view.ink : "white"
-                    opacity: parent.f ? 1 : panel.view.textStatic / 255
+                    opacity: parent.f ? 1 : (panel.view.contrast || panel.illustrated ? 1 : panel.view.textStatic / 255)
                     font.family: panel.view.fontMedium
                     font.weight: Font.Medium
-                    font.pixelSize: panel.catPx
+                    font.pixelSize: panel.sectionPx
                 }
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: panel.view.listKind === 4 && !panel.view.sheet && !panel.view.closing
+                    enabled: panel.view.pointerEnabled && panel.view.listKind === 4 && !panel.view.sheet && !panel.view.closing
                     onPositionChanged: if (panel.view.pointerMoved(parent, mouse.x, mouse.y) && (!panel.side || panel.cat !== index)) panel.showPage(index)
                     onClicked: { panel.showPage(index); panel.view.ok(); }
                 }
             }
         }
-        Rectangle { x: panel.splitSide; y: panel.pad; width: 2; height: parent.height - 2 * panel.pad; color: Qt.rgba(1, 1, 1, 26 / 255) }
+        Rectangle {
+            visible: panel.pages.length > panel.catFit
+            x: panel.sideW - 14
+            y: panel.catTop + (panel.catFit * panel.catStep - height) * panel.catFirst / Math.max(1, panel.pages.length - panel.catFit)
+            width: 6
+            height: (panel.catFit * panel.catStep) * panel.catFit / Math.max(1, panel.pages.length)
+            radius: width / 2
+            color: panel.view.contrast ? "white" : "#70ffffff"
+        }
+        Rectangle { x: panel.sideW; y: panel.pad; width: 2; height: parent.height - 2 * panel.pad; color: Qt.rgba(1, 1, 1, 26 / 255) }
 
         // ---- the page on show: its name, a line on it, its words, its rows, and what the keys do
 
@@ -313,10 +364,10 @@ Item {
             elide: Text.ElideRight
             text: panel.page.name
             color: "white"
-            opacity: panel.view.textStatic / 255
+            opacity: (panel.view.contrast || panel.illustrated ? 1 : panel.view.textStatic / 255)
             font.family: panel.view.fontSemi
             font.weight: Font.DemiBold
-            font.pixelSize: panel.splitTitlePx
+            font.pixelSize: panel.extra ? 60 : panel.big ? 54 : panel.illustrated ? 45 : panel.splitTitlePx
         }
         Text {
             id: pageAbout
@@ -324,12 +375,14 @@ Item {
             y: pageName.y + pageName.height + 8
             width: Math.min(pane.width, 1000)
             elide: Text.ElideRight
+            wrapMode: panel.big ? Text.WordWrap : Text.NoWrap
+            maximumLineCount: panel.big ? 2 : 1
             text: panel.page.about
             color: "white"
-            opacity: panel.view.textSecondary / 255
+            opacity: (panel.view.contrast ? 1 : panel.illustrated ? 0.9 : panel.view.textSecondary / 255)
             font.family: panel.view.fontMedium
             font.weight: Font.Medium
-            font.pixelSize: panel.view.sheetBodyPx
+            font.pixelSize: panel.subPx
         }
         Column {
             id: body
@@ -344,19 +397,19 @@ Item {
                     wrapMode: Text.Wrap
                     text: modelData
                     color: "white"
-                    opacity: panel.view.textSecondary / 255
+                    opacity: (panel.view.contrast ? 1 : panel.illustrated ? 0.9 : panel.view.textSecondary / 255)
                     font.family: panel.view.fontMedium
                     font.weight: Font.Medium
-                    font.pixelSize: panel.view.sheetBodyPx
+                    font.pixelSize: panel.view.sheetBodyPx + 3 * panel.view.large
                 }
             }
         }
         Item {
             id: pane
-            x: panel.splitSide + panel.pad
+            x: panel.sideW + panel.pad
             y: panel.listTop
             width: parent.width - panel.pad - x
-            height: Math.max(0, panel.shown * panel.step - panel.splitGap)
+            height: Math.max(0, panel.shown * panel.step - panel.rowGap + panel.offset(panel.shown))
 
             Repeater {
                 id: rowRepeater
@@ -367,17 +420,17 @@ Item {
                     property bool f: !panel.side && index === panel.index
                     property bool stepper: r.kind === "step" && !!r.value
                     property bool chevron: r.kind === "home" || r.kind === "app"
-                    property real ry: (index - panel.scroll) * panel.step
+                    property real ry: (index - panel.scroll) * panel.step + panel.offset(index)
                     // rows sliding out of the list fade out; the rows at its edges dim while more lie beyond them
                     // (not the row in focus: with four rows or fewer on show it can be the one at an edge)
-                    property real out: Math.max(-ry, ry + panel.splitRow - pane.height)
+                    property real out: Math.max(-ry, ry + height - pane.height)
                     property real above: Math.max(0, Math.min(1, panel.scroll))
                     property real below: Math.max(0, Math.min(1, panel.rows.length - panel.shown - panel.scroll))
                     property real fromTop: Math.max(0, Math.min(1, ry / panel.step))
-                    property real fromBottom: Math.max(0, Math.min(1, (pane.height - ry - panel.splitRow) / panel.step))
-                    property real k: Math.max(0, 1 - Math.max(out, 0) / (panel.splitRow * 0.6)) * (f ? 1 : (1 - 0.55 * above * (1 - fromTop)) * (1 - 0.55 * below * (1 - fromBottom)))
+                    property real fromBottom: Math.max(0, Math.min(1, (pane.height - ry - height) / panel.step))
+                    property real k: Math.max(0, 1 - Math.max(out, 0) / (height * 0.6)) * (f || panel.view.contrast ? 1 : (1 - 0.55 * above * (1 - fromTop)) * (1 - 0.55 * below * (1 - fromBottom)))
                     property color labelColor: r.destructive ? (f ? panel.view.redOnWhite : panel.view.red) : f ? panel.view.ink : "white"
-                    property real labelOpacity: f ? 1 : panel.view.textStatic / 255
+                    property real labelOpacity: f ? 1 : (panel.view.contrast || panel.illustrated ? 1 : panel.view.textStatic / 255)
                     // where what's on its right begins (a tick, the colours, its value and arrows): its name and the line
                     // under it end 24 px before that, as Home+'s (settings.c: row_room)
                     property real ends: checkMark.visible ? checkMark.x
@@ -386,9 +439,16 @@ Item {
 
                     y: ry
                     width: pane.width
-                    height: panel.splitRow
+                    height: panel.compact && !index ? (panel.remote ? 96 : 92) : panel.rowH
                     opacity: k
                     visible: k > 0
+                    Rectangle {
+                        visible: panel.divider(index) > 0
+                        x: 12; width: parent.width - 24
+                        y: -(panel.divider(index) + panel.rowGap) / 2 - 1
+                        height: 2
+                        color: "#30ffffff"
+                    }
 
                     RectangularGlow { // focused, it lifts
                         visible: rowItem.f
@@ -397,40 +457,56 @@ Item {
                         color: "black"
                         opacity: 0.4
                     }
+                    FocusRing { visible: panel.view.strong && rowItem.f }
                     Rectangle { anchors.fill: parent; radius: 28; color: panel.view.white; visible: rowItem.f }
                     Rectangle { // not focused: dark under the glass, so its label reads over anything bright
                         anchors.fill: parent
                         radius: 28
-                        color: Qt.rgba(12 / 255, 12 / 255, 16 / 255, 95 / 255)
+                        color: panel.view.contrast ? "#222937" : Qt.rgba(12 / 255, 12 / 255, 16 / 255, 95 / 255)
                         visible: !rowItem.f
-                        Rectangle { anchors.fill: parent; radius: 28; color: Qt.rgba(1, 1, 1, 18 / 255) }
+                        Rectangle { anchors.fill: parent; visible: !panel.view.contrast; radius: 28; color: Qt.rgba(1, 1, 1, 18 / 255) }
+                    }
+                    Image {
+                        id: rowGlyph
+                        x: 32
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: panel.big ? 42 : 36; height: width
+                        source: rowItem.r.icon ? "glyphs/" + rowItem.r.icon + ".png" : ""
+                        smooth: true; mipmap: true; visible: false
+                    }
+                    Tint {
+                        visible: !!rowItem.r.icon
+                        anchors.fill: rowGlyph
+                        src: rowGlyph
+                        color: rowItem.labelColor
+                        opacity: rowItem.labelOpacity
                     }
                     Text {
                         id: label
-                        x: 36
-                        y: (rowItem.height - height - (rowItem.r.desc ? desc.height : 0)) / 2
-                        width: Math.max(0, Math.min(600, rowItem.ends - 24 - x))
+                        x: rowItem.r.icon ? rowGlyph.x + rowGlyph.width + 20 : 36
+                        y: (rowItem.height - height - (desc.visible ? desc.height + 2 : 0)) / 2
+                        width: Math.max(0, rowItem.ends - 24 - x)
                         elide: Text.ElideRight
                         text: rowItem.r.label || ""
                         color: rowItem.labelColor
                         opacity: rowItem.labelOpacity
-                        font.family: panel.view.fontMedium
-                        font.weight: Font.Medium
-                        font.pixelSize: panel.view.sheetButtonPx
+                        font.family: panel.big ? panel.view.fontSemi : panel.view.fontMedium
+                        font.weight: panel.big ? Font.DemiBold : Font.Medium
+                        font.pixelSize: panel.mainPx
                     }
                     Text {
                         id: desc
-                        x: 36
-                        y: label.y + label.height
+                        x: label.x
+                        y: label.y + label.height + 2
                         width: Math.max(0, Math.min(760, rowItem.ends - 24 - x))
                         elide: Text.ElideRight
-                        visible: !!rowItem.r.desc
+                        visible: !!rowItem.r.desc && !panel.extra
                         text: rowItem.r.desc || ""
                         color: rowItem.f ? "#58585e" : "white"
-                        opacity: rowItem.f ? 1 : panel.view.textSecondary / 255
+                        opacity: rowItem.f ? 1 : (panel.view.contrast ? 1 : panel.illustrated ? 0.9 : panel.view.textSecondary / 255)
                         font.family: panel.view.fontMedium
                         font.weight: Font.Medium
-                        font.pixelSize: panel.splitDescPx
+                        font.pixelSize: panel.splitDescPx + 3 * panel.view.large
                     }
                     Text { // the choice that's on: a tick, in its label's colour
                         id: checkMark
@@ -443,7 +519,7 @@ Item {
                         opacity: rowItem.labelOpacity
                         font.family: panel.view.fontMedium
                         font.weight: Font.Medium
-                        font.pixelSize: panel.view.sheetButtonPx
+                        font.pixelSize: panel.extra ? 40 : panel.big ? 36 : panel.view.sheetButtonPx
                     }
                     Repeater { // the colours, the one that's on ringed in the label's colour
                         model: rowItem.r.kind === "tint" && rowItem.r.colours ? rowItem.r.colours.length : 0
@@ -474,11 +550,11 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.verticalCenterOffset: -2
                         text: "›"
-                        color: rowItem.f ? "#78787e" : "white"
-                        opacity: rowItem.f ? 1 : panel.view.textTertiary / 255
+                        color: rowItem.f ? panel.illustrated ? "#454652" : "#78787e" : "white"
+                        opacity: rowItem.f ? 1 : (panel.view.contrast ? 1 : panel.illustrated ? 0.9 : panel.view.textTertiary / 255)
                         font.family: panel.view.fontSemi
                         font.weight: Font.DemiBold
-                        font.pixelSize: 34
+                        font.pixelSize: panel.big ? 48 : panel.illustrated ? 42 : 34
                     }
                     Text {
                         id: value
@@ -486,14 +562,14 @@ Item {
                         anchors.right: forward.visible ? forward.left : parent.right
                         anchors.rightMargin: rowItem.stepper ? 16 : rowItem.chevron ? 14 : 36
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, 380)
+                        width: Math.min(implicitWidth, panel.big ? 425 : 380)
                         elide: Text.ElideRight
                         text: rowItem.r.value || ""
                         color: rowItem.f ? "#58585e" : "white"
-                        opacity: rowItem.f ? 1 : panel.view.textTertiary / 255
+                        opacity: rowItem.f ? 1 : (panel.view.contrast ? 1 : panel.illustrated ? 0.9 : panel.view.textTertiary / 255)
                         font.family: panel.view.fontMedium
                         font.weight: Font.Medium
-                        font.pixelSize: panel.view.sheetButtonPx
+                        font.pixelSize: panel.extra ? 40 : panel.big ? 36 : panel.view.sheetButtonPx
                     }
                     Text {
                         id: backArrow
@@ -510,7 +586,7 @@ Item {
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: panel.view.listKind === 4 && rowItem.k > 0.4 && !panel.view.sheet && !panel.view.closing
+                        enabled: panel.view.pointerEnabled && panel.view.listKind === 4 && rowItem.k > 0.4 && !panel.view.sheet && !panel.view.closing
                         onPositionChanged: {
                             if (!panel.view.pointerMoved(parent, mouse.x, mouse.y)) return;
                             panel.side = false;
@@ -522,18 +598,81 @@ Item {
                 }
             }
         }
+        Rectangle {
+            visible: panel.shown < panel.rows.length
+            x: pane.x + pane.width + 16
+            y: pane.y + (pane.height - height) * panel.scroll / Math.max(1, panel.rows.length - panel.shown)
+            width: 7
+            height: pane.height * panel.shown / Math.max(1, panel.rows.length)
+            radius: width / 2
+            color: panel.view.contrast ? "white" : "#70ffffff"
+        }
         Text {
             id: hintText
             x: pane.x
             y: parent.height - panel.pad - height
             width: pane.width
             elide: Text.ElideRight
+            visible: !!panel.problem || (!panel.view.cc.hideHints && !keyHints.visible)
+            height: Math.max(implicitHeight, keyHints.visible ? keyHints.height : 0)
             text: panel.problem || panel.hint
             color: "white"
-            opacity: (panel.problem ? panel.view.textStatic : panel.view.textTertiary) / 255
+            opacity: panel.view.contrast ? 1 : (panel.problem ? panel.view.textStatic : panel.view.textTertiary) / 255
             font.family: panel.view.fontMedium
             font.weight: Font.Medium
-            font.pixelSize: panel.splitHintPx
+            font.pixelSize: panel.splitHintPx + 4 * panel.view.large
+        }
+        Row {
+            id: keyHints
+            x: pane.x
+            y: parent.height - panel.pad - height
+            visible: panel.illustrated && !panel.side && !panel.problem && !panel.view.cc.hideHints
+            spacing: 12
+            Rectangle {
+                height: panel.big ? 43 : 36
+                radius: 11
+                width: okLabel.implicitWidth + 20
+                color: "transparent"
+                border.width: 2
+                border.color: panel.view.contrast ? "white" : "#aaffffff"
+                Text {
+                    id: okLabel
+                    anchors.centerIn: parent
+                    font.family: panel.view.fontSemi
+                    font.weight: Font.DemiBold
+                    font.pixelSize: panel.big ? 26 : 22
+                    color: "white"
+                    text: panel.view.tr("OK")
+                }
+            }
+            Text {
+                id: keyAction
+                opacity: panel.view.solid ? 1 : panel.view.hintAlpha / 255
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, pane.width * 0.4)
+                elide: Text.ElideRight
+                font.family: panel.view.fontMedium
+                font.weight: Font.Medium
+                font.pixelSize: panel.big ? 30 : 25
+                color: "white"
+                text: panel.row.kind === "home" ? panel.view.tr("Open Home+") : panel.view.tr("Choose")
+            }
+            Item { width: 10; height: 1 }
+            Image {
+                anchors.verticalCenter: parent.verticalCenter
+                width: panel.big ? 32 : 27; height: width
+                source: "glyphs/back.png"
+                smooth: true; mipmap: true
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, pane.width * 0.38)
+                elide: Text.ElideRight
+                font: keyAction.font
+                opacity: keyAction.opacity
+                color: "white"
+                text: panel.view.tr("Back")
+            }
         }
     }
 }

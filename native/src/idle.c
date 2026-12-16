@@ -98,9 +98,18 @@ int next_wake_ms(void)
      * picture comes, which wakes the loop) */
     if (turn && (Sint32)(turn - S.drawn_at) <= 0) turn = 0;
     if (page && (Sint32)(page - S.drawn_at) <= 0) page = 0;
-    Uint32 due[16] = { visible && S.setup == SETUP_DONE && S.onboarded ? S.updates_poll : 0,
+    /* The Home-button trial shows whole seconds. Anchor its next tick to the
+     * last drawing, so it's still due when the loop checks again after waking. */
+    Uint32 trial = 0;
+    if (visible && S.trial_end) {
+        Sint32 left = (Sint32)(S.trial_end - S.drawn_at);
+        trial = left > 0 ? S.trial_end - ((left - 1) / 1000) * 1000 : S.trial_end;
+    }
+    Uint32 due[] = { trial,
+                      visible && S.spoken ? S.speak_due : 0,
+                      visible && S.setup == SETUP_DONE && S.onboarded ? S.updates_poll : 0,
                       S.setup_retry, S.next_retry, S.trakt_poll, S.youtube_poll, S.media_poll,
-                      S.ok_down && !S.ok_long ? (S.ok_down + LONG_PRESS_MS) | 1 : 0, turn,
+                      S.ok_down && !S.ok_long ? (S.ok_down + HOLD_MS) | 1 : 0, turn,
                       S.toast_tex && (Sint32)(S.toast_until - now) > 0 ? S.toast_until : 0,
                       S.offscreen || S.idle_stage >= 2 ? 0 : idle_due(dim_ms, off_ms),
                       snd_active() ? (now + 1000) | 1 : 0,

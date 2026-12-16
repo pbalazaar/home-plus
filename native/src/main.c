@@ -41,6 +41,7 @@ void open_asked(int what)
     else if (what == OPEN_GENERAL) settings_page(PAGE_GENERAL, 0);
     else if (what == OPEN_ACCOUNTS) settings_page(PAGE_ACCOUNTS, 0);
     else if (what == OPEN_ABOUT) settings_page(PAGE_ABOUT, 0);
+    else if (what == OPEN_DESIGN) design_open(S.design_request);
     else if (what == OPEN_UPDATES) updates_open(1);
 }
 
@@ -53,22 +54,24 @@ int update(float dt)
     language_tick();
     updates_tick();
     int row = S.focus / COLS;
-    approach(&S.scrolled, row > 0 ? 1.0f : 0.0f, 10, dt, &anim);
+    if (S.reduce_motion) S.scrolled = row > 0 ? 1.0f : 0.0f;
+    else approach(&S.scrolled, row > 0 ? 1.0f : 0.0f, 10, dt, &anim);
     S.scroll_target = row == 0 ? 0 : 380 - (GRID_TOP + row * ROW_H);
     if (row > 0) {
         /* don't scroll past the point where the last row (and its label) sits at the
          * bottom of the safe area: a short last stretch would otherwise stop mid-screen */
         int rows = (S.nitems + COLS - 1) / COLS;
-        float lowest = (H - SAFE_Y) - (GRID_TOP + (rows - 1) * ROW_H + TILE_H + 60);
+        float lowest = (H - SAFE_Y) - (GRID_TOP + (rows - 1) * ROW_H + GRID_H + (S.show_names || S.large_text ? 80 : 60));
         if (S.scroll_target < lowest) S.scroll_target = lowest;
     }
-    spring(&S.scroll, &S.scroll_v, S.scroll_target, 0.5f, 1.0f, dt, &anim);
+    if (S.reduce_motion) S.scroll = S.scroll_target, S.scroll_v = 0;
+    else spring(&S.scroll, &S.scroll_v, S.scroll_target, 0.5f, 1.0f, dt, &anim);
 
     /* the Top Shelf belongs to the last top-row app focused, also while it shows
      * Continue Watching: scrolled below the dock, its picture stays behind, blurred */
     if (S.focus < COLS) S.shelf_cur = S.focus;
     /* the chevron shows while Up from the focused app goes into its Continue Watching */
-    int chev = S.zone == ZONE_GRID && S.focus < COLS && rail_active() && !S.sheet.open && !S.recents.open && !S.moving;
+    int chev = !S.hide_hints && S.zone == ZONE_GRID && S.focus < COLS && rail_active() && !S.sheet.open && !S.recents.open && !S.moving;
     approach(&S.chevron_a, chev ? 1.0f : 0.0f, 8, dt, &anim);
     if (rail_active()) {
         Uint32 now = SDL_GetTicks();
@@ -172,6 +175,8 @@ int update(float dt)
          * Center swayed the tile under them, and redrew and blurred the scene behind them for 1.6 s a move */
         if (!layer) S.sway_t = 0;
     }
+    anim |= design_tick();
+    if (S.pointer_off && (S.ptr_mode || S.cursor_up)) pointer_home();
     S.tick_armed = 0;
     float bx = -0.6f, by = -0.8f;
     if (S.ptr_at && SDL_GetTicks() - S.ptr_at < 3000) {
@@ -308,6 +313,7 @@ int main(int argc, char **argv)
         log_remote("native up: renderer=gles2 drawable=%dx%d window=%dx%d idle=%s", dw, dh, ww, wh, S.wl_fd >= 0 ? "poll" : "sdl");
     }
     S.shelf_cur = S.page_app = S.prev_app = S.want_app = -1;
+    S.home_trial_available = 1;
     S.page_rail = S.prev_rail = S.want_rail = -2;
     S.feat_req = -1;
     S.shelf_details = SHELF_DETAILS_FULL;
@@ -358,7 +364,7 @@ int main(int argc, char **argv)
                 break;
             case SDL_MOUSEMOTION:
                 /* the Magic Remote pointer: what it points at gets focus */
-                if (wake(0)) break;
+                if (S.pointer_off || wake(0)) break;
                 {
                     int mx = e.motion.x, my = e.motion.y;
                     to_logical(&mx, &my);
@@ -382,7 +388,7 @@ int main(int argc, char **argv)
                     S.ptr_press = pointer_at(mx, my, 1);
                     /* a click beside a sheet closes it, as Back would */
                     S.ptr_dismiss = !S.ptr_press && S.sheet.open && !S.sheet.locked && !S.recents.open &&
-                                    (sheet_button_at(mx, my, &outside), outside);
+                                    design_hit(mx, my, 0) < 0 && (sheet_button_at(mx, my, &outside), outside);
                     if (!S.ptr_press && S.cc.open && !S.sheet.open) S.ptr_dismiss = 1; /* and beside the Control Center */
                     if (S.ptr_press) { /* held, it opens options like a held OK */
                         S.ok_down = SDL_GetTicks();
@@ -396,6 +402,7 @@ int main(int argc, char **argv)
                 else if (S.ptr_dismiss && S.sheet.open) {
                     if (S.sheet.page == PAGE_UPDATES) updates_keep();
                     else if (S.sheet.page == PAGE_LANGUAGE_OFFER) language_offer_answer(0);
+                    else if (S.welcome_access || S.sheet.parent == PAGE_WELCOME) welcome_page(S.welcome_access ? 2 : 3);
                     else sheet_dismiss();
                 }
                 else if (S.ptr_dismiss && S.cc.open) cc_close();
@@ -404,7 +411,19 @@ int main(int argc, char **argv)
             case SDL_MOUSEWHEEL:
                 if (wake(0)) break;
                 if (S.recents.open) sw_key(e.wheel.y < 0 ? SDLK_RIGHT : SDLK_LEFT);
-                else if (S.sheet.open && S.sheet.split && S.sheet.side) settings_keydown(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP);
+                else if (S.sheet.open && design_key(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP)) break;
+                else if (S.sheet.open && S.sheet.split && (S.sheet.side || (S.ptr_mode && S.sheet.px + SIDE_W > 0))) {
+                    int mx = 0, my = 0;
+                    SDL_GetMouseState(&mx, &my);
+                    to_logical(&mx, &my);
+                    if (S.sheet.side || (mx >= S.sheet.px && mx < S.sheet.px + SIDE_W)) {
+                        int next = S.sheet.cat + (e.wheel.y < 0 ? 1 : -1);
+                        if (next >= 0 && next < S.sheet.ncat) settings_page(PAGE_MAIN, next);
+                    } else {
+                        if (e.wheel.y < 0 && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
+                        else if (e.wheel.y > 0 && S.sheet.index > 0) S.sheet.index--;
+                    }
+                }
                 else if (S.sheet.open) {
                     if (e.wheel.y < 0 && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
                     else if (e.wheel.y > 0 && S.sheet.index > 0) S.sheet.index--;
@@ -459,7 +478,7 @@ int main(int argc, char **argv)
         }
         snd_idle();
         hidden_idle(now);
-        if (S.ok_down && !S.ok_long && now - S.ok_down >= LONG_PRESS_MS) {
+        if (S.ok_down && !S.ok_long && now - S.ok_down >= (Uint32)HOLD_MS) {
             S.ok_long = 1;
             if (!S.sheet.open && !S.recents.open && !S.moving && S.zone == 0) {
                 snd_play(SND_SELECT, focus_x());

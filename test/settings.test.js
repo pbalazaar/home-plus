@@ -88,15 +88,37 @@ test('settings: what\'s on by default says so, and turns off', async () => {
   assert.equal((await row('display', 'topShelf')).value, 'Turns Pages');
   await settings.act('topShelf', 1);
   assert.equal(store.get().prefs.shelfTurns, false);
+  assert.equal((await row('accessibility', 'presets')).value, 'Custom', 'changing a preset option also updates Accessibility');
   assert.equal((await row('display', 'topShelf')).value, 'Stays Still');
   assert.equal((await row('general', 'clock')).value, '12-Hour');
   await settings.act('clock', 1);
   assert.equal((await row('general', 'clock')).value, '24-Hour');
   for (const id of ['reduceMotion', 'reduceTransparency']) {
-    assert.equal((await row('accessibility', id)).value, 'Off');
+    assert.equal((await row('accessibility', id)).value, 'Off', 'quick toggle stays available over video');
     await settings.act(id, 1);
+    assert.equal(store.get().prefs[id], true);
     assert.equal((await row('accessibility', id)).value, 'On');
   }
+});
+
+test('settings: Accessibility opens the chosen section in Home+, keeps quick toggles in place, and reflects the saved preset', async () => {
+  const { page, row, store, settings } = setup();
+  const accessibility = await page('accessibility');
+  assert.deepEqual(accessibility.rows.map((r) => [r.label, r.kind, r.page || r.id]), [
+    ['Presets', 'home', 'presets'], ['Text & Display', 'home', 'textDisplay'], ['Focus', 'home', 'focusSettings'],
+    ['Motion', 'home', 'motionSettings'], ['Remote Controls', 'home', 'remoteControls'], ['Audio & Hints', 'home', 'audioHints'],
+    ['Reduce Motion', 'step', 'reduceMotion'], ['Reduce Transparency', 'step', 'reduceTransparency']
+  ]);
+  assert.ok(accessibility.rows.slice(0, 6).every((r) => r.kind === 'home' && r.desc && r.icon));
+  assert.ok(accessibility.rows.slice(6).every((r) => r.kind === 'step' && r.icon));
+  assert.equal((await row('accessibility', 'presets')).value, 'Standard');
+  for (const [preset, name] of [['read', 'Easy to Read'], ['calm', 'Calm'], ['navigate', 'Easy to Navigate'], ['custom', 'Custom'], ['invalid', 'Standard']]) {
+    store.writeConfig({ prefs: { accessibilityPreset: preset } });
+    assert.equal((await row('accessibility', 'presets')).value, name);
+    assert.equal((await page('accessibility')).about, ['read', 'calm', 'navigate'].includes(preset)
+      ? name + ' is on.' : 'Pick a preset or adjust each setting yourself.');
+  }
+  await assert.rejects(settings.act('presets', 1), /not a setting/);
 });
 
 test('settings: Top Shelf Details goes off, compact, full, both ways', async () => {
@@ -110,61 +132,54 @@ test('settings: Top Shelf Details goes off, compact, full, both ways', async () 
   assert.equal((await row('display', 'topShelfDetails')).value, 'Compact');
 });
 
-test('settings: the Remote page asks for what the launcher\'s buttons ask for', async () => {
+test('settings: Remote & Startup changes keys here and opens the Home button trial in Home+', async () => {
   const on = setup();
-  await on.settings.act('homeButton', 1);
-  await on.settings.act('noFlash', 1);
+  const remote = await on.page('remote');
+  assert.equal(remote.name, 'Remote & Startup');
+  assert.deepEqual(remote.rows.map((r) => r.id), ['homeButton', 'startupHome', 'settingsButton', 'inputButton', 'remoteGuide', 'remoteAdvanced']);
+  assert.deepEqual(remote.rows.filter((r) => r.kind === 'home').map((r) => r.page), ['homeButton', 'remoteGuide', 'remoteAdvanced']);
+  assert.equal(remote.rows[0].value, 'Home+');
+  for (const key of ['homeButton', 'noFlash', 'defaultHome']) await assert.rejects(on.settings.act(key, 1), /not a setting/);
   await on.settings.act('settingsButton', 1);
   await on.settings.act('inputButton', 1);
-  assert.deepEqual(on.homeAsked, [{ mode: 'off', asked: true }, { mode: 'redirect' }, { settingsKey: false }, { inputKey: true }]);
+  assert.deepEqual(on.homeAsked, [{ settingsKey: false }, { inputKey: true }]);
 
   const off = setup({ home: { mode: 'off' } });
-  assert.equal((await off.row('remote', 'homeButton')).value, 'Opens LG Home');
-  assert.equal((await off.row('remote', 'homeButton')).closes, undefined, 'it changes here: the panel stays');
-  assert.equal(await off.row('remote', 'noFlash'), undefined, 'No Flash is for a Home button that\'s Home+\'s');
-  await off.settings.act('homeButton', 1);
-  assert.deepEqual(off.homeAsked, [{ mode: 'redirect', asked: true }], 'on, with No Flash where the TV has it');
-
-  const plain = setup({ home: { mode: 'off', noFlashAvailable: false } });
-  await plain.settings.act('homeButton', 1);
-  assert.deepEqual(plain.homeAsked, [{ mode: 'watch', asked: true }], 'and without it where it doesn\'t');
+  assert.equal((await off.row('remote', 'homeButton')).value, 'LG Home');
+  await assert.rejects(off.settings.act('homeButton', 1), /not a setting/);
+  assert.deepEqual(off.homeAsked, [], 'turning on Home requires a trial in the launcher');
 });
 
-test('settings: on a TV where nothing catches the keys, the Remote page says what would', async () => {
-  const { page } = setup({ home: { noFlashAvailable: false, settingsKey: { available: false, on: false } } });
+test('settings: on a TV where nothing catches the keys, their rows explain options in Advanced Settings', async () => {
+  const { page, settings } = setup({ home: { noFlashAvailable: false, settingsKey: { available: false, on: false }, inputKey: { available: false, on: false } } });
   const remote = await page('remote');
-  assert.deepEqual(remote.rows.map((r) => r.id), ['homeButton', 'defaultHome', 'startupHome']);
-  assert.match(remote.body, /LG Input Hook/);
+  assert.deepEqual(remote.rows.slice(2, 4).map((r) => [r.value, r.page]), [['LG Quick Settings', 'remoteAdvanced'], ['LG Input Picker', 'remoteAdvanced']]);
+  await assert.rejects(settings.act('settingsButton'), /not a setting/);
+  await assert.rejects(settings.act('inputButton'), /not a setting/);
 });
 
 test('settings: with Home Chooser, the Remote page asks it for Home+, and has none of Home+\'s own Home rows', async () => {
   const t = setup({ home: { mode: 'chooser', noFlashAvailable: false, defaultHomeAvailable: true } });
   const remote = await t.page('remote');
-  assert.deepEqual(remote.rows.map((r) => r.id), ['homeButton', 'settingsButton', 'inputButton']);
+  assert.deepEqual(remote.rows.map((r) => r.id), ['homeButton', 'settingsButton', 'inputButton', 'remoteGuide', 'remoteAdvanced']);
   const button = await t.row('remote', 'homeButton');
   assert.deepEqual([button.kind, button.value], ['check', 'Home Chooser'], 'OK asks; there\'s nothing to step through');
   assert.equal(button.closes, true, 'and the panel closes once it has: Home Chooser\'s question opens under it');
   await t.settings.act('homeButton', 1);
   assert.deepEqual(t.homeAsked, [{ chooser: true }]);
-  assert.equal(remote.body, '');
-  const bare = await setup({ home: { mode: 'chooser', noFlashAvailable: false, settingsKey: { available: false, on: false } } }).page('remote');
-  assert.deepEqual(bare.rows.map((r) => r.id), ['homeButton']);
-  assert.match(bare.body, /LG Input Hook/, 'the Settings and Input buttons need it there');
+  await assert.rejects(t.settings.act('startupHome'), /not a setting/);
 });
 
-test('settings: default Home and startup use separate confirmed actions', async () => {
+test('settings: startup remains independent of the native default Home controls', async () => {
   const tv = setup({ home: { defaultHomeAvailable: true, defaultHomeEnabled: false, startupEnabled: false } });
-  assert.equal((await tv.row('remote', 'defaultHome')).value, 'LG Home');
-  await tv.settings.act('defaultHome', 1);
+  assert.equal(await tv.row('remote', 'defaultHome'), undefined);
   await tv.settings.act('startupHome', 1);
-  assert.deepEqual(tv.homeAsked, [{ defaultHome: true }, { startupEnabled: true }]);
+  assert.deepEqual(tv.homeAsked, [{ startupEnabled: true }]);
   const active = setup({ home: { mode: 'system', defaultHomeEnabled: true, startupEnabled: true } });
   assert.equal(await active.row('remote', 'noFlash'), undefined);
-  await active.settings.act('defaultHome', -1);
-  assert.deepEqual(active.homeAsked, [{ defaultHome: false }]);
-  const blocked = setup({ home: { defaultHomeAvailable: false, defaultHomeReason: 'Firmware has no default Home support' } });
-  await assert.rejects(blocked.settings.act('defaultHome', 1), /Firmware has no default Home support/);
-  assert.deepEqual(blocked.homeAsked, []);
+  assert.equal((await active.row('remote', 'homeButton')).value, 'Home+');
+  await active.settings.act('startupHome', -1);
+  assert.deepEqual(active.homeAsked, [{ startupEnabled: false }]);
 });
 
 test('settings: App Tiles ticks its look, and Tinted brings its colours', async () => {

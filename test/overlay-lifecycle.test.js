@@ -181,3 +181,16 @@ test('overlay lifecycle: toggle-close where closed arrives before launch resolve
   assert.strictEqual(f.fallbacks().qs, 0, 'toggle-close never falls back');
   assert.strictEqual(fs.readdirSync(f.framesIn).length, 0, 'no leaked frames directory');
 });
+
+test('overlay lifecycle: syncFrames restarts backdrop frames only once both highContrast and reduceTransparency are off', async (t) => {
+  const f = makeOverlayFixture(t, () => Promise.resolve({ returnValue: true }));
+  assert.strictEqual(await f.ov.open(''), true);
+  await f.ov.event({ event: 'opened' });
+  assert.strictEqual(f.ov.frameFile(), '', 'opened with reduceTransparency:true starts without frames');
+
+  f.ov.syncFrames({ reduceTransparency: false, highContrast: true });
+  assert.strictEqual(f.ov.frameFile(), '', 'highContrast:true keeps frames stopped');
+
+  f.ov.syncFrames({ reduceTransparency: false, highContrast: false });
+  assert.ok(/[\\/]frame\.png$/.test(f.ov.frameFile()), 'turning off both solid modes starts backdrop frames');
+});

@@ -216,6 +216,72 @@ static int icon_inside(int kind, float x, float y)
         return sd_segment(x, y, -0.22f, -0.07f, 0.22f, -0.07f) < T / 2 || sd_segment(x, y, 0, -0.07f, 0, 0.08f) < T / 2 ||
                sd_segment(x, y, 0, 0.08f, -0.11f, 0.27f) < T / 2 || sd_segment(x, y, 0, 0.08f, 0.11f, 0.27f) < T / 2;
     }
+    case ICON_HOME: { /* a crisp house with pitched roof and doorway cutout */
+        if (sd_segment(x, y, -0.40f, -0.02f, 0.0f, -0.38f) < T * 0.58f ||
+            sd_segment(x, y, 0.0f, -0.38f, 0.40f, -0.02f) < T * 0.58f) return 1;
+        if (y >= -0.04f && y <= 0.36f && fabsf(x) <= 0.29f && y >= fabsf(x) * 0.9f - 0.36f) {
+            if (fabsf(x) < 0.095f && y > 0.11f) return 0; /* doorway */
+            return 1;
+        }
+        return 0;
+    }
+    case ICON_SLIDERS: { /* three horizontal rails with circular knobs */
+        static const float ys[3] = { -0.26f, 0.0f, 0.26f };
+        static const float ks[3] = { -0.16f, 0.18f, -0.06f };
+        for (int k = 0; k < 3; k++) {
+            float dx = x - ks[k], dy = y - ys[k], r = sqrtf(dx * dx + dy * dy);
+            if (r < 0.095f) return 1;
+            if (r > 0.125f && sd_segment(x, y, -0.38f, ys[k], 0.38f, ys[k]) < T * 0.45f) return 1;
+        }
+        return 0;
+    }
+    case ICON_TEXT: { /* Aa: tall A on left, smaller a on right */
+        if (sd_segment(x, y, -0.40f, 0.28f, -0.18f, -0.30f) < T * 0.48f ||
+            sd_segment(x, y, -0.18f, -0.30f, 0.04f, 0.28f) < T * 0.48f ||
+            sd_segment(x, y, -0.31f, 0.08f, -0.05f, 0.08f) < T * 0.45f) return 1;
+        /* lowercase a: right stem tangent to both the top arch and lower bowl */
+        if (sd_segment(x, y, 0.38f, -0.01f, 0.38f, 0.28f) < T * 0.46f) return 1;
+        float bx = x - 0.25f, by = y - 0.16f, br = sqrtf(bx * bx + by * by);
+        if (fabsf(br - 0.13f) < T * 0.46f && x <= 0.38f) return 1;
+        float tx = x - 0.25f, ty = y + 0.01f, tr = sqrtf(tx * tx + ty * ty);
+        if (fabsf(tr - 0.13f) < T * 0.46f && y <= -0.01f && (x >= 0.25f || y <= -0.07f)) return 1;
+        return sd_segment(x, y, 0.137f, -0.075f, 0.137f, -0.075f) < T * 0.46f;
+    }
+    case ICON_FOCUS: { /* four rounded corner brackets framing a center dot */
+        if (x * x + y * y < 0.09f * 0.09f) return 1;
+        if (!in_ring_rrect(x, y, 0, 0, 0.38f, 0.32f, 0.12f, T)) return 0;
+        return fabsf(x) > 0.14f && fabsf(y) > 0.10f;
+    }
+    case ICON_STILL: { /* two pause bars inside a soft ring (reduce motion) */
+        float rr = sqrtf(x * x + y * y);
+        if (fabsf(rr - 0.40f) < T * 0.48f) return 1;
+        return sd_segment(x, y, -0.11f, -0.15f, -0.11f, 0.15f) < T * 0.50f ||
+               sd_segment(x, y, 0.11f, -0.15f, 0.11f, 0.15f) < T * 0.50f;
+    }
+    case ICON_HAND: { /* raised hand: palm, four fingers and thumb */
+        if (in_rrect(x, y, 0.01f, 0.15f, 0.22f, 0.20f, 0.14f)) return 1;
+        if (sd_segment(x, y, -0.16f, 0.06f, -0.16f, -0.22f) < 0.048f ||
+            sd_segment(x, y, -0.05f, 0.02f, -0.05f, -0.34f) < 0.048f ||
+            sd_segment(x, y, 0.06f, 0.02f, 0.06f, -0.32f) < 0.048f ||
+            sd_segment(x, y, 0.17f, 0.06f, 0.17f, -0.22f) < 0.048f) return 1;
+        return sd_segment(x, y, -0.18f, 0.22f, -0.33f, 0.05f) < 0.052f;
+    }
+    case ICON_BACK: { /* curved return arrow: left arrowhead on top, semicircular right bend, lower return */
+        if (sd_segment(x, y, -0.34f, -0.14f, 0.12f, -0.14f) < T * 0.5f ||
+            sd_segment(x, y, -0.34f, -0.14f, -0.16f, -0.30f) < T * 0.5f ||
+            sd_segment(x, y, -0.34f, -0.14f, -0.16f, 0.02f) < T * 0.5f ||
+            sd_segment(x, y, -0.24f, 0.26f, 0.12f, 0.26f) < T * 0.5f) return 1;
+        float dx = x - 0.12f, dy = y - 0.06f, rr = sqrtf(dx * dx + dy * dy);
+        return x >= 0.12f && fabsf(rr - 0.20f) < T * 0.5f;
+    }
+    case ICON_GLOBE: { /* globe: outer ring, equator, vertical meridian, and two latitude/longitude curves */
+        float rr = sqrtf(x * x + y * y);
+        if (rr > 0.42f + T * 0.45f) return 0;
+        if (fabsf(rr - 0.40f) < T * 0.45f) return 1;
+        if (fabsf(y) < T * 0.40f || fabsf(x) < T * 0.40f) return 1;
+        float el = sqrtf((x * 1.95f) * (x * 1.95f) + y * y);
+        return fabsf(el - 0.40f) < T * 0.55f || fabsf(fabsf(y) - 0.20f) < T * 0.38f;
+    }
     }
     return 0;
 }
@@ -681,6 +747,24 @@ static void note_place(const Font *f, float px, int max_w, int max_lines, int cu
 void text_note_wrap(const Font *f, float px, int max_w, int max_lines, int cut, const char *utf8)
 {
     if (f && utf8 && *utf8 && max_w > 0 && max_lines > 0) note_place(f, px, max_w, max_lines, cut, utf8);
+}
+
+/* Only for labels that can shrink in their box. Check translations against
+ * the smallest allowed size, independent of how much space English needs. */
+Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h)
+{
+    int width = text_width(f, px, s);
+    while (px > minimum && width > limit - 6) {
+        int next = px * (limit - 6) / width;
+        px = next < minimum ? minimum : next;
+        width = text_width(f, px, s);
+    }
+    if (!note_held && f && s && *s) note_place(f, minimum, limit, 0, width > limit, s);
+    int held = note_held;
+    note_held = 1;
+    Tex *t = text_render(f, px, s, limit, w, h);
+    note_held = held;
+    return t;
 }
 
 Tex *text_render(Font *f, float px, const char *utf8, int max_w,

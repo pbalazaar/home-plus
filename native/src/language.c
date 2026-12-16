@@ -38,6 +38,7 @@ static void language_changed(void)
             S.sheet.parent = parent;
             S.sheet.parent_index = parent_index;
         }
+        else if (S.sheet.page >= PAGE_GUIDE) design_page(S.sheet.page, S.sheet.index);
         else if (S.sheet.split) settings_in_place();
         else if (S.sheet.locked) setup_again();
         else sheet_dismiss();
@@ -93,6 +94,8 @@ void on_language(Result *r)
     }
     cJSON_Delete(o);
     if (lang_use(tag)) language_changed();
+    else if (S.sheet.open && S.sheet.page == PAGE_WELCOME && S.welcome == WELCOME_HELLO && listed != (S.nlanguages > 1))
+        welcome_page(S.sheet.index);
     else if (S.sheet.open && S.sheet.split && (strcmp(was, S.language_picked) || listed != (S.nlanguages > 1)))
         settings_in_place(); /* General: its Language row, and its line */
 }

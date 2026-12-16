@@ -6,9 +6,16 @@
 
 #include "home.h"
 
-#define FEATURED_TITLE_Y 210
-#define FEATURED_META_Y 415
-#define FEATURED_OVERVIEW_Y 465
+/* Larger tiles and app names leave less room for a full synopsis. */
+#define FEATURED_SHIFT (DOCK_Y < 750 ? 36 : 0)
+#define FEATURED_TITLE_Y (170 - FEATURED_SHIFT)
+#define FEATURED_META_Y (375 - FEATURED_SHIFT)
+#define FEATURED_OVERVIEW_Y (425 - FEATURED_SHIFT)
+/* The carousel footer belongs to the dock, independent of each card's
+ * artwork, metadata, synopsis length and whether the hints are visible. */
+#define RAIL_DOTS_Y (DOCK_Y - 56)
+#define RAIL_HINT_Y (RAIL_DOTS_Y - 56)
+#define RAIL_PROGRESS_Y (RAIL_HINT_Y - 20)
 #define OVERVIEW_MAX_CHARS 250 /* cap long synopses in Full mode so they read cleanly with an ellipsis */
 #define BACKDROP_IMAGE_OPACITY 0.8f
 #define TITLE_PX 66
@@ -68,8 +75,10 @@ static void rail_texts_free(RailItem *it)
 /* the big title and details, made only for the card on show */
 static void ensure_rail_texts(RailItem *it)
 {
-    if (it->texts_made) return; /* (not title_tex: a name that renders to nothing made them every frame) */
-    int enriched = rail_enriched(it);
+    int layout = (S.large_text << 12) | (DOCK_Y & 0xfff);
+    if (it->texts_made == layout) return; /* a name that renders to nothing is cached too */
+    /* Extra Large keeps episode/time left ahead of optional genre, rating and synopsis. */
+    int enriched = S.large_text < 2 && rail_enriched(it);
     /* Streaming titles lead with type, genre, year and rating; a paused title
      * keeps its episode and time left on a separate line below the synopsis. */
     char meta[320] = "";
@@ -121,30 +130,48 @@ static void ensure_rail_texts(RailItem *it)
         }
     }
     rail_texts_free(it);
-    if (text_width(S.f_bold, TITLE_PX, it->name) <= RAIL_TEXT_MAX_W) {
-        it->title_tex = text_render(S.f_bold, TITLE_PX, it->name, RAIL_TEXT_MAX_W, &it->tw, &it->th);
+    int title_px = S.large_text ? 80 + S.large_text * 10 : TITLE_PX;
+    int wrap_px = TITLE_LONG_PX + S.large_text * 8;
+    if (text_width(S.f_bold, title_px, it->name) <= RAIL_TEXT_MAX_W) {
+        it->title_tex = text_render(S.f_bold, title_px, it->name, RAIL_TEXT_MAX_W, &it->tw, &it->th);
     } else {
         char line[sizeof it->name]; /* (the synopsis and a long title: lines in the left half of the screen) */
-        const char *next = text_wrap(S.f_bold, TITLE_LONG_PX, RAIL_TEXT_MAX_W, it->name, line, sizeof line, 0);
-        it->title_tex = text_render(S.f_bold, TITLE_LONG_PX, line, RAIL_TEXT_MAX_W, &it->tw, &it->th);
+        const char *next = text_wrap(S.f_bold, wrap_px, RAIL_TEXT_MAX_W, it->name, line, sizeof line, 0);
+        it->title_tex = text_render(S.f_bold, wrap_px, line, RAIL_TEXT_MAX_W, &it->tw, &it->th);
         if (*next) {
-            text_wrap(S.f_bold, TITLE_LONG_PX, RAIL_TEXT_MAX_W, next, line, sizeof line, 1);
-            it->title2_tex = text_render(S.f_bold, TITLE_LONG_PX, line, RAIL_TEXT_MAX_W, &it->t2w, &it->t2h);
+            text_wrap(S.f_bold, wrap_px, RAIL_TEXT_MAX_W, next, line, sizeof line, 1);
+            it->title2_tex = text_render(S.f_bold, wrap_px, line, RAIL_TEXT_MAX_W, &it->t2w, &it->t2h);
         }
     }
-    it->meta_tex = text_render(S.f_medium, 27, meta, RAIL_TEXT_MAX_W, &it->mw, &it->mh);
+    it->meta_tex = text_render(S.f_medium, S.large_text ? 32 + S.large_text * 6 : 27, meta, RAIL_TEXT_MAX_W, &it->mw, &it->mh);
     if (resume[0]) it->resume_tex = text_render(S.f_medium, HINT_PX, resume, RAIL_TEXT_MAX_W, &it->rw, &it->rh);
-    if (S.shelf_details == SHELF_DETAILS_FULL && it->overview[0]) {
+    if (S.large_text < 2 && S.shelf_details == SHELF_DETAILS_FULL && it->overview[0]) {
         char capped[sizeof it->overview];
         text_truncate_chars(it->overview, capped, sizeof capped, OVERVIEW_MAX_CHARS);
         char line[256]; /* (a line of Chinese, three bytes a character) */
         const char *next = capped;
-        for (int l = 0; l < OVERVIEW_LINES && *next; l++) {
-            next = text_wrap(S.f_medium, HINT_PX, RAIL_TEXT_MAX_W, next, line, sizeof line, l == OVERVIEW_LINES - 1);
+        int end = RAIL_PROGRESS_Y - (resume[0] ? it->rh + 14 : 0) - 8;
+        int room = end - FEATURED_OVERVIEW_Y;
+        int lines = room / 39; /* 26 px Inter plus its line gap */
+        if (lines > OVERVIEW_LINES) lines = OVERVIEW_LINES;
+        for (int l = 0; l < lines && *next; l++) {
+            next = text_wrap(S.f_medium, HINT_PX, RAIL_TEXT_MAX_W, next, line, sizeof line, l == lines - 1);
             it->overview_tex[l] = text_render(S.f_medium, HINT_PX, line, RAIL_TEXT_MAX_W, &it->ow[l], &it->oh[l]);
+            room -= it->oh[l] + 3;
+            if (room < 0) { /* Taller fallback glyphs. Rewrap with an ellipsis. */
+                tex_free(&it->overview_tex[l]);
+                if (l) {
+                    next = capped;
+                    for (int j = 0; j < l; j++)
+                        next = text_wrap(S.f_medium, HINT_PX, RAIL_TEXT_MAX_W, next, line, sizeof line, j == l-1);
+                    tex_free(&it->overview_tex[l-1]);
+                    it->overview_tex[l-1] = text_render(S.f_medium, HINT_PX, line, RAIL_TEXT_MAX_W, &it->ow[l-1], &it->oh[l-1]);
+                }
+                break;
+            }
         }
     }
-    it->texts_made = 1;
+    it->texts_made = layout;
 }
 
 /* Shows title i in the Top Shelf carousel. */
@@ -244,6 +271,19 @@ void shelf_language(void)
 /* what OK opens from a carousel: the app, or the title or the video on show, in it (each a sentence of its own) */
 enum { OPENS_APP, OPENS_TITLE, OPENS_VIDEO };
 
+/* Preserve the source text to rasterize the heading at the selected size,
+ * even when a change to Accessibility didn't reload the carousel. */
+static char rail_heading[sizeof S.rail_says];
+static int heading_size;
+
+static void render_heading(void)
+{
+    heading_size = S.large_text;
+    int px = heading_size ? 28 + 5 * heading_size : HEADING_PX;
+    tex_free(&S.heading_tex);
+    S.heading_tex = text_render(S.f_semi, px, rail_heading, RAIL_TEXT_MAX_W, &S.hw, &S.hh);
+}
+
 /* Puts titles (a JSON array) in the Top Shelf carousel: source src's, and for
  * popular titles app's, under a heading. OK opens the app called opens, or what's on show in it. */
 static void rail_fill(cJSON *arr, int src, const char *app, const char *heading, const char *opens, int what)
@@ -255,8 +295,8 @@ static void rail_fill(cJSON *arr, int src, const char *app, const char *heading,
     if (src != S.rail_source || strcmp(app, S.rail_app) || strcmp(says, S.rail_says)) {
         char hint[ID_LEN + 240];
         snprintf(S.rail_says, sizeof S.rail_says, "%s", says);
-        tex_free(&S.heading_tex);
-        S.heading_tex = text_render(S.f_semi, HEADING_PX, heading, RAIL_TEXT_MAX_W, &S.hw, &S.hh); /* as big as the clock's */
+        snprintf(rail_heading, sizeof rail_heading, "%s", heading);
+        render_heading();
         if (what == OPENS_TITLE) text_fmt(hint, sizeof hint, T("OK opens this title in %s"), opens);
         else if (what == OPENS_VIDEO) text_fmt(hint, sizeof hint, T("OK opens this video in %s"), opens);
         else text_fmt(hint, sizeof hint, T("OK opens %s"), opens);
@@ -672,11 +712,21 @@ static void draw_shelf_text(Tex *t, int w, int h, float x, float y, Uint8 alpha)
     draw_text(t, w, h, x, y, alpha);
 }
 
+/* Hints already composed for the remote can be long in translation. Keep the
+ * enlarged line on the left half, clear of the Control Center. */
+static void draw_hint(Tex *t, int w, int h, float x, float y, Uint8 alpha)
+{
+    if (!t || !w) return;
+    float k = fminf(1 + 0.18f * S.large_text, (float)RAIL_TEXT_MAX_W / w);
+    draw_shelf_text(t, (int)(w * k), (int)(h * k), x, y, (Uint8)(alpha * HINT_OPACITY));
+}
+
 static void draw_app_text(App *a, Uint8 alpha, float dy)
 {
     if (!a || !alpha) return;
     ensure_big(a);
     draw_shelf_text(a->big, a->bw, a->bh, LEFT - 4, 340 + dy, alpha);
+    if (S.hide_hints || S.moving) return;
     int first = a == item_app(0);
     Tex *sub = first ? S.sub_first_tex : S.sub_tex;
     int sw = first ? S.sfw : S.sw, sh = first ? S.sfh : S.sh, src = media_source(a);
@@ -693,8 +743,7 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
         sw = S.top_hw[S.top_index];
         sh = S.top_hh[S.top_index];
     }
-    if (S.moving) return; /* moving it: the capsule at the top says what the keys do */
-    draw_shelf_text(sub, sw, sh, LEFT, 340 + a->bh + 10 + dy,
+    draw_hint(sub, sw, sh, LEFT, 340 + a->bh + 10 + dy,
                     (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255 * (1 - fminf(fmaxf(S.cc.t, 0), 1)))); /* the Control Center says what OK does */
 }
 
@@ -736,29 +785,110 @@ static Tex *browse_hint(int *w, int *h)
     return S.rail_browse;
 }
 
+/* Separate keycaps and instructions leave room for larger type. The action
+ * changes while browsing, and Up only goes to Continue Watching for a media app. */
+static void draw_large_hints(App *a, Uint8 alpha)
+{
+    if (!alpha || S.hide_hints || S.moving || !a) return;
+    if (S.zone == ZONE_TOP) {
+        draw_hint(S.top_hint[S.top_index], S.top_hw[S.top_index], S.top_hh[S.top_index], 100, 520, alpha);
+        return;
+    }
+    if (S.zone == ZONE_RAIL) {
+        int w, h;
+        Tex *hint = browse_hint(&w, &h);
+        draw_hint(hint, w, h, 100, 520, alpha);
+        return;
+    }
+    static unsigned seen;
+    static int size, featured;
+    static char app[ID_LEN];
+    static Tex *key[2], *action[2];
+    static int kw[2], kh[2], aw[2], ah[2];
+    if (lang_stale(&seen) || size != S.large_text || featured != (S.rail_source == SRC_FEATURED) || strcmp(app, a->id)) {
+        char name[ID_LEN], open[ID_LEN + 96];
+        short_title(a, name, sizeof name);
+        text_fmt(open, sizeof open, T("Open %s"), name);
+        size = S.large_text;
+        featured = S.rail_source == SRC_FEATURED;
+        snprintf(app, sizeof app, "%s", a->id);
+        for (int i = 0; i < 2; i++) {
+            const char *words = !i ? open : featured ? T("Browse titles") : T("Browse Continue Watching");
+            tex_free(&key[i]);
+            tex_free(&action[i]);
+            key[i] = text_render(S.f_semi, 29, i ? "\xE2\x86\x91" : T("OK"), 64, &kw[i], &kh[i]);
+            action[i] = text_render(S.f_medium, 31 + size * 5, words, RAIL_TEXT_MAX_W - 110, &aw[i], &ah[i]);
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        float y = 513 + 71 * i;
+        r_shape(100, y, 78, 51, 14, 255, 255, 255, alpha, 3, 1, 1);
+        draw_text(key[i], kw[i], kh[i], 139 - kw[i] / 2, y + (51 - kh[i]) / 2, alpha);
+        draw_shelf_text(action[i], aw[i], ah[i], 200, y + (51 - ah[i]) / 2, (Uint8)(alpha * HINT_OPACITY));
+    }
+}
+
+static void draw_large_rail(App *a, RailItem *cur, Uint8 alpha, Uint8 ta, float skel)
+{
+    /* Pin the metadata, progress and instructions below either one or two title
+     * lines. Logos are replaced by readable text, including on bright artwork. */
+    if (skel > 0.004f) {
+        draw_skeleton(100, 266, 500, 68, 15, alpha / 255.0f * skel);
+        draw_skeleton(100, 380, 340, 28, 14, alpha / 255.0f * skel);
+    }
+    float y = 355 - cur->th - (cur->title2_tex ? cur->t2h - 8 : 0);
+    draw_shelf_text(cur->title_tex, cur->tw, cur->th, 100, y, ta);
+    if (cur->title2_tex) draw_shelf_text(cur->title2_tex, cur->t2w, cur->t2h, 100, y + cur->th - 8, ta);
+    draw_shelf_text(cur->meta_tex, cur->mw, cur->mh, 100, 396 - cur->mh / 2.0f, ta);
+    if (cur->progress > 0) {
+        r_shape(100, 450, 426, 12, 6, 255, 255, 255, (Uint8)(ta * 0.32f), 0, 1, 1);
+        r_shape(100, 450, 426 * cur->progress, 12, 6, 255, 255, 255, ta, 0, 1, 1);
+    }
+    draw_large_hints(a, (Uint8)(alpha * (1 - fminf(fmaxf(S.cc.t, 0), 1))));
+}
+
+static void draw_dots(float y, Uint8 alpha)
+{
+    int n = S.nrail < MAX_DOTS ? S.nrail : MAX_DOTS;
+    int browsing = S.zone == ZONE_RAIL;
+    for (int i = 0; n > 1 && i < n; i++) {
+        int on = i == (S.rail_index < n ? S.rail_index : n - 1);
+        float d = on ? 10 : 8, dx = LEFT + i * 20 + (10 - d) / 2;
+        r_shape(dx, y + (10 - d) / 2, d, d, d / 2, 255, 255, 255, (Uint8)(alpha * (on ? 0.95f : browsing ? 0.5f : 0.3f)), 0, 1, 1);
+    }
+}
+
 /* The carousel's title, like tvOS's Top Shelf: a heading, the title's logo (or its
  * name), what it is, how far you are, where the app opens, and dots for where it
  * is among the others (brighter while you step through them). title: how far the
  * title itself is in (0..1), apart from the rest; skel: placeholders where the next
  * one goes, while it loads. */
-static void draw_rail_content(RailItem *cur, Uint8 alpha, float title, float skel, int backdrop)
+static void draw_rail_content(App *a, RailItem *cur, Uint8 alpha, float title, float skel, int backdrop)
 {
     if (!cur || !alpha) return;
     ensure_rail_texts(cur);
-    /* the heading mirrors the clock: same height and top, on the dock's left edge as the
-     * clock is on its right; the title sits low on the left, just above the chevron, like
-     * the Apple TV app, so the picture's top stays clear */
-    panel(backdrop, DOCK_X, TOP_Y, S.hw + 48, BAR, BAR / 2, 1, 0, alpha / 255.0f);
-    draw_text(S.heading_tex, S.hw, S.hh, DOCK_X + 24, TOP_Y + (BAR - S.hh) / 2.0f, alpha);
-    int logo = cur->logo_tex && cur->lw > 0 && cur->lh > 0, n = S.nrail < MAX_DOTS ? S.nrail : MAX_DOTS;
+    skel *= HINT_OPACITY;
+    if (heading_size != S.large_text && S.rail_says[0]) render_heading();
+    float x = S.large_text ? LEFT : DOCK_X, pad = S.large_text ? 28 : 24, width = S.hw + 2 * pad;
+    panel(backdrop, x, TOP_Y, width, BAR, BAR / 2, 1, 0, alpha / 255.0f);
+    if (S.strong_focus && S.zone == ZONE_RAIL && !backdrop)
+        r_shape(x - 9, TOP_Y - 9, width + 18, BAR + 18, BAR / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
+    draw_text(S.heading_tex, S.hw, S.hh, x + pad, TOP_Y + (BAR - S.hh) / 2.0f, alpha);
+    if (S.large_text) {
+        draw_large_rail(a, cur, alpha, (Uint8)(alpha * title), skel);
+        if (S.zone == ZONE_RAIL) draw_dots(608, alpha);
+        return;
+    }
+    int logo = cur->logo_tex && cur->lw > 0 && cur->lh > 0;
     float k = logo ? fminf(fminf(560.0f / cur->lw, 190.0f / cur->lh), 1.6f) : 0;
     float title_h = logo ? cur->lh * k + 18 : cur->th + 8 + (cur->title2_tex ? cur->t2h - 8 : 0); /* (lines 8 px closer) */
     int enriched = rail_enriched(cur);
     int full = enriched && S.shelf_details == SHELF_DETAILS_FULL && cur->overview_tex[0];
-    float detail_h = S.rail_hint_h + (enriched && S.rail_source == SRC_STREMIO && cur->resume_tex ? cur->rh + 14 : 0);
-    float total = title_h + cur->mh + 14 + (cur->progress > 0 ? 21 : 0) + detail_h + (n > 1 ? 32 : 0);
+    int resume = enriched && S.rail_source == SRC_STREMIO && cur->resume_tex;
+    float resume_y = RAIL_PROGRESS_Y - cur->rh - 14;
+    float meta_y = full ? FEATURED_META_Y : (resume ? resume_y : RAIL_PROGRESS_Y) - cur->mh - 14;
     Uint8 ta = (Uint8)(alpha * title);
-    float y = full ? FEATURED_TITLE_Y : DOCK_Y - 64 - total;
+    float y = full ? FEATURED_TITLE_Y : meta_y - title_h;
     if (skel > 0.004f) { /* placeholders follow the fixed featured anchors */
         float title_skel_y = full ? FEATURED_TITLE_Y : y + title_h - 82;
         float meta_skel_y = full ? FEATURED_META_Y : y + title_h;
@@ -768,65 +898,35 @@ static void draw_rail_content(RailItem *cur, Uint8 alpha, float title, float ske
     if (logo) {
         float lw = cur->lw * k, lh = cur->lh * k;
         r_image(cur->logo_tex, LEFT, y, lw, lh, 255, 255, 255, ta, 0);
-        y += lh + 18;
     } else {
         draw_shelf_text(cur->title_tex, cur->tw, cur->th, LEFT - 3, y, ta);
         if (cur->title2_tex) draw_shelf_text(cur->title2_tex, cur->t2w, cur->t2h, LEFT - 3, y + cur->th - 8, ta);
-        y += title_h;
     }
-    if (full) y = FEATURED_META_Y;
-    draw_shelf_text(cur->meta_tex, cur->mw, cur->mh, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * ta / 255));
-    y += cur->mh + 14;
-    if (enriched && !full && S.rail_source == SRC_STREMIO && cur->resume_tex) {
-        draw_shelf_text(cur->resume_tex, cur->rw, cur->rh, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * ta / 255));
-        y += cur->rh + 14;
-    }
-    if (cur->progress > 0 && !full) {
-        const float bw = 240, bh = 5;
-        r_shape(LEFT, y, bw, bh, bh / 2, 255, 255, 255, (Uint8)(ta * 0.28f), 0, 1, 1);
-        r_shape(LEFT, y, bw * cur->progress, bh, bh / 2, 255, 255, 255, ta, 0, 1, 1);
-        y += bh + 16;
-    }
-    float cc = 1 - fminf(fmaxf(S.cc.t, 0), 1); /* the Control Center, open, says what OK does */
-    int hint_w = 0, hint_h = 0;
-    Tex *browse = browse_hint(&hint_w, &hint_h);
+    Uint8 detail = (Uint8)(SHELF_DETAIL_ALPHA * ta / 255);
+    draw_shelf_text(cur->meta_tex, cur->mw, cur->mh, LEFT, meta_y, detail);
     if (full) {
         float line_y = FEATURED_OVERVIEW_Y;
         for (int l = 0; l < OVERVIEW_LINES; l++) if (cur->overview_tex[l]) {
-            draw_shelf_text(cur->overview_tex[l], cur->ow[l], cur->oh[l], LEFT, line_y, (Uint8)(SHELF_DETAIL_ALPHA * ta / 255));
+            draw_shelf_text(cur->overview_tex[l], cur->ow[l], cur->oh[l], LEFT, line_y, detail);
             line_y += cur->oh[l] + 3;
         }
-        y = line_y + 18;
-        if (S.rail_source == SRC_STREMIO && cur->resume_tex) {
-            draw_shelf_text(cur->resume_tex, cur->rw, cur->rh, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * ta / 255));
-            y += cur->rh + 14;
-        }
-        if (S.rail_source == SRC_STREMIO && cur->progress > 0) {
-            const float bw = 240, bh = 5;
-            r_shape(LEFT, y, bw, bh, bh / 2, 255, 255, 255, (Uint8)(ta * 0.28f), 0, 1, 1);
-            r_shape(LEFT, y, bw * cur->progress, bh, bh / 2, 255, 255, 255, ta, 0, 1, 1);
-            y += bh + 18;
-        }
-        if (S.zone == ZONE_RAIL && browse) {
-            float dots_reserve = n > 1 ? 26 : 0;
-            float hint_y = y;
-            if (hint_y + hint_h + dots_reserve > DOCK_Y - 16) hint_y = TOP_Y + BAR + 22;
-            else y = hint_y + hint_h + 16;
-            draw_shelf_text(browse, hint_w, hint_h, LEFT, hint_y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
-        }
-        if (S.rail_source != SRC_STREMIO) y = fmaxf(y, DOCK_Y - 64 - (n > 1 ? 32 : 0) + 22);
-    } else {
-        if (S.zone == ZONE_RAIL && browse)
-            draw_shelf_text(browse, hint_w, hint_h, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255));
-        else draw_shelf_text(S.rail_hint, S.rail_hint_w, S.rail_hint_h, LEFT, y, (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255 * cc)); /* (from the tile: OK opens the app) */
-        y += S.rail_hint_h + 22;
     }
-    int browsing = S.zone == ZONE_RAIL;
-    for (int i = 0; n > 1 && i < n; i++) {
-        int on = i == (S.rail_index < n ? S.rail_index : n - 1);
-        float d = on ? 10 : 8, dx = LEFT + i * 20 + (10 - d) / 2;
-        r_shape(dx, y + (10 - d) / 2, d, d, d / 2, 255, 255, 255, (Uint8)(alpha * (on ? 0.95f : browsing ? 0.5f : 0.3f)), 0, 1, 1);
+    if (resume) draw_shelf_text(cur->resume_tex, cur->rw, cur->rh, LEFT, resume_y, detail);
+    if (cur->progress > 0) {
+        const float bw = 240, bh = 5;
+        r_shape(LEFT, RAIL_PROGRESS_Y, bw, bh, bh / 2, 255, 255, 255, (Uint8)(ta * 0.28f), 0, 1, 1);
+        r_shape(LEFT, RAIL_PROGRESS_Y, bw * cur->progress, bh, bh / 2, 255, 255, 255, ta, 0, 1, 1);
     }
+    float hint_alpha = SHELF_DETAIL_ALPHA * alpha / 255.0f * HINT_OPACITY;
+    if (!S.hide_hints && S.zone == ZONE_RAIL) {
+        int w = 0, h = 0;
+        Tex *browse = browse_hint(&w, &h);
+        if (browse) draw_shelf_text(browse, w, h, LEFT, RAIL_HINT_Y, (Uint8)hint_alpha);
+    } else if (!S.hide_hints && !full) {
+        float cc = 1 - fminf(fmaxf(S.cc.t, 0), 1);
+        draw_shelf_text(S.rail_hint, S.rail_hint_w, S.rail_hint_h, LEFT, RAIL_HINT_Y, (Uint8)(hint_alpha * cc));
+    }
+    draw_dots(RAIL_DOTS_Y, alpha);
 }
 
 /* Pictures sit at 80% opacity on black. During a crossfade, their combined opacity
@@ -854,13 +954,14 @@ static void draw_page(int item, int rail, Uint8 alpha, float title, float skel, 
     App *a = item_app(item);
     if (!a || !alpha) return;
     if (rail == -1) draw_app_text(a, alpha, dy);
-    else if (rail >= 0 && rail < S.nrail && rail_for(a)) draw_rail_content(&S.rail[rail], alpha, title, skel, backdrop);
+    else if (rail >= 0 && rail < S.nrail && rail_for(a)) draw_rail_content(a, &S.rail[rail], alpha, title, skel, backdrop);
 }
 
 /* The Top Shelf while a carousel loads: placeholders where its heading and title go. */
 static void draw_shelf_skeleton(float a, int backdrop)
 {
     panel(backdrop, DOCK_X, TOP_Y, 300, BAR, BAR / 2, 1, 0, a);
+    a *= HINT_OPACITY;
     draw_skeleton(DOCK_X + 24, TOP_Y + (BAR - 14) / 2.0f, 220, 14, 7, a);
     float y = DOCK_Y - 64 - 170;
     draw_skeleton(LEFT, y, 400, 64, 14, a);

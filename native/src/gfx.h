@@ -19,7 +19,9 @@ Tex *gfx_gradient(int vertical, float a0, float a1);
 enum { ICON_RECENTS, ICON_SETTINGS, ICON_CHEVRON, ICON_CONTROLS, ICON_POWER, ICON_WIFI, ICON_SCREEN_OFF,
        ICON_SOUND, ICON_TIMER, ICON_INPUT, ICON_ACCESS, ICON_ETHERNET, ICON_PICTURE, ICON_EYE,
        ICON_SOUND_MODE, ICON_BRIGHTNESS, ICON_ENERGY, ICON_GAME, ICON_HDR, ICON_AMBIENT, ICON_CAPTURE, ICON_PLUS,
-       ICON_REMOTE, ICON_TILES, ICON_PERSON, ICON_INFO, ICON_TV, ICON_COUNT };
+       ICON_REMOTE, ICON_TILES, ICON_PERSON, ICON_INFO, ICON_TV,
+       ICON_HOME, ICON_SLIDERS, ICON_TEXT, ICON_FOCUS, ICON_STILL, ICON_HAND, ICON_BACK, ICON_GLOBE,
+       ICON_COUNT };
 Tex *gfx_icon(int kind, int size);
 
 /* ---- text ---- */
@@ -34,6 +36,7 @@ void font_prefer_tc(int prefer_tc);
 /* Renders UTF-8 text in white at the given pixel height. max_w > 0 truncates
  * with an ellipsis. Returns NULL for empty text. */
 Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int *out_h);
+Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h);
 int text_width(Font *f, float px, const char *utf8);
 
 /* The next line of a text that fits w px: from, cut between words or, in Chinese and Japanese, between two characters

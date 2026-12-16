@@ -58,7 +58,7 @@ Item {
         case 0:
             expect(win.status === Loader.Ready, "ControlCenter.qml loads: " + win.sourceComponent);
             if (!w) return finish();
-            for (var f of ["ControlCenterView.qml", "SettingsPanel.qml", "RecentsStrip.qml", "Glass.qml", "Tint.qml", "Marquee.qml", "Sounds.qml"]) {
+            for (var f of ["ControlCenterView.qml", "SettingsPanel.qml", "RecentsStrip.qml", "Glass.qml", "FocusRing.qml", "Tint.qml", "Marquee.qml", "Sounds.qml"]) {
                 var c = Qt.createComponent(Qt.resolvedUrl("../../native/qml/" + f));
                 expect(c.status === Component.Ready, f + " compiles: " + c.errorString());
             }
@@ -634,6 +634,63 @@ Item {
                 }
                 expect(closedAt >= 0 && (openedAt < 0 || openedAt < closedAt), "shown timer did not send opened after closed");
             });
+            relaunch({});
+            break;
+        case 105:
+            // A half-width control immediately below must win over a more distant centred one.
+            var boxes = [{ x: 0, y: 0, w: 200, h: 100 }, { x: 0, y: 110, w: 95, h: 90 }, { x: 0, y: 215, w: 200, h: 90 }];
+            expect(v.nearest(3, function (i) { return boxes[i]; }, 0, 0, 1) === 1, "Down reaches the adjacent control");
+            v.openSettings("remote");
+            break;
+        case 106:
+            w.call("settings", { current: true }, function (state) { s.load(state); });
+            break;
+        case 107:
+            expect(s.illustrated && s.shown === 6 && s.row.page === "homeButton", "Remote & Startup fits without scrolling");
+            s.move(0, 1);
+            expect(s.row.id === "startupHome" && s.row.kind === "step", "startup changes here");
+            s.showPage(s.pageOf("accessibility")); s.enter();
+            expect(s.illustrated && s.shown === 6 && s.rows.length === 8 && s.row.page === "presets", "six accessibility sections plus two quick toggles");
+            v.follow({ sounds: false, highContrast: true, largeText: 1, strongFocus: true, reduceMotion: true,
+                       spoken: true, slowRepeat: true, pointerOff: true, holdMs: 1000 });
+            s.move(0, 1);
+            v.run({ action: "refresh" }); // a fresh control state must retain the preferences
+            break;
+        case 108:
+            expect(v.strong && v.solid && v.still && s.shown === 4 && s.catFit === 8, "large text reflows both panes");
+            expect(v.pressMs === 1000 && !v.pointerEnabled && !v.pointerMoved(v, 800, 900), "hold and pointer options");
+            expect(v.allowArrow(false, 0) && !v.allowArrow(true, 200) && v.allowArrow(true, 250) && v.allowArrow(false, 255),
+                   "slow repeat leaves individual presses alone");
+            expect(v.announcement.indexOf("Text & Display") === 0, "announces the new selection");
+            break;
+        case 109:
+            log(function (got) {
+                var spoken = got.filter(function (g) { return g.url === "/api/speak"; });
+                expect(spoken.length === 1 && spoken[0].body.text.indexOf("Text & Display") === 0, "only the settled focus was spoken");
+            });
+            for (var n = 0; n < 4; n++) s.move(0, 1);
+            expect(s.row.page === "audioHints" && s.first === 2 && s.rowItems.itemAt(5).visible, "sixth row reachable with large text");
+            s.move(0, 1); s.move(0, 1);
+            expect(s.row.id === "reduceTransparency" && s.row.kind === "step" && s.first === 4, "in-place quick toggles stay reachable at bottom");
+            s.showPage(s.pageOf("about"));
+            expect(s.catFirst === 1, "the last category scrolls into view");
+            s.showPage(s.pageOf("remote")); s.enter();
+            v.follow({ sounds: false, largeText: 2, pointerSpeed: -1, hideHints: true });
+            expect(!v.announcement && v.pointerTravel === 80 && s.shown >= 3, "extra large type, speech off, less sensitive pointer");
+            v.follow({ sounds: false, pointerSpeed: 1 });
+            expect(v.pointerTravel === 20, "more sensitive pointer");
+            for (var m = 0; m < 4; m++) s.move(0, 1);
+            expect(s.row.page === "remoteGuide", "Learn Your Remote opens its own page");
+            s.ok();
+            expect(v.closing, "handoff closes the panel");
+            break;
+        case 110:
+            log(function (got) {
+                expect(got.some(function (g) { return g.url === "/api/overlay" && g.body.target === "remoteGuide"; }),
+                       "sent the remote guide target to the launcher");
+            });
+            break;
+        case 111:
             finish();
             break;
         }

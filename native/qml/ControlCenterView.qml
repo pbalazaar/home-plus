@@ -40,7 +40,7 @@ FocusScope {
     readonly property int gap: 20
     readonly property int rightEdge: 1872
     readonly property int gridX: rightEdge - 4 * unit - 3 * gap
-    readonly property int gridY: 52 + 56 + 26
+    readonly property int gridY: (large ? 34 + 68 : 52 + 56) + 26
     readonly property int gridW: 4 * unit + 3 * gap
     readonly property int gridRows: 7         // home.h: CC_ROWS
     readonly property color cyan: "#10e8f4"   // tvOS 26's colour for what's on
@@ -69,6 +69,7 @@ FocusScope {
     readonly property int textStatic: 218
     readonly property int textSecondary: 179
     readonly property int textTertiary: 140
+    readonly property int hintAlpha: 214
     // how long things take (Home+ moves on springs; these are their nearest steps): a press, a frame
     // crossfading; focus, fades, moves, lists, sheets; the panel going out; the panel coming in
     readonly property int quick: 90
@@ -77,7 +78,12 @@ FocusScope {
     readonly property int settle: 450
 
     readonly property bool still: !!cc.reduceMotion      // Settings -> Accessibility: Reduce Motion
-    readonly property bool solid: !!cc.reduceTransparency // ... and Reduce Transparency
+    readonly property bool contrast: !!cc.highContrast
+    readonly property bool strong: !!cc.strongFocus
+    readonly property bool solid: !!cc.reduceTransparency || contrast
+    readonly property int large: cc.largeText === 1 || cc.largeText === 2 ? cc.largeText : 0
+    readonly property int pressMs: cc.holdMs === 450 || cc.holdMs === 1000 ? cc.holdMs : 650
+    readonly property bool pointerEnabled: !cc.pointerOff
 
     property int focusIndex: 0     // a control (0..n-1); while editing, the + slot (n) and Reset (n + 1)
     property int listKind: 0       // in the Control Center's place: 1 picture modes, 2 inputs, 3 the gallery, 4 Settings, 5 Recents
@@ -315,16 +321,44 @@ FocusScope {
 
     // what changing a setting in Settings changes here too; p: the service's prefs, frame: where its
     // frames are, which it may have only now (Reduce Transparency turned off)
+    function copyPrefs(dest, p) {
+        var keys = ["clock24", "sounds", "reduceMotion", "reduceTransparency", "largeText", "highContrast", "strongFocus",
+                    "showNames", "columns", "shelfTurns", "accessibilityPreset",
+                    "holdMs", "slowRepeat", "pointerOff", "pointerSpeed", "hideHints", "spoken"];
+        for (var i = 0; i < keys.length; i++) dest[keys[i]] = p[keys[i]];
+    }
     function follow(p, frame) {
         var c = {};
         for (var k in cc) c[k] = cc[k];
-        c.clock24 = !!p.clock24;
-        c.reduceMotion = !!p.reduceMotion;
-        c.reduceTransparency = !!p.reduceTransparency;
+        copyPrefs(c, p);
         if (frame) c.frame = frame;
         cc = c;
         time.text = clockText();
         soundsOn(p.sounds !== false);
+    }
+
+    // Announce only the item the user settles on. In particular this skips intermediate
+    // mentions when focus moves through a list, or when one panel replaces another.
+    readonly property string announcement: cc.spoken === true && !closing ? focusedText() : ""
+    function focusedText() {
+        if (sheet) return sheet.title + ". " + ((sheet.items[sheetIndex] || {}).label || "");
+        if (listKind === 4 && settings) return settings.focusedText;
+        if (listKind === 5 && recents) return recents.focusedText;
+        if (listKind === 3) return gallery[listIndex] ? gallery[listIndex].entry.title : "";
+        if (listKind) {
+            var item = listItems[listIndex];
+            return item ? item.label + (item.detail ? ". " + item.detail : "") : "";
+        }
+        if (problem) return problem;
+        if (focusIndex >= tiles.count) return !editing ? "" : focusIndex === tiles.count ? tr("Add a Control") : tr("Reset");
+        var tile = tiles.get(focusIndex);
+        return tile.name + (tile.value ? ". " + tile.value : "");
+    }
+    onAnnouncementChanged: if (announcement) announce.restart()
+    Timer {
+        id: announce
+        interval: 150
+        onTriggered: if (view.announcement) view.host.call("speak", { text: view.announcement.slice(0, 512) })
     }
 
     Component.onCompleted: {
@@ -361,11 +395,8 @@ FocusScope {
             }
             if (r.controls && asked === edits && picked < 0) { // the new state (unless moved on since), with what only the opening said
                 r.frame = cc.frame;
-                r.clock24 = cc.clock24;
                 r.debugFps = cc.debugFps;
-                r.reduceMotion = cc.reduceMotion;
-                r.reduceTransparency = cc.reduceTransparency;
-                r.sounds = cc.sounds;
+                copyPrefs(r, cc);
                 cc = r;
                 load(r);
             }
@@ -696,23 +727,26 @@ FocusScope {
     // The Magic Remote's pointer, as in Home+ (input.c: pointer_moved): an arrow hands control to the keys, and
     // the pointer takes it back after real travel, so one left lying where a panel opens takes no focus from them
     readonly property int ptrTakePx: 40
+    readonly property int pointerTravel: cc.pointerSpeed < 0 ? ptrTakePx * 2 : cc.pointerSpeed > 0 ? ptrTakePx / 2 : ptrTakePx
     property bool pointing: false
     property real pointerX: -1     // where it was when the keys took over
     property real pointerY: -1
     function keysTakeOver() { pointing = false; pointerX = pointerY = -1; }
     function pointerMoved(item, x, y) {
+        if (!pointerEnabled) return false;
         var p = item.mapToItem(view, x, y), dx = p.x - pointerX, dy = p.y - pointerY;
         if (!pointing && pointerX < 0) { // first sighting: only remembered
             pointerX = p.x;
             pointerY = p.y;
-        } else if (dx * dx + dy * dy >= ptrTakePx * ptrTakePx) {
+        } else if (dx * dx + dy * dy >= pointerTravel * pointerTravel) {
             pointing = true;
         }
         return pointing;
     }
 
     // ---- moving: the nearest thing that way, as tvOS's focus moves: something beside it, or within
-    // 45 degrees of the way (cc.c: cc_move); -1: nothing that way
+    // 45 degrees of the way (cc.c: cc_move); -1: nothing that way. A directly adjacent
+    // control wins over a farther one aligned to the centre of this control.
 
     function nearest(count, rect, from, dx, dy) {
         var a = rect(from) || { x: gridX, y: gridY, w: 0, h: 0 }; // (on nothing on screen: from the grid's corner)
@@ -725,7 +759,7 @@ FocusScope {
             var along = dx ? (bx - ax) * dx : (by - ay) * dy, across = dx ? Math.abs(by - ay) : Math.abs(bx - ax);
             var beside = dx ? b.y < a.y + a.h && b.y + b.h > a.y : b.x < a.x + a.w && b.x + b.w > a.x;
             if (along <= 1 || (!beside && across > along)) continue;
-            var score = along + 2.5 * across;
+            var score = beside ? along - (dx ? b.w : b.h) / 2 + across / 4096 : 1920 + along + 2.5 * across;
             if (score < bestScore) { bestScore = score; best = i; }
         }
         return best;
@@ -778,7 +812,24 @@ FocusScope {
 
     function isOk(k) { return k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Select; }
     function canLongPress() { return !sheet && !listKind && picked < 0 && !closing && (!editing || focusIndex < tiles.count); }
-    Timer { id: hold; interval: 550; onTriggered: view.longPress() } // holding OK
+    property double lastArrow: 0
+    function allowArrow(repeat, now) {
+        if (cc.slowRepeat && repeat && now - lastArrow < 250) return false;
+        lastArrow = now;
+        return true;
+    }
+    Timer { id: hold; interval: view.pressMs; onTriggered: view.longPress() } // holding OK
+    // QtQuick 2.4 has no configurable MouseArea hold time. Use the same delay as OK.
+    Timer {
+        id: pointerHold
+        property int at: -1
+        property bool fired: false
+        interval: view.pressMs
+        onTriggered: if (view.pointerEnabled && view.canLongPress() && at === view.focusIndex) {
+            fired = true;
+            view.longPress();
+        }
+    }
 
     Keys.onPressed: {
         idle.restart();
@@ -794,6 +845,7 @@ FocusScope {
         } else if (k === 0x1200003 || k === Qt.Key_Escape || k === Qt.Key_Back) { // LG's Back (0x1200003)
             back();
         } else if (dx || dy) {
+            if (!allowArrow(event.isAutoRepeat, Date.now())) return;
             hold.stop();
             keysTakeOver();
             if (sheet) {
@@ -901,7 +953,7 @@ FocusScope {
             color: "white"
             font.family: semi.name
             font.weight: Font.DemiBold
-            font.pixelSize: 27
+            font.pixelSize: 27 + 4 * view.large
             text: view.clockText()
             Timer { interval: 5000; running: !view.closing; repeat: true
                 onTriggered: time.text = view.clockText() }
@@ -1005,6 +1057,7 @@ FocusScope {
                 screenY: tile.y
                 visible: tile.lit < 0.99 // under white, nothing to see
             }
+            FocusRing { visible: view.strong && tile.focused; corner: tile.rad }
             Rectangle { // focused: white, as tvOS's
                 anchors.fill: parent
                 radius: tile.rad
@@ -1070,7 +1123,7 @@ FocusScope {
                     color: tile.lit > 0.5 ? view.ink : "white"
                     font.family: semi.name
                     font.weight: Font.DemiBold
-                    font.pixelSize: 24
+                    font.pixelSize: 24 + 2 * view.large
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
                 }
@@ -1081,7 +1134,7 @@ FocusScope {
                     color: tile.lit > 0.5 ? view.ink : "white"
                     font.family: semi.name
                     font.weight: Font.DemiBold
-                    font.pixelSize: 19
+                    font.pixelSize: 19 + 2 * view.large
                     running: tile.focused && !view.editing && !view.still
                 }
                 Marquee {
@@ -1089,10 +1142,10 @@ FocusScope {
                     width: parent.width
                     text: model.value
                     color: tile.lit > 0.5 ? view.ink : "white"
-                    opacity: view.textSecondary / 255
+                    opacity: (view.contrast ? 1 : view.textSecondary / 255)
                     font.family: medium.name
                     font.weight: Font.Medium
-                    font.pixelSize: 18
+                    font.pixelSize: 18 + 2 * view.large
                     running: tile.focused && !view.editing && !view.still
                 }
             }
@@ -1109,14 +1162,14 @@ FocusScope {
                 color: "white"
                 font.family: medium.name
                 font.weight: Font.Medium
-                font.pixelSize: 18
+                font.pixelSize: 18 + 2 * view.large
                 opacity: 0
                 style: Text.Raised
                 styleColor: "#80000000"
             }
             SequentialAnimation {
                 id: flashing
-                NumberAnimation { target: flashText; property: "opacity"; to: view.textStatic / 255; duration: view.quick }
+                NumberAnimation { target: flashText; property: "opacity"; to: (view.contrast ? 1 : view.textStatic / 255); duration: view.quick }
                 PauseAnimation { duration: 1200 - view.quick }
                 NumberAnimation { target: flashText; property: "opacity"; to: 0; duration: 600 } // (cc.c: gone by 1.8 s)
             }
@@ -1125,10 +1178,21 @@ FocusScope {
             MouseArea { // the Magic Remote's pointer (not behind a sheet or a list)
                 anchors.fill: parent
                 hoverEnabled: true
-                enabled: !view.listKind && !view.sheet && !view.closing
+                enabled: view.pointerEnabled && !view.listKind && !view.sheet && !view.closing
                 onPositionChanged: if (view.picked < 0 && view.pointerMoved(parent, mouse.x, mouse.y)) view.focusIndex = index
-                onClicked: { if (view.picked < 0) view.focusIndex = index; view.ok(); }
-                onPressAndHold: if (view.picked < 0) { view.focusIndex = index; view.longPress(); }
+                onClicked: {
+                    if (pointerHold.fired) { pointerHold.fired = false; return; }
+                    if (view.picked < 0) view.focusIndex = index;
+                    view.ok();
+                }
+                onPressed: if (view.picked < 0) {
+                    pointerHold.fired = false;
+                    view.focusIndex = pointerHold.at = index;
+                    pointerHold.restart();
+                }
+                onReleased: pointerHold.stop()
+                onCanceled: { pointerHold.stop(); pointerHold.fired = false; }
+                onExited: if (pointerHold.at === index) pointerHold.stop()
             }
         }
     }
@@ -1153,11 +1217,12 @@ FocusScope {
             border.width: plus.focused ? 0 : 2
             border.color: Qt.rgba(1, 1, 1, 0.43)
         }
+        FocusRing { visible: view.strong && plus.focused; corner: parent.height / 2 }
         Image { id: plusGlyph; anchors.centerIn: parent; width: 34; height: 34; source: "glyphs/plus.png"; smooth: true; mipmap: true; visible: false }
         Tint { anchors.fill: plusGlyph; src: plusGlyph; color: plus.focused ? view.ink : "white" }
         MouseArea {
             anchors.fill: parent; hoverEnabled: true
-            enabled: view.editing && !view.sheet && !view.listKind && !view.closing
+            enabled: view.pointerEnabled && view.editing && !view.sheet && !view.listKind && !view.closing
             onPositionChanged: if (view.picked < 0 && view.pointerMoved(parent, mouse.x, mouse.y)) view.focusIndex = tiles.count
             onClicked: { if (view.picked < 0) view.focusIndex = tiles.count; view.ok(); }
         }
@@ -1165,7 +1230,7 @@ FocusScope {
     // under the grid, the row after the last (rowIn): what OK does, Reset, and what went wrong
     readonly property real underIn: rowIn(rows)
     Text {
-        visible: view.editing && !view.listKind && view.problem === ""
+        visible: !view.cc.hideHints && view.editing && !view.listKind && view.problem === ""
         x: view.rightEdge - width + view.slideX(view.underIn, view.gridX)
         y: view.gridY + view.rows * (view.unit + view.gap) + 4
         width: Math.min(implicitWidth, view.rightEdge - view.width / 2)
@@ -1173,10 +1238,10 @@ FocusScope {
         text: view.tr(view.picked >= 0 ? "Arrows move it  ·  OK puts it down"
             : view.plusRow < 0 ? "No room  ·  Hold OK on one for options" : "OK picks it up  ·  Hold for options")
         color: "white"
-        opacity: view.textSecondary / 255 * view.fadeIn(view.underIn)
+        opacity: (view.contrast ? 1 : view.textSecondary / 255) * view.fadeIn(view.underIn)
         font.family: medium.name
         font.weight: Font.Medium
-        font.pixelSize: view.hintPx
+        font.pixelSize: view.hintPx + 3 * view.large
         style: Text.Raised
         styleColor: "#60000000"
     }
@@ -1196,6 +1261,7 @@ FocusScope {
             screenX: reset.x; screenY: reset.y
             visible: !reset.focused
         }
+        FocusRing { visible: view.strong && reset.focused; corner: parent.height / 2 }
         Rectangle { anchors.fill: parent; radius: height / 2; color: view.white; visible: reset.focused }
         Text {
             anchors.centerIn: parent
@@ -1206,11 +1272,11 @@ FocusScope {
             color: reset.focused ? view.redOnWhite : view.red
             font.family: semi.name
             font.weight: Font.DemiBold
-            font.pixelSize: 24
+            font.pixelSize: 24 + 2 * view.large
         }
         MouseArea {
             anchors.fill: parent; hoverEnabled: true
-            enabled: view.editing && !view.sheet && !view.listKind && !view.closing
+            enabled: view.pointerEnabled && view.editing && !view.sheet && !view.listKind && !view.closing
             onPositionChanged: if (view.picked < 0 && view.pointerMoved(parent, mouse.x, mouse.y)) view.focusIndex = tiles.count + 1
             onClicked: { if (view.picked < 0) view.focusIndex = tiles.count + 1; view.ok(); }
         }
@@ -1226,10 +1292,10 @@ FocusScope {
         visible: view.problem !== "" && !view.listKind
         text: view.problem
         color: "white"
-        opacity: view.textStatic / 255 * view.fadeIn(p)
+        opacity: (view.contrast ? 1 : view.textStatic / 255) * view.fadeIn(p)
         font.family: medium.name
         font.weight: Font.Medium
-        font.pixelSize: view.hintPx
+        font.pixelSize: view.hintPx + 3 * view.large
         wrapMode: Text.WordWrap
         style: Text.Raised
         styleColor: "#80000000"
@@ -1271,7 +1337,7 @@ FocusScope {
             color: "white"
             font.family: semi.name
             font.weight: Font.DemiBold
-            font.pixelSize: 24
+            font.pixelSize: 24 + 2 * view.large
         }
         Repeater {
             model: list.shown
@@ -1283,6 +1349,7 @@ FocusScope {
                 y: list.head + index * (list.rowH + list.rowGap)
                 width: list.width - 28
                 height: list.rowH
+                FocusRing { visible: view.strong && parent.f; corner: parent.height / 2; spread: 5 }
                 Rectangle { anchors.fill: parent; radius: height / 2; color: view.white; visible: parent.f }
                 Text {
                     x: 24
@@ -1290,10 +1357,10 @@ FocusScope {
                     width: Math.max(0, Math.min(300, parent.width - 48 - (detail.text ? detail.width + 16 : 0)))
                     text: parent.it.label || ""
                     color: parent.f ? view.ink : "white"
-                    opacity: parent.f ? 1 : view.textStatic / 255
+                    opacity: parent.f ? 1 : (view.contrast ? 1 : view.textStatic / 255)
                     font.family: medium.name
                     font.weight: Font.Medium
-                    font.pixelSize: view.listPx
+                    font.pixelSize: view.listPx + 4 * view.large
                     elide: Text.ElideRight
                 }
                 Text { // on the right: the tick, as its name; a detail, dimmer
@@ -1305,15 +1372,15 @@ FocusScope {
                     elide: Text.ElideRight
                     text: parent.it.ticked ? "✓" : parent.it.detail || ""
                     color: parent.f ? view.ink : "white"
-                    opacity: parent.it.ticked ? (parent.f ? 1 : view.textStatic / 255) : view.textSecondary / 255
+                    opacity: parent.it.ticked ? (parent.f ? 1 : (view.contrast ? 1 : view.textStatic / 255)) : (view.contrast ? 1 : view.textSecondary / 255)
                     font.family: medium.name
                     font.weight: Font.Medium
-                    font.pixelSize: parent.it.ticked ? view.listPx : view.detailPx
+                    font.pixelSize: (parent.it.ticked ? view.listPx : view.detailPx) + 4 * view.large
                 }
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: (view.listKind === 1 || view.listKind === 2) && !view.sheet && !view.closing
+                    enabled: view.pointerEnabled && (view.listKind === 1 || view.listKind === 2) && !view.sheet && !view.closing
                     onPositionChanged: if (view.pointerMoved(parent, mouse.x, mouse.y)) view.listIndex = parent.i
                     onClicked: { view.listIndex = parent.i; view.ok(); }
                 }
@@ -1352,7 +1419,7 @@ FocusScope {
             color: "white"
             font.family: semi.name
             font.weight: Font.DemiBold
-            font.pixelSize: 24
+            font.pixelSize: 24 + 2 * view.large
         }
         Text {
             visible: !view.gallery.length
@@ -1363,7 +1430,7 @@ FocusScope {
             wrapMode: Text.WordWrap
             text: view.tr("Every control this TV has is placed.")
             color: "white"
-            opacity: view.textSecondary / 255
+            opacity: (view.contrast ? 1 : view.textSecondary / 255)
             font.family: medium.name
             font.weight: Font.Medium
             font.pixelSize: 20
@@ -1378,7 +1445,7 @@ FocusScope {
                 elide: Text.ElideRight
                 text: head.text
                 color: "white"
-                opacity: view.textTertiary / 255
+                opacity: (view.contrast ? 1 : view.textTertiary / 255)
                 font.family: semi.name
                 font.weight: Font.DemiBold
                 font.pixelSize: 22
@@ -1398,6 +1465,7 @@ FocusScope {
                     border.width: parent.f ? 0 : 1.5
                     border.color: Qt.rgba(1, 1, 1, 0.24)
                 }
+                FocusRing { visible: view.strong && parent.f; corner: parent.height / 2 }
                 Image { id: galGlyph; anchors.centerIn: parent; width: 32; height: 32; source: "glyphs/" + (parent.it.entry.icon || "controls") + ".png"; smooth: true; mipmap: true; visible: false }
                 Tint { anchors.fill: galGlyph; src: galGlyph; color: parent.f ? view.ink : "white" }
                 Text {
@@ -1407,7 +1475,7 @@ FocusScope {
                     horizontalAlignment: Text.AlignHCenter
                     text: parent.it.entry.title
                     color: "white"
-                    opacity: parent.f ? 1 : view.textStatic / 255
+                    opacity: parent.f ? 1 : (view.contrast ? 1 : view.textStatic / 255)
                     font.family: medium.name
                     font.weight: Font.Medium
                     font.pixelSize: view.galNamePx
@@ -1419,7 +1487,7 @@ FocusScope {
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: view.listKind === 3 && !view.sheet && !view.closing
+                    enabled: view.pointerEnabled && view.listKind === 3 && !view.sheet && !view.closing
                     onPositionChanged: if (view.pointerMoved(parent, mouse.x, mouse.y)) view.listIndex = index
                     onClicked: { view.listIndex = index; view.ok(); }
                 }
@@ -1474,10 +1542,10 @@ FocusScope {
             anchors.horizontalCenter: parent.horizontalCenter
             text: sheetBox.s.title
             color: "white"
-            opacity: view.textStatic / 255
+            opacity: (view.contrast ? 1 : view.textStatic / 255)
             font.family: semi.name
             font.weight: Font.DemiBold
-            font.pixelSize: view.sheetTitlePx
+            font.pixelSize: view.sheetTitlePx + 3 * view.large
             elide: Text.ElideRight
         }
         Column {
@@ -1493,10 +1561,10 @@ FocusScope {
                     width: Math.min(implicitWidth, 900)
                     text: modelData
                     color: "white"
-                    opacity: view.textSecondary / 255
+                    opacity: (view.contrast ? 1 : view.textSecondary / 255)
                     font.family: medium.name
                     font.weight: Font.Medium
-                    font.pixelSize: view.sheetBodyPx
+                    font.pixelSize: view.sheetBodyPx + 3 * view.large
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     maximumLineCount: 8
@@ -1510,7 +1578,7 @@ FocusScope {
                 property var it: sheetBox.s.items[index] || ({ label: "" })
                 property bool f: index === view.sheetIndex
                 property color labelColor: it.destructive ? (f ? view.redOnWhite : view.red) : f ? view.ink : "white"
-                property real labelOpacity: f ? 1 : view.textStatic / 255
+                property real labelOpacity: f ? 1 : (view.contrast ? 1 : view.textStatic / 255)
                 x: view.sheetPad
                 y: sheetBox.buttonsY + index * (view.sheetBtn + view.sheetGap)
                 width: sheetBox.width - 2 * view.sheetPad
@@ -1522,6 +1590,7 @@ FocusScope {
                     color: "black"
                     opacity: 0.4
                 }
+                FocusRing { visible: view.strong && parent.f; corner: parent.height / 2; spread: 5 }
                 Rectangle { anchors.fill: parent; radius: height / 2; color: view.white; visible: parent.f }
                 Rectangle { // not focused: dark under the glass, so its label reads over anything bright
                     anchors.fill: parent
@@ -1541,7 +1610,7 @@ FocusScope {
                     opacity: parent.labelOpacity
                     font.family: medium.name
                     font.weight: Font.Medium
-                    font.pixelSize: view.sheetButtonPx
+                    font.pixelSize: view.sheetButtonPx + 3 * view.large
                 }
                 Text { // the choice that's on
                     id: checkMark
@@ -1554,12 +1623,12 @@ FocusScope {
                     opacity: parent.labelOpacity
                     font.family: medium.name
                     font.weight: Font.Medium
-                    font.pixelSize: view.sheetButtonPx
+                    font.pixelSize: view.sheetButtonPx + 3 * view.large
                 }
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: !!view.sheet && !view.closing
+                    enabled: view.pointerEnabled && !!view.sheet && !view.closing
                     onPositionChanged: if (view.pointerMoved(parent, mouse.x, mouse.y)) view.sheetIndex = index
                     onClicked: { view.sheetIndex = index; view.ok(); }
                 }

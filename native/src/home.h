@@ -5,6 +5,8 @@
  *   main.c      start-up, the frame loop, update()          results.c  the service's answers
  *   apps.c      the app list, your layout, launching        shelf.c    the Top Shelf and its carousel
  *   cc.c        the Control Center                          cc_list.c  its lists and gallery
+ *   design.c    welcome, remote and accessibility layouts
+ *   access.c    accessibility choices and focus speech
  *   sheet.c     sheets (menus)                              settings.c Settings' pages
  *   actions.c   what sheets' buttons do                     recents.c  Recents (the App Switcher)
  *   updates.c   release notices                             language.c the language in use, and a change of it
@@ -39,7 +41,10 @@
 #define H 1080
 #define SAFE_X 80
 #define SAFE_Y 60
-#define COLS 6
+#define COLS (S.columns == 4 || S.columns == 5 ? S.columns : 6)
+#define GRID_W (COLS == 4 ? 378 : COLS == 5 ? 300 : TILE_W)
+#define GRID_H (COLS == 4 ? 228 : COLS == 5 ? 181 : TILE_H)
+#define HOLD_MS (S.hold_ms > 250 ? S.hold_ms : LONG_PRESS_MS)
 #define TILE_W 248
 #define TILE_H 150
 #define TILE_R 22                      /* every card's corner: app tiles, Continue Watching, the big Top Shelf tile */
@@ -47,13 +52,17 @@
 #define PAD_X 43                       /* and at its ends */
 #define DOCK_X 48                      /* glass platform behind the top row, almost the screen's width */
 #define DOCK_W (W - 2 * DOCK_X)
-#define GAP_X ((DOCK_W - 2 * PAD_X - COLS * TILE_W) / (COLS - 1)) /* 50 */
+#define GAP_X ((DOCK_W - 2 * PAD_X - COLS * GRID_W) / (COLS - 1)) /* 50 */
 #define LEFT (DOCK_X + PAD_X)          /* first column */
 #define RIGHT (W - DOCK_X)             /* the top bar ends where the dock does */
-#define DOCK_H (TILE_H + 2 * PAD)
+/* Always-visible captions sit inside the glass. Keep the bottom edge fixed
+ * and leave space for focus growth and the hold indicator above the text. */
+#define NAME_SPACE (S.show_names ? 48 + 8 * S.large_text : 0)
+#define NAME_CENTER ((PAD + NAME_SPACE) / 2)
+#define DOCK_H (GRID_H + 2 * PAD + NAME_SPACE)
 #define DOCK_Y (1015 - DOCK_H)
 #define GRID_TOP (DOCK_Y + PAD)
-#define ROW_H (TILE_H + 80)            /* the next row peeks out under the dock; labels sit in the gap */
+#define ROW_H (GRID_H + (S.show_names ? 100 + 8 * S.large_text : 80))            /* the next row peeks out under the dock; labels sit in the gap */
 #define FOCUS_SCALE 1.20f
 #define LONG_PRESS_MS 650
 #define ROTATE_MS 10000                /* the Top Shelf carousel turns to its next title */
@@ -62,8 +71,8 @@
 #define BACK_MS 700                    /* back from another app, the home screen comes into focus */
 #define MAX_DOTS 16                    /* its position, as dots */
 #define OVERVIEW_LINES 4               /* provider synopsis lines in the Top Shelf */
-#define BAR 56                         /* the clock capsule */
-#define TOP_Y 52                       /* where tvOS 26 has it */
+#define BAR (S.large_text ? 68 : 56)                         /* the clock capsule (34 + 68 = 102, clear of Settings at y=110) */
+#define TOP_Y (S.large_text ? 34 : 52)                       /* where tvOS 26 has it */
 #define TOP_DOT (BAR - 10)             /* its circle: Settings, where tvOS shows the profile picture */
 #define SW_W 680                       /* App Switcher cards: the app's tile, large */
 #define SW_H (SW_W * TILE_H / TILE_W)
@@ -85,6 +94,14 @@
 #define SPLIT_GAP 12
 #define SPLIT_TITLE_PX 40
 #define SPLIT_DESC_PX 24
+#define SIDE_W (S.large_text ? 510 : SPLIT_SIDE)
+#define CAT_H (S.large_text ? 76 : SPLIT_CAT)
+#define CAT_FIRST (S.large_text && S.sheet.cat >= 8 ? S.sheet.cat - 7 : 0)
+#define ROW_PX (S.large_text ? 36 + 2 * S.large_text : SHEET_BUTTON_PX)
+#define COMPACT_ROWS (S.sheet.cat_page[S.sheet.cat] == PAGE_ACCESS || S.sheet.cat_page[S.sheet.cat] == PAGE_HOME)
+#define REMOTE_ROWS (S.sheet.cat_page[S.sheet.cat] == PAGE_HOME)
+#define SET_ROW (S.large_text ? 118 : REMOTE_ROWS ? 77 : COMPACT_ROWS ? 85 : SPLIT_ROW)
+#define SET_GAP (S.large_text ? 22 : COMPACT_ROWS ? 10 : SPLIT_GAP)
 #define SPLIT_HINT_PX 22
 #define MAX_CATS 12
 #define SHEET_BUTTON_PX 31
@@ -96,6 +113,9 @@
 #define TEXT_STATIC 218                /* OLED: static text stays at ~85% white */
 #define TEXT_SECONDARY 179             /* 70%: values, details, sheets' words, hints */
 #define TEXT_TERTIARY 140              /* 55%: group names, a row's âº, Settings' values */
+/* Soften bright remote instructions, retaining their original contrast when requested. */
+#define HINT_ALPHA 214
+#define HINT_OPACITY (S.high_contrast || S.reduce_transparency ? 1.0f : HINT_ALPHA / 255.0f)
 #define HINT_PX 26                     /* a hint: what the remote's keys do here */
 #define HEADING_PX 27                  /* the clock, and the Top Shelf's heading as big */
 #define RAIL_TEXT_MAX_W (W / 2 - LEFT - 5) /* the Top Shelf's words: in the left half, with their shadow */
@@ -110,7 +130,7 @@
 enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, TAG_QR, TAG_ICON, TAG_ART, TAG_RAIL_LOGO, TAG_RAIL_BG, TAG_FEATURED, TAG_CONTROL, TAG_LAUNCH, TAG_RESUME, TAG_WAKE,
        TAG_SYSTEM, TAG_TRAKT_LINK, TAG_TRAKT_STATUS, TAG_RUNNING, TAG_CLOSED, TAG_HOME, TAG_HOME_SET, TAG_KEY_SET,
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
-       TAG_PREFS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
+       TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
        TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
@@ -150,7 +170,9 @@ typedef struct {
 
 /* Settings pages (a sheet's page; 0 = not a Settings page) */
 enum { PAGE_MAIN = 1, PAGE_HOME, PAGE_DISPLAY, PAGE_CC, PAGE_ACCESS, PAGE_ACCOUNTS, PAGE_TV, PAGE_ABOUT, PAGE_CONFIRM, PAGE_SIGNIN, PAGE_ICONS,
-       PAGE_WELCOME, PAGE_KEYS, PAGE_GENERAL, PAGE_SO_CODE /* Stremio Origin's code, typed (origin.c) */, PAGE_UPDATES, PAGE_LANGUAGE_OFFER, PAGE_LANGUAGES };
+       PAGE_WELCOME, PAGE_KEYS, PAGE_GENERAL, PAGE_SO_CODE /* Stremio Origin's code, typed (origin.c) */, PAGE_UPDATES, PAGE_LANGUAGE_OFFER, PAGE_LANGUAGES,
+       PAGE_GUIDE, PAGE_ADVANCED, PAGE_TRIAL, PAGE_PRESETS, PAGE_TEXT, PAGE_FOCUS, PAGE_MOTION, PAGE_MOTOR, PAGE_AUDIO,
+       PAGE_HOME_CHOICE };
 
 /* zones: what the remote is moving through */
 enum { ZONE_GRID, ZONE_RAIL, ZONE_TOP };
@@ -222,14 +244,15 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_ICON_LOOK, ACT_ICON_TINT, ACT_UPDATE_CHECK, ACT_UPDATE_AUTO, ACT_UPDATE_KEEP, ACT_UPDATE_OPEN,
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET,
-               ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE, ACT_LANGUAGE_OFFER, ACT_LANGUAGE_REPORT } Action;
+               ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE, ACT_LANGUAGE_OFFER, ACT_LANGUAGE_REPORT, ACT_DESIGN, ACT_ACCESS_STEP, ACT_PRESET,
+               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
 enum { SETUP_CHECK, SETUP_STARTING, SETUP_ELEVATING, SETUP_RESTARTING, SETUP_NO_HBC, SETUP_DENIED,
        SETUP_FAILED, SETUP_OLD, SETUP_REMOVING, SETUP_DONE };
 /* ...then, the first time, the welcome steps (PAGE_WELCOME): a sheet each, the ones this TV has a use for */
-enum { WELCOME_HELLO, WELCOME_LANGUAGE, WELCOME_HOME, WELCOME_KEYS, WELCOME_ACCOUNTS, WELCOME_TILES, WELCOME_DONE, WELCOME_COUNT };
+enum { WELCOME_HELLO, WELCOME_LANGUAGE, WELCOME_HOME, WELCOME_TILES, WELCOME_COUNT };
 #define HBC_ELEVATE "luna://org.webosbrew.hbchannel.service/elevateService"
 #define HBC_APP "org.webosbrew.hbchannel" /* the Homebrew Channel itself: where a release is installed (updates.c) */
 #define SHEET_BODY_LINES 8 /* a sheet's words: lines at most, its paragraphs wrapped (sheet_body) */
@@ -251,6 +274,8 @@ typedef struct {
     int swatches; /* Tinted's colours, the one that's on ringed: Left and Right pick another */
     Tex *desc;   /* Settings: a line on what the row does, under its name */
     int dw, dh;
+    char spoken[256];
+    Tex *symbol; /* borrowed from the shared glyph cache */
     int keypad;  /* the code sheet's digits, a row of keys: Left and Right pick one, OK types it (origin.c) */
 } SheetItem;
 
@@ -374,6 +399,7 @@ typedef struct {
 
     struct {
         int open, index, n, tw, th;
+        char heading[192]; /* spoken once on entering a page */
         int locked;           /* setup screens: Back doesn't close them */
         Tex *body[SHEET_BODY_LINES];
         int bw[SHEET_BODY_LINES], bh[SHEET_BODY_LINES], nbody;
@@ -405,6 +431,11 @@ typedef struct {
     int service_ok, wake_tries;
     int setup, setup_tries, elevate_tries, home_asked;
     int onboarded, welcome;  /* the welcome steps are done (/api/status), and the one on show (WELCOME_*) */
+    int columns, large_text, high_contrast, strong_focus, show_names;
+    int hold_ms, slow_repeat, pointer_speed, pointer_off, hide_hints, spoken, preset;
+    int access_pending, welcome_access, preview_look, trial_welcome, home_trial_available;
+    char design_request[40], trial_id[96];
+    Uint32 trial_end, speak_due;
     int reduce_motion, reduce_transparency; /* Settings -> Accessibility (tvOS's names) */
     int clock24, orbit_off, vivid_covers;    /* Settings: 24-hour clock, no pixel shift, brand-colour covers */
     int shelf_still;                         /* Settings: the Top Shelf doesn't turn pages by itself */
@@ -510,7 +541,7 @@ static const char *const SRC_ID[SRC_COUNT] = { "", "stremio", "jellyfin", "plex"
 static const char *const SRC_NAME[SRC_COUNT] = { "", "Stremio", "Jellyfin", "Plex", "Emby" };
 
 /* what the Control Center over another app can ask Home+ to open */
-enum { OPEN_SETTINGS = 1, OPEN_RECENTS, OPEN_ACCESSIBILITY, OPEN_GENERAL, OPEN_ACCOUNTS, OPEN_ABOUT, OPEN_UPDATES };
+enum { OPEN_SETTINGS = 1, OPEN_RECENTS, OPEN_ACCESSIBILITY, OPEN_GENERAL, OPEN_ACCOUNTS, OPEN_ABOUT, OPEN_UPDATES, OPEN_DESIGN };
 
 /* OK on a card: an app can't be sent to its title, so a toast over it says where the title is (its name, the app's) */
 #define CONTINUE_HINT TN("\xE2\x80\x9C%s\xE2\x80\x9D is in %s\xE2\x80\x99s Continue Watching")
@@ -637,6 +668,29 @@ void draw_big_tile(App *a, float x, float y, float w, float h, float radius, Uin
 void draw_marquee(Tex *t, int tw, int th, float x, float y, float room, Uint8 c, Uint8 a, Uint32 since);
 int render(float dt, const char *shot);
 
+void preview_tile(int index, int look, float x, float y, float w, float h, Uint8 alpha);
+
+/* design.c */
+int design_key(SDL_Keycode k);
+int design_hit(int mx, int my, int apply);
+int design_tick(void);
+void design_speech(char *line, size_t cap, int entering);
+int design_open(const char *what);
+int design_draw(void);
+int design_hint(float x, float y, Uint8 alpha);
+void design_page(int page, int index);
+void design_try(int index);
+void design_clear(void);
+const char *category_name(int c);
+
+/* access.c */
+void access_page(int page, int index);
+void access_change(Action act, int arg, int dir);
+void access_read(cJSON *o);
+void access_speak(void);
+void access_speak_reset(void);
+const char *preset_name(int i);
+
 /* sheet.c */
 void sheet_close(void);
 void sheet_dismiss(void);
@@ -651,6 +705,8 @@ float sheet_head(void);
 int sheet_rows(int nfoot);
 float split_list_top(void);
 int split_rows(void);
+float split_row_y(int i);
+float split_height(int i);
 void draw_sheet_button(const SheetItem *it, int focused, float bx, float y, float bw, float k, Uint8 ca);
 void draw_sheet(void);
 void draw_ghost(void);
@@ -825,6 +881,7 @@ float top_w(void);
 float top_x(void);
 void enter_top(int col);
 int top_down_tile(void);
+float grid_y(int i);
 void focus_rect(float *x, float *y, float *w, float *h);
 int focus_tick(void);
 float focus_x(void);

@@ -11,7 +11,7 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 |---|---|
 | `GET /api/status` | Version, whether the service is root, setup state, active language (no token needed) |
 | `POST /api/restart` | Once the launcher has had the Homebrew Channel elevate the service: it exits, so its next start runs as root (no token needed; refused once it's root) |
-| `GET /api/events` | A long poll for the launcher: `keys` (the keys page saved one, or signed in to Emby), `wake` (Home+ came to the front), `featured` (YouTube's Top Shelf changed), `language` (the language changed), or none after 15 s |
+| `GET /api/events` | A long poll for the launcher: `keys` (the keys page saved one, or signed in to Emby), `wake` (Home+ came to the front), `featured` (YouTube's Top Shelf changed), `language` (the language changed), `prefs` (TV Audio Guidance changed), or none after 15 s |
 | `GET /api/apps` | App list |
 | `POST /api/launch` | Open an app |
 | `POST /api/resume` | Play a Jellyfin title in its app, or a Stremio one in Stremio Origin: `{"app", "source": "jellyfin"` or `"stremio", "id", "fromStart"}`. Opens the app and answers as `/api/launch` does; the server, or Stremio Origin's receiver (from the start, with `{"cast": 1}`), is told what to play after that. Stremio Origin 1.2+ opens a title from its place by its launch link (`{"contentTarget"}`): a running one is closed first, and `{"superseded": true}` answers an OK that another OK, or another app, came after |
@@ -20,18 +20,19 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 | `GET /api/continue` | Continue Watching from Stremio and Trakt, or with `?source=jellyfin`, `plex` or `emby` |
 | `GET /api/featured?app=<id>` | An app's Top Shelf: new videos from your YouTube subscriptions, the app's own recommendations, or what's popular on it (TMDB) |
 | `GET` / `POST /api/control` | The Control Center: network, sound output, sleep timer and inputs; `{action, value}` acts |
-| `POST /api/overlay` | The Control Center over other apps asks for what it can't do itself: `{"event": "open", "target": "network"}`, or a menu or Settings page for Home+ to open (`"recents"`, `"accessibility"`, `"settings"`, `"general"`, `"accounts"`, `"about"`); `{"event": "open", "app"}` (an app it offered); `{"event": "recents"}` (the apps for its Recents, each icon a `file://` path); `{"event": "closed"}`, `{"event": "failed"}` |
+| `POST /api/overlay` | The Control Center over other apps (`service/overlay.js`) asks for what it can't do itself: `{"event": "open", "target": "network"}`, or a menu, Settings page or guided page for Home+ to open (`"recents"`, `"accessibility"`, `"settings"`, `"general"`, `"accounts"`, `"about"`, `"homeButton"`, `"remoteGuide"`, `"remoteAdvanced"`, `"presets"`, `"textDisplay"`, `"focusSettings"`, `"motionSettings"`, `"remoteControls"`, `"audioHints"`); `{"event": "open", "app"}` (an app it offered); `{"event": "recents"}` (the apps for its Recents, each icon a `file://` path); `{"event": "opened"}`, `{"event": "closed"}`, `{"event": "failed"}`, `{"event": "frame"}` |
 | `POST /api/settings` | Settings over other apps (`service/settings.js`): the launcher's pages as data, for the panel to draw; `{"row", "dir"}` changes a row first; `frame`: where the open panel's frames are, as they can start with it open |
 | `GET /api/<account>/status`, `POST .../link`, `POST .../disconnect` | Accounts (`stremio`, `trakt`, `jellyfin`, `plex`, `emby`, `youtube`): state, a sign-in code (Emby has none: the keys page signs in to it), signing out |
 | `POST /api/jellyfin/server` | A Jellyfin server's address, for one Home+ can't find |
 | `GET /api/system` | LG's settings apps |
 | `GET /api/running`, `POST /api/close` | Recents, and closing apps |
 | `POST /api/remove` | Deletes an app from the TV (`{"id": ...}`) |
-| `GET` / `POST /api/home` | Home button mode (`chooser` while Home Chooser is installed; `{"chooser":true}` asks it for Home+); `onboarded` marks the welcome steps done |
+| `GET` / `POST /api/home` | Home button mode (`chooser` while Home Chooser is installed; `{"chooser":true}` asks it for Home+), startup and key toggles, `trialAvailable` and reversible 60-second Home button checks (`trial`: `"start"`, `"keep"`, `"restore"`, `"extend"`, keyed by `trialId` with remaining `trialSeconds`); `onboarded` marks the welcome steps done |
 | `GET /api/keys`, `POST .../open`, `POST .../close`, `GET .../qr` | The keys page for TMDB, Trakt and YouTube, on the local network: whether it's open, its link, its QR code. Opened with `{"for": "emby"}`, it's Emby's sign-in |
 | `GET /api/about/qr/project`, `.../report`, `.../translation` | QR codes (`service/about.js`): Home+'s page on GitHub, the compatibility report's form (version filled in), and the translation correction form (active language and version filled in). Those three addresses only: nothing a caller sends is encoded |
 | `POST /api/key` | The Settings or Input key, from Home+'s key filter in LG's compositor, with the filter's own token (`key-token`, beside `config.json`) |
-| `GET` / `POST /api/prefs` | `sounds`, `dimMinutes`, `offMinutes`, `pixelShift`, `calmColours`, `clock24`, `shelfTurns`, `topShelfDetails`, `iconLook`, `iconTint`, `ccBlurVideo`, `hiddenRecommendations` (the apps whose own recommendations are hidden), `reduceMotion`, `reduceTransparency` |
+| `GET` / `POST /api/prefs` | `sounds`, `dimMinutes`, `offMinutes`, `pixelShift`, `calmColours`, `clock24`, `shelfTurns`, `topShelfDetails`, `iconLook`, `iconTint`, `ccBlurVideo`, `hiddenRecommendations` (the apps whose own recommendations are hidden), `reduceMotion`, `reduceTransparency`, `largeText`, `columns`, `highContrast`, `strongFocus`, `showNames`, `holdMs`, `slowRepeat`, `pointerSpeed`, `pointerOff`, `hideHints`, `spoken`, `accessibilityPreset` |
+| `POST /api/speak` | Optional spoken guidance (`{"text": "..."}`): forwards settled focus announcements to webOS `com.webos.service.tts/speak` when `spoken` is enabled |
 | `GET` / `POST /api/language` | The language in use (`language`), what's picked (`choice`: `"auto"` or a tag), the TV's menu language (`tv`), the languages available (`languages`), and an optional one-time draft `offer` (`{tag, name}`); `POST {"language": ...}` sets the pick, `POST {"offered": true}` marks the draft offer answered |
 | `POST /api/log` | A line from the launcher for the service's log (`/tmp/homeplus-service.log`) |
 | `POST /api/uninstall` | Remove Home+ |
@@ -42,7 +43,7 @@ native/     the launcher (C, SDL2 + OpenGL ES 2)
 service/    the Node.js service
 init.d/     the boot script
 docker/     the build environment
-tools/      build.mjs (packages the .ipk), install.sh, build-release.sh, docker-build.sh, native-preview/
+tools/      build.mjs (packages the .ipk), install.sh, build-release.sh, docker-build.sh, make-glyphs.sh, make-remote-art.py, native-preview/
 preview/    screenshots from tools/native-preview
 docs/       design notes
 ```

@@ -32,7 +32,7 @@ module.exports = function createOverlay(opts) {
     reduceTransparency: !!prefs.reduceTransparency,
     sounds: prefs.sounds !== false
   }));
-  const wantsFrames = opts.wantsFrames || ((prefs) => !prefs.reduceTransparency);
+  const wantsFrames = opts.wantsFrames || ((prefs) => !(prefs && (prefs.reduceTransparency || prefs.highContrast)));
 
   const OVERLAY_QML = path.join(appDir, 'qml', 'ControlCenter.qml');
   const OVERLAY_OPENED_TIMEOUT_MS = Number(opts.openedTimeoutMs || process.env.HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS) || 3000; /* tests: shorter */
@@ -415,6 +415,11 @@ module.exports = function createOverlay(opts) {
     preloadTimer = null;
     clearOverlayOpenedTimer();
     cancelPendingHomeChooser();
+    overlayLaunchGen = 0;
+    overlayGen++;
+    overlayOpen = false;
+    overlayShown = false;
+    overlayFrames = '';
   }
 
   // Recents, as the panel shows them: each app's icon as a file (an Image there can't send the API's token)

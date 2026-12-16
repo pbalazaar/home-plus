@@ -18,6 +18,8 @@ Item {
     property string problem: ""   // what went wrong, in the hint's place
     property int openings: 0      // an answer to an older opening is let be: it would add its cards to this one's
     readonly property int count: cards.count
+    readonly property string focusedText: problem || (failed ? view.tr("Couldn’t load recent apps")
+        : closeAll ? view.tr("Close All") : index < count ? cards.get(index).title : loading ? "" : view.tr("No apps running"))
 
     readonly property int cardW: 320
     readonly property int cardH: 180
@@ -167,16 +169,17 @@ Item {
             height: strip.cardH
             opacity: 1 - fly
 
+            FocusRing { visible: strip.view.strong && card.f; corner: strip.cardR }
             Text { // its name, above it
                 x: strip.cardW * (1 - card.size) / 2 + 4
                 y: strip.cardH * (1 - card.size) / 2 - 12 - height
                 width: strip.cardW * card.size - 8
                 text: model.title
                 color: "white"
-                opacity: 0.9 * (0.75 + 0.25 * card.s)
+                opacity: strip.view.contrast ? 1 : 0.9 * (0.75 + 0.25 * card.s)
                 font.family: strip.view.fontSemi
                 font.weight: Font.DemiBold
-                font.pixelSize: 24
+                font.pixelSize: 24 + 4 * strip.view.large
                 elide: Text.ElideRight
                 style: Text.Raised
                 styleColor: "#80000000"
@@ -217,7 +220,7 @@ Item {
                     color: "white"
                     font.family: strip.view.fontSemi
                     font.weight: Font.DemiBold
-                    font.pixelSize: 26
+                    font.pixelSize: 26 + 4 * strip.view.large
                     elide: Text.ElideRight
                 }
                 Rectangle { // not focused, it steps back as one: faded part by part, an icon's own square shows on its card
@@ -238,7 +241,7 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
-                enabled: strip.view.listKind === 5 && !strip.view.sheet && !strip.view.closing
+                enabled: strip.view.pointerEnabled && strip.view.listKind === 5 && !strip.view.sheet && !strip.view.closing
                 onPositionChanged: {
                     if (!strip.view.pointerMoved(parent, mouse.x, mouse.y)) return;
                     strip.closeAll = false;
@@ -255,13 +258,13 @@ Item {
         width: Math.min(implicitWidth, 1300)
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
-        visible: !strip.loading
+        visible: !strip.loading && (!strip.view.cc.hideHints || !cards.count || !!strip.problem || strip.failed)
         text: strip.problem || strip.view.tr(strip.failed ? "Couldn’t load recent apps" : cards.count ? "OK opens  ·  Up closes" : "No apps running")
         color: "white"
-        opacity: strip.view.textSecondary / 255
+        opacity: strip.view.contrast ? 1 : strip.view.textSecondary / 255
         font.family: strip.view.fontMedium
         font.weight: Font.Medium
-        font.pixelSize: strip.view.hintPx
+        font.pixelSize: strip.view.hintPx + 3 * strip.view.large
         style: Text.Raised
         styleColor: "#80000000"
     }
@@ -273,6 +276,7 @@ Item {
         y: parent.height - 60 - height
         width: 360
         height: strip.view.sheetBtn
+        FocusRing { visible: strip.view.strong && strip.closeAll; corner: parent.height / 2 }
         Rectangle { anchors.fill: parent; radius: height / 2; color: strip.view.white; visible: strip.closeAll }
         Rectangle { // not focused: dark, so its label reads over anything bright
             anchors.fill: parent
@@ -290,12 +294,12 @@ Item {
             color: strip.closeAll ? strip.view.redOnWhite : strip.view.red
             font.family: strip.view.fontMedium
             font.weight: Font.Medium
-            font.pixelSize: strip.view.sheetButtonPx
+            font.pixelSize: strip.view.sheetButtonPx + 3 * strip.view.large
         }
         MouseArea {
             anchors.fill: parent
             hoverEnabled: true
-            enabled: strip.view.listKind === 5 && !strip.view.sheet && !strip.view.closing
+            enabled: strip.view.pointerEnabled && strip.view.listKind === 5 && !strip.view.sheet && !strip.view.closing
             onPositionChanged: if (strip.view.pointerMoved(parent, mouse.x, mouse.y)) strip.closeAll = true
             onClicked: { strip.closeAll = true; strip.view.ok(); }
         }

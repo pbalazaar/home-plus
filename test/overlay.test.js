@@ -87,6 +87,8 @@ test('overlay: the Settings key opens it over the app in front, with the control
   assert.ok(!fs.existsSync(path.join(m[1], 'qml-old')), "an older version's link is gone");
   const p = launch.params.params;
   assert.ok(Array.isArray(p.state.controls) && p.state.controls.length, 'the controls on show');
+  assert.equal(p.state.accessibilityPreset, 'standard');
+  assert.equal(p.state.spoken, false, 'speech must be enabled explicitly');
   assert.equal(p.token, token, 'the API token: it can only reach the service over the API');
   assert.equal(p.port, port);
   const fm = new RegExp(`^file://${path.join(dir, 'frames')}/(homeplus-cc-[^/]+)/frame\\.png$`).exec(p.frame);
@@ -135,19 +137,20 @@ test('overlay: Settings: its pages over the API, and a row changed where the lau
   assert.match(bad.json.errorText, /not a setting/);
 });
 
-test('overlay: Settings: the Home button changes as it does from Home+', async () => {
-  try {
-    await call('POST', '/api/settings', { body: { row: 'homeButton' } });
-    assert.equal((await call('GET', '/api/home')).json.mode, 'off');
-    await call('POST', '/api/settings', { body: { row: 'homeButton' } });
-    assert.notEqual((await call('GET', '/api/home')).json.mode, 'off');
-  } finally {
-    await call('POST', '/api/home', { body: { mode: 'watch', asked: true } });
-  }
+test('overlay: Settings opens the Home button trial in Home+ without changing the key', async () => {
+  const before = (await call('GET', '/api/home')).json.mode;
+  const { json } = await call('POST', '/api/settings', { body: {} });
+  const home = json.pages.find((p) => p.id === 'remote').rows[0];
+  assert.deepEqual([home.id, home.kind, home.page], ['homeButton', 'home', 'homeButton']);
+  const direct = await call('POST', '/api/settings', { body: { row: 'homeButton' } });
+  assert.equal(direct.status, 500);
+  assert.match(direct.json.errorText, /not a setting/);
+  assert.equal((await call('GET', '/api/home')).json.mode, before);
 });
 
 test('overlay: a row that can\'t be done over an app opens Home+, and tells the launcher which page', async () => {
-  for (const target of ['general', 'accounts', 'about']) {
+  for (const target of ['general', 'accounts', 'about', 'homeButton', 'remoteGuide', 'remoteAdvanced',
+    'presets', 'textDisplay', 'focusSettings', 'motionSettings', 'remoteControls', 'audioHints']) {
     assert.equal((await call('POST', '/api/overlay', { body: { event: 'open', target } })).status, 200);
     assert.deepEqual(calls('luna://com.webos.applicationManager/launch').at(-1).params, { id: 'com.github.pbalazaar.homeplus' });
     assert.ok((await call('GET', '/api/events')).json.events.includes(target), target);
@@ -221,19 +224,23 @@ test('overlay: when it can\'t open, or fails to load, the Input key gives LG\'s 
   }
 });
 
-test('overlay: with Reduce Transparency (solid panels), no frames of the video are taken', async () => {
-  await call('POST', '/api/prefs', { body: { reduceTransparency: true } });
+test('overlay: accessibility preferences reach the panel and solid panels need no frames', async () => {
+  const prefs = { reduceTransparency: true, largeText: 1, highContrast: true, strongFocus: true,
+    holdMs: 1000, slowRepeat: true, pointerSpeed: -1, pointerOff: true, hideHints: true, accessibilityPreset: 'custom' };
+  const defaults = { reduceTransparency: false, largeText: 0, highContrast: false, strongFocus: false,
+    holdMs: 650, slowRepeat: false, pointerSpeed: 0, pointerOff: false, hideHints: false, accessibilityPreset: 'standard' };
+  await call('POST', '/api/prefs', { body: prefs });
   try {
     const before = calls('luna://com.webos.service.capture/executeOneShot').length;
     await call('POST', '/api/key', { body: { key: 'settings' } });
     const launch = calls('luna://com.webos.service.systemUIManager/launch').at(-1);
     assert.equal(launch.params.params.frame, '', 'no frames to show');
-    assert.equal(launch.params.params.state.reduceTransparency, true);
+    for (const key of Object.keys(prefs)) assert.equal(launch.params.params.state[key], prefs[key], key);
     await new Promise((done) => setTimeout(done, 700));
     assert.equal(calls('luna://com.webos.service.capture/executeOneShot').length, before, 'none taken');
     await call('POST', '/api/overlay', { body: { event: 'closed' } });
   } finally {
-    await call('POST', '/api/prefs', { body: { reduceTransparency: false } });
+    await call('POST', '/api/prefs', { body: defaults });
   }
 });
 
