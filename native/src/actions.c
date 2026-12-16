@@ -15,8 +15,9 @@ static void home_post(const char *body)
 static void home_mode(const char *mode, int welcome)
 {
     if (S.home_pending) return;
-    char body[96];
-    snprintf(body, sizeof body, "{\"mode\":\"%s\",\"asked\":true%s}", mode,
+    char body[128];
+    int trial = !strcmp(S.home_mode, "off") && strcmp(mode, "off");
+    snprintf(body, sizeof body, "{\"mode\":\"%s\",\"asked\":true%s%s}", mode, trial ? ",\"trial\":\"start\"" : "",
              S.onboarded ? "" : ",\"onboarded\":false");
     S.home_welcome_next = welcome;
     home_post(body);
@@ -147,6 +148,25 @@ void run_action(Action act, int arg, const char *id)
         if (!S.default_home_enabled)
             home_mode(!strcmp(S.home_mode, "watch") ? "redirect" : "watch", 0);
         break;
+    case ACT_REMOTE_RESET:
+        if (chooser()) { settings_page(PAGE_HOME, 0); break; }
+        if (!arg) {
+            sheet_open(T("Restore LG Defaults?"));
+            sheet_body(T("Restore LG Home and turn off Home+ at startup and the Settings and Input shortcuts."));
+            sheet_add(T("Restore LG Defaults"), ACT_REMOTE_RESET, 1, 1);
+            sheet_add(T("Cancel"), ACT_UP, 0, 0);
+            S.sheet.page = PAGE_CONFIRM;
+            S.sheet.index = 1;
+            S.sheet.parent = PAGE_ADVANCED;
+            S.sheet.parent_index = S.at_index;
+        } else {
+            char body[160];
+            snprintf(body, sizeof body, "{\"mode\":\"off\",\"startupEnabled\":false%s%s}",
+                     S.settings_key ? ",\"settingsKey\":false" : "", S.input_key ? ",\"inputKey\":false" : "");
+            home_post(body);
+            settings_page(PAGE_HOME, 0);
+        }
+        break;
     case ACT_DEFAULT_HOME:
         if (!S.default_home_enabled && !S.default_home_available) {
             toast(S.default_home_reason[0] ? S.default_home_reason : T("Default Home+ isn\xE2\x80\x99t available on this TV"), 6000);
@@ -160,6 +180,19 @@ void run_action(Action act, int arg, const char *id)
     case ACT_SETUP_RETRY:
         setup_retry_now();
         break;
+    case ACT_DESIGN:
+        if (S.at_page == PAGE_WELCOME) S.welcome_access = 1;
+        settings_page(arg, 0);
+        break;
+    case ACT_ACCESS_STEP: case ACT_PRESET: access_change(act, arg); break;
+    case ACT_GUIDE: design_try(arg); break;
+    case ACT_TRIAL: {
+        char body[160];
+        snprintf(body, sizeof body, "{\"trial\":\"%s\",\"trialId\":\"%s\"}",
+                 arg == 0 ? "keep" : arg == 1 ? "restore" : "extend", S.trial_id);
+        home_post(body);
+        break;
+    }
     case ACT_HOME_YES:
         if (chooser()) home_chooser(S.at_page == PAGE_WELCOME);
         else home_mode(S.noflash_available ? "redirect" : "watch", S.at_page == PAGE_WELCOME);
@@ -313,12 +346,13 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_LANGUAGES: /* the list of languages (language.c): Back returns to its row */
         language_list();
+        if (S.at_page == PAGE_WELCOME) S.sheet.it[S.sheet.n - 1].act = ACT_UP;
         S.sheet.parent = S.at_page;
         S.sheet.parent_index = S.at_index;
         break;
     case ACT_LANGUAGE: /* one picked there: back on the Language row, which says so */
         language_pick(id);
-        settings_page(PAGE_GENERAL, S.at_parent_index);
+        settings_page(S.sheet.parent == PAGE_WELCOME ? PAGE_WELCOME : PAGE_GENERAL, S.at_parent_index);
         break;
     case ACT_LANGUAGE_OFFER: /* Use %s (1) or Keep English (0) on the one-time draft offer */
         language_offer_answer(arg);
@@ -360,13 +394,21 @@ void run_action(Action act, int arg, const char *id)
         settings_again();
         break;
     }
+    case ACT_FINISH_LOOK:
     case ACT_ICON_LOOK: { /* the tiles behind the sheet change as it's picked */
         static const char *const pref[] = { "default", "dark", "clear", "tinted" };
         char body[40];
+        if (act == ACT_FINISH_LOOK) arg = S.preview_look;
+        if (S.at_page == PAGE_WELCOME && act == ACT_ICON_LOOK) {
+            S.preview_look = arg;
+            S.sheet.index = 4;
+            break;
+        }
         S.icon_look = arg;
         snprintf(body, sizeof body, "{\"iconLook\":\"%s\"}", pref[arg]);
         net_post("/api/prefs", body, 0);
-        settings_again();
+        if (act == ACT_FINISH_LOOK) welcome_finish();
+        else settings_again();
         break;
     }
     case ACT_ICON_TINT: { /* OK steps to the next colour; a click picks the one under the pointer */
@@ -376,7 +418,8 @@ void run_action(Action act, int arg, const char *id)
     }
     case ACT_SHELF: /* the carousel turns to its next title every 10 s, or waits for Up and Left/Right */
         S.shelf_still = !S.shelf_still;
-        net_post("/api/prefs", S.shelf_still ? "{\"shelfTurns\":false}" : "{\"shelfTurns\":true}", 0);
+        S.preset = 4;
+        net_post("/api/prefs", S.shelf_still ? "{\"shelfTurns\":false,\"accessibilityPreset\":\"custom\"}" : "{\"shelfTurns\":true,\"accessibilityPreset\":\"custom\"}", 0);
         settings_again();
         break;
     case ACT_SHELF_DETAILS: {

@@ -25,7 +25,7 @@ void update_clock(void)
     if (S.clock24) snprintf(buf, sizeof buf, "%02d:%02d", lt.tm_hour, lt.tm_min);
     else text_fmt(buf, sizeof buf, "%d:%02d %s", h12, lt.tm_min, lt.tm_hour < 12 ? T("AM") : T("PM"));
     tex_free(&S.clock_tex);
-    S.clock_tex = text_render(S.f_semi, HEADING_PX, buf, 0, &S.clock_w, &S.clock_h);
+    S.clock_tex = text_render(S.f_semi, S.large_text ? 29 + 5 * S.large_text : HEADING_PX, buf, 0, &S.clock_w, &S.clock_h);
     S.clock_min = m;
 }
 
@@ -75,6 +75,13 @@ void sway(float *dx, float *dy)
 /* Glass, or with Reduce Transparency a solid dark panel (and a light wash when focused). */
 void glass(const Glass *g)
 {
+    if (S.high_contrast) {
+        float a = g->alpha * fminf(1, g->lens);
+        r_shape(g->x, g->y, g->w, g->h, g->radius, 6, 9, 13, (Uint8)(255 * a), 0, 1, 1);
+        r_shape(g->x, g->y, g->w, g->h, g->radius, 255, 255, 255, (Uint8)(a * (g->focus > 0 ? 255 : 120)),
+                g->focus > 0 ? 4 : 2, 1, 1);
+        return;
+    }
     if (!S.reduce_transparency) {
         r_glass(g);
         return;
@@ -110,7 +117,7 @@ static void ensure_label(App *a)
     if (a->label) return;
     char name[ID_LEN];
     short_title(a, name, sizeof name);
-    a->label = text_render(S.f_medium, 26, name, TILE_W + 60, &a->lw, &a->lh);
+    a->label = text_render(S.show_names ? S.f_semi : S.f_medium, S.large_text ? 30 + 5 * S.large_text : 26, name, GRID_W + (S.show_names ? 0 : 60), &a->lw, &a->lh);
 }
 
 void ensure_big(App *a)
@@ -118,7 +125,7 @@ void ensure_big(App *a)
     if (a->big) return;
     char name[ID_LEN];
     short_title(a, name, sizeof name);
-    a->big = text_render(S.f_bold, 84, name, 1000, &a->bw, &a->bh);
+    a->big = text_render(S.f_bold, 84 + 6 * S.large_text, name, 1000, &a->bw, &a->bh);
 }
 
 /* a colour light enough to read on a dark tile: luminance 0.55 at least */
@@ -137,9 +144,9 @@ static void lift(const Uint8 *c, Uint8 *out)
  * goes there). In the backdrop pass glass can't sample itself: a faint flat tile stands in. on_blur: how far it sits
  * on the blurred, dimmed picture (the grid's, Recents'), which its glass then shows as it is, not sharp and bright. */
 static int draw_face(App *a, float x, float y, float w, float h, float rad, float lk, Uint8 alpha, float focus, int backdrop,
-                     float on_blur)
+                     float on_blur, int look)
 {
-    int look = S.icon_look, glassy = look == LOOK_CLEAR || look == LOOK_TINTED;
+    int glassy = look == LOOK_CLEAR || look == LOOK_TINTED;
     const Uint8 *t = TINTS[S.icon_tint].rgb;
     float f = fminf(fmaxf(focus, 0), 1);
     Uint8 r, g, b;
@@ -192,6 +199,18 @@ void draw_skeleton(float x, float y, float w, float h, float radius, float alpha
 /* darkens where text sits: the bottom (dock), the left (titles), the top (top bar) */
 void draw_scrims(Uint8 alpha)
 {
+    if (S.high_contrast) {
+        /* Keep the title and dock on near-black, fading into the artwork to the right. */
+        static Tex *side, *bottom;
+        if (!side) side = gfx_gradient(0, 1, 0);
+        if (!bottom) bottom = gfx_gradient(1, 0, 1);
+        float edge = GRID_TOP - 6;
+        r_shape(0, 0, 710, H, 0, 3, 6, 9, alpha, 0, 1, 1);
+        r_image(side, 710, 0, 560, H, 255, 255, 255, alpha, 0);
+        r_image(bottom, 0, edge - 220, W, 220, 255, 255, 255, alpha, 0);
+        r_shape(0, edge, W, H - edge, 0, 3, 6, 9, alpha, 0, 1, 1);
+        return;
+    }
     r_image(S.scrim_v, 0, H * 0.55f, W, H * 0.45f, 255, 255, 255, alpha, 0);
     r_image(S.scrim_h, 0, 0, 1150, H, 255, 255, 255, alpha, 0);
     r_image(S.scrim_top, 0, 0, W, 280, 255, 255, 255, alpha, 0);
@@ -199,15 +218,30 @@ void draw_scrims(Uint8 alpha)
 
 /* An app's tile drawn large: the Top Shelf's big tile and the App Switcher's
  * cards. Its logo grows with it (up to 3.5x); a tile without one shows its name. */
-void draw_big_tile(App *a, float x, float y, float w, float h, float radius, Uint8 alpha, int shadow, int backdrop, float on_blur)
+static void tile_face(App *a, float x, float y, float w, float h, float radius, Uint8 alpha, int shadow, int backdrop,
+                      float on_blur, int look)
 {
     float k = fminf(fminf(w / TILE_W, h / TILE_H), 3.5f);
     if (shadow) r_shadow(x, y, w, h, radius, 40, 20, 0.45f * alpha / 255);
-    if (draw_face(a, x, y, w, h, radius, k, alpha, 0, backdrop, on_blur)) return;
+    if (draw_face(a, x, y, w, h, radius, k, alpha, 0, backdrop, on_blur, look)) return;
     ensure_big(a);
     if (!a->big) return;
     float f = fminf(fminf(1, w * 0.8f / a->bw), k / 2.5f), bw = a->bw * f, bh = a->bh * f;
     r_image(a->big, x + (w - bw) / 2, y + (h - bh) / 2, bw, bh, 255, 255, 255, alpha, 0);
+}
+
+void draw_big_tile(App *a, float x, float y, float w, float h, float radius, Uint8 alpha, int shadow, int backdrop, float on_blur)
+{
+    tile_face(a, x, y, w, h, radius, alpha, shadow, backdrop, on_blur, S.icon_look);
+}
+
+/* The setup preview uses the actual installed apps without changing their selected look. */
+void preview_tile(int index, int look, float x, float y, float w, float h, Uint8 alpha)
+{
+    App *a = item_app(index);
+    float radius = TILE_R * w / TILE_W;
+    if (!a) draw_skeleton(x, y, w, h, radius, alpha / 255.0f);
+    else tile_face(a, x, y, w, h, radius, alpha, 0, 0, 1, look);
 }
 
 /* The clock capsule, like tvOS 26's: the time, and at its end a circle (the Control
@@ -231,15 +265,17 @@ static void draw_clock(Uint8 alpha, int backdrop)
     panel(backdrop, x, y, pw, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
     if (g > 0.01f) /* focused: an opaque white platter with dark contents, like the sheet buttons */
         r_shape(x, y, pw, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
+    if (S.strong_focus && S.zone == ZONE_TOP && !S.cc.open && !backdrop)
+        r_shape(x - 9, y - 9, pw + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
     Uint8 tc = (Uint8)(255 - 227 * g); /* the time stays its own size, so it stays sharp */
     r_image(S.clock_tex, x + 24 * sc, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
-            (Uint8)(alpha * (TEXT_STATIC + (255 - TEXT_STATIC) * g) / 255), 0);
+            S.high_contrast ? alpha : (Uint8)(alpha * (TEXT_STATIC + (255 - TEXT_STATIC) * g) / 255), 0);
     float dc = x + pw - 5 * sc - TOP_DOT * sc / 2; /* the circle's centre: it grows around it */
     float d = (TOP_DOT + (BAR + 2 - TOP_DOT) * o) * sc, ox = dc - d / 2, oy = cy - d / 2;
     if (o > 0.01f && !backdrop) r_shadow(ox, oy, d, d, d / 2, 14, 5, 0.3f * o * alpha / 255.0f);
-    r_shape(ox, oy, d, d, d / 2, 255, 255, 255, (Uint8)(alpha * (0.16f * (1 - g) * (1 - o) + 0.97f * o)), 0, 1, 1);
+    if (!S.high_contrast || o > 0.01f) r_shape(ox, oy, d, d, d / 2, 255, 255, 255, (Uint8)(alpha * (0.16f * (1 - g) * (1 - o) + 0.97f * o)), 0, 1, 1);
     if (g > 0.01f) r_shape(ox, oy, d, d, d / 2, 0, 0, 0, (Uint8)(alpha * 0.07f * g), 0, 1, 1);
-    float is = S.top_w[TOP_SETTINGS] * sc * (1 + 0.2f * o), gk = fmaxf(g, o);
+    float is = S.top_w[TOP_SETTINGS] * (S.large_text ? 1.28f : 1) * sc * (1 + 0.2f * o), gk = fmaxf(g, o);
     Uint8 gc = (Uint8)(255 - 227 * gk);
     r_image(S.top_tex[TOP_SETTINGS], ox + (d - is) / 2, oy + (d - is) / 2, is, is, gc, gc, (Uint8)(255 - 225 * gk),
             (Uint8)(alpha * (0.85f + 0.15f * gk)), 0);
@@ -248,7 +284,7 @@ static void draw_clock(Uint8 alpha, int backdrop)
 /* item i's tile is on screen (draw_tile draws it) */
 static int tile_on_screen(int i)
 {
-    float by = GRID_TOP + (i / COLS) * ROW_H + S.scroll;
+    float by = grid_y(i);
     return !(by > H + 40 || by + ROW_H < -40);
 }
 
@@ -267,22 +303,24 @@ int app_shown(int i)
 static void draw_tile(int i, int backdrop)
 {
     App *a = item_app(i);
-    float bx = LEFT + (i % COLS) * (TILE_W + GAP_X);
-    float by = GRID_TOP + (i / COLS) * ROW_H + S.scroll;
+    float bx = LEFT + (i % COLS) * (GRID_W + GAP_X);
+    float by = grid_y(i);
     if (!tile_on_screen(i)) return;
     int focused = i == S.focus && S.zone == ZONE_GRID;
     float k = a ? a->s : S.special_s;
-    float sc = 1 + (FOCUS_SCALE - 1) * k;
+    float grow = S.strong_focus ? 1.05f : COLS < 6 ? 1.13f : FOCUS_SCALE;
+    float sc = 1 + (grow - 1) * k;
     int launching = S.launching && i == S.launch_item;
     if (launching) { /* opening: breathes a little below its focus size for 2 s, then holds */
         float lt = (SDL_GetTicks() - S.launch_at) / 1000.0f;
         k = 1;
-        sc = lt < 2 ? FOCUS_SCALE - 0.015f + 0.015f * cosf(lt * 2 * (float)M_PI * 1.25f) : FOCUS_SCALE;
+        sc = !S.reduce_motion && lt < 2 ? grow - 0.015f + 0.015f * cosf(lt * 2 * (float)M_PI * 1.25f) : grow;
     }
-    float w = TILE_W * sc, h = TILE_H * sc, rad = TILE_R * sc;
+    float scale = GRID_W / (float)TILE_W, lift = S.strong_focus ? 0 : 6 * k;
+    float w = GRID_W * sc, h = GRID_H * sc, rad = TILE_R * scale * sc;
     if (i < COLS) /* the focused dock tile grows into its padding: keep its corners concentric with the dock */
-        rad = TILE_R + (h - TILE_H) / 2 + 6 * k;
-    float x = bx - (w - TILE_W) / 2, y = by - (h - TILE_H) / 2 - 6 * k;
+        rad = TILE_R * scale + (h - GRID_H) / 2 + lift;
+    float x = bx - (w - GRID_W) / 2, y = by - (h - GRID_H) / 2 - lift;
     if (S.moving && focused && !S.reduce_motion) x += sinf(SDL_GetTicks() / 40.0f) * 2.0f; /* gentle wobble while moving */
     if (k > 0.01f) {
         float dx, dy;
@@ -300,9 +338,9 @@ static void draw_tile(int i, int backdrop)
         static unsigned seen; /* (made again in another language) */
         r_shape(x, y, w, h, rad, 70, 70, 82, 34, 0, 1, 1);
         if (lang_stale(&seen)) tex_free(&ht);
-        if (!ht) ht = text_render(S.f_semi, 28, T("\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden"), TILE_W - 32, &hw, &hh);
+        if (!ht) ht = text_render(S.f_semi, 28, T("\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden"), GRID_W - 32, &hw, &hh);
         draw_text(ht, hw, hh, x + (w - hw) / 2, y + (h - hh) / 2, 205);
-    } else if (draw_face(a, x, y, w, h, rad, sc, 255, k, backdrop, S.scrolled)) { /* opaque, the icon's own colour (or a look's) */
+    } else if (draw_face(a, x, y, w, h, rad, sc * scale, 255, k, backdrop, S.scrolled, S.icon_look)) { /* opaque, the icon's own colour (or a look's) */
     } else if (a->icon_state == 1) { /* its icon is on its way: a placeholder */
         float bw = w * 0.46f, bh = h * 0.15f;
         draw_skeleton(x + (w - bw) / 2, y + (h - bh) / 2, bw, bh, bh / 2, 1);
@@ -313,25 +351,37 @@ static void draw_tile(int i, int backdrop)
             r_image(a->label, x + (w - lw) / 2, y + (h - lh) / 2, lw, lh, 255, 255, 255, 230, 0);
         }
     }
-    if (a && k > 0.01f && !backdrop && (S.icon_look == LOOK_DEFAULT || S.icon_look == LOOK_DARK))
+    if (focused && S.strong_focus && !backdrop) {
+        /* A dark gap keeps the ring distinct even on white app tiles. */
+        r_shape(x - 18, y - 18, w + 36, h + 36, rad + 18, 0, 0, 0, 255, 18, 1, 1);
+        r_shape(x - 18, y - 18, w + 36, h + 36, rad + 18, 255, 255, 255, 255, 10, 1, 1);
+    } else if (S.high_contrast && !backdrop) {
+        r_shape(x, y, w, h, rad, 255, 255, 255, 84, 2, 1, 1);
+    }
+    if (a && !S.high_contrast && k > 0.01f && !backdrop && (S.icon_look == LOOK_DEFAULT || S.icon_look == LOOK_DARK))
         r_sheen(x, y, w, h, rad, S.light_x, S.light_y, k); /* focused, it catches the moving light as glass does */
     if (S.moving && focused) r_shape(x, y, w, h, rad, 255, 255, 255, 200, 2.0f, 1, 1); /* the tile you're moving */
     if (S.zone == ZONE_TOP && i == top_down_tile() && !backdrop) /* where Down from the top bar lands */
         r_shape(x, y, w, h, rad, 255, 255, 255, 128, 2.0f, 1, 1);
     if (focused && S.ok_down && !S.ok_long && !S.sheet.open && !S.recents.open && !S.moving && !backdrop) {
-        float p = ((float)(SDL_GetTicks() - S.ok_down) - 250.0f) / (float)(LONG_PRESS_MS - 250);
+        float p = ((float)(SDL_GetTicks() - S.ok_down) - 250.0f) / (float)(HOLD_MS - 250);
         if (p > 0) { /* holding OK: a bar fills until the options open */
-            float hw = w * 0.5f, hx = x + (w - hw) / 2, hy = y + h + 10;
+            float hw = w * 0.5f, hx = x + (w - hw) / 2, hy = S.strong_focus ? y + h + 21 : y + h + 10;
             r_shape(hx, hy, hw, 4, 2, 255, 255, 255, 60, 0, 1, 1);
             r_shape(hx, hy, hw * fminf(p, 1), 4, 2, 255, 255, 255, 230, 0, 1, 1);
         }
     }
-    if (a && k > 0.01f && !backdrop && (i >= COLS || launching)) { /* like tvOS, the top row has no names */
+    if (a && !backdrop && (S.show_names || (k > 0.01f && (i >= COLS || launching)))) {
         ensure_label(a);
-        float ly = i < COLS ? DOCK_Y + S.scroll + DOCK_H + 6 : by + TILE_H + 26; /* "Opening…" under the dock */
+        float ly = i < COLS ? DOCK_Y + S.scroll + DOCK_H + 6 : by + GRID_H + 26; /* "Opening…" under the dock */
         Tex *lt = launching && S.launch_tex ? S.launch_tex : a->label;
         int lw = lt == a->label ? a->lw : S.launch_w, lh = lt == a->label ? a->lh : S.launch_h;
-        draw_text(lt, lw, lh, bx + (TILE_W - lw) / 2, ly, (Uint8)(TEXT_STATIC * fminf(k, 1)));
+        if (S.show_names) ly = by + GRID_H + NAME_CENTER - lh / 2;
+        /* A row above the viewport shouldn't leave detached names across the top. */
+        float opacity = S.show_names ? fminf(fmaxf((by + GRID_H) / 48, 0), 1) : fminf(k, 1);
+        float lx = bx + (GRID_W - lw) / 2;
+        Uint8 ink = (Uint8)((S.high_contrast || (focused && S.show_names) ? 255 : TEXT_STATIC) * opacity);
+        draw_text(lt, lw, lh, lx, ly, ink);
     }
 }
 
@@ -344,7 +394,8 @@ static void draw_scene(int backdrop)
      * smeared it wider every frame. */
     draw_shelf_art(backdrop ? 255 : shelf_a, backdrop);
     if (S.scrolled > 0.004f && !backdrop) { /* below the dock the picture stays, blurred and dimmed, so the apps stand out */
-        r_backdrop_image(1, (Uint8)(255 * S.scrolled), (Uint8)(BLUR_DIM * S.scrolled));
+        if (S.high_contrast) r_fill(3, 6, 9, (Uint8)(255 * S.scrolled));
+        else r_backdrop_image(1, (Uint8)(255 * S.scrolled), (Uint8)(BLUR_DIM * S.scrolled));
     }
     /* the shelf's content leaves faster than the grid arrives, drifting up behind it */
     r_translate(0, 0.35f * S.scroll);
@@ -354,7 +405,7 @@ static void draw_scene(int backdrop)
      * becomes the blurred background the grid sits on, crossfading into it at the end.
      * (Its stand-in in the backdrop stays out meanwhile: blurred, it made a white band.) */
     float dock_y = DOCK_Y + S.scroll, dock_a = 1 - S.scrolled, t = smooth01(0, 1, S.scrolled);
-    if (t < 0.999f) {
+    if (t < 0.999f && !S.high_contrast) {
         float gx = DOCK_X * (1 - t), gy = dock_y * (1 - t), gw = W - 2 * gx, gh = dock_y + DOCK_H + (H - dock_y - DOCK_H) * t - gy;
         float rad = (TILE_R + PAD) * (1 - t), ga = t < 0.75f ? 1 : 1 - (t - 0.75f) / 0.25f;
         if (!backdrop && t <= 0.004f) glass_shadow(gx, gy, gw, gh, rad, 40, 14, 0.3f); /* only at rest: it'd be a big moving blur */
@@ -372,7 +423,7 @@ static void draw_scene(int backdrop)
     int dimmed = !backdrop && S.dim > 0.004f, top = S.zone == ZONE_TOP;
     if (!(dimmed && top)) draw_clock((Uint8)(255 * (1 - S.scrolled)), backdrop);
     if (apps_loading()) /* the apps are on their way: placeholders in the dock */
-        for (int c = 0; c < COLS; c++) draw_skeleton(LEFT + c * (TILE_W + GAP_X), GRID_TOP + S.scroll, TILE_W, TILE_H, TILE_R, 1);
+        for (int c = 0; c < COLS; c++) draw_skeleton(LEFT + c * (GRID_W + GAP_X), GRID_TOP + S.scroll, GRID_W, GRID_H, TILE_R, 1);
     for (int i = 0; i < S.nitems; i++)
         if (i != S.focus) draw_tile(i, backdrop);
     if (dimmed) r_fill(0, 0, 0, (Uint8)(S.dim * 115)); /* OLED: idle dims all but what has focus */
@@ -382,7 +433,7 @@ static void draw_scene(int backdrop)
     }
     if (S.focus < S.nitems) draw_tile(S.focus, backdrop);
     if (dimmed && top) draw_clock((Uint8)(255 * (1 - S.scrolled)), backdrop);
-    if (S.moving) { /* how to finish, in a capsule at the top while an app is being moved */
+    if (S.moving && !S.hide_hints) { /* how to finish, in a capsule at the top while an app is being moved */
         static Tex *hint;
         static int hw, hh;
         static unsigned seen;
@@ -485,7 +536,7 @@ int render(float dt, const char *shot)
     int anim = update(dt);
     perf_updated();
     float in = back_in();
-    if (S.recents.t < 1 && (!S.reduce_transparency || S.scrolled > 0.004f)) {
+    if (S.recents.t < 1 && !S.high_contrast && (!S.reduce_transparency || S.scrolled > 0.004f)) {
         draw_backdrop(0);
         perf_probe(PROBE_ART);
     }

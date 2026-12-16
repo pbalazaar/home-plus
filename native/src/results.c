@@ -135,6 +135,16 @@ int handle_result(Result *r)
                      : strstr(r->body, "\"accessibility\"") ? OPEN_ACCESSIBILITY : strstr(r->body, "\"general\"") ? OPEN_GENERAL
                      : strstr(r->body, "\"accounts\"") ? OPEN_ACCOUNTS : strstr(r->body, "\"about\"") ? OPEN_ABOUT
                      : strstr(r->body, "\"updates\"") ? OPEN_UPDATES : 0;
+            static const char *const pages[] = { "homeButton", "remoteGuide", "remoteAdvanced", "presets",
+                "textDisplay", "focusSettings", "motionSettings", "remoteControls", "audioHints", NULL };
+            for (int i = 0; !want && pages[i]; i++) {
+                char event[48];
+                snprintf(event, sizeof event, "\"%s\"", pages[i]);
+                if (strstr(r->body, event)) {
+                    snprintf(S.design_request, sizeof S.design_request, "%s", pages[i]);
+                    want = OPEN_DESIGN;
+                }
+            }
             if (want) open_asked(want); /* (while hidden too: coming back leaves it open) */
         }
         break;
@@ -155,6 +165,10 @@ int handle_result(Result *r)
             S.settings_key = cJSON_IsTrue(cJSON_GetObjectItem(sk, "on"));
             S.settings_key_available = cJSON_IsTrue(cJSON_GetObjectItem(sk, "available"));
             S.input_key = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "inputKey"), "on"));
+            if (r->kind != JOB_POST) {
+                snprintf(S.trial_id, sizeof S.trial_id, "%s", jstr(o, "trialId"));
+                S.trial_end = S.trial_id[0] ? SDL_GetTicks() + (Uint32)(1000 * jnum(o, "trialSeconds")) : 0;
+            }
             S.piccap = cJSON_IsTrue(cJSON_GetObjectItem(o, "piccap"));
             if (!strcmp(S.home_mode, "redirect") && !S.noflash_active && r->tag == TAG_HOME_SET && r->kind == JOB_POST)
                 toast(T("No-flash mode isn\xE2\x80\x99t available on this TV; using standard mode"), 5000);
@@ -175,18 +189,32 @@ int handle_result(Result *r)
             }
             /* Always read back the actual state, including partial failures and a restored default. */
             net_get_json("/api/home", r->tag, 0, 0);
-        } else if (r->tag != TAG_HOME) {
+        } else if (r->tag == TAG_HOME && valid && !S.home_pending && S.trial_id[0] && S.sheet.page != PAGE_TRIAL) {
+            S.trial_welcome = !S.onboarded;
+            if (S.trial_welcome) S.welcome = WELCOME_HOME;
+            design_page(PAGE_TRIAL, 0);
+        } else if (r->tag != TAG_HOME || (valid && S.sheet.page == PAGE_TRIAL && !S.trial_id[0] && !S.home_pending)) {
             if (r->tag == TAG_HOME_SET) S.home_pending = 0;
             if (!valid) {
                 S.home_welcome_next = 0;
                 toast(S.home_error[0] ? S.home_error :
                       T("Couldn\xE2\x80\x99t refresh Home settings. Open Settings again to retry."), 6000);
+            } else if (S.trial_id[0]) {
+                if (S.home_welcome_next) S.trial_welcome = 1;
+                S.home_welcome_next = 0;
+                design_page(PAGE_TRIAL, 0);
+            } else if (S.sheet.open && S.sheet.page == PAGE_TRIAL) {
+                if (S.trial_welcome) welcome_next();
+                else settings_page(PAGE_HOME, 0);
+                S.trial_welcome = 0;
+            } else if (S.sheet.open && S.sheet.page == PAGE_HOME_CHOICE) {
+                settings_page(PAGE_HOME, 0);
             } else if (S.home_welcome_next) {
                 S.home_welcome_next = 0;
                 if (S.sheet.open && S.sheet.page == PAGE_WELCOME) welcome_next();
             }
         }
-        if (valid && S.sheet.open && (S.sheet.page == PAGE_HOME || S.sheet.page == PAGE_WELCOME ||
+        if (valid && r->kind != JOB_POST && S.sheet.open && (S.sheet.page == PAGE_HOME || S.sheet.page == PAGE_ADVANCED || S.sheet.page == PAGE_WELCOME ||
             (S.sheet.page == PAGE_MAIN && S.sheet.cat_page[S.sheet.cat] == PAGE_HOME))) {
             int index = S.sheet.index, parent_index = S.sheet.parent_index;
             settings_page(S.sheet.page, S.sheet.page == PAGE_MAIN ? S.sheet.cat : index);
@@ -194,7 +222,9 @@ int handle_result(Result *r)
         }
         break;
     }
+    case TAG_ACCESS:
     case TAG_PREFS:
+        if (r->tag == TAG_ACCESS) S.access_pending = 0;
         if (r->status == 200) {
             cJSON *o = cJSON_Parse(r->body);
             S.sounds_off = o && cJSON_IsFalse(cJSON_GetObjectItem(o, "sounds"));
@@ -225,15 +255,25 @@ int handle_result(Result *r)
             S.icon_tint = TINT_INDIGO;
             for (int i = 0; i < NTINTS; i++)
                 if (!strcasecmp(tint, TINTS[i].name)) S.icon_tint = i;
+            access_read(o);
             recs_parse(o);
+            if (r->tag == TAG_ACCESS && S.sheet.open) {
+                if (S.sheet.page == PAGE_PRESETS) settings_page(PAGE_ACCESS, 0);
+                else if (S.sheet.page >= PAGE_TEXT && S.sheet.page <= PAGE_AUDIO)
+                    access_page(S.sheet.page, S.sheet.index);
+            }
             cJSON_Delete(o);
-            if ((r->kind == JOB_POST || was_details == SHELF_DETAILS_OFF) && S.shelf_details != SHELF_DETAILS_OFF) {
+            if (((r->tag != TAG_ACCESS && r->kind == JOB_POST) || was_details == SHELF_DETAILS_OFF) && S.shelf_details != SHELF_DETAILS_OFF) {
                 App *a = shelf_app();
                 if (a && !media_source(a)) a->feat_refresh = 1;
                 else rail_request(SRC_STREMIO);
             }
         } else if (r->kind == JOB_POST) {
-            toast(T("Couldn\xE2\x80\x99t save Top Shelf Details"), 3500);
+            cJSON *error = r->body ? cJSON_Parse(r->body) : NULL;
+            const char *reason = jstr(error, "errorText");
+            toast(*reason ? reason : r->tag == TAG_ACCESS ? T("Couldn’t save this accessibility setting") :
+                  T("Couldn\xE2\x80\x99t save Top Shelf Details"), 3500);
+            cJSON_Delete(error);
             net_get_json("/api/prefs", TAG_PREFS, 0, 0);
         }
         break;

@@ -29,6 +29,12 @@ for name in scenes:
         diff = ImageChops.difference(img.crop(area), plain).convert('L').histogram()
         if sum(diff[17:]) / sum(diff) < 0.005:
             problems.append(f'{name}: the shelf stayed plain after enabling details')
+    if name in ('stremio-details', 'stremio-details-compact', 'stremio-details-off'):
+        # A card with a synopsis and the same card without one share a footer.
+        # Sample the filled end of the progress bar and the second (active) dot.
+        for part, x, y in [('progress', 104, 655), ('dots', 116, 734)]:
+            if min(img.getpixel((x, y))) < 185:
+                problems.append(f'{name}: {part} moved from its fixed position')
     if name == 'signin-plex':
         # the QR code's middle, on its white card: dark modules (Plex sends white ones on transparency)
         card = img.convert('L').crop((820, 360, 1100, 640)).histogram()

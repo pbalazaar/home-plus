@@ -48,14 +48,17 @@ function color(name) {
 }
 
 test('qml sizes: the overlay\'s grid is where Home+\'s is, in the same units', () => {
-  const seen = {};
+  const seen = { large: 0 };
   for (const n of ['unit', 'gap', 'rightEdge', 'gridX', 'gridY', 'gridW']) seen[n] = prop(n, seen);
   assert.equal(seen.unit, define('CC_U'));
   assert.equal(seen.gap, define('CC_G'));
   assert.equal(seen.rightEdge, define('W') - define('DOCK_X'), 'RIGHT');
   assert.equal(seen.gridX, seen.rightEdge - 4 * define('CC_U') - 3 * define('CC_G'), 'cc_grid_x()');
   assert.match(C, /(?:static )?float cc_grid_y\(void\) \{ return TOP_Y \+ BAR \+ 26; \}/, 'cc_grid_y() as the overlay has it');
-  assert.equal(seen.gridY, define('TOP_Y') + define('BAR') + 26, 'cc_grid_y()');
+  const top = /#define TOP_Y \(S\.large_text \? (\d+) : (\d+)\)/.exec(C);
+  const bar = /#define BAR \(S\.large_text \? (\d+) : (\d+)\)/.exec(C);
+  assert.equal(seen.gridY, Number(top[2]) + Number(bar[2]) + 26, 'cc_grid_y()');
+  assert.equal(prop('gridY', { large: 1 }), Number(top[1]) + Number(bar[1]) + 26, 'cc_grid_y() with large type');
   assert.equal(prop('gridRows'), define('CC_ROWS'), 'as many rows');
 });
 
@@ -83,11 +86,19 @@ test('qml sizes: the overlay\'s Settings is Home+\'s two panes', () => {
     ['swatchD', 'SWATCH_D'], ['swatchPitch', 'SWATCH_PITCH']]) {
     assert.equal(prop(q, {}, SETTINGS), define(c), `${q} is ${c}`);
   }
-  assert.match(C, new RegExp(`text_render\\(S\\.f_medium, ${prop('catPx', {}, SETTINGS)}, T\\(CATS\\[i\\]\\.name\\)`), 'its list\'s words');
+  const catPx = prop('catPx', {}, SETTINGS);
+  const large = { big: true, extra: false, catPx };
+  const largePx = prop('sectionPx', large, SETTINGS);
+  assert.ok(C.includes('text_render(S.f_medium, S.large_text ? ' + largePx + ' : ' + catPx + ', T(CATS[i].name)'), 'its list\'s words');
+  for (const [q, c] of [['sideW', 'SIDE_W'], ['catH', 'CAT_H'], ['rowH', 'SET_ROW']]) {
+    assert.ok(C.includes('#define ' + c + ' (S.large_text ? ' + prop(q, large, SETTINGS) + ' :'), c + ' matches the reflowed Settings panel');
+  }
 });
 
 test('qml sizes: the pointer takes over as in Home+', () => {
   assert.equal(prop('ptrTakePx'), define('PTR_TAKE_PX'));
+  assert.equal(prop('pressMs', { cc: {} }), define('LONG_PRESS_MS'));
+  assert.equal(prop('pressMs', { cc: { holdMs: 1000 } }), 1000);
 });
 
 /* every page, with every row it can have (home: the Remote page's state, Home Chooser's say; language: /api/language's) */

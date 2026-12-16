@@ -370,7 +370,8 @@ void cc_move(int dx, int dy)
         float ax = ix + iw / 2 - cx, ay = iy + ih / 2 - cy, along = dx ? ax * dx : ay * dy, across = fabsf(dx ? ay : ax);
         int beside = dx ? iy < y + h && iy + ih > y : ix < x + w && ix + iw > x;
         if (along <= 1 || (!beside && across > along)) continue; /* as tvOS's focus: beside it, or within 45 degrees */
-        float d = along + 2.5f * across;
+        /* The closest overlapping edge wins. Alignment only breaks ties in that row or column. */
+        float d = beside ? along - (dx ? iw : ih) / 2 + across / 4096 : W + along + 2.5f * across;
         if (d < best_d) best_d = d, best = i;
     }
     if (best >= 0) S.cc.index = best, S.cc.focus_at = SDL_GetTicks(), cc_problem(NULL); /* what went wrong goes with the focus */
@@ -574,6 +575,10 @@ void draw_control_center(void)
         if (lift > 0.01f) r_shadow(rx, ry, rw, rh, rad, 18, 8, 0.4f * lift * ti);
         panel(0, rx, ry, rw, rh, rad, 1, k, ti);
         if (g > 0.01f) r_shape(rx, ry, rw, rh, rad, 245, 245, 247, (Uint8)(255 * ti * g), 0, 1, 1);
+        if (S.strong_focus && i == S.cc.index) {
+            r_shape(rx-6,ry-6,rw+12,rh+12,rad+6,0,0,0,(Uint8)(255*ti),6,1,1);
+            r_shape(rx-8,ry-8,rw+16,rh+16,rad+8,255,255,255,(Uint8)(255*ti),4,1,1);
+        }
         if (S.cc.editing && (S.reduce_motion || i == S.cc.picked)) /* still: an outline says it's editing */
             r_shape(rx, ry, rw, rh, rad, 255, 255, 255, (Uint8)(150 * ti), 2.0f, 1, 1);
         Uint8 col = (Uint8)(255 - 227 * g), ca = (Uint8)(255 * ti * (c->available ? 1 : 0.45f)); /* Not Available: dimmed */
@@ -627,7 +632,7 @@ void draw_control_center(void)
         int hh = ht == S.cc.move_hint ? S.cc.mhh : ht == S.cc.no_room ? S.cc.nrh : S.cc.ehh;
         in = cc_in(cc_rows()), a = cc_fade(in) * (1 - lt); /* under the grid: what OK does, and Reset */
         float dx = cc_slide(in, cc_grid_x());
-        if (!S.cc.problem) draw_text(ht, hw, hh, RIGHT - hw + dx, cc_grid_y() + cc_rows() * (CC_U + CC_G) + 4, (Uint8)(TEXT_SECONDARY * a));
+        if (!S.cc.problem && !S.hide_hints) draw_text(ht, hw, hh, RIGHT - hw + dx, cc_grid_y() + cc_rows() * (CC_U + CC_G) + 4, (Uint8)(TEXT_SECONDARY * a));
         if (cc_rect(S.cc.n + 1, &x, &y, &w, &h)) { /* Reset: red, like sheets' destructive buttons */
             static const Uint8 G[3] = { RED_ON_GLASS }, F[3] = { RED_ON_WHITE };
             float g = fminf(fmaxf(S.cc.reset_s, 0), 1);

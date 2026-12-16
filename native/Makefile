@@ -7,7 +7,7 @@
 # Compiled against vendored SDL 2.0.14 headers so the binary only uses
 # functions the TV's libSDL2 actually has.
 
-SRC := src/main.c src/util.c src/lang.c src/language.c src/tiles.c src/icon.c src/draw.c src/sheet.c src/recents.c src/cc.c src/cc_list.c src/shelf.c src/apps.c src/setup.c src/accounts.c src/settings.c src/actions.c src/updates.c src/origin.c src/input.c src/idle.c src/results.c src/perf.c src/gfx.c src/render.c src/sound.c src/net.c src/luna.c src/preview.c third_party/cJSON.c
+SRC := src/main.c src/util.c src/lang.c src/language.c src/tiles.c src/icon.c src/draw.c src/sheet.c src/recents.c src/cc.c src/cc_list.c src/shelf.c src/apps.c src/setup.c src/design.c src/access.c src/accounts.c src/settings.c src/actions.c src/updates.c src/origin.c src/input.c src/idle.c src/results.c src/perf.c src/gfx.c src/render.c src/sound.c src/net.c src/luna.c src/preview.c third_party/cJSON.c
 CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
           -Ithird_party -Ithird_party/SDL2 -D_REENTRANT
 
@@ -21,7 +21,7 @@ HOST_SDL ?= $(firstword $(wildcard /usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0 /u
 TEST_OUT := build/host
 TEST_FLAGS :=
 
-ASSETS := $(shell find assets)
+ASSETS := $(shell find assets qml/glyphs)
 
 all: build/host/homeplus build/host/.assets
 
@@ -40,6 +40,7 @@ build/webos/homeplus: $(SRC) src/*.h
 build/%/.assets: $(ASSETS)
 	@mkdir -p $(@D)
 	@rm -rf $(@D)/assets && cp -r assets $(@D)/assets
+	@mkdir -p $(@D)/qml && cp -r qml/glyphs $(@D)/qml/
 	@touch $@
 
 test: $(TEST_OUT)/net-test $(TEST_OUT)/icon-test $(TEST_OUT)/util-test $(TEST_OUT)/input-test $(TEST_OUT)/input-sdl-test \
@@ -94,9 +95,9 @@ $(TEST_OUT)/wrap-test: test/wrap_test.c src/gfx.c src/*.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(TEST_FLAGS) -Isrc -o $@ test/wrap_test.c src/gfx.c -lm
 
-$(TEST_OUT)/state-test: test/state_test.c src/results.c src/apps.c src/cc.c src/cc_list.c src/sheet.c src/settings.c src/util.c src/*.h
+$(TEST_OUT)/state-test: test/state_test.c src/results.c src/apps.c src/cc.c src/cc_list.c src/sheet.c src/settings.c src/access.c src/util.c src/*.h
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(TEST_FLAGS) -Isrc -o $@ test/state_test.c src/results.c src/apps.c src/cc.c src/cc_list.c src/sheet.c src/settings.c src/util.c third_party/cJSON.c -lm
+	$(CC) $(CFLAGS) $(TEST_FLAGS) -Isrc -o $@ test/state_test.c src/results.c src/apps.c src/cc.c src/cc_list.c src/sheet.c src/settings.c src/access.c src/util.c third_party/cJSON.c -lm
 
 sanitize:
 	@UBSAN_OPTIONS=print_stacktrace=1 $(MAKE) test TEST_OUT=build/sanitize \

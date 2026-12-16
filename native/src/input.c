@@ -8,7 +8,7 @@
 
 /* the clock capsule: the time, then the circle; its right edge lines up with the dock's */
 float top_w(void) { return S.clock_w + 24 + 14 + TOP_DOT + 5; }
-float top_x(void) { return RIGHT - top_w(); }
+float top_x(void) { return RIGHT - top_w() - (S.large_text ? PAD_X * (1 - fminf(1, S.cc.t)) : 0); }
 
 /* Up into the top bar remembers the column it came from, for Down */
 void enter_top(int col)
@@ -21,11 +21,21 @@ void enter_top(int col)
 /* the dock tile in a column, or the last tile when the row is shorter */
 static int dock_tile(int col)
 {
+    if (col >= COLS) col = COLS - 1; /* column count changed in Settings */
     return col < S.nitems ? col : S.nitems > 0 ? S.nitems - 1 : 0;
 }
 
 /* Where Down from the top bar lands: the dock tile in the column it was entered from */
 int top_down_tile(void) { return dock_tile(S.top_col); }
+
+/* The dock contains a caption row when names are always visible. Leave the second
+ * row below the screen until the user scrolls, then close the extra gap. */
+float grid_y(int i)
+{
+    int row = i / COLS;
+    float extra = S.show_names && row > 0 ? 68 * (1 - S.scrolled) : 0;
+    return GRID_TOP + row * ROW_H + S.scroll + extra;
+}
 
 /* rect of the focused element: where a sheet grows from */
 void focus_rect(float *x, float *y, float *w, float *h)
@@ -36,10 +46,10 @@ void focus_rect(float *x, float *y, float *w, float *h)
         *w = top_w();
         *h = BAR;
     } else if (S.zone == ZONE_GRID && S.focus < S.nitems) {
-        *x = LEFT + (S.focus % COLS) * (TILE_W + GAP_X);
-        *y = GRID_TOP + (S.focus / COLS) * ROW_H + S.scroll;
-        *w = TILE_W;
-        *h = TILE_H;
+        *x = LEFT + (S.focus % COLS) * (GRID_W + GAP_X);
+        *y = grid_y(S.focus);
+        *w = GRID_W;
+        *h = GRID_H;
     } else {
         *w = 240;
         *h = 80;
@@ -122,7 +132,7 @@ static void activate(void)
     char msg[200];
     text_fmt(msg, sizeof msg, T("Opening %s\xE2\x80\xA6"), a->title);
     tex_free(&S.launch_tex);
-    S.launch_tex = text_render(S.f_medium, 26, msg, TILE_W + 60, &S.launch_w, &S.launch_h);
+    S.launch_tex = text_render(S.f_medium, S.large_text ? 30 + S.large_text * 5 : 26, msg, GRID_W + (S.show_names ? 0 : 60), &S.launch_w, &S.launch_h);
     S.launching = 1;
     S.launch_item = S.focus;
     S.launch_at = SDL_GetTicks();
@@ -278,6 +288,10 @@ void pointer_home(void)
  * Only a wake just after the entry is hidden again (PTR_ENTRY_HIDE_MS). */
 void pointer_visibility_changed(SDL_bool visible)
 {
+    if (visible && S.pointer_off) {
+        pointer_home();
+        return;
+    }
     if (visible && S.ptr_entry && !S.cursor_up)
         S.ptr_ax = S.ptr_ay = ptr_lx = ptr_ly = -1;
     if (visible && S.ptr_entry && SDL_GetTicks() - S.ptr_entry_at < PTR_ENTRY_HIDE_MS) {
@@ -290,6 +304,10 @@ void pointer_visibility_changed(SDL_bool visible)
 /* the pointer moved to mx,my: 1 when it's (now) the one in charge */
 int pointer_moved(int mx, int my)
 {
+    if (S.pointer_off) {
+        if (S.cursor_up || S.ptr_mode) pointer_home();
+        return 0;
+    }
     ptr_lx = mx;
     ptr_ly = my;
     if (!S.ptr_entry) S.cursor_up = 1;
@@ -300,7 +318,9 @@ int pointer_moved(int mx, int my)
         return 0;
     }
     int dx = mx - S.ptr_ax, dy = my - S.ptr_ay;
-    if (dx * dx + dy * dy < PTR_TAKE_PX * PTR_TAKE_PX) return 0; /* a hand's tremor */
+    /* webOS moves the cursor. Sensitivity adjusts how much travel transfers focus. */
+    int travel = S.pointer_speed < 0 ? PTR_TAKE_PX * 2 : S.pointer_speed > 0 ? PTR_TAKE_PX / 2 : PTR_TAKE_PX;
+    if (dx * dx + dy * dy < travel * travel) return 0; /* a hand's tremor */
     S.ptr_mode = 1;
     S.ptr_entry = 0;
     pointer_visibility(SDL_TRUE);
@@ -326,6 +346,12 @@ void on_key_down(SDL_KeyboardEvent *e)
         S.ok_down = S.ok_long = 0;
     }
     if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_UP || k == SDLK_DOWN) {
+        static Uint32 last_arrow;
+        static SDL_Keycode last_key;
+        Uint32 now = SDL_GetTicks();
+        if (S.slow_repeat && e->repeat && k == last_key && now - last_arrow < 250) return;
+        last_arrow = now;
+        last_key = k;
         S.tick_armed = 1;
         hide_pointer();
     }
@@ -346,6 +372,7 @@ void on_key_down(SDL_KeyboardEvent *e)
         return;
     }
     if (S.sheet.open) {
+        if (design_key(k)) return;
         if (origin_key(k, digit_key(&e->keysym))) return; /* Stremio Origin's code being typed */
         if (settings_keydown(k)) return;
         if (k == SDLK_UP && S.sheet.index > 0) S.sheet.index--;
@@ -445,9 +472,11 @@ void on_key_up(SDL_KeyboardEvent *e)
 static int hit_item(int mx, int my)
 {
     for (int i = 0; i < S.nitems; i++) {
-        float x = LEFT + (i % COLS) * (TILE_W + GAP_X);
-        float y = GRID_TOP + (i / COLS) * ROW_H + S.scroll;
-        if (mx >= x && mx < x + TILE_W && my >= y && my < y + TILE_H) return i;
+        float x = LEFT + (i % COLS) * (GRID_W + GAP_X);
+        float y = grid_y(i);
+        int pad = S.strong_focus ? 16 : 0;
+        int below = S.show_names && y + GRID_H > 0 ? ROW_H - GRID_H - 16 : pad;
+        if (mx >= x - pad && mx < x + GRID_W + pad && my >= y - pad && my < y + GRID_H + below) return i;
     }
     return -1;
 }
@@ -495,8 +524,10 @@ int pointer_at(int mx, int my, int apply)
         }
         return 0;
     }
-    if (S.sheet.open && S.sheet.split) return settings_pointer(mx, my, apply);
     if (S.sheet.open) {
+        int hit = design_hit(mx, my, apply);
+        if (hit >= 0) return hit;
+        if (S.sheet.split) return settings_pointer(mx, my, apply);
         int outside, i = sheet_button_at(mx, my, &outside);
         if (i >= 0 && S.sheet.it[i].keypad) { /* the code sheet's keys: the one under it */
             int key = keypad_at((float)mx);
@@ -534,8 +565,8 @@ int pointer_at(int mx, int my, int apply)
         S.focus = h;
         S.zone = ZONE_GRID;
         /* the light comes from where the pointer is, relative to the tile */
-        float dx = mx - (LEFT + (h % COLS) * (TILE_W + GAP_X) + TILE_W / 2.0f);
-        float dy = my - (GRID_TOP + (h / COLS) * ROW_H + S.scroll + TILE_H / 2.0f);
+        float dx = mx - (LEFT + (h % COLS) * (GRID_W + GAP_X) + GRID_W / 2.0f);
+        float dy = my - (grid_y(h) + GRID_H / 2.0f);
         float l = sqrtf(dx * dx + dy * dy);
         if (l > 8) {
             S.ptr_x = dx / l;

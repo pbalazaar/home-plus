@@ -52,36 +52,24 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
 
   function remote(h) {
     const on = h.mode !== 'off', chooser = h.mode === 'chooser', rows = [];
-    if (chooser) { /* Home Chooser sets what the Home button opens: OK asks it to use Home+ (a check: nothing to step through) */
-      rows.push({ id: 'homeButton', kind: 'check', label: tr('Home Button'), value: 'Home Chooser', desc: tr('Home Chooser sets what it opens. OK asks it to use Home+.'),
-        on: false, closes: true, set: () => setHome({ chooser: true }) });
-    } else {
-      rows.push(step('homeButton', tr('Home Button'), on ? tr('Opens Home+') : tr('Opens LG Home'), tr('Home+ in place of LG’s home screen, after apps too.'),
-        () => setHome({ mode: on ? 'off' : h.noFlashAvailable ? 'redirect' : 'watch', asked: true })));
-      rows.push(step('defaultHome', tr('Default Home App'), h.defaultHomeEnabled ? 'Home+' : tr('LG Home'),
-        h.defaultHomeAvailable ? tr('Home+ as the TV’s default Home app. LG Home stays available.') : h.defaultHomeReason || tr('Default Home+ isn’t available on this TV.'),
-        () => {
-          if (!h.defaultHomeEnabled && !h.defaultHomeAvailable) throw new Error(h.defaultHomeReason || tn('Default Home+ isn’t available on this TV.'));
-          return setHome({ defaultHome: !h.defaultHomeEnabled });
-        }));
+    if (chooser) rows.push({ id: 'homeButton', kind: 'check', label: tr('Home Button'), value: 'Home Chooser',
+      desc: tr('Home Chooser manages this button.'), closes: true, set: () => setHome({ chooser: true }) });
+    else {
+      rows.push(inHome('homeButton', tr('Home Button'), on ? 'Home+' : tr('LG Home'),
+        on ? tr('Home+ also opens when you close an app.') : tr('Open Home+ from your apps.'), 'homeButton'));
       rows.push(step('startupHome', tr('Open Home+ at Startup'), h.startupEnabled ? tr('On') : tr('Off'),
-        tr('Open Home+ after the TV starts. Off leaves startup to the TV.'),
-        () => setHome({ startupEnabled: !h.startupEnabled })));
-      if (on && h.noFlashAvailable && !h.defaultHomeEnabled) {
-        rows.push(step('noFlash', tr('No Flash'), h.noFlashActive ? tr('On') : tr('Off'), tr('LG’s home screen never shows, not even for a moment.'),
-          () => setHome({ mode: h.mode === 'watch' ? 'redirect' : 'watch' })));
-      }
+        '', () => setHome({ startupEnabled: !h.startupEnabled })));
     }
-    if (h.settingsKey.available) { /* Home+'s key filter or LG Input Hook catches the keys */
-      rows.push(step('settingsButton', tr('Settings Button'), h.settingsKey.on ? tr('Control Center') : tr('LG Quick Settings'), tr('The Control Center, over other apps too.'),
-        () => setHome({ settingsKey: !h.settingsKey.on })));
-      rows.push(step('inputButton', tr('Input Button'), h.inputKey.on ? tr('Home+ Inputs') : tr('LG Input Picker'), tr('The Control Center’s inputs, over other apps too.'),
-        () => setHome({ inputKey: !h.inputKey.on })));
-    }
-    const body = h.settingsKey.available ? ''
-      : chooser ? tr('LG Input Hook from Homebrew Channel lets the Settings and\nInput buttons open Home+’s Control Center (see the README).')
-        : !h.noFlashAvailable ? tr('On this TV, LG Input Hook from Homebrew Channel opens Home+\nwithout LG’s home screen showing first (see the README).') : '';
-    return { rows, body };
+    const key = (id, label, state, value, field) => state.available ?
+      step(id, label, value, '', () => setHome({ [field]: !state.on })) : inHome(id, label, value, '', 'remoteAdvanced');
+    rows.push(key('settingsButton', tr('Settings Button'), h.settingsKey, h.settingsKey.on ? tr('Control Center') : tr('LG Quick Settings'), 'settingsKey'));
+    rows.push(key('inputButton', tr('Input Button'), h.inputKey, h.inputKey.on ? tr('Home+ Inputs') : tr('LG Input Picker'), 'inputKey'));
+    rows.push(inHome('remoteGuide', tr('Learn Your Remote'), '', '', 'remoteGuide'),
+      inHome('remoteAdvanced', tr('Advanced Settings'), '', '', 'remoteAdvanced'));
+    const icons = { homeButton: 'home', startupHome: 'power', settingsButton: 'settings',
+      inputButton: 'input', remoteGuide: 'remote', remoteAdvanced: 'sliders' };
+    for (const row of rows) row.icon = icons[row.id];
+    return { rows, body: '' };
   }
 
   function display(p) {
@@ -95,7 +83,7 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
       onOff('pixelShift', tr('Pixel Shift'), p.pixelShift !== false, tr('The picture moves a pixel every minute.'), 'pixelShift'),
       onOff('calmColours', tr('Calm Colours'), p.calmColours !== false, tr('Dark app backgrounds, so ambient lights stay calm.'), 'calmColours'),
       step('topShelf', tr('Top Shelf'), p.shelfTurns === false ? tr('Stays Still') : tr('Turns Pages'), tr('A new title every 10 seconds, or only when you ask.'),
-        () => setPrefs({ shelfTurns: p.shelfTurns === false })),
+        () => setPrefs({ shelfTurns: p.shelfTurns === false, accessibilityPreset: 'custom' })),
       step('topShelfDetails', tr('Top Shelf Details'), tr(details[1]), tr('Off: open hint. Compact: genre and rating. Full: synopsis.'),
         (dir) => setPrefs({ topShelfDetails: along(DETAILS.map(([id]) => id), details[0], dir) }))
     ] };
@@ -192,7 +180,7 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     const cfg = readConfig(), p = cfg.prefs || {};
     const [h, { installed, tv }] = await Promise.all([home(), theApps()]);
     const list = [
-      Object.assign({ id: 'remote', name: tr('Remote'), about: tr('What the Home, Settings and Input buttons open.'), icon: 'remote' }, remote(h)),
+      Object.assign({ id: 'remote', name: tr('Remote & Startup'), about: tr('Choose what your buttons open and how your TV starts.'), icon: 'remote' }, remote(h)),
       Object.assign({ id: 'display', name: tr('Display & OLED'), about: tr('Looking after the screen while Home+ is on it.'), icon: 'brightness' }, display(p)),
       Object.assign({ id: 'tiles', name: tr('App Tiles'), about: tr('How every app’s tile looks.'), icon: 'tiles' }, tiles(p))
     ];
@@ -206,10 +194,20 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     list.push(Object.assign({ id: 'general', name: tr('General'), icon: 'settings',
       about: lang ? tr('Language, sounds, the clock and hidden apps.') : tr('Sounds, the clock and hidden apps.') },
     general(p, ((cfg.layout || {}).hidden || []).length, lang)));
-    list.push({ id: 'accessibility', name: tr('Accessibility'), about: tr('Less motion, and less see-through glass.'), icon: 'access', rows: [
-      onOff('reduceMotion', tr('Reduce Motion'), !!p.reduceMotion, tr('Menus appear in place, without growing or sliding.'), 'reduceMotion'),
-      onOff('reduceTransparency', tr('Reduce Transparency'), !!p.reduceTransparency, tr('Glass is less see-through, so text stands out.'), 'reduceTransparency')
-    ] });
+    const preset = p.accessibilityPreset;
+    const active = preset === 'read' ? tr('Easy to Read') : preset === 'navigate' ? tr('Easy to Navigate') : preset === 'calm' ? tr('Calm') : '';
+    const section = (page, icon, label, desc, value) => Object.assign(inHome(page, label, value || '', desc, page), { icon });
+    list.push({ id: 'accessibility', name: tr('Accessibility'), icon: 'access',
+      about: active ? tr('%s is on.', active) : tr('Pick a preset or adjust each setting yourself.'),
+      rows: [
+        section('presets', 'access', tr('Presets'), tr('Preview changes before you apply them.'),
+          active || (preset === 'custom' ? tr('Custom') : tr('Standard'))),
+        section('textDisplay', 'text', tr('Text & Display'), tr('Text size, contrast, app labels and transparency.')),
+        section('focusSettings', 'focus', tr('Focus'), tr('Highlight the selected app or button.')),
+        section('motionSettings', 'still', tr('Motion'), tr('Animations, scrolling text and Top Shelf rotation.')),
+        section('remoteControls', 'hand', tr('Remote Controls'), tr('Hold time, button repeat and pointer sensitivity.')),
+        section('audioHints', 'sound', tr('Audio & Hints'), tr('Focus sounds, spoken guidance and on-screen tips.'))
+      ] });
     list.push(Object.assign({ id: 'accounts', name: tr('Accounts'), about: tr('Continue Watching, and what’s popular on your apps.'), icon: 'person' },
       signIns(accounts(), installed)));
     if (tv.length) {
@@ -226,6 +224,9 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
 
   // changes a row, from how things stand now (the panel asks for one at a time, for that)
   async function act(id, dir) {
+    // The compositor can keep a previous SettingsPanel until restart.
+    if (id === 'reduceMotion' || id === 'reduceTransparency')
+      return setPrefs({ [id]: !(readConfig().prefs || {})[id], accessibilityPreset: 'custom' });
     const row = [].concat(...(await pages()).map((p) => p.rows)).find((r) => r.id === id);
     if (!row || !row.set) throw new Error(`not a setting: ${id}`);
     await row.set(dir);

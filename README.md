@@ -64,7 +64,9 @@ Home+ is in the [Homebrew Channel's app list](https://repo.webosbrew.org/apps/co
 
 To install a release by hand instead, download `com.github.pbalazaar.homeplus_<version>_all.ipk` from [Releases](../../releases) and install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) (Apps → Install) or `ares-install`.
 
-**What the first start does:** Home+ asks the Homebrew Channel for the root access its background service needs, restarts that service and links its boot script into the Homebrew Channel's startup scripts, so it's ready every time the TV starts. You'll see "Setting Up Home+" for a few seconds. Then Home+ asks whether the Home button should open it. You can change that answer any time in Settings.
+**What the first start does:** Home+ asks the Homebrew Channel for the root access its background service needs, restarts that service and links its boot script into the Homebrew Channel's startup scripts, so it's ready every time the TV starts. You'll see "Setting Up Home+" for a few seconds. The welcome screen offers **Accessibility** and a language picker before setup. Choose what Home opens, then use Left and Right to preview tiles for your apps. **Start Using Home+** saves the look. You can also skip setup and change these choices later in Settings.
+
+With Home Chooser installed, **Home+** asks it to confirm your choice. **Not Now** leaves your current launcher alone. Without Home Chooser, switching from LG Home to Home+ starts a 60-second check. Choose **Keep Home+**, **Restore LG Home** or **Give Me More Time**. Back or a timeout restores LG Home.
 
 If something stops it, the screen says what and offers **Try Again**:
 
@@ -99,7 +101,7 @@ If something stops it, the screen says what and offers **Try Again**:
 
 From the top row, press **Up** to reach the clock at the top right, as on tvOS; **OK** on it opens the Control Center. On Stremio, Jellyfin, Plex or Emby, Up goes into Continue Watching first, as the chevron above the dock shows.
 
-The remote's own **Settings** and **Input** keys open LG's menus, and apps never receive them. Where Home+ can catch them (on the C3 by itself; elsewhere, and with [Home Chooser](#with-home-chooser) installed on webOS 6 to 9, with LG Input Hook: see [Home button](#home-button)), **Settings → Remote** can give them to Home+. **Settings Button** makes the Settings key open the Control Center, over Home+ and over any other app or input too, where it opens on top of what's playing and the video carries on underneath (see below). **Input Button** makes the Input key open the Control Center's inputs on their own: **OK** switches to one, and **Back** or the Input key again closes them.
+The remote's own **Settings** and **Input** keys open LG's menus, and apps never receive them. Where Home+ can catch them (on the C3 by itself; elsewhere, and with [Home Chooser](#with-home-chooser) installed on webOS 6 to 9, with LG Input Hook: see [Home button](#home-button)), **Settings → Remote & Startup** can give them to Home+. **Settings Button** makes the Settings key open the Control Center, over Home+ and over any other app or input too, where it opens on top of what's playing and the video carries on underneath (see below). **Input Button** makes the Input key open the Control Center's inputs on their own: **OK** switches to one, and **Back** or the Input key again closes them.
 
 ![Settings](docs/screenshots/settings.jpg)
 
@@ -128,12 +130,12 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 
 | Section | What's there |
 |---|---|
-| **Remote** | Whether the Home button opens Home+ or LG's home screen, the default Home app and startup choice, No Flash on TVs that support it (with Home Chooser installed, only a Home Button row that asks it for Home+), and what the Settings and Input buttons open (where Home+'s key filter or LG Input Hook can catch them) |
+| **Remote & Startup** | Home, startup, Settings and Input buttons, Learn Your Remote, and Advanced Settings for Default Home App and No Flash where supported. Home Chooser manages Home when installed. |
 | **Display & OLED** | Dim After, Turn Off After, Pixel Shift, Calm Colours (dark app backgrounds, so ambient lights don't flood the room), whether the Top Shelf turns pages by itself, and Top Shelf Details (Off, Compact or Full) |
 | **App Tiles** | Default, Dark, Clear or Tinted, and Tinted's colour |
 | **Control Center** | Blur Over Video (with PicCap installed, where the Settings button opens the Control Center over other apps): pauses PicCap's capture while the Control Center is open over an app, so its glass can blur the video |
 | **General** | Language, focus sounds, a 12-hour or 24-hour clock, and Hidden Apps (once you've hidden one) |
-| **Accessibility** | Reduce Motion, Reduce Transparency |
+| **Accessibility** | Preview Standard, Easy to Read, Calm and Easy to Navigate. Adjust text size, contrast, transparency, app names and spacing, focus, motion, press timing, pointer sensitivity, sounds, spoken guidance and tips. |
 | **Accounts** | Stremio, Stremio Origin, Trakt, Jellyfin, Plex, Emby, YouTube and TMDB: whether each is connected (Stremio Origin: paired), signing in and signing out |
 | **TV Settings** | LG's own settings apps |
 | **About** | Version, release checks, whether Home+ is set up, the last remote key it ignored, licence, a QR code for this page (**Home+ on GitHub**) and one for the form that says how Home+ runs on your TV (**Compatibility Report**), **Acknowledgements**, and **Remove Home+** (undoes everything and uninstalls, see below) |
@@ -198,7 +200,7 @@ Trakt's paused playback joins the same row. Stremio also reports to Trakt, so a 
 
 Trakt needs an API app of your own (it's free):
 1. Create a Development app at <https://developer.trakt.tv/apps>, with `http://localhost` as the reply URI. Copy its Client ID. Older apps with a Client Secret still work.
-2. On the TV, go to **Settings → Accounts → Trakt** (or the welcome steps' Continue Watching) and scan the QR code
+2. On the TV, go to **Settings → Accounts → Trakt** and scan the QR code
    with your phone, on the same network as the TV. Paste the Client ID into the page it opens.
    Or, over SSH:
    ```sh
@@ -249,7 +251,7 @@ The titles are what you're partway through, then the next episode of each show y
 
 Streaming apps (Netflix, Prime Video, Disney+, Apple TV, Max and others) show what's popular on them in their Top Shelf, like the Apple TV app's "What to Watch". The titles come from [TMDB](https://www.themoviedb.org), which needs a free key of your own:
 1. Make a TMDB account, then go to **Settings → API** and request an API key (or copy the API Read Access Token).
-2. On the TV, go to **Settings → Accounts → TMDB** (or the welcome steps' Continue Watching) and scan the QR code
+2. On the TV, go to **Settings → Accounts → TMDB** and scan the QR code
    with your phone, on the same network as the TV. Paste the key into the page it opens. Or, over SSH:
    ```sh
    luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/tmdbSetup '{"key":"…"}'
@@ -280,9 +282,14 @@ Home+ asks Google only to view your YouTube account. It takes up to 200 of your 
 
 ## Home button
 
-With **Settings → Remote → Home Button** set to **Opens Home+**, Home+ watches for LG's home screen and opens itself instead. Without No Flash (below), LG's home screen shows for a moment first.
+**Learn Your Remote** highlights the physical buttons using [LG’s 2023 C3 Magic Remote drawing](https://www.lg.com/us/support/pdf/remotes/2023-Magic-Remote-MR23.pdf). Shortcut keys can differ by model and region. The guide shows the current assignments. To reach Control Center with the arrows, move up until the clock has focus, then press OK. When a carousel is visible, the first Up selects a title.
 
-**Default Home App**, below **Home Button**, offers **LG Home** or **Home+**. Home+ first checks that the TV reports support, that LG Home is available for recovery, and that it can read the current default. Enabling it briefly opens LG Home, then checks that the TV’s default-Home route opens Home+. A separate recovery process restores the original setting if that check fails or the package becomes unavailable. LG Home stays installed and can still be opened directly. Choosing **LG Home**, turning **Home Button** off, or using **Remove Home+** restores the saved default. No Flash is not used alongside this mode.
+**Accessibility** changes the Home+ interface. Easy to Read shows four apps per row with names, a stronger focus outline and high contrast. Calm reduces motion and transparency and stops automatic rotation. Easy to Navigate uses five apps per row, slower button repeat and a longer hold. Spoken guidance is opt-in and requires the TV’s speech service. Pointer sensitivity adjusts how much movement switches control from the arrows to the pointer.
+
+
+With **Settings → Remote & Startup → Home Button** set to **Home+**, Home+ watches for LG's home screen and opens itself instead. Without No Flash (below), LG's home screen shows for a moment first.
+
+**Default Home App**, in **Remote & Startup → Advanced Settings**, offers **LG Home** or **Home+**. Home+ first checks that the TV reports support, that LG Home is available for recovery, and that it can read the current default. Enabling it briefly opens LG Home, then checks that the TV’s default-Home route opens Home+. A separate recovery process restores the original setting if that check fails or the package becomes unavailable. LG Home stays installed and can still be opened directly. Choosing **LG Home**, turning **Home Button** off, or using **Remove Home+** restores the saved default. No Flash is not used alongside this mode.
 
 **Open Home+ at Startup** is a separate, opt-in choice. On opens Home+ once after a full TV startup, from LG Home, Live TV or an input; an app already opened during startup is left alone. With **Default Home App** set to **Home+**, On also opens Home+ directly from an idle screen on a normal power-button wake, where the TV reports its power-on reason. Network and HDMI/CEC wakes keep their requested app or input. Resumed apps and explicit app or input choices stay in front. For a direct start without LG Home appearing first, turn LG’s Home Auto Launch off in its startup settings. On TVs without the power-on reason API, the existing return from Live TV or LG Home remains available. Off follows the TV’s own startup behaviour. Home+ does not change LG’s power-on or input settings.
 
@@ -290,7 +297,7 @@ Default Home support is checked on each TV rather than inferred from its webOS v
 
 Leaving an app (its own Exit, or Back on its first screen) comes back to Home+ too, without LG's home screen: Home+ opens as soon as the app has closed, before webOS would open LG's (it waits a second for that). Coming back, the home screen comes into focus where you left it, on the app you opened, as tvOS's does.
 
-**No Flash**, in **Settings → Remote**, keeps LG's home screen from showing at all: the Home button opens Home+ directly. Settings offers it only on TVs where it works, and giving the Home button to Home+ (the welcome question, or **Home Button** in Settings) turns it on there. On the C3, Home+ adds a key filter of its own to the ones LG's compositor runs on each key press, ahead of LG's handling of the Home button. The filter is held in memory only: restarting the TV removes it, and Home+ adds it again when it starts. Home+ takes it out when no button needs it, or when you remove Home+. The Settings and Input buttons' choices (see [Using Home+](#using-home)) use the same filter. On TVs where LG's home screen is a web app, No Flash replaces LG's home page in memory while Home+ runs instead; nothing on disk changes.
+**No Flash**, in **Remote & Startup → Advanced Settings**, keeps LG's home screen from showing at all: the Home button opens Home+ directly. Settings offers it only on TVs where it works, and giving the Home button to Home+ (the welcome question, or **Home Button** in Settings) turns it on there. On the C3, Home+ adds a key filter of its own to the ones LG's compositor runs on each key press, ahead of LG's handling of the Home button. The filter is held in memory only: restarting the TV removes it, and Home+ adds it again when it starts. Home+ takes it out when no button needs it, or when you remove Home+. The Settings and Input buttons' choices (see [Using Home+](#using-home)) use the same filter. On TVs where LG's home screen is a web app, No Flash replaces LG's home page in memory while Home+ runs instead; nothing on disk changes.
 
 On TVs where Settings doesn't offer No Flash, use lginputhook (1.5.1 or later, from the Homebrew Channel). It catches the Home button before LG's home screen starts. In the LG Input Hook app, add a keybind for button **773**, choose **Launch App** and pick **Home+**. Or put this in `/home/root/.config/lginputhook/keybinds.json`:
 
@@ -306,7 +313,7 @@ If LG Input Hook already has that keybind, it catches the Home button before Hom
 
 [Home Chooser](https://github.com/webosbrew/home-chooser), from the Homebrew Channel, is one app that sets what the Home button opens, whichever launcher you use. While it's installed, Home+ leaves the Home button to it. Home+ no longer opens itself over LG's home screen, when an app closes, after standby or at startup, and Settings no longer offers No Flash, Default Home App or Open Home+ at Startup. Home+ also undoes what it set up for the button: its LG Input Hook keybind for button 773, Default Home App, No Flash (also when it was left on from before an update), and its key filter on webOS 6 to 9, where Home Chooser's own Home filter goes in the same list. A keybind for button 773 that you make in LG Input Hook while Home Chooser is installed is yours: Home+ leaves it as you made it.
 
-To make Home+ your Home, pick it in Home Chooser, or press OK on **Settings → Remote → Home Button** (it says **Home Chooser**): Home+ asks Home Chooser, and Home Chooser asks you to confirm. The welcome's Home question asks it the same way.
+To make Home+ your Home, pick it in Home Chooser, or press OK on **Settings → Remote & Startup → Home Button** (it says **Home Chooser**): Home+ asks Home Chooser, and Home Chooser asks you to confirm. The welcome's Home question asks it the same way.
 
 Installing Home Chooser along with an update of Home+? Update Home+ and open it once first. An update resets Home+'s root access, and Home+ needs it to hand the Home button over to Home Chooser.
 
@@ -351,7 +358,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
   - `homeplus-native.log`: the launcher's own log, inside its app sandbox. Find it with `find / -name homeplus-native.log`.
   - `/var/lib/webosbrew/homeplus-boot.log`: the boot script, at the last start-up (`homeplus-boot.log.1`: the one before).
   - `/var/lib/webosbrew/homeplus-boots.log`: every start-up, kept across restarts: when the boot script started and finished, and when the service started.
-- **The Home button still opens LG's home screen:** check **Settings → Remote → Home Button** (with Home Chooser installed, choose Home+ in Home Chooser). If you use lginputhook, restart the TV after changing its keybinds. With No Flash, `/tmp/homeplus-service.log` has a `key filter:` line, with the buttons it takes, whenever Home+ adds or changes its key filter.
+- **The Home button still opens LG's home screen:** check **Settings → Remote & Startup → Home Button** (with Home Chooser installed, choose Home+ in Home Chooser). If you use lginputhook, restart the TV after changing its keybinds. With No Flash, `/tmp/homeplus-service.log` has a `key filter:` line, with the buttons it takes, whenever Home+ adds or changes its key filter.
 - **Now and then the TV starts without Home+:** look in `/var/lib/webosbrew/homeplus-boots.log`. A start-up whose line says "Home+'s boot script didn't run in this start-up" is one the Homebrew Channel started in failsafe mode (see above), usually because the TV was turned off within a minute of being turned on. Restart the TV once, and give it a minute before turning it off again.
 - **No Continue Watching:** sign in under **Settings → Accounts**, and make sure the app's tile is in the top row.
 - **A streaming app shows a glow, not what's popular:** check **Settings → Accounts → TMDB**, and that the app's name is one TMDB lists for your TV's country.
@@ -363,7 +370,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 **Will it harm my TV?** Home+ runs a background service with root access and sets up a boot-script link, a key filter in LG's compositor that a restart clears, and optional LG Input Hook keybinds. Root access and boot changes carry risk; testing on one TV cannot guarantee safety on every model or firmware. The key filter and the keybinds fall back to LG's buttons when Home+ is gone. If the TV has trouble starting, the Homebrew Channel's failsafe can skip boot scripts. [Removing Home+](#removing-home) explains cleanup, including what a plain uninstall leaves behind.
 
-**Can I go back to LG's home screen?** Yes. **Settings → Remote → Home Button** gives the Home button back to LG (with Home Chooser installed, choose LG Home in Home Chooser), and **Settings → About → Remove Home+** removes its setup and uninstalls.
+**Can I go back to LG's home screen?** Yes. **Settings → Remote & Startup → Home Button** gives the Home button back to LG (with Home Chooser installed, choose LG Home in Home Chooser), and **Settings → About → Remove Home+** removes its setup and uninstalls.
 
 **Does it work without root?** No. Opening apps, the Home button and the Control Center all need the root access the Homebrew Channel gives.
 

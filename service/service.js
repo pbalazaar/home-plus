@@ -63,12 +63,12 @@ const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 // waiting for good: after 15 s the call answers itself as the TV answers a refusal, which every
 // caller handles (tests: HOMEPLUS_LUNA_TIMEOUT_MS).
 const LUNA_TIMEOUT_MS = Number(process.env.HOMEPLUS_LUNA_TIMEOUT_MS) || 15000;
-function luna(uri, params) {
+function luna(uri, params, timeout = LUNA_TIMEOUT_MS) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       log('luna: no answer from', uri);
       resolve({ returnValue: false, errorText: `no answer from ${uri}` });
-    }, LUNA_TIMEOUT_MS);
+    }, timeout);
     service.call(uri, params || {}, (m) => {
       clearTimeout(timer);
       resolve(m.payload);
@@ -385,14 +385,16 @@ async function unmountRedirect() {
 // Home+'s under someone else's (umount takes the top one). One that won't unmount is said in the log, and
 // tried again at the next change.
 const unoctal = (s) => s.replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8)));
-async function leftRedirect() {
+// A trial can only start on an untouched LG Home. A bind belonging to anyone else
+// also prevents the trial, but must never be unmounted during normal cleanup.
+async function leftRedirect(includeOthers = false) {
   if (!(await redirectAvailable())) return null;
   let table = '';
   try { table = fs.readFileSync('/proc/self/mountinfo', 'utf8'); } catch (e) { return null; }
   const main = lgHomeChecked.main;
   /* "36 25 179:12 /lib/homeplus/home-redirect.html <LG home's page> rw,relatime - ext4 /dev/... rw", in mount order */
   const top = table.split('\n').map((l) => l.split(' ')).filter((f) => f.length > 4 && unoctal(f[4]) === main).pop();
-  return top && path.basename(unoctal(top[3])) === 'home-redirect.html' ? main : null;
+  return top && (includeOthers || path.basename(unoctal(top[3])) === 'home-redirect.html') ? main : null;
 }
 
 async function unmountLeft() {
@@ -411,10 +413,18 @@ function unmountLeftRedirect() {
   return leftUnmount || (leftUnmount = unmountLeft().then(done, (e) => { done(); log('no-flash:', e.message); }));
 }
 
-// Until the launcher has asked "Use Home+ as your home screen?", the Home button is left alone. While Home
-// Chooser is installed, it's Home Chooser's ('chooser').
+// Until the owner keeps a Home button change the config stays as it was. After a service
+// restart applyHomeMode() removes any redirect the trial left behind.
+let homeTrial = null, changingHome = false;
+function clearTrial() {
+  if (homeTrial) clearTimeout(homeTrial.timer);
+  homeTrial = null;
+}
+
+// Home Chooser always takes priority, including when it arrives during a trial.
 function homeMode(cfg) {
   if (homeChooser.installed()) return 'chooser';
+  if (homeTrial) return homeTrial.mode;
   if (cfg.homeOverride === false || (!cfg.homeAsked && !cfg.homeMode)) return 'off';
   if (cfg.defaultHomeEnabled) return 'system';
   return cfg.homeMode || 'watch';
@@ -426,7 +436,15 @@ function onboarded(cfg) {
   return typeof cfg.onboarded === 'boolean' ? cfg.onboarded : !!cfg.homeAsked;
 }
 
-async function applyHomeMode() {
+// Boot, a trial and a Home Chooser install can overlap. Never mount while a previous
+// change is still releasing the key (or the other way around).
+let applyingHome = Promise.resolve();
+function applyHomeMode() {
+  const result = applyingHome.then(applyCurrentHome);
+  applyingHome = result.catch(() => {});
+  return result;
+}
+async function applyCurrentHome() {
   if (uninstalling) return;
   if (homeMode(readConfig()) === 'redirect' && (await redirectAvailable())) {
     if (!(await mountRedirect())) log('no-flash unavailable; using watch mode');
@@ -463,6 +481,7 @@ const homeChooser = require('./home-chooser')({
   onChange: async (installed) => {
     if (uninstalling) return;
     if (installed) {
+      clearTrial();
       try { dropHomeBind(); } catch (e) { log('Home Chooser: LG Input Hook binds:', e.message); }
       if (readConfig().defaultHomeEnabled) await systemHome.setEnabled(false).catch((e) => log('Home Chooser: default Home:', e.message));
     }
@@ -883,7 +902,7 @@ async function openOverlay(list = '') {
   const live = () => gen === overlayGen && !over && (!opened || overlayOpen); /* (not closed, nor opened again) */
   try {
     const prefs = readConfig().prefs || {}; /* the launcher's: its clock, Settings -> Control Center and Accessibility */
-    frames = prefs.reduceTransparency ? '' : framesDir(); /* solid panels: no frames */
+    frames = prefs.reduceTransparency || prefs.highContrast ? '' : framesDir(); /* solid panels: no frames */
     framePicture = false;
     frameBlur = !!prefs.ccBlurVideo;
     // what's on screen now (DISPLAY: the app's own screen too), before the panel is drawn over it:
@@ -897,7 +916,11 @@ async function openOverlay(list = '') {
     if (gen !== overlayGen) return false;
     overlayInputs = (state.inputs || []).map((i) => i.appId);
     Object.assign(state, { clock24: !!prefs.clock24, reduceMotion: !!prefs.reduceMotion, reduceTransparency: !!prefs.reduceTransparency,
-      sounds: prefs.sounds !== false });
+      sounds: prefs.sounds !== false, shelfTurns: prefs.shelfTurns !== false, largeText: prefs.largeText || 0,
+      highContrast: !!prefs.highContrast, strongFocus: !!prefs.strongFocus, showNames: !!prefs.showNames,
+      columns: prefs.columns || 6, holdMs: prefs.holdMs || 0, slowRepeat: !!prefs.slowRepeat,
+      pointerSpeed: prefs.pointerSpeed || 0, pointerOff: !!prefs.pointerOff, hideHints: !!prefs.hideHints,
+      spoken: prefs.spoken === true, accessibilityPreset: prefs.accessibilityPreset || 'standard' });
     if (fs.existsSync('/tmp/homeplus-cc-fps')) state.debugFps = true; /* its frame rate, on screen */
     asked = true;
     const main = overlayMain(), words = overlayWords(main);
@@ -1184,7 +1207,8 @@ async function overlayOffers(id) {
 
 // What it leaves to Home+: all of a menu if its own panel didn't load, or a page of Settings, for a row
 // that can't be done over an app
-const HOME_TARGETS = ['recents', 'accessibility', 'settings', 'general', 'accounts', 'about', 'updates'];
+const HOME_TARGETS = ['recents', 'accessibility', 'settings', 'general', 'accounts', 'about', 'updates',
+  'homeButton', 'remoteGuide', 'remoteAdvanced', 'presets', 'textDisplay', 'focusSettings', 'motionSettings', 'remoteControls', 'audioHints'];
 
 // What it asks for (POST /api/overlay): {"event": "open", "target": "network" or one of HOME_TARGETS}, or
 // {"event": "open", "app"} for an app it offered; {"event": "recents"}, the apps for its Recents;
@@ -1319,6 +1343,8 @@ async function uninstall() {
   await systemHome.remove(); // failure to restore Home must stop removal, not strand the Home button
   steps.defaultHome = true;
   uninstalling = true;
+  clearTrial();
+  await applyingHome;
   clearWake();
   stopBackgroundSetup();
   await unmountRedirect().catch(() => {});
@@ -1616,6 +1642,8 @@ function watchForeground() {
 watchForeground();
 
 register('setHomeOverride', async (msg) => {
+  if (changingHome || homeTrial || uninstalling) return fail(msg, tr('A Home change is already in progress'));
+  changingHome = true;
   try {
     let cfg = readConfig();
     const p = msg.payload || {};
@@ -1634,6 +1662,7 @@ register('setHomeOverride', async (msg) => {
     msg.respond({ returnValue: true, enabled: cfg.homeOverride !== false, mode: homeMode(cfg),
       homeApps: cfg.homeApps || DEFAULT_HOME_APPS, target: cfg.homeTarget || 'auto', lastForeground });
   } catch (e) { fail(msg, e.message); }
+  finally { changingHome = false; }
 });
 
 // ------------------------------------------------------------------ local JSON API
@@ -2231,9 +2260,79 @@ async function whereItIs(app, item) {
   return tr('“%s” is in %s’s Continue Watching', item.name, titles[app] || app);
 }
 
-// What Settings' Remote page changes: the Home button's mode, and the Settings and Input buttons. cfg is
-// saved here, and left as it's saved. With Home Chooser, the Home button is asked of it (chooser: true).
-async function setHome(b, cfg = readConfig()) {
+// The deadline runs on the service's monotonic clock. Setting the TV's date, losing
+// the launcher or a late Keep from a previous check must never make a trial permanent.
+const trialClock = () => process.uptime() * 1000;
+function renewTrial() {
+  const trial = homeTrial;
+  const ms = Number(process.env.HOMEPLUS_HOME_TRIAL_MS) || 60000; /* tests: a shorter countdown */
+  clearTimeout(trial.timer);
+  trial.until = trialClock() + ms;
+  trial.timer = setTimeout(() => {
+    if (homeTrial === trial) restoreTrial().catch((e) => log('Home trial:', e.message));
+  }, ms);
+}
+
+async function restoreTrial() {
+  clearTrial();
+  try { await applyHomeMode(); }
+  catch (e) {
+    // Even a temporary refusal to release a redirect mustn't strand the Home button.
+    setTimeout(() => {
+      if (!uninstalling && !homeTrial && homeMode(readConfig()) === 'off')
+        restoreTrial().catch((err) => log('Home trial:', err.message));
+    }, 2000).unref();
+    throw e;
+  }
+}
+
+async function checkHome(b, cfg) {
+  if (homeChooser.installed()) {
+    if (homeTrial) await restoreTrial();
+    throw new Error(tn('Home Chooser sets what the Home button opens'));
+  }
+  if (b.trial === 'start') {
+    if (homeTrial || cfg.defaultHomeEnabled || homeMode(cfg) !== 'off' || !['watch', 'redirect'].includes(b.mode) ||
+        redirectTarget || keyFilter.takes('home') || hookHome() || await leftRedirect(true) || homeChooser.installed() || uninstalling)
+      throw new Error(tn('This Home button check is no longer available.'));
+    homeTrial = { id: crypto.randomBytes(16).toString('hex'), mode: b.mode, welcome: b.onboarded === false };
+    try { await applyHomeMode(); }
+    catch (e) { await restoreTrial(); throw e; }
+    if (homeTrial) renewTrial();
+    return;
+  }
+  if (!homeTrial || b.trialId !== homeTrial.id || !['extend', 'restore', 'keep'].includes(b.trial))
+    throw new Error(tn('This Home button check is no longer available.'));
+  if (b.trial === 'restore') return restoreTrial();
+  if (trialClock() >= homeTrial.until) {
+    await restoreTrial();
+    throw new Error(tn('This Home button check is no longer available.'));
+  }
+  if (b.trial === 'extend') return renewTrial();
+
+  // Keep writes only the confirmed fields. Settings saved during the trial survive.
+  cfg.homeMode = homeTrial.mode;
+  cfg.homeOverride = cfg.homeAsked = true;
+  if (homeTrial.welcome) cfg.onboarded = false;
+  writeConfig(cfg);
+  clearTrial();
+}
+
+// Refuse concurrent changes instead of queuing them behind a pending Default Home check.
+async function setHome(b) {
+  if (changingHome || uninstalling) throw new Error(tn('A Home change is already in progress'));
+  changingHome = true;
+  try {
+    const cfg = readConfig();
+    if (b.trial !== undefined) return await checkHome(b, cfg);
+    if (homeTrial) throw new Error(tn('A Home change is already in progress'));
+    return await changeHome(b, cfg);
+  } finally { changingHome = false; }
+}
+
+// What Settings' Remote page changes: the Home button's mode, and the Settings and Input buttons.
+// With Home Chooser, the Home button is asked of it (chooser: true).
+async function changeHome(b, cfg) {
   if (b.defaultHome === true && homeMode(cfg) === 'chooser') throw new Error(tn('Home Chooser sets what the Home button opens'));
   if (b.chooser === true) await homeChooser.request(NATIVE_ID); /* (it asks the owner "Use Home+ as Home?") */
   if (typeof b.defaultHome === 'boolean') {
@@ -2269,11 +2368,35 @@ async function setHome(b, cfg = readConfig()) {
   }
 }
 
-async function homeState(cfg = readConfig()) {
-  const active = !!redirectTarget || keyFilter.takes('home');
-  const mode = homeMode(cfg) === 'off' && active ? 'redirect' : homeMode(cfg);
-  return Object.assign({ mode, noFlashActive: active, noFlashAvailable: !cfg.defaultHomeEnabled && await noFlashAvailable(), settingsKey: settingsKeyState(), inputKey: keyState(INPUT_KEY),
-    piccap: !!picCapture && await picCapture.available() }, await systemHome.status());
+async function homeState() {
+  // Probe capabilities first: a slow TV may outlast the countdown.
+  const available = !readConfig().defaultHomeEnabled && await noFlashAvailable();
+  const piccap = !!picCapture && await picCapture.available();
+  const system = await systemHome.status();
+  const mode = homeMode(readConfig()), active = !!redirectTarget || keyFilter.takes('home');
+  const trial = mode !== 'chooser' && homeTrial && homeTrial.until ? homeTrial : null;
+  return Object.assign({ mode: mode === 'off' && active ? 'redirect' : mode,
+    trialId: trial ? trial.id : '', trialSeconds: trial ? Math.max(0, Math.ceil((trial.until - trialClock()) / 1000)) : 0,
+    noFlashActive: active, noFlashAvailable: available && mode !== 'chooser', settingsKey: settingsKeyState(),
+    inputKey: keyState(INPUT_KEY), piccap }, system);
+}
+
+// webOS.js voiceReadout uses clear:true so moving focus replaces earlier speech. A
+// refusal (including a timeout) leaves the preference off. Do not log the focused text.
+async function speak(text) {
+  const reply = await luna('luna://com.webos.service.tts/speak', { text, clear: true }, Math.min(2000, LUNA_TIMEOUT_MS));
+  if (!reply || !reply.returnValue) throw new Error(tn('Spoken guidance is unavailable.'));
+  return { returnValue: true };
+}
+
+let speechChange = 0;
+async function savePrefs(b) {
+  if (typeof b.spoken === 'boolean') {
+    const change = ++speechChange;
+    if (b.spoken && (readConfig().prefs || {}).spoken !== true) await speak(tr('Spoken guidance is on.'));
+    if (change !== speechChange) return readConfig().prefs || {}; /* turned off while the sample was playing */
+  }
+  return setPrefs(b);
 }
 
 function setPrefs(b) {
@@ -2353,8 +2476,7 @@ async function handleApi(req, res) {
     }
     if (url.pathname === '/api/home') { /* (the config is read once the body is in: a sign-in may save it meanwhile) */
       const b = req.method === 'POST' ? await readBody(req) : null;
-      const cfg = readConfig();
-      if (b) await setHome(b, cfg);
+      if (b) await setHome(b);
       return sendJSON(res, 200, await homeState());
     }
     if (url.pathname === '/api/settings' && req.method === 'POST') { /* Settings over other apps: its pages, {row, dir} changes one first */
@@ -2443,9 +2565,15 @@ async function handleApi(req, res) {
       if (req.method === 'POST') setLanguage(await readBody(req));
       return sendJSON(res, 200, languageState());
     }
+    if (url.pathname === '/api/speak' && req.method === 'POST') {
+      const { text } = await readBody(req);
+      if ((readConfig().prefs || {}).spoken !== true || typeof text !== 'string' || text.length > 512 || !text.trim())
+        throw new Error(tn('Spoken guidance is unavailable.'));
+      return sendJSON(res, 200, await speak(text));
+    }
     if (url.pathname === '/api/prefs') { // launcher preferences, e.g. {"sounds": false}
       const b = req.method === 'POST' ? await readBody(req) : null;
-      return sendJSON(res, 200, b ? setPrefs(b) : readConfig().prefs || {});
+      return sendJSON(res, 200, b ? await savePrefs(b) : readConfig().prefs || {});
     }
     if (url.pathname === '/api/log' && req.method === 'POST') {
       const b = await readBody(req);

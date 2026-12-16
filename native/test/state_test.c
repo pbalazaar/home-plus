@@ -10,6 +10,7 @@
 State S;
 
 /* ---- lightweight stand-ins for renderer/text/network/other features ---- */
+static char posted[1024];
 static int live_tex, tex_created, tex_freed, actions_run, posts_sent, offset_resets;
 
 Tex *r_tex(const unsigned char *rgba, int w, int h)
@@ -90,7 +91,7 @@ void sway(float *dx, float *dy) { *dx = *dy = 0; }
 int app_shown(int i) { (void)i; return 1; }
 
 void net_get_json(const char *path, int tag, int index, int generation) { (void)path; (void)tag; (void)index; (void)generation; }
-void net_post(const char *path, const char *body, int tag) { (void)path; (void)body; (void)tag; posts_sent++; }
+void net_post(const char *path, const char *body, int tag) { (void)path; (void)tag; snprintf(posted, sizeof posted, "%s", body); posts_sent++; }
 void net_get_image(const char *path, int tag, int index, int generation, int sample, int fit_w, int fit_h, int prio)
 { (void)path; (void)tag; (void)index; (void)generation; (void)sample; (void)fit_w; (void)fit_h; (void)prio; }
 int net_drop(int tag, int index, int generation) { (void)tag; (void)index; (void)generation; return 0; }
@@ -130,6 +131,12 @@ void on_keys_status(Result *r) { (void)r; }
 void setup_set(int state) { S.setup = state; }
 void welcome_page(int index) { (void)index; }
 void welcome_next(void) {}
+void design_clear(void) {}
+void design_speech(char *line, size_t cap, int entering) { (void)line; (void)cap; (void)entering; }
+int design_draw(void) { return 0; }
+int design_hint(float x, float y, Uint8 alpha) { (void)x; (void)y; (void)alpha; return 0; }
+Tex *design_glyph(const char *name) { (void)name; return NULL; }
+void design_page(int page, int index) { (void)page; (void)index; }
 void language_ask(void) {}
 const char *language_name(const char *tag) { (void)tag; return "English"; }
 void language_list(void) {}
@@ -277,6 +284,90 @@ static void test_sheet_zero_and_empty_split(void)
     reset();
 }
 
+static void test_access_preferences(void)
+{
+    reset();
+    S.napps = 1;
+    S.apps[0].label = r_tex(NULL, 110, 32);
+    S.apps[0].big = r_tex(NULL, 220, 64);
+    S.apps[0].logo_tex = r_tex(NULL, 100, 100);
+    cJSON *prefs = cJSON_Parse("{\"largeText\":1,\"columns\":4,\"showNames\":true,\"highContrast\":true,\"strongFocus\":true,"
+                               "\"holdMs\":1000,\"pointerSpeed\":-1,\"slowRepeat\":true,\"accessibilityPreset\":\"read\"}");
+    access_read(prefs);
+    cJSON_Delete(prefs);
+    check(S.large_text == 1 && COLS == 4 && S.show_names && S.high_contrast && S.strong_focus, "readable Home preferences apply together");
+    check(!S.apps[0].label && !S.apps[0].big && S.apps[0].logo_tex && S.clock_min == -1, "size changes invalidate text and retain artwork");
+    check(HOLD_MS == 1000 && S.pointer_speed == -1 && S.slow_repeat, "remote preferences set input thresholds");
+    prefs = cJSON_Parse("{\"largeText\":4,\"columns\":7,\"holdMs\":1,\"pointerSpeed\":-20}");
+    access_read(prefs);
+    cJSON_Delete(prefs);
+    check(!S.large_text && COLS == 6 && HOLD_MS == LONG_PRESS_MS && !S.pointer_speed, "unknown preferences restore safe defaults");
+    reset();
+}
+
+static void test_access_actions(void)
+{
+    reset();
+    access_change(ACT_PRESET, 1);
+    cJSON *o = cJSON_Parse(posted);
+    check(o && S.access_pending && !S.large_text && posts_sent == 1, "preset waits for the service before applying");
+    check(jnum(o, "columns") == 4 && jnum(o, "largeText") == 1 && !strcmp(jstr(o, "accessibilityPreset"), "read"),
+          "Easy to Read saves the previewed preference set");
+    check(!cJSON_GetObjectItem(o, "spoken") && !cJSON_GetObjectItem(o, "iconLook"), "preset preserves speech and tile appearance");
+    cJSON_Delete(o);
+    access_change(ACT_PRESET, 2);
+    check(posts_sent == 1, "duplicate presses during a save do not race");
+    S.spoken = 1;
+    S.zone = ZONE_RAIL;
+    S.nrail = 1;
+    strcpy(S.rail[0].name, "A \"title\"");
+    access_speak();
+    access_speak();
+    o = cJSON_Parse(posted);
+    check(posts_sent == 2 && !strcmp(jstr(o, "text"), S.rail[0].name), "announce a title once and escape its quotes");
+    cJSON_Delete(o);
+    S.offscreen = 1;
+    S.zone = ZONE_TOP;
+    access_speak();
+    check(posts_sent == 2, "never announce a hidden interface");
+    S.offscreen = 0;
+    access_page(PAGE_AUDIO, 1);
+    access_speak();
+    access_speak();
+    check(posts_sent == 3 && strstr(posted, "Audio & Hints. Spoken guidance, On"), "announce the page and value once");
+    S.sheet.index = 2;
+    access_speak();
+    check(posts_sent == 4 && strstr(posted, "On-screen tips, On") && !strstr(posted, "Audio & Hints"), "do not repeat the heading between rows");
+    sheet_close();
+    reset();
+}
+
+static void test_cc_adjacent_controls(void)
+{
+    reset();
+    /* Two wide controls above and below a row of four small controls. A
+     * center-distance score used to jump over the small row in both directions. */
+    const int units[] = { 2, 2, 1, 1, 1, 1, 2, 2 };
+    S.cc.n = sizeof units / sizeof units[0];
+    for (int i = 0; i < S.cc.n; i++) S.cc.it[i].units = units[i];
+    cc_pack();
+    S.cc.index = 0;
+    cc_move(0, 1);
+    check(S.cc.index == 2, "Down from a wide control stops on the first small control underneath");
+    cc_move(1, 0);
+    check(S.cc.index == 3, "Right reaches the other small control directly underneath");
+    cc_move(0, 1);
+    check(S.cc.index == 6, "Down from a small control finds the aligned wide control");
+    cc_move(0, -1);
+    check(S.cc.index == 2, "Up from a wide control also stops at the adjacent small row");
+    S.cc.index = 1;
+    cc_move(0, 1);
+    check(S.cc.index == 4, "the other wide control uses the pair beneath its own columns");
+    cc_move(0, -1);
+    check(S.cc.index == 1, "Up returns to the original wide control");
+    reset();
+}
+
 static void test_cc_input_key_gallery_and_pointer(void)
 {
     reset();
@@ -326,6 +417,9 @@ int main(void)
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();
     test_sheet_zero_and_empty_split();
+    test_access_preferences();
+    test_access_actions();
+    test_cc_adjacent_controls();
     test_cc_input_key_gallery_and_pointer();
     printf(failures ? "state: %d failed\n" : "state: all passed\n", failures);
     return failures != 0;
