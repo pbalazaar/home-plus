@@ -73,7 +73,7 @@ test('qml sizes: the overlay\'s lists and sheets are Home+\'s', () => {
   for (const [q, c] of [['listRowH', 'CC_LIST_ROW_H'], ['listGap', 'CC_LIST_GAP'], ['listHead', 'CC_LIST_HEAD'], ['listPx', 'CC_LIST_PX'],
     ['detailPx', 'CC_DETAIL_PX'], ['sheetW', 'SHEET_W'], ['sheetPad', 'PAD'], ['sheetBtn', 'SHEET_BH'], ['sheetGap', 'SHEET_GAP'],
     ['sheetTitlePx', 'SHEET_TITLE_PX'], ['sheetBodyPx', 'SHEET_BODY_PX'], ['sheetButtonPx', 'SHEET_BUTTON_PX'], ['hintPx', 'HINT_PX'],
-    ['textStatic', 'TEXT_STATIC'], ['textSecondary', 'TEXT_SECONDARY'], ['textTertiary', 'TEXT_TERTIARY']]) {
+    ['hintAlpha', 'HINT_ALPHA'], ['textStatic', 'TEXT_STATIC'], ['textSecondary', 'TEXT_SECONDARY'], ['textTertiary', 'TEXT_TERTIARY']]) {
     assert.equal(prop(q), define(c), `${q} is ${c}`);
   }
   assert.match(C, /T\("Picture Mode"\) : T\("Inputs"\)/, 'Home+ calls its list Picture Mode');

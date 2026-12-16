@@ -638,6 +638,7 @@ Item {
             }
             Text {
                 id: keyAction
+                opacity: panel.view.solid ? 1 : panel.view.hintAlpha / 255
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, pane.width * 0.4)
                 elide: Text.ElideRight
@@ -659,6 +660,7 @@ Item {
                 width: Math.min(implicitWidth, pane.width * 0.38)
                 elide: Text.ElideRight
                 font: keyAction.font
+                opacity: keyAction.opacity
                 color: "white"
                 text: panel.view.tr("Back to Settings")
             }

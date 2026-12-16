@@ -113,6 +113,9 @@
 #define TEXT_STATIC 218                /* OLED: static text stays at ~85% white */
 #define TEXT_SECONDARY 179             /* 70%: values, details, sheets' words, hints */
 #define TEXT_TERTIARY 140              /* 55%: group names, a row's âº, Settings' values */
+/* Soften bright remote instructions, retaining their original contrast when requested. */
+#define HINT_ALPHA 214
+#define HINT_OPACITY (S.high_contrast || S.reduce_transparency ? 1.0f : HINT_ALPHA / 255.0f)
 #define HINT_PX 26                     /* a hint: what the remote's keys do here */
 #define HEADING_PX 27                  /* the clock, and the Top Shelf's heading as big */
 #define RAIL_TEXT_MAX_W (W / 2 - LEFT - 5) /* the Top Shelf's words: in the left half, with their shadow */

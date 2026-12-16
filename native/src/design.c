@@ -231,7 +231,7 @@ void design_clear(void)
     tex_free(&globe);
 }
 
-static int label(const char *s, int x, int y, int max, int px, int align, int color)
+static int label_alpha(const char *s, int x, int y, int max, int px, int align, int color, Uint8 alpha)
 {
     /* Rows already follow ROW_PX. Enlarge captions and actions along with them.
      * Headings have space for a smaller increment between adjacent baselines. */
@@ -248,8 +248,18 @@ static int label(const char *s, int x, int y, int max, int px, int align, int co
         int minimum = px >= 60 ? 42 : px >= 45 ? 34 : px < 24 ? px : 24;
         l->t = text_fit(font, px, minimum, s, max, &l->w, &l->h);
     }
-    r_image(l->t, x - align * l->w / 2, y - l->h / 2, l->w, l->h, color, color, color, 255, 0);
+    r_image(l->t, x - align * l->w / 2, y - l->h / 2, l->w, l->h, color, color, color, alpha, 0);
     return l->w;
+}
+
+static int label(const char *s, int x, int y, int max, int px, int align, int color)
+{
+    return label_alpha(s, x, y, max, px, align, color, 255);
+}
+
+static int hint_label(const char *s, int x, int y, int max, int px, int align, int color)
+{
+    return label_alpha(s, x, y, max, px, align, color, (Uint8)(255 * HINT_OPACITY));
 }
 
 static void icon(Tex *t, int x, int y, int size, int c)
@@ -290,8 +300,8 @@ static void step(int n)
         x += w + 13;
     }
     if (n && !S.hide_hints) {
-        label("‹", 98, 1008, 32, 38, 1, 245);
-        label(T("Back"), 120, 1008, 360, 28, 0, 245);
+        hint_label("‹", 98, 1008, 32, 38, 1, 245);
+        hint_label(T("Back"), 120, 1008, 360, 28, 0, 245);
     }
 }
 
@@ -308,10 +318,10 @@ int design_hint(float x, float y, Uint8 alpha)
     cursor = 0;
     int h = 32 + 6*S.large_text;
     keycap(T("OK"), x, y, h+20, h);
-    int dx = label(S.sheet.page == PAGE_HOME ? T("Choose") : T("Open"), x+h+34, y, 335, 24, 0, 244);
+    int dx = hint_label(S.sheet.page == PAGE_HOME ? T("Choose") : T("Open"), x+h+34, y, 335, 24, 0, 244);
     x += dx+h+90;
     icon(design_glyph("back"), x, y, h, 244);
-    label(S.welcome_access ? T("Back") : T("Back to Settings"), x+26, y, 475, 24, 0, 244);
+    hint_label(S.welcome_access ? T("Back") : T("Back to Settings"), x+26, y, 475, 24, 0, 244);
     return 1;
 }
 
@@ -464,11 +474,11 @@ static void guide(void)
     if (!S.hide_hints) {
         int h = 35 + 6*S.large_text;
         keycap("↑ ↓",820,900,78,h);
-        label(T("Explore buttons"),914,900,282,24,0,245);
+        hint_label(T("Explore buttons"),914,900,282,24,0,245);
         keycap(T("OK"),1208,900,72,h);
-        label(T("Try it"),1294,900,155,24,0,245);
+        hint_label(T("Try it"),1294,900,155,24,0,245);
         icon(design_glyph("back"),1470,900,h-6,244);
-        label(T("Back"),1499,900,205,24,0,244);
+        hint_label(T("Back"),1499,900,205,24,0,244);
     }
 }
 
@@ -563,9 +573,9 @@ static void presets(void)
     }
     if (!S.hide_hints) {
         keycap(T("OK"),232,902,72,35+6*S.large_text);
-        label(custom ? T("Open") : T("Apply preset"),320,902,300,25,0,240);
+        hint_label(custom ? T("Open") : T("Apply preset"),320,902,300,25,0,240);
         icon(design_glyph("back"),650,902,28+5*S.large_text,240);
-        label(T("Cancel"),684,902,260,25,0,240);
+        hint_label(T("Cancel"),684,902,260,25,0,240);
     }
 }
 
