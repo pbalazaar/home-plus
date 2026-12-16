@@ -10,15 +10,18 @@ Item {
     property alias color: label.color
     property alias font: label.font
     property bool running: false
-    readonly property bool overflows: label.implicitWidth > width + 1
+    readonly property bool overflows: width > 0 && label.implicitWidth > width + 1
     readonly property real period: label.implicitWidth + 40 // the text and a gap, then the text again
     property real off: 0
     height: label.implicitHeight
     clip: true
+    onTextChanged: { m.off = 0; if (scrollAnim.running) scrollAnim.restart(); }
+    onWidthChanged: { m.off = 0; if (scrollAnim.running) scrollAnim.restart(); }
 
     Text { id: label; x: -m.off }
     Text { x: m.period - m.off; text: label.text; color: label.color; font: label.font; visible: m.off > 0 }
     SequentialAnimation {
+        id: scrollAnim
         running: m.running && m.overflows
         loops: Animation.Infinite
         onRunningChanged: if (!running) m.off = 0
@@ -26,9 +29,9 @@ Item {
         NumberAnimation { target: m; property: "off"; from: 0; to: m.period; duration: m.period / 36 * 1000 } // 36 px a second
         ScriptAction { script: m.off = 0 } // the start again, as it was
     }
-    layer.enabled: m.overflows
+    layer.enabled: m.visible && m.overflows
     layer.effect: ShaderEffect {
-        property real f: 16 / Math.max(1, m.width)
+        property real f: Math.min(0.45, 16 / Math.max(1, m.width))
         property real moved: m.off > 0.5 ? 1 : 0 // the left edge fades too
         fragmentShader: "
             varying highp vec2 qt_TexCoord0;

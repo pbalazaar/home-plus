@@ -42,6 +42,8 @@ Item {
     property int step: 0
     property int movedTo: -1
     property int closeWait: 0
+    property int logMark: 0
+    property var marqueeProbe: null
     Timer {
         id: driver
         interval: 250
@@ -203,8 +205,9 @@ Item {
             expect(w.exited, "LG closing it without a reason closes it");
             relaunch({});
             break;
-        case 30: // the TV going to sleep: no animation, but the window waits for the service to hear it closed
+        case 30: // the TV going to sleep: no animation, hides immediately, and waits for the service to hear it closed
             w.lifeCycleStatus.close({ reason: "powerSuspend" });
+            expect(!w.shown, "the window hides before telling the service it closed");
             expect(!w.exited, "the window doesn't go before the service has heard it closed");
             break;
         case 31:
@@ -464,6 +467,173 @@ Item {
             break;
         case 83:
             expect(w.exited, "closed");
+            // Edge-case scenarios: Input key during edit/sheet/closing, Picture Mode async back race,
+            // dynamic component failure reporting, hold-OK / canLongPress, empty controls/lists,
+            // Settings tint bounds / empty page / open race / c.closes queue clear, Recents Reduce Motion, Marquee.
+            relaunch({});
+            break;
+        case 84:
+            // Picture Mode list fade-out keeps title (lastListKind) and async listOk() after Back does not hijack listKind
+            v.openList(1);
+            expect(v.listKind === 1 && v.lastListKind === 1, "Picture Mode sets lastListKind=1");
+            v.listOk(); // sends async pictureMode request
+            v.back();
+            expect(v.listKind === 0 && v.lastListKind === 1, "Back closes Picture Mode while keeping lastListKind=1 for fade-out");
+            // canLongPress() only applies on tiles in normal/edit grid, not in sheets/lists/picked/+
+            expect(v.canLongPress(), "canLongPress on normal tile");
+            v.longPress();
+            expect(!!v.sheet && !v.canLongPress(), "canLongPress false while sheet open");
+            v.sheetOk(); // enters edit mode
+            expect(v.editing && v.canLongPress(), "canLongPress true on tile in edit mode");
+            v.focusIndex = v.focusCount() - 2; // + slot
+            expect(!v.canLongPress(), "canLongPress false on + slot");
+            v.focusIndex = 1; v.ok(); // pick Wi-Fi
+            expect(v.picked === 1 && !v.canLongPress(), "canLongPress false while picked");
+            // Input key while editing + picked + sheet open cleans up sheet, drops picked, exits editing
+            v.openSheet("Temp", "", [{ label: "Cancel", act: "cancel" }], 0);
+            w.lifeCycleStatus.launch({ params: { again: "input" } });
+            expect(!v.sheet && v.picked === -1 && !v.editing && v.listKind === 2 && v.lastListKind === 2,
+                   "Input key clears sheet/picked/editing and opens Inputs");
+            // sheetOk() when sheet is already null is a safe no-op
+            v.sheetOk();
+            // Dynamic component load failure reports to service /api/log
+            expect(v.make("MissingPanel.qml") === null, "missing dynamic component returns null");
+            break;
+        case 85:
+            // Picture Mode async callback from case 84 has arrived by now: must NOT have yanked us out of Inputs (listKind=2)
+            expect(v.listKind === 2, "stale Picture Mode answer didn't yank listKind back to 1: " + v.listKind);
+            log(function (got) {
+                expect(got.some(function (g) { return g.url === "/api/log" && g.body.message && g.body.message.indexOf("MissingPanel.qml") >= 0; }),
+                       "dynamic component failure reported to /api/log");
+            });
+            // Input key while closing must not mutate listKind
+            v.back();
+            expect(v.listKind === 0, "Back from Inputs returns to grid");
+            v.close();
+            w.lifeCycleStatus.launch({ params: { again: "input" } });
+            expect(v.closing && v.listKind === 0, "Input key while closing doesn't reopen Inputs");
+            break;
+        case 86:
+        case 87:
+            break;
+        case 88:
+            expect(w.exited, "closed");
+            // Empty controls, empty picture modes, empty inputs
+            relaunch({ state: { controls: [], catalog: sample.catalog, picture: { mode: "", modes: [] }, inputs: [], sounds: false } });
+            break;
+        case 89:
+            expect(v.focusCount() === 0, "empty controls: focusCount is 0");
+            v.openList(1); v.ok(); v.back();
+            v.openList(2); v.ok(); v.back();
+            v.longPress(); v.sheetOk();
+            expect(v.editing && v.focusCount() === 2 && v.focusIndex === 0, "empty controls edit mode focuses + slot");
+            v.move(0, 1); expect(v.focusIndex === 1, "Down from + reaches Reset");
+            v.back(); expect(!v.editing, "Back exits edit mode on empty controls");
+            // Open Settings -> test tint bounds, empty page, open() race, and c.closes queue clearing
+            v.openSettings("display");
+            v.openSettings("tiles"); // second open before first finishes: latest must win
+            break;
+        case 90:
+            expect(!!s && s.page.id === "tiles" && !s.side, "Settings open() race: latest request wins (" + (s ? s.page.id : "none") + ")");
+            // Switch to tint row (Tinted is already active from case 38)
+            var tintRow = s.rowOf("tint");
+            expect(tintRow >= 0, "tint row present on App Tiles");
+            s.index = tintRow;
+            log(function (got) { logMark = got.length; });
+            break;
+        case 91:
+            // At colour 0, Left stays in pane and sends no redundant API call; Right steps to colour 1
+            s.move(-1, 0);
+            expect(!s.side && s.row.on === 0, "Left at first tint colour stays on tint row");
+            s.move(1, 0);
+            break;
+        case 92:
+            expect(s.row.on === 1, "Right stepped tint to colour 1: " + s.row.on);
+            // At last colour (1), Right sends no redundant API call
+            s.move(1, 0);
+            // Empty page guard: enter() on a page with no rows keeps side=true
+            s.pages = [{ id: "empty", name: "Empty", about: "", body: "", rows: [] }];
+            s.showPage(0);
+            s.enter();
+            expect(s.side && s.rows.length === 0, "enter() on empty Settings page stays on sidebar");
+            // c.closes clears any queued changes behind it
+            s.change({ id: "homeButton", closes: true }, 1);
+            s.change({ id: "dimAfter", closes: false }, 1);
+            break;
+        case 93:
+            expect(v.closing && s.changes.length === 0, "c.closes clears queued Settings changes and closes panel");
+            log(function (got) {
+                var after = got.slice(logMark);
+                var tints = after.filter(function (g) { return g.url === "/api/settings" && g.body.row === "tint"; });
+                expect(tints.length === 1 && tints[0].body.dir === 1, "tint edge presses sent no redundant API calls: " + JSON.stringify(tints));
+                expect(!after.some(function (g) { return g.url === "/api/settings" && g.body.row === "dimAfter"; }),
+                       "queued change after c.closes was dropped");
+            });
+            break;
+        case 94:
+        case 95:
+            break;
+        case 96:
+            expect(w.exited, "closed");
+            // Recents with Reduce Motion (still === true): gone() index shift + closeEverything() removes every card + empty timer stopped on reopen
+            var stillState = JSON.parse(JSON.stringify(sample));
+            stillState.reduceMotion = true;
+            relaunch({ state: stillState });
+            break;
+        case 97:
+            expect(v.still, "Reduce Motion active");
+            v.openRecents();
+            break;
+        case 98:
+            expect(!!r && r.count === 3 && r.index === 1, "Recents opened under Reduce Motion: count=" + (r ? r.count : -1));
+            // Removing card 0 while focus is on card 2 must shift focus to index 1 (same app)
+            r.index = 2;
+            r.gone("youtube");
+            expect(r.count === 2 && r.index === 1, "removing card before focus preserves focused card (count=" + r.count + ", index=" + r.index + ")");
+            // Close All under Reduce Motion (duration 0, synchronous gone()) must remove ALL remaining cards without skipping
+            r.closeEverything();
+            break;
+        case 99:
+            expect(r.count === 0, "closeEverything() under Reduce Motion removed all cards: " + r.count);
+            // Reopen immediately (before 500 ms empty timer fires): empty timer must be cancelled
+            r.open();
+            break;
+        case 100:
+        case 101:
+            break; // wait past 500 ms empty timer
+        case 102:
+            expect(v.listKind === 5 && r.count === 3, "reopening Recents cancelled stale empty timer: listKind=" + v.listKind + ", count=" + r.count);
+            // Marquee: overflows, layer.enabled respects visibility, text change resets off
+            var mc = Qt.createComponent(Qt.resolvedUrl("../../native/qml/Marquee.qml"));
+            marqueeProbe = mc.createObject(top, { width: 80, text: "A very long control title that overflows", running: true });
+            expect(!!marqueeProbe && marqueeProbe.overflows && marqueeProbe.layer.enabled, "Marquee overflows and enables layer when visible");
+            marqueeProbe.visible = false;
+            expect(!marqueeProbe.layer.enabled, "Marquee disables layer when hidden");
+            marqueeProbe.visible = true;
+            marqueeProbe.off = 25;
+            marqueeProbe.text = "Short";
+            expect(!marqueeProbe.overflows && marqueeProbe.off === 0, "Marquee resets off and overflows on short text");
+            marqueeProbe.destroy();
+            marqueeProbe = null;
+            // Immediate powerSuspend before 16 ms shown timer: window hides immediately and never sends opened after closed
+            log(function (got) { logMark = got.length; });
+            break;
+        case 103:
+            relaunch({});
+            win.item.lifeCycleStatus.close({ reason: "powerSuspend" });
+            expect(!win.item.shown, "immediate powerSuspend hides window at once");
+            break;
+        case 104:
+            expect(win.item.exited, "immediate powerSuspend exited");
+            log(function (got) {
+                var after = got.slice(logMark);
+                var closedAt = -1, openedAt = -1;
+                for (var k = 0; k < after.length; k++) {
+                    if (after[k].url === "/api/overlay" && after[k].body.event === "closed") closedAt = k;
+                    if (after[k].url === "/api/overlay" && after[k].body.event === "opened") openedAt = k;
+                }
+                expect(closedAt >= 0 && (openedAt < 0 || openedAt < closedAt), "shown timer did not send opened after closed");
+            });
             finish();
             break;
         }

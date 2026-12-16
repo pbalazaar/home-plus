@@ -35,6 +35,7 @@ Item {
 
     function open() {
         var mine = ++openings;
+        empty.stop();
         cards.clear();
         index = 0;
         closeAll = failed = false;
@@ -42,7 +43,7 @@ Item {
         loading = true;
         view.listKind = 5;
         view.host.call("overlay", { event: "recents" }, function (a) {
-            if (mine !== openings) return;
+            if (mine !== openings || view.closing || view.listKind !== 5) return;
             loading = false;
             if (a.returnValue === false || !a.apps) {
                 failed = true;
@@ -58,26 +59,35 @@ Item {
     }
 
     function closeOne() {
-        var c = cards.get(index);
-        if (c.flying) return;
+        if (index < 0 || index >= cards.count) return;
+        var c = cards.get(index), mine = openings;
+        if (!c || c.flying) return;
         cards.setProperty(index, "flying", true);
         view.host.call("close", { id: c.appId }, function (r) {
-            if (r.returnValue === false) problem = view.tr("Couldn’t close that app");
+            if (mine === openings && r.returnValue === false) problem = view.tr("Couldn’t close that app");
         });
     }
 
     // Close All, once it's been asked (ControlCenterView.qml: sheetOk)
     function closeEverything() {
+        var mine = openings;
         view.host.call("close", { all: true }, function (r) {
-            if (r.returnValue === false) problem = view.tr("Couldn’t close that app");
+            if (mine === openings && r.returnValue === false) problem = view.tr("Couldn’t close that app");
         });
         closeAll = false;
-        for (var i = 0; i < cards.count; i++) cards.setProperty(i, "flying", true);
+        // backwards: with Reduce Motion (duration 0), gone() may remove each card as it flies
+        for (var i = cards.count - 1; i >= 0; i--) cards.setProperty(i, "flying", true);
     }
 
     // a card that flew off is gone, and the others close the gap
     function gone(id) {
-        for (var i = 0; i < cards.count; i++) if (cards.get(i).appId === id) cards.remove(i);
+        for (var i = 0; i < cards.count; i++) {
+            if (cards.get(i).appId === id) {
+                cards.remove(i);
+                if (index > i) index--;
+                break;
+            }
+        }
         if (index >= cards.count) index = Math.max(0, cards.count - 1);
         if (!cards.count) empty.restart();
     }
@@ -107,13 +117,15 @@ Item {
                            [{ label: view.tr("Close All"), act: "closeAll", destructive: true }, { label: view.tr("Cancel"), act: "cancel" }], 1);
             return;
         }
+        if (index < 0 || index >= cards.count) return;
         var c = cards.get(index);
-        if (c.flying) return;
+        if (!c || c.flying) return;
         if (c.appId !== front) view.overlay({ event: "open", app: c.appId });
         view.close();
     }
 
     function back() {
+        empty.stop();
         view.listKind = 0;
     }
 
@@ -150,7 +162,7 @@ Item {
             }
 
             x: strip.width / 2 + (index - strip.index) * strip.pitch - width / 2
-            y: strip.cardY + 40 * (1 - strip.t) - fly * 760
+            y: strip.cardY + (strip.view.still ? 0 : 40 * (1 - strip.t)) - fly * 760
             width: strip.cardW
             height: strip.cardH
             opacity: 1 - fly
@@ -226,7 +238,7 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
-                enabled: !strip.view.sheet && !strip.view.closing
+                enabled: strip.view.listKind === 5 && !strip.view.sheet && !strip.view.closing
                 onPositionChanged: {
                     if (!strip.view.pointerMoved(parent, mouse.x, mouse.y)) return;
                     strip.closeAll = false;
@@ -240,6 +252,9 @@ Item {
     Text { // none to show, or what the keys do
         anchors.horizontalCenter: parent.horizontalCenter
         y: cards.count ? strip.cardY + strip.cardH + 16 : strip.cardY + (strip.cardH - height) / 2
+        width: Math.min(implicitWidth, 1300)
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideRight
         visible: !strip.loading
         text: strip.problem || strip.view.tr(strip.failed ? "Couldn’t load recent apps" : cards.count ? "OK opens  ·  Up closes" : "No apps running")
         color: "white"
@@ -268,6 +283,9 @@ Item {
         }
         Text {
             anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width - 72)
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
             text: strip.view.tr("Close All")
             color: strip.closeAll ? strip.view.redOnWhite : strip.view.red
             font.family: strip.view.fontMedium
@@ -277,7 +295,7 @@ Item {
         MouseArea {
             anchors.fill: parent
             hoverEnabled: true
-            enabled: !strip.view.sheet && !strip.view.closing
+            enabled: strip.view.listKind === 5 && !strip.view.sheet && !strip.view.closing
             onPositionChanged: if (strip.view.pointerMoved(parent, mouse.x, mouse.y)) strip.closeAll = true
             onClicked: { strip.closeAll = true; strip.view.ok(); }
         }
