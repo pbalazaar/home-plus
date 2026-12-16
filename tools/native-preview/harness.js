@@ -10,6 +10,8 @@ const { EventEmitter } = require('events');
 const { png } = require('./png');
 
 const [assets, serviceDir] = process.argv.slice(2);
+if (process.env.HOMEPLUS_TVMAZE === undefined) process.env.HOMEPLUS_TVMAZE = '';
+if (process.env.HOMEPLUS_CINEMETA === undefined) process.env.HOMEPLUS_CINEMETA = '';
 const { mkdirSync } = require(path.join(serviceDir, 'mkdir'));
 const { requestOptions } = require(path.join(serviceDir, 'net'));
 const APPS = fs.readFileSync(path.join(assets, 'apps.txt'), 'utf8').trim().split(',').map((s) => s.split('|'));

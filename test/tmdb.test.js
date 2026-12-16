@@ -28,7 +28,7 @@ const titles = (provider, kind, n = 4) => Array.from({ length: n }, (_, i) => ({
   backdrop_path: `/b${provider}-${kind}-${i}.jpg`
 }));
 
-let tmdbServer, down = false, genreDown = false, findHang = false, genreHang = false, availabilityDown = false;
+let tmdbServer, down = false, genreDown = false, findHang = false, genreHang = false, logoHang = false, availabilityDown = false;
 test.before(async () => {
   tmdbServer = await mockServer((req, url) => {
     if (down) return { status: 500, json: {} };
@@ -50,6 +50,7 @@ test.before(async () => {
         { id: 5, name: 'A Person', media_type: 'person', backdrop_path: '/p.jpg' }] } };
     }
     if (/^\/3\/(tv|movie)\/\d+\/images$/.test(url.pathname)) {
+      if (logoHang) return { hang: true };
       if (url.searchParams.get('include_image_language').startsWith('zh,')) { /* (a logo's country isn't in TMDB's reference; some may have one) */
         return { json: { logos: [{ file_path: '/zh-cn.png', iso_639_1: 'zh', iso_3166_1: 'CN', vote_average: 9 },
           { file_path: '/zh-tw.png', iso_639_1: 'zh', iso_3166_1: 'TW', vote_average: 2 }, { file_path: '/en.png', iso_639_1: 'en', vote_average: 5 }] } };
@@ -118,7 +119,7 @@ test.before(async () => {
   process.env.HOMEPLUS_TMDB_IMAGES = `${tmdbServer.base}/img`;
 });
 test.after(() => tmdbServer.close());
-test.beforeEach(() => { down = genreDown = findHang = genreHang = availabilityDown = false; });
+test.beforeEach(() => { down = genreDown = findHang = genreHang = logoHang = availabilityDown = false; });
 
 function makeTmdb(cfg = { tmdbKey: 'goodkey' }) {
   const store = configStore(cfg);
@@ -406,4 +407,21 @@ test('tmdb: asks in the language Home+ is in, and serves nothing it asked in ano
   await tmdb.detailsByTitle('Just Add Magic');
   const again = tmdbServer.hits.slice(before).map((h) => h.path.split('/')[2]);
   for (const what of ['discover', 'genre', 'find', 'search']) assert.ok(again.includes(what), `forgotten, ${what} is asked again`);
+});
+
+test('tmdb: localized season suffixes, year hints and slow logos still resolve backdrops', async () => {
+  const { tmdb } = makeTmdb();
+  assert.equal((await tmdb.detailsByTitle('Just Add Magic - Stagione 2', 'Prime Video')).background, `${tmdbServer.base}/img/w1280/magic.jpg`);
+  assert.equal((await tmdb.detailsByTitle('Just Add Magic: Staffel 3', 'Prime Video')).overview, 'Three friends find a cookbook.');
+  assert.equal((await tmdb.detailsByTitle('Just Add Magic (Saison 1)', 'Prime Video')).overview, 'Three friends find a cookbook.');
+  assert.equal((await tmdb.detailsByTitle('Just Add Magic - Limited Series', 'Prime Video')).overview, 'Three friends find a cookbook.');
+  assert.equal((await tmdb.detailsByTitle('The Rainmaker', '', 1997)).overview, 'An older film.');
+  assert.equal((await tmdb.detailsByTitle('Just Add Magic', 'Prime Video', 2016)).overview, 'Three friends find a cookbook.',
+    'a year hint only disambiguates multiple matches and does not discard a unique match');
+  logoHang = true;
+  const started = Date.now();
+  const info = await tmdb.detailsByTitle('Crystal Lake', 'Stan');
+  assert.equal(info.background, `${tmdbServer.base}/img/w1280/lake.jpg`);
+  assert.equal(info.logo, '');
+  assert.ok(Date.now() - started < 2500, 'a stalled logo request does not drop the title backdrop');
 });

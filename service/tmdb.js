@@ -102,11 +102,11 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
   // the title's logo: in the language asked in, else English, else language-free; the best voted of those.
   // (TMDB's reference gives a logo a language and no country. Where one has a country all the same, the
   // language's own comes first: "zh" is Simplified and Traditional alike.)
-  async function logoFor(kind, id, asks) {
+  async function logoFor(kind, id, asks, timeout = 10000) {
     const own = asks.split('-')[0], country = asks.split('-')[1];
     const rank = (l) => (l.iso_639_1 === own ? (l.iso_3166_1 === country ? 3 : 2) : l.iso_639_1 === 'en' ? 1 : 0);
     try {
-      const r = await get(`/${kind}/${id}/images`, { include_image_language: own === 'en' ? 'en,null' : `${own},en,null` });
+      const r = await get(`/${kind}/${id}/images`, { include_image_language: own === 'en' ? 'en,null' : `${own},en,null` }, key(), timeout);
       const logos = sortStable(((r.json && r.json.logos) || []).slice(), (a, b) =>
         rank(b) - rank(a) || (b.vote_average || 0) - (a.vote_average || 0));
       return logos.length ? `${IMG}/w500${logos[0].file_path}` : '';
@@ -284,6 +284,10 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
          (name.endsWith(v) && v.length / name.length >= 0.65)))));
   }
 
+  function yearOf(m) {
+    return parseInt(String(m.first_air_date || m.release_date || '').slice(0, 4), 10) || 0;
+  }
+
   async function providerMatch(matches, providerTitle, reg) {
     if (!providerTitle || !matches.length || matches.length > 8) return null;
     try {
@@ -291,7 +295,7 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
       const provider = candidates(providerTitle)[0];
       if (!provider || providers.region !== reg) return null;
       const available = await Promise.all(matches.map(async (m) => {
-        const r = await get(`/${m.media_type}/${m.id}/watch/providers`, {}, key(), 3000);
+        const r = await get(`/${m.media_type}/${m.id}/watch/providers`, {}, key(), 2000);
         if (r.status !== 200 || !r.json) throw new Error(`TMDB availability failed (${r.status})`);
         const offers = (r.json.results || {})[reg] || {};
         return ['flatrate', 'ads', 'free', 'rent', 'buy'].some((kind) =>
@@ -308,26 +312,35 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
   // Apps publish their own recommendations with title links, but no synopsis or
   // rating. Match the TV's provider before showing details for one of its cards;
   // a matching name alone can describe a different film or series.
-  async function detailsByTitle(input, providerTitle = '') {
+  async function detailsByTitle(input, providerTitle = '', hintYear = 0) {
     let title = String(input || '').trim();
     const dated = /\s+\(((?:19|20)\d{2})\)$/.exec(title);
     if (dated) title = title.slice(0, -dated[0].length).trim();
-    title = title.replace(/\s+-\s+Season\s+\d+$/i, '');
+    title = title
+      .replace(/\s*\((?:Season|Stagione|Staffel|Saison|Temporada|Seizoen|Sezon|Säsong|Évad)\s+\d+\)$/i, '')
+      .replace(/\s*[-:|]\s*(?:Season|Stagione|Staffel|Saison|Temporada|Seizoen|Sezon|Säsong|Évad)\s+\d+$/i, '')
+      .replace(/\s*[-:|]\s*(?:Limited Series|Miniserie|Miniseries|Part\s+\d+|Parte\s+\d+|Teil\s+\d+|Partie\s+\d+)$/i, '')
+      .trim();
     const titleKey = norm(title);
     if (!key() || titleKey.length < 2) return null;
     const reg = providerTitle ? await region() : '';
-    const asks = language(), cacheId = `${asks}:${norm(providerTitle)}:${reg}:${titleKey}:${dated ? dated[1] : ''}`;
+    const yearHint = dated ? 0 : (Number.isInteger(hintYear) && hintYear >= 1900 && hintYear <= 2100 ? hintYear : 0);
+    const asks = language(), cacheId = `${asks}:${norm(providerTitle)}:${reg}:${titleKey}:${dated ? dated[1] : ''}:${yearHint || ''}`;
     const c = titleDetails.get(cacheId);
     if (c && Date.now() - c.at < LIST_MS) return c.value;
     if (!titleBuilding.has(cacheId)) {
       titleBuilding.set(cacheId, (async () => {
         if (providerTitle) loadProviders().catch(() => {}); /* warm in parallel with search so availability fits DETAIL_WAIT_MS */
-        const r = await get('/search/multi', { query: title, include_adult: 'false', language: asks, page: 1 });
+        const r = await get('/search/multi', { query: title, include_adult: 'false', language: asks, page: 1 }, key(), 2500);
         if (r.status !== 200 || !r.json) throw new Error(`TMDB search failed (${r.status})`);
         const choices = (r.json.results || []).filter((m) => (m.media_type === 'tv' || m.media_type === 'movie') &&
-          (!dated || parseInt(String(m.first_air_date || m.release_date || '').slice(0, 4), 10) === Number(dated[1])));
-        const matches = choices.filter((m) => namesFor(m).includes(titleKey))
+          (!dated || yearOf(m) === Number(dated[1])));
+        let matches = choices.filter((m) => namesFor(m).includes(titleKey))
           .sort((a, b) => (Number(b.popularity) || 0) - (Number(a.popularity) || 0));
+        if (yearHint && matches.length > 1) {
+          const sameYear = matches.filter((m) => yearOf(m) === yearHint);
+          if (sameYear.length) matches = sameYear;
+        }
         let m = null;
         if (matches.length && providerTitle) {
           m = await providerMatch(matches, providerTitle, reg);
@@ -339,11 +352,11 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
         }
         if (!m) return null;
         const kind = m.media_type;
-        const [names, logo] = await Promise.all([genres(asks), logoFor(kind, m.id, asks)]);
+        const [names, logo] = await Promise.all([genres(asks), logoFor(kind, m.id, asks, 1200)]);
         return {
           type: kind === 'tv' ? 'series' : 'movie',
           genre: (Array.isArray(m.genre_ids) ? m.genre_ids : []).map((g) => names[kind].get(g)).filter(Boolean)[0] || '',
-          year: parseInt(String(m.first_air_date || m.release_date || '').slice(0, 4), 10) || 0,
+          year: yearOf(m),
           rating: Number(m.vote_average) > 0 && Number(m.vote_average) <= 10 ? Math.round(Number(m.vote_average) * 10) / 10 : 0,
           overview: String(m.overview || '').replace(/\s+/g, ' ').trim(),
           background: m.backdrop_path ? `${IMG}/w1280${m.backdrop_path}` : '',

@@ -217,3 +217,89 @@ test('Disney+ recommendations request full-HD artwork and keep composition param
     [ambiguous, ''], [alreadyLarge, ''], [unknown, '']
   ]);
 });
+
+test('Apple TV recommendations request 1080p artwork from mzstatic', async () => {
+  const cdn = 'https://is1-ssl.mzstatic.com/image/thumb/vQE4XAK11RavRZXluNfj2g/';
+  const half = cdn + '960x540.jpg';
+  const thumb = cdn + '444x250.jpg';
+  const full = cdn + '1920x1080.jpg';
+  const poster = cdn + '600x900.jpg';
+  const other = 'https://example.com/image/thumb/abc/960x540.jpg';
+  assert.deepEqual(await recommendationArtwork('com.apple.appletv', 'Apple TV', [half, thumb, full, poster, other]), [
+    [full, half], [full, thumb], [full, ''], [poster, ''], [other, '']
+  ]);
+});
+
+test('YouTube recommendations request maxresdefault and fall back to LG’s artwork', async () => {
+  const lg = 'http://eic.imagesvc.lgtvcommon.com/homeprv/youtube.leanback.v4/IT/1/vid.JPEG?h=540';
+  const yt = 'https://i.ytimg.com/vi/soLurfPEZGY/hqdefault.jpg?sqp=-oaymwEX';
+  const maxres = 'https://i.ytimg.com/vi/soLurfPEZGY/maxresdefault.jpg';
+  assert.deepEqual(await recommendationArtwork('youtube.leanback.v4', 'YouTube', [lg, '', lg], [yt, yt, '']), [
+    [maxres, lg], [maxres, yt], [lg.replace('h=540', 'h=1080'), lg]
+  ]);
+});
+
+test('other apps using LG’s image service request 1080p for their own path only', async () => {
+  const cdn = 'http://eic.imagesvc.lgtvcommon.com/homeprv/';
+  const own = cdn + 'stan.webos2/AU/1/title.JPEG?h=540';
+  const other = cdn + 'netflix/AU/1/title.JPEG?h=540';
+  assert.deepEqual(await recommendationArtwork('stan.webos2', 'Stan', [own, other]), [
+    [cdn + 'stan.webos2/AU/1/title.JPEG?h=1080', own],
+    [other, '']
+  ]);
+});
+
+test('Prime Video catalog metadata supplies clean titles and movie or season-1 release years to TMDB', async () => {
+  const lookups = [];
+  const rows = [{ launchPointId: 'amazon_default', contents: [
+    { type: 'content', titleText: 'Reacher - Season 4', catalog: { title: 'Reacher', season_number: 4, release_year: 2026 },
+      onClick: { targetAppId: 'amazon', contentId: '1' } },
+    { type: 'content', titleText: 'The Terminal List - Season 1', catalog: { title: 'The Terminal List', season_number: 1, release_year: 2022 },
+      onClick: { targetAppId: 'amazon', contentId: '2' } },
+    { type: 'content', titleText: 'Stargate', catalog: { release_year: 1994 },
+      onClick: { targetAppId: 'amazon', contentId: '3' } }
+  ] }];
+  const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: rows }
+    : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
+  const recommendations = createRecommendations({
+    luna,
+    tmdb: { detailsByTitle: async (...args) => { lookups.push(args); return null; } },
+    log: () => {}
+  });
+  await recommendations.featured('amazon', 'Prime Video');
+  assert.deepEqual(lookups, [
+    ['Reacher', 'Prime Video'],
+    ['The Terminal List', 'Prime Video', 2022],
+    ['Stargate', 'Prime Video', 1994]
+  ]);
+});
+
+test('small thumbnails without TMDB or CDN upgrades use the keyless artwork fallback', async () => {
+  const calls = [];
+  const rows = [{ launchPointId: 'netflix_default', contents: [
+    { type: 'content', titleText: 'Small Thumb', image: { url: 'https://example.com/thumb.jpg', width: 380, height: 215 },
+      onClick: { targetAppId: 'netflix', contentId: '1' } },
+    { type: 'content', titleText: 'Already HD', image: { url: 'https://example.com/hd.jpg', width: 1280, height: 720 },
+      onClick: { targetAppId: 'netflix', contentId: '2' } },
+    { type: 'content', titleText: 'TMDB Matched', image: { url: 'https://example.com/thumb2.jpg', width: 380, height: 215 },
+      onClick: { targetAppId: 'netflix', contentId: '3' } }
+  ] }];
+  const luna = async (uri) => uri.endsWith('/getAllContents') ? { returnValue: true, allContents: rows }
+    : { returnValue: true, appInfo: { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } };
+  const recommendations = createRecommendations({
+    luna,
+    tmdb: { detailsByTitle: async (t) => t === 'TMDB Matched' ? { background: 'https://image.tmdb.org/t/p/w1280/t.jpg' } : null },
+    artworkFallback: { find: async (title, provider) => { calls.push([title, provider]); return 'https://static.tvmaze.com/hd.jpg'; } },
+    log: () => {}
+  });
+  const shelf = await recommendations.featured('netflix', 'Netflix');
+  assert.deepEqual(calls, [['Small Thumb', 'Netflix']]);
+  assert.deepEqual(shelf.items.map((it) => [it.background, it.backgroundFallback || '']), [
+    ['https://static.tvmaze.com/hd.jpg', 'https://example.com/thumb.jpg'],
+    ['https://example.com/hd.jpg', ''],
+    ['https://image.tmdb.org/t/p/w1280/t.jpg', '']
+  ]);
+  const off = await recommendations.featured('netflix', 'Netflix', false);
+  assert.deepEqual(calls, [['Small Thumb', 'Netflix']], 'Details Off skips external fallback lookups');
+  assert.equal(off.items[0].background, 'https://example.com/thumb.jpg');
+});
