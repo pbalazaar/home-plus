@@ -765,13 +765,12 @@ async function remoteKey(key) {
     emit(key === 'input' ? 'inputs' : 'controlCenter');
     return { opened: 'controlCenter' };
   }
-  if (key === 'input' && overlayOpen) {
-    await luna(SYSUI + '/launch', { appId: OVERLAY_ID, main: overlayMain(), windowType: '_WEBOS_SYSTEM_UI_TYPE_OVERLAY',
-      defaultWindowType: 'overlay', params: { again: 'input', port: IMAGE_PORT, token: TOKEN } });
+  if (key === 'input' && overlay.isOpen()) {
+    await overlay.againInput();
     return { opened: 'overlay' };
   }
   try {
-    return { opened: (await openOverlay(key === 'input' ? 'inputs' : '')) ? 'overlay' : 'nothing' }; /* nothing: another app came to the front */
+    return { opened: (await overlay.open(key === 'input' ? 'inputs' : '')) ? 'overlay' : 'nothing' }; /* nothing: another app came to the front */
   } catch (e) {
     log('control center overlay:', e.message);
   }
@@ -792,441 +791,7 @@ function inputPicker() {
   return luna(SYSUI + '/launch', { appId: INPUT_PICKER });
 }
 
-// ---- The Control Center over other apps. A second launch (the Settings key again) closes it;
-// so does another app coming to the front.
-
 const SYSUI = 'luna://com.webos.service.systemUIManager';
-const OVERLAY_ID = 'com.github.pbalazaar.homeplus.cc';
-const OVERLAY_QML = path.join(APP_DIR, 'qml', 'ControlCenter.qml');
-const OVERLAY_OPENED_TIMEOUT_MS = Number(process.env.HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS) || 3000; /* tests: shorter */
-const HOME_CHOOSER_CLOSE_TIMEOUT_MS = Number(process.env.HOMEPLUS_HOME_CHOOSER_CLOSE_MS) || 1200; /* tests: shorter */
-const HOME_CHOOSER_EXIT_DELAY_MS = process.env.HOMEPLUS_HOME_CHOOSER_EXIT_DELAY_MS !== undefined
-  ? Math.max(0, Number(process.env.HOMEPLUS_HOME_CHOOSER_EXIT_DELAY_MS) || 0)
-  : 60;
-let overlayOpen = false;
-let overlayShown = false; /* true once ControlCenter.qml reports event: 'opened' */
-let overlayFallbackSent = false; /* avoids double-fallback if failed arrives after the opened-timeout */
-let overlayOpenedTimer = null;
-let pendingHomeChooser = null; /* { timer, delayTimer, flushed }: deferred Home Chooser request while overlay closes */
-let overlayGen = 0; /* counts each open, and each thing that cancels one on its way (another app in front) */
-let overlayBusy = false; /* an open on its way */
-let overlayAsked = 0; /* when it was asked for: how long it takes to show is logged */
-let overlayInputs = []; /* the inputs it offered: the only apps it may open */
-let overlayList = ''; /* opened on a list of its own ('inputs': the Input key): if it fails, LG's picker for it */
-let overlayFrames = ''; /* the open panel's frames' folder (none with Reduce Transparency on) */
-
-function clearOverlayOpenedTimer() {
-  if (overlayOpenedTimer) clearTimeout(overlayOpenedTimer);
-  overlayOpenedTimer = null;
-}
-
-function cancelPendingHomeChooser() {
-  if (!pendingHomeChooser) return;
-  clearTimeout(pendingHomeChooser.timer);
-  clearTimeout(pendingHomeChooser.delayTimer);
-  pendingHomeChooser = null;
-}
-
-function runPendingHomeChooser() {
-  if (uninstalling) return;
-  homeChooser.request(NATIVE_ID).catch((e) => log('Home Chooser:', e.message));
-}
-
-// Home Button inside the Control Center overlay when Home Chooser is installed: Home Chooser opens
-// a transparent overlay window of its own, which stayed under our panel when launched before it closed.
-// Defer homeChooser.request(NATIVE_ID) until event: 'closed' arrives (with a safety timer if missed).
-function deferHomeChooser() {
-  if (!homeChooser.installed()) throw new Error(tn("Home Chooser isn't installed"));
-  cancelPendingHomeChooser();
-  const pending = pendingHomeChooser = { timer: null, delayTimer: null, flushed: false };
-  pending.timer = setTimeout(() => {
-    if (pendingHomeChooser !== pending) return;
-    pendingHomeChooser = null;
-    log('Home Chooser: overlay close event missed; closing overlay and asking Home Chooser');
-    closeOverlay();
-    runPendingHomeChooser();
-  }, HOME_CHOOSER_CLOSE_TIMEOUT_MS);
-  if (pending.timer.unref) pending.timer.unref();
-}
-
-function flushPendingHomeChooser() {
-  if (!pendingHomeChooser || pendingHomeChooser.flushed) return;
-  const pending = pendingHomeChooser;
-  pending.flushed = true;
-  clearTimeout(pending.timer);
-  pending.timer = null;
-  if (HOME_CHOOSER_EXIT_DELAY_MS === 0) {
-    pendingHomeChooser = null;
-    setImmediate(runPendingHomeChooser);
-    return;
-  }
-  pending.delayTimer = setTimeout(() => {
-    if (pendingHomeChooser !== pending) return;
-    pendingHomeChooser = null;
-    runPendingHomeChooser();
-  }, HOME_CHOOSER_EXIT_DELAY_MS);
-  if (pending.delayTimer.unref) pending.delayTimer.unref();
-}
-
-// false: cancelled on the way (another app came to the front). list: 'inputs' opens it on them alone
-async function openOverlay(list = '') {
-  if (!fs.existsSync(OVERLAY_QML)) throw new Error('not installed');
-  const closing = overlayOpen && overlayShown; /* a second Settings press while on screen closes it */
-  clearOverlayOpenedTimer();
-  cancelPendingHomeChooser();
-  const gen = ++overlayGen;
-  overlayBusy = true;
-  overlayAsked = Date.now();
-  overlayList = list;
-  overlayFallbackSent = false;
-  let frames = '', asked = false, opened = false, over = false; /* its frames' folder; the panel asked for; on screen; not to be */
-  const live = () => gen === overlayGen && !over && (!opened || overlayOpen); /* (not closed, nor opened again) */
-  try {
-    const prefs = readConfig().prefs || {}; /* the launcher's: its clock, Settings -> Control Center and Accessibility */
-    frames = prefs.reduceTransparency ? '' : framesDir(); /* solid panels: no frames */
-    framePicture = false;
-    frameBlur = !!prefs.ccBlurVideo;
-    // what's on screen now (DISPLAY: the app's own screen too), before the panel is drawn over it:
-    // the glass's first picture, and the one it keeps over an app with no video. The TV takes it as
-    // the call starts (seen on the C3), so it isn't waited for: the panel isn't on screen yet. If the
-    // TV is still taking another (the last opening's) when the panel is asked for, there's none. It
-    // isn't held back for the rate as frames are: held, it would often be none, and over an app with no
-    // video, glass with no picture while it's open; the TV takes one capture at a time, ~350 ms each.
-    const snapshot = frames && grab(frames, 'DISPLAY', () => live() && !asked, live);
-    const state = await control.state();
-    if (gen !== overlayGen) return false;
-    overlayInputs = (state.inputs || []).map((i) => i.appId);
-    Object.assign(state, { clock24: !!prefs.clock24, reduceMotion: !!prefs.reduceMotion, reduceTransparency: !!prefs.reduceTransparency,
-      sounds: prefs.sounds !== false });
-    if (fs.existsSync('/tmp/homeplus-cc-fps')) state.debugFps = true; /* its frame rate, on screen */
-    asked = true;
-    const main = overlayMain(), words = overlayWords(main);
-    const r = await luna(SYSUI + '/launch', {
-      appId: OVERLAY_ID, main, windowType: '_WEBOS_SYSTEM_UI_TYPE_OVERLAY', defaultWindowType: 'overlay',
-      /* the API: the compositor may only call LG's services over luna */
-      params: Object.assign({ state, port: IMAGE_PORT, token: TOKEN, frame: frameFile(frames), list }, words && { words })
-    });
-    if (!r || r.returnValue === false) throw new Error((r && r.errorText) || "the TV didn't open it");
-    if (gen !== overlayGen) { /* another app came to the front while it opened */
-      luna(SYSUI + '/closeByAppId', { appId: OVERLAY_ID });
-      return false;
-    }
-    overlayOpen = opened = true;
-    overlayShown = false;
-    overlayFrames = frames;
-    if (frames) framesLoop = framesLoop.then(() => captureFrames(gen, frames, snapshot));
-    if (!closing) {
-      overlayOpenedTimer = setTimeout(() => {
-        overlayOpenedTimer = null;
-        if (uninstalling || !overlayOpen || overlayShown || gen !== overlayGen) return;
-        log('control center overlay: never reported opened; falling back');
-        overlayOpen = false;
-        overlayShown = false;
-        overlayAsked = 0;
-        overlayFrames = '';
-        overlayFallbackSent = true;
-        frameChanged(false);
-        overlayGen++; /* stops captureFrames (whose finally cleans up framesDir and resumes PicCap) */
-        luna(SYSUI + '/closeByAppId', { appId: OVERLAY_ID });
-        (overlayList === 'inputs' ? inputPicker() : quickSettings()).catch((e) => log('control center overlay fallback failed:', e.message));
-      }, OVERLAY_OPENED_TIMEOUT_MS);
-      if (overlayOpenedTimer.unref) overlayOpenedTimer.unref();
-    }
-    return true;
-  } finally {
-    overlayBusy = false;
-    over = !opened;
-    if (frames && over) dropFrames(frames); /* (cancelled, refused, or a mistake) */
-  }
-}
-
-// Its glass shows the picture behind it, blurred: first a snapshot of the screen as it opens, then,
-// while it's open, a small frame of the video (VIDEO: without any graphics, so not the Control Center
-// itself) about three times a second. With no frame, the glass is clear. The TV can't always
-// capture its video: not protected video, and not while its one video capture is taken (PicCap's,
-// for the ambient light, takes it; Blur Over Video pauses PicCap's while it's open): no frames of
-// the video then, and the screen's are black where it is, so a frame that's black where the panel
-// is isn't shown. The frames are what's
-// on screen, so they go in a folder the service makes for each opening, with a name nobody can
-// guess, that only root can read (the compositor, root, shows them); in memory, and deleted when it
-// closes.
-const FRAMES_IN = process.env.HOMEPLUS_FRAMES_DIR || os.tmpdir(); /* tests: elsewhere */
-const framesDir = () => fs.mkdtempSync(path.join(FRAMES_IN, 'homeplus-cc-')); /* new, root's, 0700 */
-const frameFile = (dir) => (dir ? 'file://' + path.join(dir, 'frame.png') : '');
-try { /* left by a service that stopped (only its own) */
-  for (const f of fs.readdirSync(FRAMES_IN).filter((f) => /^homeplus-cc-/.test(f))) {
-    const p = path.join(FRAMES_IN, f), st = fs.lstatSync(p);
-    if (st.isDirectory() && process.getuid && st.uid === process.getuid()) remove.rmSync(p, { recursive: true, force: true });
-  }
-} catch (e) { /* nothing there */ }
-const settle = (promise, ms) => new Promise((resolve, reject) => {
-  const timer = setTimeout(() => resolve(null), ms);
-  promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
-});
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-const PANEL = { x0: 0.75, x1: 0.98, y0: 0.04, y1: 0.93 }; /* where the panel is (ControlCenterView.qml) */
-
-// Each change of the glass's picture (a new frame, or none: the glass is clear) has a number. The
-// panel asks for the next ({"event": "frame", "after": n}, POST /api/overlay), and the answer waits
-// for it (or 2 s): a frame shows as soon as it's taken, not when the panel next looks for one.
-let frameN = 0, framePicture = false;
-const frameWaiters = new Set();
-function frameChanged(picture) {
-  frameN++;
-  framePicture = picture;
-  for (const wake of frameWaiters) wake();
-}
-function nextFrame(after) {
-  return new Promise((resolve) => {
-    let timer = null;
-    const answer = () => {
-      clearTimeout(timer);
-      frameWaiters.delete(answer);
-      resolve({ returnValue: true, n: frameN, picture: framePicture });
-    };
-    if (frameN > after) return answer();
-    timer = setTimeout(answer, 2000);
-    frameWaiters.add(answer);
-  });
-}
-
-// The TV takes one capture at a time, whoever asks: an opening's snapshot, its frames of the video,
-// the next opening's (a call it hasn't answered may still be taking its picture). One that hasn't
-// answered in 3 s gets no frame, but the next still waits for its answer (luna gives up after 15 s),
-// and what it writes then is deleted. Each has a file of its own, in its opening's folder; a folder
-// goes once what's being taken into it has come.
-const CAPTURE_TIMEOUT_MS = Number(process.env.HOMEPLUS_CAPTURE_TIMEOUT_MS) || 3000; /* tests: less */
-let captureFree = Promise.resolve(); /* the last capture asked for has answered, or wasn't taken */
-let captureAt = 0, captureN = 0; /* when the last one started; how many there have been */
-
-// a capture into a file of its own in dir, once the TV is free, if go() still says so then: the TV's
-// answer (null: none in time), and the file
-async function capture(dir, method, go) {
-  const file = path.join(dir, `capture-${++captureN}.png`), before = captureFree;
-  let free;
-  captureFree = new Promise((done) => { free = done; });
-  await before;
-  if (!go()) {
-    free();
-    return { file, r: { returnValue: false, errorText: 'not taken' } };
-  }
-  captureAt = Date.now();
-  const answer = luna('luna://com.webos.service.capture/executeOneShot', { path: file, method, format: 'PNG', width: 96, height: 54 });
-  answer.then(free, free);
-  const r = await settle(answer, CAPTURE_TIMEOUT_MS);
-  const drop = () => remove.rm(file, { force: true }, () => {});
-  if (!r) answer.then(drop, drop); /* given up on: whatever it writes goes */
-  return { file, r };
-}
-const dropFrames = (dir) => captureFree.then(() => remove.rm(dir, { recursive: true, force: true }, () => {}));
-
-// a small picture of the screen (DISPLAY) or the video (VIDEO) into dir/frame.png, whole or not at
-// all, taken if go() says so once the TV is free, and kept if live() still says so when it comes:
-// 'picture'; 'same' as the one on show (not shown again: a still screen, a paused video); 'dark'
-// (not kept) if it's black where the panel is; else why there's none
-let shown = null; /* the frame on show: its folder and its bytes */
-async function grab(dir, method, go, live) {
-  let file = '';
-  try {
-    const c = await capture(dir, method, go);
-    file = c.file;
-    if (!c.r || !c.r.returnValue) return (c.r && c.r.errorText) || 'no answer';
-    if (!live()) return 'too late'; /* (it closed, or opened again, meanwhile) */
-    const bytes = fs.readFileSync(file);
-    if (shown && shown.dir === dir && bytes.equals(shown.bytes)) return 'same';
-    if (png.brightness(bytes, PANEL) < 24) return 'dark';
-    fs.renameSync(file, path.join(dir, 'frame.png'));
-    shown = { dir, bytes };
-    frameChanged(true);
-    return 'picture';
-  } catch (e) {
-    return e.message;
-  } finally {
-    if (file) remove.rmSync(file, { force: true }); /* (unless it's the frame now) */
-  }
-}
-
-// One opening's frames at a time: the next one's start once the last one's have stopped (as soon as
-// it closed, or its capture on the way has come), so PicCap, paused for one, stays paused for the next
-// (ambient.js starts it again only a while after). At most ten frames a second, counted from when
-// the last capture started (on the TV the capture itself paces slower paths, so this adds no extra wait);
-// with no picture, soon again at first (the video was dark a moment, or PicCap is letting go of the
-// capture), then less and less often.
-let framesLoop = Promise.resolve();
-let frameBlur = false; /* Blur Over Video, as it is now: it can change in the panel's Settings */
-const CAPTURE_MS = 1000 / (Number(process.env.HOMEPLUS_CAPTURE_RATE) || 10); /* tests: override */
-const RETRY_MS = (process.env.HOMEPLUS_CAPTURE_RETRY_MS || '1500,3000,5000').split(',').map(Number); /* tests: shorter */
-
-// waits ms, or less if live() says it's over: closed, or there's something else to do (looked at every 25 ms)
-async function nap(ms, live) {
-  for (const end = Date.now() + ms; live() && Date.now() < end;) await sleep(Math.min(end - Date.now(), 25));
-}
-
-async function captureFrames(gen, dir, snapshot) {
-  const live = () => overlayOpen && gen === overlayGen;
-  const until = Date.now() + 5 * 60000; /* in case it's never said to have closed */
-  let video = false; /* the frame on show is the video's, not the snapshot */
-  let blur = false, paused = false; /* Blur Over Video, as it's been acted on; PicCap's capture, for it */
-  let pausedAt = 0; /* the try it was paused before */
-  let wait = 0, none = 0, slow = 0; /* before the next try; tries in a row with no picture, and long waits after them */
-  try {
-    const screen = await snapshot;
-    for (let n = 0; ; n++) {
-      if (blur !== frameBlur && live()) { /* (and whenever it's changed in the panel's Settings) */
-        blur = frameBlur;
-        if (blur && picCapture) paused = await picCapture.pause();
-        else if (paused) {
-          picCapture.resume();
-          paused = false;
-        }
-        pausedAt = n;
-        wait = 0;
-      }
-      await nap(Math.max(wait, captureAt + CAPTURE_MS - Date.now()), () => live() && blur === frameBlur);
-      if (!live() || Date.now() > until) break;
-      const got = await grab(dir, 'VIDEO', live, live); /* none (no video playing): the snapshot stays */
-      if (!live()) break;
-      if (!n) log('control center frames: the screen', screen, '- the video', got, paused ? '(PicCap paused)' : '');
-      if (got === 'picture' || got === 'same') {
-        video = true;
-        wait = none = slow = 0;
-        continue;
-      }
-      if (video) { /* the video went dark, or can't be captured now: clear glass, over what's there */
-        remove.rmSync(path.join(dir, 'frame.png'), { force: true });
-        shown = null;
-        frameChanged(false);
-        video = false;
-      }
-      none++;
-      wait = (got === 'dark' && none <= 3) || (paused && n - pausedAt < 10) ? 150 : RETRY_MS[Math.min(slow++, RETRY_MS.length - 1)];
-    }
-  } catch (e) {
-    log('control center frames:', e.message);
-  } finally {
-    if (paused) picCapture.resume();
-    if (gen === overlayGen) frameChanged(false); /* (the panel's waiting asks are answered; a newer one's frames are its own) */
-    if (shown && shown.dir === dir) shown = null;
-    dropFrames(dir);
-  }
-}
-
-// Reduce Transparency turned off in the Settings of a panel that opened with it on, so with no frames: they
-// start now. Not with a snapshot of the screen: that would be of the panel.
-function startFrames() {
-  if (!overlayOpen || overlayFrames) return;
-  const dir = overlayFrames = framesDir(), gen = overlayGen;
-  framesLoop = framesLoop.then(() => captureFrames(gen, dir, 'not taken'));
-}
-
-// The compositor keeps every QML file it has loaded, by its address, until the TV restarts; so each
-// version of the files gets addresses of its own: a link to the folder named for their time.
-function overlayMain() {
-  const dir = path.dirname(OVERLAY_QML);
-  const t = Math.max(...fs.readdirSync(dir).filter((f) => f.endsWith('.qml')).map((f) => fs.statSync(path.join(dir, f)).mtimeMs));
-  const name = `qml-${Math.floor(t).toString(36)}`;
-  for (const f of fs.readdirSync(APP_DIR)) { /* older versions' links */
-    if (/^qml-/.test(f) && f !== name && fs.lstatSync(path.join(APP_DIR, f)).isSymbolicLink()) fs.unlinkSync(path.join(APP_DIR, f));
-  }
-  try { fs.symlinkSync('qml', path.join(APP_DIR, name)); } catch (e) { if (e.code !== 'EEXIST') throw e; }
-  return `file://${path.join(APP_DIR, name, 'ControlCenter.qml')}`;
-}
-
-// The panel's own words in the language in use (none in English): it can't read a language's file, so they
-// go with each launch. Which texts are its own is read out of its QML, again when the files change (main
-// names them by their time).
-let overlayTexts = [], overlayTextsOf = '';
-function overlayWords(main) {
-  if (lang.tag() === 'en') return null;
-  if (overlayTextsOf !== main) {
-    overlayTexts = lang.qmlTexts(path.dirname(OVERLAY_QML));
-    overlayTextsOf = main;
-  }
-  return lang.words(overlayTexts);
-}
-
-// LG's compositor compiles a system UI's QML the first time it opens (~250 ms more): when the Settings
-// key opens the Control Center, have it compiled once, unseen, a little after the service starts.
-function preloadOverlay() {
-  if (uninstalling || !fs.existsSync(OVERLAY_QML) || !(settingsKeyState().on || keyState(INPUT_KEY).on) || !process.getuid || process.getuid() !== 0) return;
-  if (overlayOpen || overlayBusy) return; /* (it would close it) */
-  luna(SYSUI + '/launch', {
-    appId: OVERLAY_ID, main: overlayMain(), windowType: '_WEBOS_SYSTEM_UI_TYPE_OVERLAY', defaultWindowType: 'overlay',
-    params: { preload: true }
-  }).then((r) => log('control center overlay: preloaded', r && r.returnValue === false ? r.errorText : ''));
-}
-const preloadTimer = !process.env.HOMEPLUS_PREVIEW ? setTimeout(preloadOverlay, 20000) : null;
-
-function closeOverlay() {
-  clearOverlayOpenedTimer();
-  overlayGen++; /* also one still on its way */
-  if (!overlayOpen) return;
-  overlayOpen = false;
-  overlayShown = false;
-  overlayFrames = '';
-  luna(SYSUI + '/closeByAppId', { appId: OVERLAY_ID });
-}
-
-// Recents, as the panel shows them: each app's icon as a file (an Image there can't send the API's token)
-async function overlayRecents() {
-  const apps = await Promise.all((await apiRunning()).apps.map(async (a) => {
-    const icon = a.icon && await imageFile('icon', a.id);
-    return { id: a.id, title: a.title, color: a.color, icon: icon ? `file://${encodeURI(icon)}` : '' };
-  }));
-  return { returnValue: true, apps, front: lastForeground };
-}
-
-// What it may open: what it offers, which are the inputs, LG's settings apps and Recents
-async function overlayOffers(id) {
-  return overlayInputs.includes(id) || SETTINGS_APPS.some(([app]) => app === id) || (await apiRunning()).apps.some((a) => a.id === id);
-}
-
-// What it leaves to Home+: all of a menu if its own panel didn't load, or a page of Settings, for a row
-// that can't be done over an app
-const HOME_TARGETS = ['recents', 'accessibility', 'settings', 'general', 'accounts', 'about', 'updates'];
-
-// What it asks for (POST /api/overlay): {"event": "open", "target": "network" or one of HOME_TARGETS}, or
-// {"event": "open", "app"} for an app it offered; {"event": "recents"}, the apps for its Recents;
-// {"event": "opened"} (on screen) and {"event": "closed"}; and {"event": "failed", "error"}, when its
-// panel didn't load: LG's Quick Settings instead.
-async function overlayEvent(p) {
-  if (p.event === 'frame') return nextFrame(Number(p.after) || 0); /* (answered when there's a newer one) */
-  if (p.event === 'recents') return overlayRecents();
-  if (p.event === 'opened') {
-    clearOverlayOpenedTimer();
-    if (overlayOpen) overlayShown = true;
-    if (overlayAsked) log('control center overlay: on screen', Date.now() - overlayAsked, 'ms after the key');
-    overlayAsked = 0;
-  } else if (p.event === 'closed') {
-    clearOverlayOpenedTimer();
-    overlayOpen = false;
-    overlayShown = false;
-    overlayFrames = '';
-    flushPendingHomeChooser();
-  } else if (p.event === 'failed') {
-    clearOverlayOpenedTimer();
-    overlayOpen = false;
-    overlayShown = false;
-    overlayFrames = '';
-    log('control center overlay failed:', String(p.error || '').replace(/\s+/g, ' ').slice(0, 300));
-    if (!overlayFallbackSent) {
-      overlayFallbackSent = true;
-      await (overlayList === 'inputs' ? inputPicker() : quickSettings());
-    }
-  } else if (p.event === 'open' && p.app) {
-    if (!(await overlayOffers(p.app))) throw new Error(`not an app it offered: ${p.app}`);
-    clearWake();
-    await luna(APPMGR + '/launch', { id: p.app });
-  } else if (p.event === 'open' && p.target === 'network') { /* as LG's Quick Settings open it */
-    await luna(APPMGR + '/launch', { id: 'com.webos.app.firstuse-overlay', params: { target: 'network' } });
-  } else if (p.event === 'open' && HOME_TARGETS.includes(p.target)) {
-    emit(p.target); /* the launcher opens it once it's in front */
-    await luna(APPMGR + '/launch', { id: NATIVE_ID });
-  } else {
-    throw new Error('not something the Control Center does');
-  }
-}
 
 // ---- Events for the launcher: webOS gives a native app no way to hear from a service, so the
 // launcher keeps a request open (GET /api/events), answered when something happens or after 15 s.
@@ -1279,11 +844,9 @@ function dropElevation(ids = [NATIVE_ID, OLD_ID]) {
 function stopBackgroundSetup() {
   clearTimeout(homeModeTimer);
   clearTimeout(bootScriptTimer);
-  clearTimeout(preloadTimer);
   clearTimeout(bindsTimer);
   clearTimeout(bindsRetryTimer);
-  clearOverlayOpenedTimer();
-  cancelPendingHomeChooser();
+  overlay.stop();
   if (bindsWatcher) {
     try { bindsWatcher.close(); } catch (e) { /* closed */ }
     bindsWatcher = null;
@@ -1366,7 +929,7 @@ async function onForeground(appId) {
   lastForeground = appId;
   if (resumeRun && resumeRun.app === appId) resumeRun.seen = true;
   else if (resumeRun && resumeRun.seen) resumeRun = null; /* you left it: not wanted, even if you come back before it's ready */
-  closeOverlay();
+  overlay.close();
   lastUsed.set(appId, Date.now());
   saveRecents();
   const cfg = readConfig();
@@ -2280,10 +1843,40 @@ function setPrefs(b) {
   const cfg = readConfig();
   cfg.prefs = Object.assign({}, cfg.prefs, b);
   writeConfig(cfg);
-  if (typeof b.ccBlurVideo === 'boolean') frameBlur = b.ccBlurVideo; /* (the panel open now too) */
-  if (b.reduceTransparency === false) startFrames();
+  if (typeof b.ccBlurVideo === 'boolean') overlay.setFrameBlur(b.ccBlurVideo); /* (the panel open now too) */
+  if (b.reduceTransparency === false) overlay.syncFrames(cfg.prefs);
   return cfg.prefs;
 }
+
+const overlay = require('./overlay')({
+  appDir: APP_DIR,
+  nativeId: NATIVE_ID,
+  port: IMAGE_PORT,
+  token: TOKEN,
+  appMgr: APPMGR,
+  settingsApps: SETTINGS_APPS,
+  luna,
+  log,
+  readConfig,
+  lang,
+  png,
+  remove,
+  control,
+  homeChooser,
+  picCapture,
+  settingsKeyState,
+  keyState,
+  inputKey: INPUT_KEY,
+  apiRunning,
+  imageFile,
+  emit,
+  clearWake,
+  isUninstalling: () => uninstalling,
+  getLastForeground: () => lastForeground,
+  quickSettings,
+  inputPicker
+});
+overlay.startPreload();
 
 const updates = require('./updates').createUpdates({
   version: pkg.version, readConfig, writeConfig
@@ -2292,7 +1885,7 @@ updates.start();
 
 const settings = require('./settings')({
   log, readConfig, setPrefs, home: homeState,
-  setHome: (b) => (b && b.chooser === true && overlayOpen ? deferHomeChooser() : setHome(b)),
+  setHome: (b) => (b && b.chooser === true && overlay.isOpen() ? overlay.deferHomeChooser() : setHome(b)),
   apps: apiApps, tvApps: async () => (await apiSystem()).settings,
   accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), emby: media.emby.status(),
     tmdb: tmdb.status(), youtube: youtube.status(), stremioOrigin: stremioOrigin.status() }),
@@ -2313,7 +1906,7 @@ async function handleApi(req, res) {
     }
     if (url.pathname === '/api/featured') return sendJSON(res, 200, await apiFeatured(String(url.searchParams.get('app') || '')));
     if (url.pathname === '/api/overlay' && req.method === 'POST') { /* the Control Center over other apps */
-      return sendJSON(res, 200, (await overlayEvent(await readBody(req))) || { returnValue: true });
+      return sendJSON(res, 200, (await overlay.event(await readBody(req))) || { returnValue: true });
     }
     if (url.pathname === '/api/control') { /* the Control Center: GET its state, POST {action, value} */
       if (req.method === 'POST') {
@@ -2360,7 +1953,7 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/settings' && req.method === 'POST') { /* Settings over other apps: its pages, {row, dir} changes one first */
       const b = await readBody(req);
       if (b.row) await settings.act(String(b.row), b.dir === -1 || b.dir === 'next' ? b.dir : 1);
-      return sendJSON(res, 200, Object.assign(await settings.state(), { frame: overlayOpen ? frameFile(overlayFrames) : '' }));
+      return sendJSON(res, 200, Object.assign(await settings.state(), { frame: overlay.frameFile() }));
     }
     if (url.pathname === '/api/events') return listen(req, res);
     if (url.pathname === '/api/key' && req.method === 'POST') return sendJSON(res, 200, await remoteKey(String((await readBody(req)).key || '')));
