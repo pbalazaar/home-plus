@@ -20,6 +20,23 @@ int pic_rail(int i) { (void)i; return 0; }
 App *item_app(int item) { (void)item; return NULL; }
 void sw_key(SDL_Keycode k) { (void)k; }
 int origin_key(SDL_Keycode k, int digit) { (void)k; (void)digit; return 0; }
+static int custom_sheet;
+int design_key(SDL_Keycode k) { return custom_sheet && k == SDLK_DOWN; }
+int design_hit(int mx, int my, int apply)
+{
+    if (!custom_sheet) return -1;
+    if (mx < 50 || my < 50) return 0;
+    if (apply) S.sheet.index = 2;
+    return 1;
+}
+int settings_pointer(int mx, int my, int apply) { (void)mx; (void)my; (void)apply; return 0; }
+int sheet_rows(int nfoot) { (void)nfoot; return 0; }
+float sheet_head(void) { return 0; }
+int sheet_footer(void) { return 0; }
+int cc_list_pointer(int mx, int my, int apply) { (void)mx; (void)my; (void)apply; return 0; }
+float cc_shift(int i) { (void)i; return 0; }
+void cc_problem(const char *text) { (void)text; }
+int keypad_at(float mx) { (void)mx; return -1; }
 int settings_keydown(SDL_Keycode k) { (void)k; return 0; }
 void icon_tint_set(int i) { (void)i; }
 void snd_play(int which, float x) { (void)which; (void)x; }
@@ -39,7 +56,8 @@ void open_settings_sheet(void) {}
 void open_app_sheet(void) {}
 void save_layout(void) {}
 void move_item_to(int to) { (void)to; }
-int rail_active(void) { return 0; }
+static int has_titles;
+int rail_active(void) { return has_titles; }
 void rail_focus(int i) { (void)i; }
 void log_remote(const char *fmt, ...) { (void)fmt; }
 
@@ -148,6 +166,18 @@ int main(void)
     check(!pointer_moved(1064, 618), "thirty pixels after an arrow still leave keys in charge");
     check(pointer_moved(1080, 600), "forty pixels restore pointing after an arrow too");
 
+    S.pointer_speed = -1;
+    pointer_home();
+    pointer_moved(300, 200);
+    check(!pointer_moved(360, 200) && pointer_moved(380, 200), "low sensitivity waits for 80 pixels of travel");
+    S.pointer_speed = 1;
+    keys_take_over();
+    check(pointer_moved(400, 200), "high sensitivity takes over after 20 pixels");
+    S.pointer_off = 1;
+    pointer_visibility_changed(SDL_TRUE);
+    check(!pointer_moved(880, 400) && !pointer_click(140, 880) && !S.ptr_mode && cursor_hidden(),
+          "D-pad only keeps the pointer hidden and sends OK to focus");
+
     /* go_offscreen clears held OK / pointer press state; arrow/Back key clears held OK */
     memset(&S, 0, sizeof S);
     S.ok_down = SDL_GetTicks() | 1;
@@ -164,6 +194,94 @@ int main(void)
     ke.keysym.sym = SDLK_RIGHT;
     on_key_down(&ke);
     check(!S.ok_down && !S.ok_long, "arrow key cancels held OK so long-press does not fire on next tile");
+
+    S.nitems = 8;
+    S.slow_repeat = 1;
+    on_key_down(&ke);
+    ke.repeat = 1;
+    on_key_down(&ke);
+    check(S.focus == 1, "slow repeat suppresses an immediate repeated arrow");
+    ke.repeat = 0;
+    on_key_down(&ke);
+    check(S.focus == 2, "slow repeat never discards a new press");
+    S.slow_repeat = 0;
+    ke.repeat = 1;
+    on_key_down(&ke);
+    check(S.focus == 3, "standard repeat honours each arrow");
+
+    for (int cols = 4; cols <= 6; cols++) {
+        S.columns = cols;
+        S.nitems = cols + 2;
+        int bottom = DOCK_Y + DOCK_H;
+        S.show_names = 1;
+        for (int size = 0; size < 3; size++) {
+            S.large_text = size;
+            int caption = GRID_TOP + GRID_H + NAME_CENTER;
+            check(DOCK_Y + DOCK_H == bottom && bottom <= H - SAFE_Y, "app names stay inside the safe dock");
+            check(caption - 13 - 4*size >= GRID_TOP + GRID_H + 30 && caption + 13 + 4*size <= bottom - 24,
+                  "always-visible captions clear the focus ring and the lower glass edge");
+            check(grid_y(cols) > H, "names leave the next row below the screen");
+        }
+        S.large_text = 0;
+        S.focus = cols - 1;
+        move_focus(1, 0);
+        check(S.focus == cols - 1, "right at the end of a row does not wrap");
+        float x, y, w, h;
+        focus_rect(&x, &y, &w, &h);
+        check(grid_y(cols) > H, "always-visible names keep the next row clear of the dock");
+        check(x + w <= RIGHT && x + w >= RIGHT - PAD_X - 4 && y == GRID_TOP, "last tile fits the dock");
+        S.focus = 0;
+        check(pointer_at(x + w/2, y + h + 45, 1) && S.focus == cols - 1, "clicking a visible app name targets that tile");
+        move_focus(0, 1);
+        check(S.focus == cols + 1, "Down clamps to the last item on a short row");
+        S.scrolled = 1;
+        S.scroll = 380 - GRID_TOP - ROW_H;
+        focus_rect(&x, &y, &w, &h);
+        check(y == 380 && pointer_at(x + w/2, y + h/2, 1) && S.focus == cols + 1, "scrolled drawing and pointer geometry agree");
+        S.scrolled = S.scroll = 0;
+        move_focus(0, -1);
+        check(S.focus == 1, "Up preserves the column");
+    }
+    has_titles = 1;
+    move_focus(0, -1);
+    check(S.zone == ZONE_RAIL, "Up enters an active carousel before the clock");
+    move_focus(0, -1);
+    check(S.zone == ZONE_TOP, "Up again reaches Control Center at the clock");
+    move_focus(0, 1);
+    has_titles = 0;
+    move_focus(0, -1);
+    check(S.zone == ZONE_TOP, "without titles, one Up reaches the clock");
+    enter_top(5);
+    S.columns = 4;
+    check(top_down_tile() == 3, "changing columns from Settings clamps the remembered dock column");
+
+    custom_sheet = S.sheet.open = 1;
+    S.sheet.n = 3;
+    ke.keysym.sym = SDLK_DOWN;
+    ke.repeat = 0;
+    on_key_down(&ke);
+    check(S.sheet.index == 0, "special sheet arrows precede ordinary list navigation");
+    check(!pointer_at(10, 10, 1) && pointer_at(100, 100, 0) && S.sheet.index == 0, "special sheet pointer probe leaves focus alone");
+    check(pointer_at(100, 100, 1) && S.sheet.index == 2, "special sheet click chooses a custom target");
+    custom_sheet = 0;
+
+    memset(&S, 0, sizeof S);
+    S.ok_down = S.last_input = SDL_GetTicks() | 1;
+    S.orbit_off = 1;
+    S.hold_ms = 1250;
+    int w_hold = next_wake_ms();
+    check(w_hold > 1200 && w_hold < 1260, "a longer OK hold also reschedules the idle wait");
+
+    S.ok_down = 0;
+    S.drawn_at = SDL_GetTicks();
+    S.trial_end = S.drawn_at + 12500;
+    int w_trial = next_wake_ms();
+    check(w_trial > 450 && w_trial <= 500, "Home trial wakes on the next change of displayed seconds");
+    S.trial_end = S.drawn_at + 350;
+    w_trial = next_wake_ms();
+    check(w_trial > 300 && w_trial <= 350, "Home trial wakes on expiry");
+    S.trial_end = (S.drawn_at - 2) | 1; /* tick zero means no timer, including during the first millisecond */
+    check(next_wake_ms() == 0, "an expired Home trial redraws immediately");
 
     /* next_wake_ms includes Recents empty auto-close, launch timeout, and respects orbit_off / onboarded */
     memset(&S, 0, sizeof S);

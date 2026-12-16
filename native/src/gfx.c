@@ -683,6 +683,24 @@ void text_note_wrap(const Font *f, float px, int max_w, int max_lines, int cut, 
     if (f && utf8 && *utf8 && max_w > 0 && max_lines > 0) note_place(f, px, max_w, max_lines, cut, utf8);
 }
 
+/* Only for labels that can shrink in their box. Check translations against
+ * the smallest allowed size, independent of how much space English needs. */
+Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h)
+{
+    int width = text_width(f, px, s);
+    while (px > minimum && width > limit - 6) {
+        int next = px * (limit - 6) / width;
+        px = next < minimum ? minimum : next;
+        width = text_width(f, px, s);
+    }
+    if (!note_held && f && s && *s) note_place(f, minimum, limit, 0, width > limit, s);
+    int held = note_held;
+    note_held = 1;
+    Tex *t = text_render(f, px, s, limit, w, h);
+    note_held = held;
+    return t;
+}
+
 Tex *text_render(Font *f, float px, const char *utf8, int max_w,
                  int *out_w, int *out_h)
 {

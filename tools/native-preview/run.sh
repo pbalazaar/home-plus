@@ -144,8 +144,8 @@ JS
     shot language-report "UODDDDRODDDRODDDDDUO" 7400
     exit 0 ;;
   remote) shot remote "UODDDDROO" 4800; exit 0 ;;
-  remote-default) shot remote-default "UODDDDROODO" 5600; exit 0 ;;
-  remote-startup) shot remote-startup "UODDDDROODDO" 5600; exit 0 ;;
+  remote-default) shot remote-default "UODDDDROODDDDDOO" 6700; exit 0 ;;
+  remote-startup) shot remote-startup "UODDDDROODO" 5600; exit 0 ;;
   remote-chooser) chooser HOMEPLUS_PREVIEW=1; shot remote-chooser "UODDDDROR" 4800; exit 0 ;;
   about) # Settings -> About: into it, down to the last row on show and to its last row, and its sheets (as in the full run, below)
     shot settings-about "UODDDDRODDDDDDD" 5200
@@ -303,25 +303,37 @@ rest no-apps ""
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin
 shot signin-plex "UODDDDRODDDDDODDDO" 6400
 service HOMEPLUS_PREVIEW=1
-# first run: a fresh install welcomes you, then asks about the Home button, Continue Watching (Stremio's
-# signed in; Jellyfin and Plex can be; Trakt's and TMDB's keys are pasted on a phone, from a QR code) and the app
-# tiles (Dark picked: the tiles behind change), and ends on a tip or two; with LG Input Hook, about the remote's
-# buttons too. An unelevated service with no Homebrew Channel (no luna-send here) shows that screen
-service HOMEPLUS_PREVIEW_FRESH=1 HOMEPLUS_KEYS_HOST=192.168.1.23
+# Access from Settings, and directly from the welcome screen. The Home check
+# is temporary, so isolate it from the subsequent fresh install.
+shot remote "UODDDDROO" 5000
+shot remote-guide "UODDDDROODDDDOD" 6500
+shot accessibility "UODDDDRODDDDO" 5600
+shot accessibility-presets "UODDDDRODDDDOOD" 6400
+shot accessibility-large "UODDDDRODDDDOODO....D" 7800
+node -e 'const p = require(process.argv[1]).prefs; if (p.accessibilityPreset !== "read" || p.columns !== 4 || !p.highContrast) process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
+shot accessibility-home "" 3500
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"showNames":true}'
+shot accessibility-names "" 3500
+service HOMEPLUS_PREVIEW_FRESH=1
 shot first-run-welcome "" 3000
+shot first-run-access "DDO" 3800
 shot first-run-home "O" 3300
-shot first-run-accounts "OO" 3600
-shot first-run-add-keys "OODDDDO" 4600
-shot first-run-tiles "OODDDDDODO" 4600
-shot first-run-done "OODDDDDODDDDO" 4900
-service HOMEPLUS_PREVIEW_FRESH=1 HOMEPLUS_INPUTHOOK_BINDS="$ASSETS/lginputhook/keybinds.json"
-shot first-run-keys "OO" 3600
+shot first-run-check "O.O" 4600
+service HOMEPLUS_PREVIEW_FRESH=1
+shot first-run-tiles "O.DO......RR" 5200
+shot first-run-done "O.DO......RRDO" 6200
+node -e 'const c = require(process.argv[1]); if (!c.onboarded || c.prefs.iconLook !== "clear") process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
 # Home Chooser installed beside Home+: it sets what the Home button opens, so the Remote page and the welcome's
 # Home question ask it for Home+ (and with no LG Input Hook here, the page says what would take the Settings and Input keys)
 chooser HOMEPLUS_PREVIEW=1
 shot remote-chooser "UODDDDROR" 4800
 chooser HOMEPLUS_PREVIEW_FRESH=1
 shot first-run-home-chooser "O" 3300
+shot first-run-chooser-skip "O.DO" 4300
+chooser HOMEPLUS_PREVIEW_FRESH=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true,"highContrast":true}'
+shot first-run-xl-welcome "" 3000
+shot first-run-xl-home "O" 3300
+shot first-run-xl-tiles "O.DO......RR" 5200
 service HOMEPLUS_PREVIEW_UNROOTED=1
 shot first-run-no-hbc "" 6000
 # the old Home+ (com.github.pmiraka.homeplus, Home+'s id up to 0.14.0) still installed: its service answers
