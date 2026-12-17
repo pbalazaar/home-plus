@@ -48,6 +48,12 @@ if (process.env.HOMEPLUS_PREVIEW_PREFS) {
   cfg.prefs = JSON.parse(process.env.HOMEPLUS_PREVIEW_PREFS);
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
+// HOMEPLUS_PREVIEW_INPUTS: Settings -> Display -> Inputs Row turned on, the row above the dock (Live TV and HDMI 2)
+if (process.env.HOMEPLUS_PREVIEW_INPUTS) {
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  cfg.prefs = Object.assign({ inputsRow: true }, cfg.prefs);
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+}
 // HOMEPLUS_PREVIEW_LANGUAGE: the language picked in Home+ (a tag; its file is in HOMEPLUS_LOCALES_DIR).
 // HOMEPLUS_PREVIEW_TV_LANGUAGE: the TV's own menu language ("de-DE"), which Automatic follows (below: tv.localeInfo)
 if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
@@ -543,6 +549,8 @@ global.__stubApps = process.env.HOMEPLUS_PREVIEW_NO_APPS ? [] : APPS.map(([id, t
   version: '1.0', folderPath: assets, icon: `${id}.png`, iconColor: COLORS[id] || '',
   removable: !BUILT_IN.includes(id), systemApp: BUILT_IN.includes(id)
 }));
+/* Live TV, as the C3 lists it: not for a launcher's list of apps (the inputs' row has it) */
+if (global.__stubApps.length) global.__stubApps.push({ id: 'com.webos.app.livetv', title: 'Live TV', visible: false, folderPath: assets, systemApp: true });
 // Test-only fake web LG Home and mount commands; never mount on the host.
 if (process.env.HOMEPLUS_PREVIEW_REDIRECT) {
   const folder = path.join(assets, 'lg-home');

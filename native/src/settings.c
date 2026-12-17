@@ -105,7 +105,7 @@ int settings_steps(Action act)
     case ACT_HOME_TOGGLE: case ACT_HOME_MODE: case ACT_DEFAULT_HOME: case ACT_STARTUP: case ACT_SETTINGS_KEY: case ACT_INPUT_KEY:
     case ACT_DIM: case ACT_OFF: case ACT_ORBIT: case ACT_CALM: case ACT_SHELF: case ACT_SHELF_DETAILS: case ACT_ARTLESS:
     case ACT_UPDATE_AUTO: case ACT_SOUNDS: case ACT_CLOCK: case ACT_REDUCE_MOTION: case ACT_REDUCE_TRANSPARENCY: case ACT_CC_BLUR_VIDEO:
-    case ACT_ACCESS_STEP:
+    case ACT_ACCESS_STEP: case ACT_INPUTS_ROW:
         return 1;
     default:
         return 0;
@@ -207,6 +207,7 @@ void settings_page(int page, int index)
         if (S.wall_path[0] && S.tmdb_configured)
             row(T("Apps Without Artwork"), S.artless_trending ? T("Trending Now") : T("Wallpaper"), ACT_ARTLESS, 0, 0,
                 T("Your wallpaper, or what\xE2\x80\x99s trending now from TMDB."));
+        row(T("Inputs Row"), S.inputs_off ? T("Off") : T("On"), ACT_INPUTS_ROW, 0, 0, T("Live TV and the inputs in use, above your apps."));
         break;
     case PAGE_ICONS: {
         static const char *const about[] = { TN("Each app\xE2\x80\x99s own colours."), TN("Each logo on a dark tile."),

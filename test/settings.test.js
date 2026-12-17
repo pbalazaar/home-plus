@@ -94,6 +94,10 @@ test('settings: what\'s on by default says so, and turns off', async () => {
   assert.equal((await row('general', 'clock')).value, '12-Hour');
   await settings.act('clock', 1);
   assert.equal((await row('general', 'clock')).value, '24-Hour');
+  assert.equal((await row('display', 'inputsRow')).value, 'Off', 'the inputs\' row is off until asked for');
+  await settings.act('inputsRow', 1);
+  assert.equal(store.get().prefs.inputsRow, true);
+  assert.equal((await row('display', 'inputsRow')).value, 'On');
   for (const id of ['reduceMotion', 'reduceTransparency']) {
     assert.equal((await row('accessibility', id)).value, 'Off', 'quick toggle stays available over video');
     await settings.act(id, 1);
@@ -135,7 +139,8 @@ test('settings: Top Shelf Details goes off, compact, full, both ways', async () 
 
 test('settings: Wallpaper opens Home+ on its page, and Apps Without Artwork is there only with a picture and a TMDB key', async () => {
   const ids = async (o) => (await setup(o).page('display')).rows.map((r) => r.id);
-  const usual = ['dimAfter', 'offAfter', 'pixelShift', 'calmColours', 'topShelf', 'topShelfDetails', 'wallpaper'];
+  const usual = ['dimAfter', 'offAfter', 'pixelShift', 'calmColours', 'topShelf', 'topShelfDetails', 'wallpaper', 'inputsRow'];
+  const chooser = usual.slice(0, -1).concat('appsWithoutArtwork', 'inputsRow'); /* (the Inputs Row last) */
   const tmdb = { tmdb: { configured: true } };
   assert.deepEqual(await ids(), usual);
   assert.deepEqual(await ids({ wallpaper: true }), usual, 'no TMDB key: nothing would be trending');
@@ -144,7 +149,7 @@ test('settings: Wallpaper opens Home+ on its page, and Apps Without Artwork is t
   const none = await setup().row('display', 'wallpaper');
   assert.deepEqual([none.kind, none.value, none.page], ['home', 'Off', 'display'], 'its QR code needs Home+\'s own screen');
   const { settings, store, page, row } = setup({ wallpaper: true, accounts: tmdb });
-  assert.deepEqual((await page('display')).rows.map((r) => r.id), usual.concat('appsWithoutArtwork'));
+  assert.deepEqual((await page('display')).rows.map((r) => r.id), chooser);
   assert.equal((await row('display', 'wallpaper')).value, 'On');
   assert.equal((await row('display', 'appsWithoutArtwork')).value, 'Wallpaper', 'the picture, until Settings says otherwise');
   await settings.act('appsWithoutArtwork', 1);

@@ -94,7 +94,9 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     ].concat(wall && tmdb ? [
       step('appsWithoutArtwork', tr('Apps Without Artwork'), trending ? tr('Trending Now') : tr('Wallpaper'), tr('Your wallpaper, or what’s trending now from TMDB.'),
         () => setPrefs({ appsWithoutArtwork: trending ? 'wallpaper' : 'trending' }))
-    ] : []) };
+    ] : []).concat([
+      onOff('inputsRow', tr('Inputs Row'), p.inputsRow === true, tr('Live TV and the inputs in use, above your apps.'), 'inputsRow')
+    ]) };
   }
 
   function tiles(p) {

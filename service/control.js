@@ -98,10 +98,10 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
   const sleepStep = (left) => (left > 0 ? SLEEP.find((m) => m !== 'off' && left <= Number(m)) || '240' : 'off');
 
   // the inputs: Live TV, then LG's names for the HDMI ports (a CEC device's, like
-  // "HW-Q990F") and what's behind them ("PS5")
-  async function inputs() {
+  // "HW-Q990F") and what's behind them ("PS5"). listed: the app list, when the caller is asking for it anyway
+  async function inputs(listed) {
     const [r, apps] = await Promise.all([luna('luna://com.webos.service.eim/getAllInputStatus', {}),
-      luna('luna://com.webos.applicationManager/listApps', {})]);
+      listed || luna('luna://com.webos.applicationManager/listApps', {})]);
     const live = ((apps && apps.apps) || []).some((a) => a.id === 'com.webos.app.livetv');
     return {
       list: (live ? [{ appId: 'com.webos.app.livetv', label: tr('Live TV'), device: '', plugged: true }] : []).concat(
@@ -315,5 +315,5 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
     }
   }
 
-  return { state, act, layout, clean };
+  return { state, act, layout, clean, inputs };
 };

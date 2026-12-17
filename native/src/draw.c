@@ -427,6 +427,7 @@ static void draw_scene(int backdrop)
         r_image(S.chevron, cx, cy + 2, cs, cs, 0, 0, 0, (Uint8)(ca * 0.35f), 0); /* a soft shadow, for bright pictures */
         r_image(S.chevron, cx, cy, cs, cs, 255, 255, 255, (Uint8)(ca * 0.7f), 0);
     }
+    draw_inputs(dock_a * (1 - smooth01(0, 0.4f, S.scrolled)), backdrop); /* the inputs' row, above the dock */
     int dimmed = !backdrop && S.dim > 0.004f, top = S.zone == ZONE_TOP;
     if (!(dimmed && top)) draw_clock((Uint8)(255 * (1 - S.scrolled)), backdrop);
     if (apps_loading()) /* the apps are on their way: placeholders in the dock */

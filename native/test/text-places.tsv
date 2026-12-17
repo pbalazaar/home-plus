@@ -184,6 +184,7 @@ Inter-Medium.ttf	31	600	Input
 Inter-SemiBold.ttf	24	292	Input
 Inter-Medium.ttf	31	600	Input Button
 Inter-SemiBold.ttf	24	348	Inputs
+Inter-Medium.ttf	31	600	Inputs Row
 Inter-Medium.ttf	26	900x8	Its Continue Watching leaves the Top Shelf until you sign in again.
 Inter-Medium.ttf	26	900x8	Its titles still play from where you left off.\nPlay From Beginning asks to pair again.
 Inter-Medium.ttf	31	600	Keep English
@@ -215,6 +216,10 @@ Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens YouTube
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens this title in Netflix
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens this video in YouTube
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK plays  ·  Hold OK for options
+Inter-Medium.ttf	24	300	Live TV
+Inter-SemiBold.ttf	20	420	Live TV
+Inter-SemiBold.ttf	26	420	Live TV
+Inter-Medium.ttf	24	760	Live TV and the inputs in use, above your apps.
 Inter-Medium.ttf	26	1060	Looking after the screen while Home+ is on it.
 Inter-Medium.ttf	26	900x6	MIT licence · github.com/pbalazaar/home-plus
 Inter-Medium.ttf	31	600	Motion
@@ -341,6 +346,8 @@ Inter-Medium.ttf	40	600	Skip Setup
 Inter-SemiBold.ttf	24	502	Skip Setup
 Inter-SemiBold.ttf	24	690	Skip Setup
 Inter-Medium.ttf	20	142	Sound Mode
+Inter-SemiBold.ttf	20	420	Soundbar
+Inter-SemiBold.ttf	26	420	Soundbar
 Inter-Medium.ttf	31	600	Sounds
 Inter-Medium.ttf	24	300	Sports
 Inter-Medium.ttf	24	232	Standard

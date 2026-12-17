@@ -124,6 +124,14 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   first frame back moves every animation to its end (`S.settle`). Then it comes into focus over `BACK_MS` (700 ms,
   `back_in()`, `draw.c`): the scene's blurred, dimmed backdrop over it clears, easing out gently (not with Reduce
   Motion: it's there at once).
+  The inputs' row (`inputs.c`, `ZONE_INPUTS`; Settings → Display & OLED → Inputs Row, prefs `inputsRow`, off unless
+  `true`): Live TV and the inputs with something plugged in, as glass capsules between the Top Shelf and the dock.
+  The service lists them first in `/api/apps` (`input: true`, `device`, `active`, `listed`; from the Control Center's
+  `inputs()`, eim's `getAllInputStatus`), the launcher keeps them out of the grid while the row is on (an HDMI input
+  webOS lists, `listed`, is a tile again while it's off; Live TV, `visible: false` on the C3, never is). Up from the
+  top row goes to the capsule above, Up again to the Top Shelf's carousel (or the clock), Down back; OK opens the
+  input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). Preview:
+  `HOMEPLUS_PREVIEW_SCENE=inputs` (`HOMEPLUS_PREVIEW_INPUTS` turns it on).
   Settings is two panes (`settings.c`, drawn by `draw_split()` in `sheet.c`): `CATS[]` is the sidebar (a page, a line
   about it, a glyph), `PAGE_MAIN` means the sidebar has focus and its pane shows that section's rows; rows have a
   description, and those in `settings_steps()` change with Left/Right (`settings_keydown()`, `arg` -1 steps back).

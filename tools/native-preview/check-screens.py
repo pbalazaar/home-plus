@@ -103,8 +103,9 @@ for name in scenes:
             problems.append(f'{name}: Settings isn\'t open on its Wallpaper row ({sum(diff[17:]) / sum(diff):.1%} of the rows differ from wallpaper-row)')
     if name == 'wallpaper-saved':
         # a phone sent the picture while its QR code was on show: the sheet has gone (where the code's white card
-        # was, Settings' rows on their dark glass)
-        card = img.convert('L').crop((840, 452, 1080, 692)).histogram()
+        # was, Settings' rows on their dark glass). Only the card's top: with the Inputs Row below it, the list scrolls
+        # and the Wallpaper row in focus, white, is under the card's lower part
+        card = img.convert('L').crop((840, 452, 1080, 595)).histogram()
         if sum(card[200:]) / sum(card) > 0.2:
             problems.append(f'{name}: the QR code is still on show after the picture came')
     if name in ('wallpaper', 'wallpaper-artless', 'wallpaper-trending'):

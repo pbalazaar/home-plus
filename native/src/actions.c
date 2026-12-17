@@ -423,6 +423,13 @@ void run_action(Action act, int arg, const char *id)
         net_post("/api/prefs", S.orbit_off ? "{\"pixelShift\":false}" : "{\"pixelShift\":true}", 0);
         settings_again();
         break;
+    case ACT_INPUTS_ROW: /* Live TV and the inputs in use, above the dock (inputs.c) */
+        S.inputs_off = !S.inputs_off;
+        net_post("/api/prefs", S.inputs_off ? "{\"inputsRow\":false}" : "{\"inputsRow\":true}", 0);
+        inputs_rebuild();
+        rebuild_items(); /* (an HDMI input is a tile again while the row is off) */
+        settings_again();
+        break;
     case ACT_CALM: /* covers are made from the icons: fetch them again to remake them */
         S.vivid_covers = !S.vivid_covers;
         net_post("/api/prefs", S.vivid_covers ? "{\"calmColours\":false}" : "{\"calmColours\":true}", 0);

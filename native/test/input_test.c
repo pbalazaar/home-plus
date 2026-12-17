@@ -63,6 +63,16 @@ static int has_titles;
 int rail_active(void) { return has_titles; }
 void rail_focus(int i) { (void)i; }
 void log_remote(const char *fmt, ...) { (void)fmt; }
+/* the inputs' row (inputs.c): capsules 200 px wide from the dock's left, as many as S.ninputs */
+int input_rect(int i, float *x, float *y, float *w, float *h)
+{
+    if (i < 0 || i >= S.ninputs) return 0;
+    *x = LEFT + i * 220, *y = INPUTS_Y, *w = 200, *h = INPUTS_H;
+    return 1;
+}
+int input_nearest(float cx) { int i = (int)((cx - LEFT) / 220); return i < 0 ? 0 : i >= S.ninputs ? S.ninputs - 1 : i; }
+int input_at(int mx, int my) { (void)mx; (void)my; return -1; }
+int input_last_shown(void) { return S.ninputs - 1; }
 
 #ifdef INPUT_WEBOS_CURSOR
 static int visible = 1;
@@ -266,6 +276,26 @@ int main(void)
     has_titles = 0;
     move_focus(0, -1);
     check(S.zone == ZONE_TOP, "without titles, one Up reaches the clock");
+    /* the inputs' row (Settings -> Display & OLED -> Inputs Row): between the dock and the carousel */
+    move_focus(0, 1);
+    S.zone = ZONE_GRID;
+    S.ninputs = 2;
+    S.focus = 0;
+    has_titles = 1;
+    move_focus(0, -1);
+    check(S.zone == ZONE_INPUTS && S.input_index == 0, "with the inputs' row, Up from the dock lands on the capsule above");
+    move_focus(1, 0);
+    check(S.input_index == 1, "Right steps along the row");
+    move_focus(1, 0);
+    check(S.input_index == 1, "and stops at its end");
+    move_focus(0, -1);
+    check(S.zone == ZONE_RAIL, "Up from the row enters the carousel");
+    move_focus(0, 1);
+    check(S.zone == ZONE_INPUTS, "Down from the carousel comes back to the row");
+    move_focus(0, 1);
+    check(S.zone == ZONE_GRID && S.focus == 0, "Down again returns to the app it came from");
+    S.ninputs = 0;
+    has_titles = 0;
     enter_top(5);
     S.columns = 4;
     check(top_down_tile() == 3, "changing columns from Settings clamps the remembered dock column");
