@@ -175,8 +175,9 @@ test('qml sizes: the editing hints say the same in both', () => {
 /* Large Text (Settings -> Accessibility) grows the Control Center's words, Recents' and a toast's by a step for each
  * size: the launcher's steps (CC_BIG, HINT_BIG, LIST_BIG in home.h) are the overlay's, on the same sizes. */
 test('qml sizes: Large Text grows the Control Center\'s and Recents\' words by the same steps in both', () => {
-  const step = (name) => {
-    const m = new RegExp(`^#define ${name.replace(/[()]/g, '\\$&')} \\(.* \\+ (\\d+) \\* S\\.large_text\\)$`, 'm').exec(C);
+  const step = (name) => { /* from its line: #define NAME (<a size> + <the step> * S.large_text) */
+    const line = C.split('\n').find((l) => l.startsWith(`#define ${name} (`)) || '';
+    const m = / \+ (\d+) \* S\.large_text\)\s*$/.exec(line);
     assert.ok(m, `the launcher defines ${name} as a size and a step for each size of text`);
     return Number(m[1]);
   };
