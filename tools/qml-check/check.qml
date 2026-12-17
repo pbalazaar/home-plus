@@ -690,7 +690,33 @@ Item {
                        "sent the remote guide target to the launcher");
             });
             break;
-        case 111:
+        case 111: // Reduce Motion again: Up on a card closes that app. Its card is gone at once (the fly takes no time),
+            // and the app asked to close was the next one's, or none for the last card
+            var calm = JSON.parse(JSON.stringify(sample));
+            calm.reduceMotion = true;
+            relaunch({ state: calm });
+            break;
+        case 112:
+            v.openRecents();
+            break;
+        case 113:
+            expect(v.still && !!r && r.count === 3 && r.index === 1, "Recents under Reduce Motion, on Stremio: " + (r ? r.count + ", " + r.index : "none"));
+            if (!r) return finish();
+            r.move(0, -1); // Up closes Stremio, the one in the middle
+            expect(r.count === 2 && r.index === 1, "its card is gone at once: " + r.count + ", " + r.index);
+            break;
+        case 114: // (a step later: two requests sent together may reach the mock in either order)
+            r.move(0, -1); // and HDMI 1, now the last
+            expect(r.count === 1 && r.index === 0, "and the last one's: " + r.count + ", " + r.index);
+            break;
+        case 115:
+            log(function (got) {
+                var closes = got.filter(function (g) { return g.url === "/api/close" && !g.body.all; }).slice(-2);
+                expect(closes.length === 2 && closes[0].body.id === "stremio" && closes[1].body.id === "hdmi1",
+                       "with Reduce Motion, Up closes the app it was on: " + JSON.stringify(closes.map(function (g) { return g.body; })));
+            });
+            break;
+        case 116:
             finish();
             break;
         }
