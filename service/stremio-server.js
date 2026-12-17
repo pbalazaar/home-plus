@@ -16,6 +16,8 @@ const GRACE_MS = Number(process.env.HOMEPLUS_STREMIO_GRACE_MS) || 10000;
 
 module.exports = function createStremioServer({ luna, log, kill = process.kill }) {
   let timer = null;
+  let heard = 0; /* how often Stremio has been heard from (a life event, a check asked for): a check from before the
+                  * last time is over, even one that's waiting for SAM's answer */
 
   /* the server's processes: Node with the service's id for its title (its command line). A process's
    * name (comm: Node sets it to the title's first 15 characters) is read first, and the command line only
@@ -43,8 +45,10 @@ module.exports = function createStremioServer({ luna, log, kill = process.kill }
   }
 
   async function stop(why) {
+    const asked = heard;
     timer = null;
     if ((await stremioRunning()) !== false) return;
+    if (heard !== asked) return; /* Stremio was heard from while SAM answered (opening again): that answer is from before */
     for (const pid of pids()) {
       try {
         kill(pid, 'SIGTERM');
@@ -56,6 +60,7 @@ module.exports = function createStremioServer({ luna, log, kill = process.kill }
   }
 
   const later = (why) => {
+    heard++;
     clearTimeout(timer);
     timer = setTimeout(() => stop(why).catch((e) => log('stremio: server check failed', e.message)), GRACE_MS);
   };
@@ -64,6 +69,7 @@ module.exports = function createStremioServer({ luna, log, kill = process.kill }
     /* an app life event (getAppLifeEvents): Stremio closed, or is on its way again */
     onLife(appId, event) {
       if (appId !== APP) return;
+      heard++;
       clearTimeout(timer);
       timer = null;
       if (event === 'close' || event === 'stop') later('Stremio closed');

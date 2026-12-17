@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const remove = require('../service/remove');
 const { mockServer, configStore, quiet, last, freshRequire, until } = require('./helpers');
+const { gate } = require('./held');
 
 /* A stand-in TMDB: a few streaming services, their popular titles, trending, logos and keys. */
 const PROVIDERS = [
@@ -29,8 +30,10 @@ const titles = (provider, kind, n = 4) => Array.from({ length: n }, (_, i) => ({
 }));
 
 let tmdbServer, down = false, genreDown = false, findHang = false, genreHang = false, logoHang = false, availabilityDown = false;
+let held = null; /* (held.js: where an answer waits) */
 test.before(async () => {
-  tmdbServer = await mockServer((req, url) => {
+  tmdbServer = await mockServer(async (req, url) => {
+    if (held) await held.at(url.pathname);
     if (down) return { status: 500, json: {} };
     const auth = req.headers.authorization === 'Bearer good.read.token' || url.searchParams.get('api_key') === 'goodkey';
     if (url.pathname === '/3/configuration') return auth ? { json: { images: {} } } : { status: 401, json: {} };
@@ -119,7 +122,7 @@ test.before(async () => {
   process.env.HOMEPLUS_TMDB_IMAGES = `${tmdbServer.base}/img`;
 });
 test.after(() => tmdbServer.close());
-test.beforeEach(() => { down = genreDown = findHang = genreHang = logoHang = availabilityDown = false; });
+test.beforeEach(() => { down = genreDown = findHang = genreHang = logoHang = availabilityDown = false; held = null; });
 
 function makeTmdb(cfg = { tmdbKey: 'goodkey' }) {
   const store = configStore(cfg);
@@ -330,6 +333,20 @@ test('tmdb: a key is checked before it\'s kept; "" removes it', async () => {
   assert.equal(store.get().tmdbKey, 'goodkey');
   assert.equal((await tmdb.setKey('')).configured, false);
   assert.equal(store.get().tmdbKey, undefined);
+});
+
+test('tmdb: what\'s saved while TMDB checks a key is still there once the key is kept', async () => {
+  const { tmdb, store } = makeTmdb({ prefs: { sounds: true }, tmdbRegion: 'US' });
+  held = gate('/3/configuration');
+  const saving = tmdb.setKey('goodkey');
+  await held.reached; /* TMDB is being asked about the key */
+  const cfg = store.readConfig();
+  cfg.prefs.sounds = false; /* a setting changed on the TV meanwhile */
+  store.writeConfig(cfg);
+  tmdb.setRegion('AL'); /* and TMDB's own region */
+  held.open();
+  assert.equal((await saving).configured, true);
+  assert.deepEqual(store.get(), { prefs: { sounds: false }, tmdbRegion: 'AL', tmdbKey: 'goodkey' });
 });
 
 test('tmdb: a Read Access Token is sent as a Bearer token', async () => {

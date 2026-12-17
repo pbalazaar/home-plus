@@ -23,7 +23,7 @@ const REGISTER_MS = 4000; // how long a server that takes the call but doesn't a
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 module.exports = function createJellyfin({ readConfig, writeConfig, log, version }) {
-  let pending = null; // { code, secret, url, name, expires_at }
+  let pending = null; // { code, secret, url, name, expires_at, finishing: approved, its sign-in under way (it doesn't run out meanwhile) }
   let error = '';
   let notFound = false;
   let pollTimer = null;
@@ -44,7 +44,7 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
   const { account, auth, call, deviceId, get, items, known } = server;
 
   function status() {
-    if (pending && Date.now() > pending.expires_at) pending = null;
+    if (pending && !pending.finishing && Date.now() > pending.expires_at) pending = null;
     return Object.assign(server.status(), {
       pending: pending ? { code: pending.code, server: pending.name } : null,
       notFound,
@@ -52,10 +52,13 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
     });
   }
 
-  async function finish(url, name, secret) {
-    const r = await requestJSON('POST', `${url}/Users/AuthenticateWithQuickConnect`, { headers: auth(), body: { Secret: secret } });
+  // Signs in with a code (p) that was approved. If it isn't the code on show any more by the time the server has
+  // answered (signed out, or another code asked for), nothing is kept.
+  async function finish(p) {
+    const r = await requestJSON('POST', `${p.url}/Users/AuthenticateWithQuickConnect`, { headers: auth(), body: { Secret: p.secret } });
+    if (pending !== p) return;
     if (r.status !== 200 || !r.json || !r.json.AccessToken) throw new Error(`sign-in failed (${r.status})`);
-    server.remember({ url, name, userId: r.json.User && r.json.User.Id, user: r.json.User && r.json.User.Name, token: r.json.AccessToken });
+    server.remember({ url: p.url, name: p.name, userId: r.json.User && r.json.User.Id, user: r.json.User && r.json.User.Name, token: r.json.AccessToken });
   }
 
   // Finds the server, asks it for a Quick Connect code, then waits for approval.
@@ -83,17 +86,22 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
       error = tr('%s didn\'t start Quick Connect (%d).', at.name, r.status);
       return status();
     }
-    pending = { code: r.json.Code, secret: r.json.Secret, url: at.url, name: at.name, expires_at: Date.now() + 10 * 60 * 1000 };
+    const p = pending = { code: r.json.Code, secret: r.json.Secret, url: at.url, name: at.name, expires_at: Date.now() + 10 * 60 * 1000 };
     log('jellyfin: Quick Connect code issued by', at.name);
     clearTimeout(pollTimer);
+    /* Asks about this code, p, while it's the one on show: after anything awaited, a sign-out or another code asked
+     * for meanwhile ends it there, with nothing kept and nothing asked again. */
     const poll = async () => {
-      const p = pending;
-      if (!p || Date.now() > p.expires_at) { pending = null; return; }
+      if (pending !== p) return;
+      if (Date.now() > p.expires_at) { pending = null; return; }
       try {
         const c = await requestJSON('GET', `${p.url}/QuickConnect/Connect?secret=${encodeURIComponent(p.secret)}`, { headers: auth() });
+        if (pending !== p) return;
         if (c.status === 200 && c.json && c.json.Authenticated) {
-          await finish(p.url, p.name, p.secret);
-          pending = null;
+          p.finishing = true; /* (approved: one that ran out while the server signs it in would look like one signed out of) */
+          try { await finish(p); }
+          finally { p.finishing = false; }
+          if (pending === p) pending = null;
           return;
         }
         if (c.status === 404) { /* the server forgot the request: start over */
@@ -104,7 +112,7 @@ module.exports = function createJellyfin({ readConfig, writeConfig, log, version
       } catch (e) {
         log('jellyfin: poll error', e.message);
       }
-      pollTimer = setTimeout(poll, 3000);
+      if (pending === p) pollTimer = setTimeout(poll, 3000);
     };
     pollTimer = setTimeout(poll, 3000);
     return status();

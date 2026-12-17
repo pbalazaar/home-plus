@@ -56,6 +56,7 @@ function request(method, path, { body, clientId, token } = {}) {
 module.exports = function createTrakt({ readConfig, writeConfig, log }) {
   let pending = null; // { user_code, verification_url, expires_at }
   let pollTimer = null;
+  let signIn = 0; /* which sign-in it is: what Trakt says to the one before (new tokens, a list, "that token's no good") isn't kept */
   let cache = { at: 0, items: null };
 
   function creds() {
@@ -80,7 +81,9 @@ module.exports = function createTrakt({ readConfig, writeConfig, log }) {
     const body = { refresh_token: cfg.traktRefresh, client_id: clientId,
       redirect_uri: secret ? OOB : LOCALHOST, grant_type: 'refresh_token' };
     if (secret) body.client_secret = secret;
+    const was = signIn;
     const r = await request('POST', '/oauth/token', { body });
+    if (signIn !== was) return readConfig().traktAccess || null; /* signed out (or in again) while Trakt answered: not kept */
     if (r.status === 200 && r.json && r.json.access_token) {
       saveTokens(r.json);
       log('trakt: token refreshed');
@@ -114,16 +117,21 @@ module.exports = function createTrakt({ readConfig, writeConfig, log }) {
     const r = await request('POST', '/oauth/device/code', { body: { client_id: clientId } });
     if (r.status !== 200 || !r.json) throw new Error(`Trakt device code failed (${r.status})`);
     const d = r.json;
-    pending = { user_code: d.user_code, verification_url: d.verification_url, expires_at: Date.now() + d.expires_in * 1000 };
+    const p = pending = { user_code: d.user_code, verification_url: d.verification_url, expires_at: Date.now() + d.expires_in * 1000 };
     log('trakt: device code issued', d.user_code);
     clearTimeout(pollTimer);
+    /* Asks about this code, p, while it's the one on show: after anything awaited, a sign-out or another code asked
+     * for meanwhile ends it there, with nothing kept and nothing asked again. */
     const poll = async () => {
-      if (!pending || Date.now() > pending.expires_at) { pending = null; return; }
+      if (pending !== p) return;
+      if (Date.now() > p.expires_at) { pending = null; return; }
       try {
         const body = { code: d.device_code, client_id: clientId };
         if (secret) body.client_secret = secret;
         const t = await request('POST', '/oauth/device/token', { body });
+        if (pending !== p) return;
         if (t.status === 200 && t.json && t.json.access_token) {
+          signIn++;
           saveTokens(t.json);
           pending = null;
           log('trakt: connected');
@@ -137,7 +145,7 @@ module.exports = function createTrakt({ readConfig, writeConfig, log }) {
       } catch (e) {
         log('trakt: poll error', e.message);
       }
-      pollTimer = setTimeout(poll, (d.interval || 5) * 1000); // 400 = still waiting, 429 = slow down
+      if (pending === p) pollTimer = setTimeout(poll, (d.interval || 5) * 1000); // 400 = still waiting, 429 = slow down
     };
     pollTimer = setTimeout(poll, (d.interval || 5) * 1000);
     return status();
@@ -149,6 +157,7 @@ module.exports = function createTrakt({ readConfig, writeConfig, log }) {
     delete cfg.traktRefresh;
     delete cfg.traktExpires;
     writeConfig(cfg);
+    signIn++;
     clearTimeout(pollTimer);
     pollTimer = null;
     pending = null;
@@ -201,10 +210,11 @@ module.exports = function createTrakt({ readConfig, writeConfig, log }) {
   }
 
   async function fetchPlayback() {
-    const { clientId } = creds();
+    const { clientId } = creds(), was = signIn;
     const t = await token();
     if (!clientId || !t) return [];
     const r = await request('GET', '/sync/playback?extended=full&limit=20', { clientId, token: t });
+    if (signIn !== was) return []; /* signed out (or in again) while Trakt answered: what it said isn't kept */
     if (r.status === 401) {
       log('trakt: token rejected; sign in again');
       disconnect();

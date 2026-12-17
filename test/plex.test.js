@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mockServer, configStore, quiet, until, freshRequire } = require('./helpers');
+const { mockServer, configStore, quiet, sleep, until, freshRequire } = require('./helpers');
+const { gate, quickPolls, clock } = require('./held');
 
 const EPISODE = { ratingKey: '101', type: 'episode', title: 'North Wind', grandparentTitle: 'Glass City', parentIndex: 3, index: 2,
   viewOffset: 15 * 60000, duration: 45 * 60000, thumb: '/library/metadata/101/thumb', grandparentArt: '/library/metadata/100/art',
@@ -18,8 +19,9 @@ test.before(async () => {
   const dead = await mockServer(() => null);
   deadUrl = dead.base;
   await dead.close(); /* nothing answers there: an address that doesn't work from this TV */
-  server = await mockServer((req, url) => {
+  server = await mockServer(async (req, url) => {
     const p = url.pathname;
+    if (mode.held) await mode.held.at(p); /* (held.js: its answer waits there) */
     if (p === '/api/v2/pins' && req.method === 'POST') return { status: 201, json: { id: 42, code: 'ABCD', qr: `${server.base}/qr.png`, expiresIn: 900 } };
     if (p === '/api/v2/pins/42') return { json: { authToken: mode.approved ? 'acct' : null } };
     if (p === '/api/v2/resources') {
@@ -119,4 +121,82 @@ test('plex: server discovery rejects loopback URIs to prevent SSRF and token lea
   } finally {
     delete process.env.HOMEPLUS_PLEX_STRICT;
   }
+});
+
+/* A sign-in that was signed out of while Plex was still answering stays signed out: once on each thing it's asked
+ * (was the code approved? which servers? who is it?). */
+for (const [asked, path] of [['whether the code was approved', '/api/v2/pins/42'], ['for its servers', '/api/v2/resources'], ['whose account it is', '/api/v2/user']]) {
+  test(`plex: signed out while Plex is asked ${asked}, it stays signed out`, async (t) => {
+    quickPolls(t);
+    mode.approved = true;
+    mode.held = gate(path);
+    const { plex, store } = makePlex({ plexClient: 'client1' });
+    assert.equal((await plex.startLink()).pending.code, 'ABCD');
+    await mode.held.reached;
+    assert.equal(plex.disconnect().pending, null, 'the code is gone');
+    const from = server.hits.length;
+    mode.held.open();
+    /* (given its servers, Home+ tries their addresses before it looks at the sign-in again, and one that doesn't
+     * answer takes a second or two to say so on Windows: wait for the one that does) */
+    if (path === '/api/v2/resources') await until(() => server.hits.slice(from).some((h) => h.path === '/mine/identity'), 8000, 'the server that answers');
+    await sleep(200);
+    assert.equal(plex.status().connected, false);
+    assert.equal(store.get().plex, undefined, 'nothing of it was kept');
+    const hits = server.hits.length;
+    await sleep(100);
+    assert.equal(server.hits.length, hits, 'and the code isn\'t asked about again');
+  });
+}
+
+test('plex: the code stays on show while the sign-in is finished, then it\'s connected', async (t) => {
+  quickPolls(t);
+  mode.approved = true;
+  mode.held = gate('/api/v2/resources');
+  const { plex } = makePlex({ plexClient: 'client1' });
+  await plex.startLink();
+  await mode.held.reached; /* approved, and Plex is being asked for the servers */
+  const st = plex.status();
+  assert.equal(st.connected, false);
+  assert.equal(st.pending && st.pending.code, 'ABCD', 'not yet connected, and not without a code either: the launcher reads that as "the code expired"');
+  mode.held.open();
+  await until(() => plex.status().connected, 8000, 'the sign-in'); /* (a dead address takes a second or two on Windows) */
+  assert.equal(plex.status().pending, null);
+});
+
+test('plex: a code approved in its last seconds still signs in, though it runs out meanwhile', async (t) => {
+  quickPolls(t);
+  const time = clock(t);
+  mode.approved = true;
+  mode.held = gate('/api/v2/resources');
+  const { plex } = makePlex({ plexClient: 'client1' });
+  await plex.startLink();
+  await mode.held.reached; /* approved, and Plex is being asked for the servers */
+  time.ahead(16 * 60 * 1000); /* ...which takes until after the code's 15 minutes */
+  assert.equal(plex.status().pending.code, 'ABCD', 'a look meanwhile (the launcher\'s, every 3 s) doesn\'t end it');
+  mode.held.open();
+  await until(() => plex.status().connected, 8000, 'the sign-in');
+});
+
+test('plex: a list that arrives after signing out isn\'t kept, nor shown', async () => {
+  const { plex } = makePlex(signedIn());
+  mode.held = gate('/mine/hubs/continueWatching');
+  const list = plex.items();
+  await mode.held.reached; /* the server is still answering */
+  plex.disconnect();
+  mode.held.open();
+  assert.deepEqual(await list, []);
+  assert.deepEqual(await plex.items(), [], 'signed out: nothing of that account\'s is shown');
+});
+
+test('plex: a token refused after signing in again doesn\'t sign the new sign-in out', async () => {
+  const { plex, store } = makePlex(signedIn());
+  mode.held = gate('/mine/hubs/continueWatching');
+  mode.expired = true; /* (the server will say the token is no good) */
+  const list = plex.items();
+  await mode.held.reached;
+  const again = Object.assign({}, signedIn().plex, { serverToken: 'srv2', user: 'bea' });
+  store.writeConfig(Object.assign({}, store.get(), { plex: again })); /* signed in again meanwhile, as another */
+  mode.held.open();
+  assert.deepEqual(await list, []);
+  assert.deepEqual(store.get().plex, again, 'the answer was about the sign-in before');
 });

@@ -21,6 +21,12 @@ const QUERY = 'limit=16&mediaTypes=Video&enableImageTypes=Primary,Backdrop,Thumb
 module.exports = function createMediaServer({ id, name, api, resumeRoutes, forgotten = () => {}, readConfig, writeConfig, log, version }) {
   let cache = { at: 0, items: null };
 
+  // is a, an account read before something was awaited, still the one signed in? (not after a sign-out, or another sign-in)
+  function current(a) {
+    const now = account();
+    return !!now && now.token === a.token && now.url === a.url;
+  }
+
   function account() {
     return readConfig()[id] || null; // { url, name, userId, user, token }
   }
@@ -176,8 +182,10 @@ module.exports = function createMediaServer({ id, name, api, resumeRoutes, forgo
   async function call(method, a, path, timeout) {
     const r = await requestJSON(method, a.url + api + path, { headers: auth(a.token), timeout });
     if (r.status === 401) {
-      log(`${id}: token rejected; sign in again`);
-      forget();
+      if (current(a)) { /* (not the token of a sign-in that's over: the one there is now stays) */
+        log(`${id}: token rejected; sign in again`);
+        forget();
+      }
       return null;
     }
     return r;
@@ -215,6 +223,7 @@ module.exports = function createMediaServer({ id, name, api, resumeRoutes, forgo
     for (const it of (next.status === 200 && next.json && next.json.Items) || []) {
       if (!seen.has(it.Id)) list.push(toItem(a, it));
     }
+    if (!current(a)) return []; /* signed out (or in as another) while the server answered: that list isn't kept */
     cache = { at: Date.now(), items: list.slice(0, 16) };
     return cache.items;
   }

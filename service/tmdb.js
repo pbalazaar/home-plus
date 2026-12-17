@@ -423,15 +423,14 @@ module.exports = function createTmdb({ readConfig, writeConfig, log, region: tvR
   // checks the key with TMDB before keeping it; an empty key removes it
   async function setKey(k) {
     k = String(k || '').trim();
-    const cfg = readConfig();
     if (k) {
       const r = await get('/configuration', {}, k);
       if (r.status === 401) throw new Error(tn("TMDB didn't accept that key"));
       if (r.status !== 200) throw problem('TMDB didn\'t answer (%d)', r.status);
-      cfg.tmdbKey = k;
-    } else {
-      delete cfg.tmdbKey;
     }
+    const cfg = readConfig(); /* (read once TMDB has answered: what was saved while it was asked stays) */
+    if (k) cfg.tmdbKey = k;
+    else delete cfg.tmdbKey;
     writeConfig(cfg);
     lists.clear();
     details.clear();

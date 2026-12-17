@@ -1709,7 +1709,9 @@ async function apiContinue() {
     sources.push((async () => {
       if (!cache.items || Date.now() - cache.at > CACHE_MS) {
         try {
-          cache = { at: Date.now(), items: await continueWatching(cfg.stremioAuthKey) };
+          const list = await continueWatching(cfg.stremioAuthKey);
+          if (readConfig().stremioAuthKey !== cfg.stremioAuthKey) return []; /* signed out (or in as another) meanwhile: not kept */
+          cache = { at: Date.now(), items: list };
         } catch (e) { /* an outage doesn't empty the shelf: the last list stays, and we try again in a minute */
           if (!cache.items) throw e;
           log('stremio: refresh failed, keeping the last list:', e.message);
@@ -1892,10 +1894,11 @@ async function setHome(b) {
 // With Home Chooser, the Home button is asked of it (chooser: true).
 async function changeHome(b, cfg) {
   if (b.defaultHome === true && homeMode(cfg) === 'chooser') throw new Error(tn('Home Chooser sets what the Home button opens'));
-  if (b.chooser === true) await homeChooser.request(NATIVE_ID); /* (it asks the owner "Use Home+ as Home?") */
+  /* cfg is read again after anything awaited: written as it was before, it would undo what was saved meanwhile */
+  if (b.chooser === true) { await homeChooser.request(NATIVE_ID); cfg = readConfig(); } /* (it asks the owner "Use Home+ as Home?") */
   if (typeof b.defaultHome === 'boolean') {
     await systemHome.setEnabled(b.defaultHome); cfg = readConfig();
-    if (!b.defaultHome) { dropHomeBind(); cfg.homeOverride = false; writeConfig(cfg); await applyHomeMode(); }
+    if (!b.defaultHome) { dropHomeBind(); cfg.homeOverride = false; writeConfig(cfg); await applyHomeMode(); cfg = readConfig(); }
   }
   if (typeof b.startupEnabled === 'boolean') { cfg.startupEnabled = b.startupEnabled; writeConfig(cfg); }
   if (b.mode !== undefined) { await systemHome.setEnabled(false); cfg = readConfig(); }
@@ -1904,6 +1907,7 @@ async function changeHome(b, cfg) {
     if (typeof b.settingsKey === 'boolean') setKeyBind(SETTINGS_KEY, b.settingsKey, cfg); /* the Settings key's bind */
     if (typeof b.inputKey === 'boolean') setKeyBind(INPUT_KEY, b.inputKey, cfg); /* the Input key's */
     const took = await applyKeyFilter();
+    cfg = readConfig();
     if (took !== true && !fs.existsSync(path.dirname(INPUTHOOK_BINDS))) { /* the key filter is all that catches them: as they were */
       Object.assign(cfg, was);
       writeConfig(cfg);
@@ -2481,14 +2485,17 @@ async function stremioStartLink() {
     stremioLink.error = tr('Stremio didn\u2019t give a sign-in code. Try again.');
     return stremioStatus();
   }
-  stremioLink.pending = { code: res.code, link: res.link, qrcode: res.qrcode, expires_at: Date.now() + 10 * 60 * 1000 };
+  const p = stremioLink.pending = { code: res.code, link: res.link, qrcode: res.qrcode, expires_at: Date.now() + 10 * 60 * 1000 };
   log('stremio: link code issued');
   clearTimeout(stremioLink.timer);
+  /* Asks about this code, p, while it's the one on show: after anything awaited, a sign-out or another code asked
+   * for meanwhile ends it there, with nothing kept and nothing asked again. */
   const poll = async () => {
-    const p = stremioLink.pending;
-    if (!p || Date.now() > p.expires_at) { stremioLink.pending = null; return; }
+    if (stremioLink.pending !== p) return;
+    if (Date.now() > p.expires_at) { stremioLink.pending = null; return; }
     try {
       const c = await requestJSON('GET', `${STREMIO_LINK}/api/v2/read?type=Read&code=${encodeURIComponent(p.code)}`);
+      if (stremioLink.pending !== p) return;
       const key = c.json && c.json.result && c.json.result.authKey;
       if (key) {
         const cfg = readConfig();
@@ -2502,17 +2509,16 @@ async function stremioStartLink() {
     } catch (e) {
       log('stremio: link poll error', e.message);
     }
-    stremioLink.timer = setTimeout(poll, 3000);
+    if (stremioLink.pending === p) stremioLink.timer = setTimeout(poll, 3000);
   };
   stremioLink.timer = setTimeout(poll, 3000);
   return stremioStatus();
 }
 
+// Signed out here at once, then Stremio is told: nothing is written once it has answered, so what's saved while it's
+// asked (a setting, another sign-in) stays, and a code still on show isn't a sign-in any more.
 async function stremioSignOut() {
-  const cfg = readConfig();
-  if (cfg.stremioAuthKey) {
-    try { await stremio('logout', { type: 'Logout', authKey: cfg.stremioAuthKey }); } catch (e) { /* best effort */ }
-  }
+  const cfg = readConfig(), key = cfg.stremioAuthKey;
   delete cfg.stremioAuthKey;
   delete cfg.stremioEmail;
   writeConfig(cfg);
@@ -2520,6 +2526,9 @@ async function stremioSignOut() {
   clearTimeout(stremioLink.timer);
   stremioLink.timer = null;
   stremioLink.pending = null;
+  if (key) {
+    try { await stremio('logout', { type: 'Logout', authKey: key }); } catch (e) { /* best effort */ }
+  }
   return stremioStatus();
 }
 
