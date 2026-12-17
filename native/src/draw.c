@@ -441,8 +441,9 @@ static void draw_scene(int backdrop)
         static Tex *hint;
         static int hw, hh;
         static unsigned seen;
-        if (lang_stale(&seen)) tex_free(&hint);
-        if (!hint) hint = text_render(S.f_medium, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), 1300, &hw, &hh); /* (a toast's) */
+        static int size;
+        if (lang_stale(&seen) || size != S.large_text) tex_free(&hint), size = S.large_text;
+        if (!hint) hint = text_fit(S.f_medium, HINT_BIG, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), 1300, &hw, &hh); /* (a toast's) */
         float pw = hw + 56, px = (W - pw) / 2;
         panel(backdrop, px, SAFE_Y, pw, BAR, BAR / 2, 1, 0, 1);
         draw_text(hint, hw, hh, px + 28, SAFE_Y + (BAR - hh) / 2.0f, (Uint8)(TEXT_STATIC * HINT_OPACITY));

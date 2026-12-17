@@ -20,14 +20,36 @@ void cc_texts(CCItem *c, const char *title, const char *value)
     if (!c->title || strcmp(c->title_s, title)) {
         text_fmt(c->title_s, sizeof c->title_s, "%s", title);
         tex_free(&c->title);
-        c->title = text_render(S.f_semi, c->units == 4 ? 24 : CC_TITLE_PX, title, c->units == 4 ? 2 * CC_U + CC_G - 32 : 0, &c->tw,
-                               &c->th); /* (Large: under its glyph, in its width; Wide: whole, as it scrolls) */
+        if (c->units == 4) /* Large: under its glyph, in its width */
+            c->title = text_fit(S.f_semi, CC_BIG(24), 24, title, 2 * CC_U + CC_G - 32, &c->tw, &c->th);
+        else /* Wide: whole, as it scrolls */
+            c->title = text_render(S.f_semi, CC_BIG(CC_TITLE_PX), title, 0, &c->tw, &c->th);
     }
     if (strcmp(c->value_s, value)) {
         text_fmt(c->value_s, sizeof c->value_s, "%s", value);
         tex_free(&c->value);
-        if (value[0]) c->value = text_render(S.f_medium, 18, value, 0, &c->vw, &c->vh);
+        if (value[0]) c->value = text_render(S.f_medium, CC_BIG(18), value, 0, &c->vw, &c->vh);
     }
+}
+
+/* Large Text changed (access_read): the Control Center's words are made again at their new size, the list on show
+ * too (the gallery goes back to the controls, as when the language changes) */
+void cc_text_size(void)
+{
+    for (int i = 0; i < S.cc.n; i++) {
+        CCItem *c = &S.cc.it[i];
+        char title[sizeof c->title_s], value[sizeof c->value_s];
+        memcpy(title, c->title_s, sizeof title);
+        memcpy(value, c->value_s, sizeof value);
+        tex_free(&c->title);
+        tex_free(&c->value);
+        c->value_s[0] = 0; /* (cc_texts makes a value again only when it's another) */
+        cc_texts(c, title, value);
+    }
+    tex_free(&S.cc.edit_hint), tex_free(&S.cc.move_hint), tex_free(&S.cc.no_room), tex_free(&S.cc.reset); /* (made as drawn) */
+    cc_problem(NULL);
+    if (S.cc.list == 1 || S.cc.list == 2) cc_list_texts();
+    else if (S.cc.list == 3) S.cc.list = 0;
 }
 
 static int cc_icon(const char *name)
@@ -38,12 +60,14 @@ static int cc_icon(const char *name)
 }
 
 /* the Control Center's state, from the service (also its answer to every action): the
- * controls on show, the catalogue, the picture modes and the inputs */
-void parse_control(const char *json)
+ * controls on show, the catalogue, the picture modes and the inputs. asked: S.cc.edits as the request
+ * was made (its answer's generation). The list on show has changed here since, if that's another: the
+ * service's is older than it, so it isn't taken (the save that followed the change answers with the new one). */
+void parse_control(const char *json, int asked)
 {
     cJSON *o = cJSON_Parse(json), *v;
     if (!o) return;
-    if (S.cc.picked < 0) { /* (while one is being moved, the list on screen is the one that counts) */
+    if (S.cc.picked < 0 && asked == S.cc.edits) { /* (while one is being moved, the list on screen is the one that counts) */
         static CCItem old[MAX_CC];
         int nold = S.cc.n;
         memcpy(old, S.cc.it, sizeof old);
@@ -274,15 +298,19 @@ int cc_find(const char *id)
 void cc_problem(const char *text)
 {
     tex_free(&S.cc.problem);
-    if (text) S.cc.problem = text_render(S.f_medium, HINT_PX, text, 4 * CC_U + 3 * CC_G, &S.cc.prw, &S.cc.prh);
+    if (text) S.cc.problem = text_fit(S.f_medium, HINT_BIG, HINT_PX, text, 4 * CC_U + 3 * CC_G, &S.cc.prw, &S.cc.prh);
 }
 
-/* asks the service to do something (the overlay's run()): what went wrong before is let go */
+/* asks the service to do something (the overlay's run()): what went wrong before is let go. Its answer
+ * comes back with the edits made here so far (parse_control) */
 void cc_post(const char *body)
 {
     cc_problem(NULL);
-    net_post("/api/control", body, TAG_CONTROL);
+    net_post_for("/api/control", body, TAG_CONTROL, 0, S.cc.edits);
 }
+
+/* ...and for its state as it is. quiet: nothing on screen asked for it, so a failure isn't said */
+void cc_ask(int quiet) { net_get_json("/api/control", TAG_CONTROL, quiet, S.cc.edits); }
 
 void cc_open(void)
 {
@@ -294,7 +322,7 @@ void cc_open(void)
     S.cc.index = net >= 0 ? net : 0;
     S.cc.to_network = net < 0; /* the first time, the list is on its way */
     S.cc.focus_at = SDL_GetTicks();
-    net_get_json("/api/control", TAG_CONTROL, 0, 0);
+    cc_ask(0);
 }
 
 void cc_close(void)
@@ -350,6 +378,7 @@ static void cc_move_picked(int dx, int dy)
     else memmove(&S.cc.it[to + 1], &S.cc.it[to], (size_t)(i - to) * sizeof t);
     S.cc.it[to] = t;
     S.cc.picked = S.cc.index = to;
+    S.cc.edits++;
     cc_pack();
 }
 
@@ -395,6 +424,7 @@ static void cc_edit_ok(void)
         cc_save();
     } else if (S.cc.index < S.cc.n) {
         S.cc.picked = S.cc.index;
+        S.cc.edits++; /* (the list is in the owner's hands from here) */
     } else if (S.cc.index == S.cc.n) {
         if (S.cc.plus_row >= 0) cc_list_open(3);
     } else {
@@ -466,6 +496,40 @@ void cc_add(int cat)
     }
     cc_texts(c, S.cc.cat[cat].title, ""); /* its value comes with the service's answer */
     S.cc.index = S.cc.n - 1;
+    S.cc.edits++;
+    cc_save();
+}
+
+/* the control in focus at another of its sizes (units: 1, 2 or 4), from its sheet */
+void cc_resize(int units)
+{
+    if (S.cc.index < 0 || S.cc.index >= S.cc.n || (units != 1 && units != 2 && units != 4)) return;
+    CCItem *c = &S.cc.it[S.cc.index];
+    const char size[2] = { (char)units, 0 };
+    if (!cc_fit(S.cc.index, size, cc_placed())) { /* it, or one after it, would leave the grid */
+        cc_problem(T("No room for it at that size"));
+        return;
+    }
+    char title[sizeof c->title_s];
+    text_fmt(title, sizeof title, "%s", c->title_s);
+    c->title_s[0] = 0; /* Large has a bigger name */
+    cc_texts(c, title, "");
+    S.cc.edits++;
+    cc_save();
+}
+
+/* ...and off the list */
+void cc_remove(void)
+{
+    if (S.cc.index < 0 || S.cc.index >= S.cc.n) return;
+    CCItem *c = &S.cc.it[S.cc.index];
+    tex_free(&c->title);
+    tex_free(&c->value);
+    memmove(c, c + 1, (size_t)(S.cc.n - S.cc.index - 1) * sizeof *c);
+    S.cc.n--;
+    cc_pack();
+    if (S.cc.index >= S.cc.n) S.cc.index = S.cc.n ? S.cc.n - 1 : 0;
+    S.cc.edits++;
     cc_save();
 }
 
@@ -622,10 +686,10 @@ void draw_control_center(void)
         }
         if (!S.cc.edit_hint) { /* what OK does, under the grid (from its right edge, up to the screen's middle), and Reset */
             const int room = RIGHT - W / 2;
-            S.cc.edit_hint = text_render(S.f_medium, HINT_PX, T("OK picks it up  \xC2\xB7  Hold for options"), room, &S.cc.ehw, &S.cc.ehh);
-            S.cc.move_hint = text_render(S.f_medium, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), room, &S.cc.mhw, &S.cc.mhh);
-            S.cc.no_room = text_render(S.f_medium, HINT_PX, T("No room  \xC2\xB7  Hold OK on one for options"), room, &S.cc.nrw, &S.cc.nrh);
-            S.cc.reset = text_render(S.f_semi, 24, T("Reset"), 4 * CC_U + 3 * CC_G - 72, &S.cc.rsw, &S.cc.rsh);
+            S.cc.edit_hint = text_fit(S.f_medium, HINT_BIG, HINT_PX, T("OK picks it up  \xC2\xB7  Hold for options"), room, &S.cc.ehw, &S.cc.ehh);
+            S.cc.move_hint = text_fit(S.f_medium, HINT_BIG, HINT_PX, T("Arrows move it  \xC2\xB7  OK puts it down"), room, &S.cc.mhw, &S.cc.mhh);
+            S.cc.no_room = text_fit(S.f_medium, HINT_BIG, HINT_PX, T("No room  \xC2\xB7  Hold OK on one for options"), room, &S.cc.nrw, &S.cc.nrh);
+            S.cc.reset = text_fit(S.f_semi, CC_BIG(24), 24, T("Reset"), 4 * CC_U + 3 * CC_G - 72, &S.cc.rsw, &S.cc.rsh);
         }
         Tex *ht = S.cc.picked >= 0 ? S.cc.move_hint : S.cc.plus_row < 0 ? S.cc.no_room : S.cc.edit_hint;
         int hw = ht == S.cc.move_hint ? S.cc.mhw : ht == S.cc.no_room ? S.cc.nrw : S.cc.ehw;

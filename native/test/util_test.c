@@ -12,6 +12,7 @@ Uint32 SDL_GetTicks(void) { return fake_ticks; }
 void net_post(const char *path, const char *body, int tag) {}
 void r_tex_free(Tex **t) {}
 Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int *out_h) { return NULL; }
+Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h) { return NULL; }
 
 static int failures;
 

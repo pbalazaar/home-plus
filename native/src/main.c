@@ -30,7 +30,7 @@ void request_data(void)
     net_get_json("/api/prefs", TAG_PREFS, 0, 0);
     language_ask(); /* (changed while Home+ was away: what it says is made again in that one) */
     /* the Control Center's controls, quietly (1), so their glyphs are made at rest (cc_warm), not as it opens */
-    if (!S.cc.n) net_get_json("/api/control", TAG_CONTROL, 1, 0);
+    if (!S.cc.n) cc_ask(1);
 }
 
 void open_asked(int what)
@@ -493,20 +493,7 @@ int main(int argc, char **argv)
             }
             dirty = 1;
         }
-        if (S.trakt_poll && (Sint32)(now - S.trakt_poll) >= 0) {
-            S.trakt_poll = 0;
-            net_get_json("/api/trakt/status", TAG_TRAKT_STATUS, 0, 0);
-        }
-        if (S.youtube_poll && (Sint32)(now - S.youtube_poll) >= 0) {
-            S.youtube_poll = 0;
-            net_get_json("/api/youtube/status", TAG_YOUTUBE_STATUS, 0, 0);
-        }
-        if (S.media_poll && (Sint32)(now - S.media_poll) >= 0) {
-            char path[48];
-            S.media_poll = 0;
-            snprintf(path, sizeof path, "/api/%s/status", SRC_ID[S.media_poll_src]);
-            net_get_json(path, TAG_MEDIA_STATUS, 0, 0);
-        }
+        signin_poll(now);
         if (S.setup_retry && (Sint32)(now - S.setup_retry) >= 0) {
             S.setup_retry = 0;
             net_wake_service();

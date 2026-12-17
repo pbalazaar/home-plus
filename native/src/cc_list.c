@@ -12,8 +12,8 @@
 void cc_list_texts(void)
 {
     tex_free(&S.cc.list_title);
-    S.cc.list_title = text_render(S.f_semi, 24, S.cc.list == 1 ? T("Picture Mode") : T("Inputs"), 4 * CC_U + 3 * CC_G - 76, &S.cc.ltw,
-                                   &S.cc.lth); /* (in the grid's place, as far from its ends as a row's words) */
+    S.cc.list_title = text_fit(S.f_semi, CC_BIG(24), 24, S.cc.list == 1 ? T("Picture Mode") : T("Inputs"), 4 * CC_U + 3 * CC_G - 76,
+                               &S.cc.ltw, &S.cc.lth); /* (in the grid's place, as far from its ends as a row's words) */
     S.cc.list_n = S.cc.list == 1 ? S.cc.nmodes : S.cc.ninputs;
     if (S.cc.list_n > 24) S.cc.list_n = 24;
     for (int i = 0; i < 24; i++) {
@@ -25,10 +25,11 @@ void cc_list_texts(void)
         const char *val = tick ? "\xE2\x9C\x93" : S.cc.list == 1 || S.cc.inputs[i].plugged ? "" : T("Nothing Connected");
         int room = 4 * CC_U + 3 * CC_G - 28 - 2 * 24; /* (draw_cc_list: the row's, less what its value takes) */
         if (val[0]) {
-            S.cc.list_val[i] = text_render(S.f_medium, tick ? CC_LIST_PX : CC_DETAIL_PX, val, 200, &S.cc.lvw[i], &S.cc.lvh[i]);
+            int px = tick ? CC_LIST_PX : CC_DETAIL_PX;
+            S.cc.list_val[i] = text_fit(S.f_medium, LIST_BIG(px), px, val, 200, &S.cc.lvw[i], &S.cc.lvh[i]);
             room -= S.cc.lvw[i] + 16;
         }
-        S.cc.list_row[i] = text_render(S.f_medium, CC_LIST_PX, name, room < 300 ? room : 300, &S.cc.lrw[i], &S.cc.lrh[i]);
+        S.cc.list_row[i] = text_fit(S.f_medium, LIST_BIG(CC_LIST_PX), CC_LIST_PX, name, room < 300 ? room : 300, &S.cc.lrw[i], &S.cc.lrh[i]);
     }
 }
 
@@ -49,7 +50,7 @@ static void cc_gallery_build(void)
     for (int i = 0; i < MAX_CAT; i++) tex_free(&S.cc.gal_label[i][0]), tex_free(&S.cc.gal_label[i][1]);
     for (int i = 0; i < 6; i++) tex_free(&S.cc.gal_head[i]);
     tex_free(&S.cc.list_title);
-    S.cc.list_title = text_render(S.f_semi, 24, T("Add a Control"), GAL_W - 2 * GAL_PAD, &S.cc.ltw, &S.cc.lth);
+    S.cc.list_title = text_fit(S.f_semi, CC_BIG(24), 24, T("Add a Control"), GAL_W - 2 * GAL_PAD, &S.cc.ltw, &S.cc.lth);
     float cw = (GAL_W - 2 * GAL_PAD) / 4.0f, y = GAL_HEAD;
     const char *group = "";
     int col = 0;

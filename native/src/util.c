@@ -28,7 +28,7 @@ void log_remote(const char *fmt, ...)
 void toast(const char *text, int ms)
 {
     tex_free(&S.toast_tex);
-    S.toast_tex = text_render(S.f_medium, 26, text, 1300, &S.toast_w, &S.toast_h);
+    S.toast_tex = text_fit(S.f_medium, HINT_BIG, HINT_PX, text, 1300, &S.toast_w, &S.toast_h);
     S.toast_until = SDL_GetTicks() + ms;
     S.toast_t = S.toast_v = 0;
 }

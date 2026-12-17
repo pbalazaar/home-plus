@@ -43,7 +43,7 @@ void sw_fill(const char *json)
         int i = S.recents.n++;
         memset(&S.recents.c[i], 0, sizeof S.recents.c[i]);
         copy_id(S.recents.c[i].id, jstr(v, "id"));
-        S.recents.c[i].name = text_render(S.f_semi, 30, jstr(v, "title"), SW_W, &S.recents.c[i].nw, &S.recents.c[i].nh);
+        S.recents.c[i].name = text_fit(S.f_semi, LIST_BIG(30), 30, jstr(v, "title"), SW_W, &S.recents.c[i].nw, &S.recents.c[i].nh);
         S.recents.c[i].x = i + 0.5f; /* they slide in from the right */
     }
     cJSON_Delete(o);
@@ -175,11 +175,12 @@ void draw_switcher(void)
     if (!S.recents.n) {
         static Tex *cap[2];
         static int cw[2], ch[2];
-        static unsigned seen; /* (made again in another language) */
+        static unsigned seen; /* (made again in another language, or at another size) */
+        static int size;
         static const char *const text[2] = { TN("No apps running"), TN("Couldn\xE2\x80\x99t load recent apps") };
         int which = S.recents.failed;
-        if (lang_stale(&seen)) tex_free(&cap[0]), tex_free(&cap[1]);
-        if (!cap[which]) cap[which] = text_render(S.f_medium, HINT_PX, T(text[which]), 1300, &cw[which], &ch[which]); /* (a toast's) */
+        if (lang_stale(&seen) || size != S.large_text) tex_free(&cap[0]), tex_free(&cap[1]), size = S.large_text;
+        if (!cap[which]) cap[which] = text_fit(S.f_medium, HINT_BIG, HINT_PX, T(text[which]), 1300, &cw[which], &ch[which]); /* (a toast's) */
         draw_text(cap[which], cw[which], ch[which], (W - cw[which]) / 2.0f, SW_CY - ch[which] / 2.0f, (Uint8)(TEXT_SECONDARY * ca / 255));
         return;
     }
@@ -190,10 +191,13 @@ void draw_switcher(void)
     static Tex *hint, *close_all;
     static int hw, hh, cw, ch;
     static unsigned seen;
-    if (lang_stale(&seen)) tex_free(&hint), tex_free(&close_all);
-    if (!hint) hint = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Up closes"), 1300, &hw, &hh);
-    if (!close_all) close_all = text_render(S.f_medium, SHEET_BUTTON_PX, T("Close All"), 360 - 72, &cw, &ch); /* (its button's) */
-    draw_text(hint, hw, hh, (W - hw) / 2.0f, SW_CY + SW_H / 2.0f + 48, (Uint8)(TEXT_SECONDARY * ca / 255));
+    static int size;
+    if (lang_stale(&seen) || size != S.large_text) tex_free(&hint), tex_free(&close_all), size = S.large_text;
+    if (!S.hide_hints) { /* what the keys do (not with On-screen tips off, as over other apps) */
+        if (!hint) hint = text_fit(S.f_medium, HINT_BIG, HINT_PX, T("OK opens  \xC2\xB7  Up closes"), 1300, &hw, &hh);
+        draw_text(hint, hw, hh, (W - hw) / 2.0f, SW_CY + SW_H / 2.0f + 48, (Uint8)(TEXT_SECONDARY * ca / 255));
+    }
+    if (!close_all) close_all = text_fit(S.f_medium, ROW_PX, SHEET_BUTTON_PX, T("Close All"), 360 - 72, &cw, &ch); /* (its button's) */
     SheetItem it = { 0 };
     it.tex = close_all;
     it.w = cw;

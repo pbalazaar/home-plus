@@ -52,11 +52,13 @@ Inter-SemiBold.ttf	24	360	Back
 Inter-Medium.ttf	31	474	Blue
 Inter-Medium.ttf	31	600	Blur Over Video
 Inter-Medium.ttf	20	142	Brightness
+Inter-Medium.ttf	41	754	Browse Continue Watching
 Inter-Medium.ttf	31	600	Calm
 Inter-SemiBold.ttf	24	444	Calm
 Inter-Medium.ttf	31	600	Calm Colours
 Inter-Medium.ttf	24	260	Cancel
 Inter-Medium.ttf	31	600	Cancel
+Inter-Medium.ttf	40	600	Cancel
 Inter-Medium.ttf	24	760	Check daily. Updates are installed in the Homebrew Channel.
 Inter-Medium.ttf	31	600	Check for Updates
 Inter-Medium.ttf	24	760	Check for a newer Home+ release.
@@ -87,6 +89,7 @@ Inter-Medium.ttf	31	380	Connected
 Inter-Medium.ttf	26	1060	Continue Watching, and what’s popular on your apps.
 Inter-Medium.ttf	29	310	Control Center
 Inter-SemiBold.ttf	30	900	Control Center
+Inter-SemiBold.ttf	38	900	Control Center
 Inter-SemiBold.ttf	44	900	Control Center
 Inter-Medium.ttf	31	600	Custom
 Inter-SemiBold.ttf	24	444	Custom
@@ -116,11 +119,13 @@ Inter-SemiBold.ttf	24	482	Easy to Read
 Inter-Medium.ttf	32	1010	Easy to Read is on.
 Inter-Medium.ttf	24	300	Eco
 Inter-Medium.ttf	31	600	Edit Controls
+Inter-Medium.ttf	40	600	Edit Controls
 Inter-SemiBold.ttf	30	900	Enter Stremio Origin’s Code
 Inter-Medium.ttf	26	900x6	Every remote key so far is one Home+ knows.
 Inter-Medium.ttf	24	300	Expert (Bright)
 Inter-Medium.ttf	24	300	Expert (Dark)
 Inter-Medium.ttf	24	282	Explore buttons
+Inter-Medium.ttf	24	299	Filmmaker Mode
 Inter-Medium.ttf	24	300	Filmmaker Mode
 Inter-Medium.ttf	31	600	Focus
 Inter-Medium.ttf	38	839	Focus
@@ -230,6 +235,7 @@ Inter-Medium.ttf	20	44	OK
 Inter-Medium.ttf	23	64	OK
 Inter-Medium.ttf	24	50	OK
 Inter-Medium.ttf	24	60	OK
+Inter-SemiBold.ttf	29	64	OK
 Inter-Medium.ttf	26	864	OK opens  ·  Hold for options
 Inter-Medium.ttf	26	864	OK opens  ·  Hold for options  ·  Back for Recents
 Inter-Medium.ttf	26	1300	OK opens  ·  Up closes
@@ -256,6 +262,7 @@ Inter-Medium.ttf	26	900x8	On your phone or computer, go to google.com/device\nan
 Inter-Medium.ttf	24	335	Open
 Inter-Medium.ttf	31	600	Open Home+ at Startup
 Inter-Medium.ttf	31	600	Open Jellyfin
+Inter-Medium.ttf	41	754	Open Jellyfin
 Inter-Medium.ttf	31	600	Open Stremio Origin
 Inter-Medium.ttf	26	1300	Opening Jellyfin…
 Inter-Medium.ttf	26	1300	Opening Stremio Origin…

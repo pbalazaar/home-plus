@@ -7,6 +7,7 @@
 void sheet_close(void)
 {
     design_clear();
+    if (S.sheet_big || S.sheet.page == PAGE_SIGNIN) S.signin_gen++; /* a sign-in's code goes: that sign-in is over here (accounts.c) */
     tex_free(&S.sheet.title);
     tex_free(&S.sheet_big);
     tex_free(&S.sheet_qr);

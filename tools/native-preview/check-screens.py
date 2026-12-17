@@ -68,6 +68,20 @@ for name in scenes:
         diff = ImageChops.difference(img, Image.open(out / 'native-back-home.png').convert('RGB')).convert('L').histogram()
         if sum(diff[17:]) / sum(diff) >= 0.005:
             problems.append(f'{name}: not as back-home is ({sum(diff[17:]) / sum(diff):.2%} of its pixels differ)')
+    if name in ('large-recents', 'xl-recents', 'recents-no-tips') and (out / 'native-recents.png').exists():
+        # under Recents' cards, what the keys do ("OK opens · Up closes", 26 px): with Large Text it's 29 px,
+        # then 32, so a ninth and two ninths wider; with On-screen tips off it isn't there
+        def hint(shot):
+            box = shot.convert('L').crop((500, 725, 1420, 830)).point(lambda v: 255 if v > 150 else 0).getbbox()
+            return box[2] - box[0] if box else 0
+        usual, here = hint(Image.open(out / 'native-recents.png')), hint(img)
+        grows = {'large-recents': 1.08, 'xl-recents': 1.18}.get(name)
+        if not usual:
+            problems.append(f'{name}: nothing to compare with (recents has no hint under its cards)')
+        elif grows and here < usual * grows:
+            problems.append(f'{name}: the hint under the cards is {here} px wide, {usual} px at the usual size: Large Text didn\'t reach it')
+        elif not grows and here:
+            problems.append(f'{name}: the hint is still under the cards with On-screen tips off')
     if name == 'home':
         home = img
     elif home is not None:
