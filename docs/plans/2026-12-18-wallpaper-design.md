@@ -238,4 +238,4 @@ the launcher's tests and the preview, not on the TV).
 
 Found on the way, in code this branch doesn't touch: the Settings key with the focus below the first row opens
 the Control Center from the top bar's button, which isn't on screen there, so once Back has closed it no tile
-is in focus until Down (CLAUDE.md, Open items).
+is in focus until Down. (Fixed after 0.31.0: closed, the tile the key was pressed on has the focus again.)

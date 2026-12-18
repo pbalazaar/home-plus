@@ -574,6 +574,13 @@ appears in your own SSH command line** — it kills the session. Use:
   (the `inputs` event) or over the app in front (the overlay with `{list: "inputs"}`); pressed again
   over an open panel, the service asks that panel (`{again: "input"}`) rather than open a new one, so
   its frames go on.
+- In Home+ either key opens the Control Center from the clock (`settings_key()`, `input_key()`, `cc.c`, on the
+  service's `controlCenter` and `inputs` events), and closed, the clock has the focus. Below the first row the home
+  screen has scrolled the clock away (till 0.31.0 the focus was left on it there: on nothing on screen, Up doing
+  nothing and Down going to the first row), so there the tile the key was pressed on has the focus again, however
+  the Control Center closes (`S.cc.from_row`, taken in `cc_close()`); while it's open that tile is the one marked
+  (`top_down_tile()`). The preview's key script presses the two keys as `S` and `I`, and
+  `HOMEPLUS_PREVIEW_SCENE=settings-key` renders the five scenes alone.
 - What LG's compositor itself draws, and switches for it, are in its config
   (`/etc/configd/layers/base/com.webos.surfacemanager.json`, read live with
   `com.webos.service.config/getConfigs`): its system UIs (Quick Settings, the Input picker, the on-screen
@@ -616,7 +623,3 @@ appears in your own SSH command line** — it kills the session. Use:
   after that isn't logged). Home Chooser is a web app in a transparent overlay window of its
   own. Next to try: close the panel first, and ask Home Chooser once the panel's `closed` event has come, as the Home
   and app rows close it without waiting. Not a release blocker (the owner's call).
-- The Settings key in Home+ with the focus below the first row (seen on the C3 on 2026-12-18, in code main has too):
-  the Control Center opens from the top bar's button (`settings_key()`, `enter_top()`), which isn't on screen
-  there, so once Back has closed it no tile is in focus (the first row's tile in that column is outlined, where
-  Down lands; Up does nothing). Not changed.

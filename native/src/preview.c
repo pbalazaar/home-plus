@@ -28,7 +28,8 @@ int homeplus_screenshot(const char *path)
  * Pointer: M moves it to the next point of HOMEPLUS_POINTS ("x,y x,y ...", logical px),
  * J sends just that position (a window handoff), V is webOS's cursor-show notification.
  * C clicks where it is. X: another app comes in front (Home+ is
- * hidden), Y: Home+ is back (the Home button). */
+ * hidden), Y: Home+ is back (the Home button). S: the remote's Settings key and
+ * I its Input key, as the service's event has the launcher act on them (results.c). */
 static void pointer_event(Uint32 type, int x, int y)
 {
     SDL_Event e = { 0 };
@@ -76,6 +77,11 @@ void homeplus_preview_input(Uint32 elapsed)
     if (c == 'C') {
         pointer_event(SDL_MOUSEBUTTONDOWN, px, py);
         pointer_event(SDL_MOUSEBUTTONUP, px, py);
+        return;
+    }
+    if (c == 'S' || c == 'I') {
+        if (c == 'S') settings_key();
+        else input_key();
         return;
     }
     if (c == 'X' || c == 'Y') {

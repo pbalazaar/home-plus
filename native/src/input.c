@@ -25,8 +25,9 @@ static int dock_tile(int col)
     return col < S.nitems ? col : S.nitems > 0 ? S.nitems - 1 : 0;
 }
 
-/* Where Down from the top bar lands: the dock tile in the column it was entered from */
-int top_down_tile(void) { return dock_tile(S.top_col); }
+/* Where the focus goes from the top bar. Down lands on the dock tile in the column it was entered from; the Control
+ * Center a key opened below the first row gives it back to the tile it was on (settings_key(), cc.c) */
+int top_down_tile(void) { return S.cc.from_row ? S.focus : dock_tile(S.top_col); }
 
 /* The dock contains a caption row when names are always visible. Leave the second
  * row below the screen until the user scrolls, then close the extra gap. */

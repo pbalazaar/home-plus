@@ -365,7 +365,7 @@ static void draw_tile(int i, int backdrop)
     if (a && !S.high_contrast && k > 0.01f && !backdrop && (S.icon_look == LOOK_DEFAULT || S.icon_look == LOOK_DARK))
         r_sheen(x, y, w, h, rad, S.light_x, S.light_y, k); /* focused, it catches the moving light as glass does */
     if (S.moving && focused) r_shape(x, y, w, h, rad, 255, 255, 255, 200, 2.0f, 1, 1); /* the tile you're moving */
-    if (S.zone == ZONE_TOP && i == top_down_tile() && !backdrop) /* where Down from the top bar lands */
+    if (S.zone == ZONE_TOP && i == top_down_tile() && !backdrop) /* where the focus goes from the top bar */
         r_shape(x, y, w, h, rad, 255, 255, 255, 128, 2.0f, 1, 1);
     if (focused && S.ok_down && !S.ok_long && !S.sheet.open && !S.recents.open && !S.moving && !backdrop) {
         float p = ((float)(SDL_GetTicks() - S.ok_down) - 250.0f) / (float)(HOLD_MS - 250);
