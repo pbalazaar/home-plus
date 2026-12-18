@@ -332,6 +332,10 @@ void cc_close(void)
         cc_save();
     }
     S.cc.open = S.cc.editing = S.cc.list = S.cc.list_only = 0;
+    if (S.cc.from_row) { /* a key opened it below the first row (settings_key()): the tile there has the focus again */
+        S.cc.from_row = 0;
+        S.zone = ZONE_GRID;
+    }
 }
 
 /* saves the list as it is on screen (the service answers with the whole state) */
@@ -720,7 +724,8 @@ void draw_control_center(void)
 }
 
 /* The remote's Settings key while Home+ is in front (Home+'s key filter, or LG Input Hook's script, asks the
- * service): the Control Center, as from the clock, over whatever was open; pressed again, it closes. */
+ * service): the Control Center, as from the clock, over whatever was open; pressed again, it closes. Closed, the
+ * clock has the focus, as when it's opened from there; pressed below the first row, the tile it was on (cc_close()). */
 void settings_key(void)
 {
     wake(0); /* a dimmed or dark screen comes back too */
@@ -734,7 +739,11 @@ void settings_key(void)
         S.moving = 0;
         save_layout();
     }
-    if (S.zone != ZONE_TOP) enter_top(S.focus % COLS);
+    if (S.zone != ZONE_TOP) {
+        /* below the first row the home screen has scrolled the clock away: the focus can't be left on it */
+        S.cc.from_row = S.zone == ZONE_GRID && S.focus >= COLS;
+        enter_top(S.focus % COLS);
+    }
     cc_open();
 }
 
