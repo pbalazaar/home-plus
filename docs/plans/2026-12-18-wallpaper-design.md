@@ -154,9 +154,21 @@ row (the `display` event: the QR code needs Home+'s own screen); Apps Without Ar
   picture (each turned down in words), in English, German, Chinese and Russian. In Chromium the smoothing
   asked for changes nothing (the picture kept is the same, byte for byte); it's there for other browsers.
 
-## Not checked without a TV
+## Tried on the C3 (2026-12-18)
 
-Nothing here has run on a TV, nor on a phone: the page was driven in Chromium on a desktop, not in Safari or
-on Android. To try: the page from a real phone over Wi-Fi (an iPhone's photo library hands a browser JPEGs; a
-48-megapixel one is the test), the picture on the C3's panel under the scrims, and memory with the extra
-texture while PicCap and HyperHDR run.
+This branch's build ran on the C3: the row and its QR code (read back from a capture of the screen), a picture
+sent from Chromium on a desktop (6000×4000, kept at 1920×1080), one from iOS Safari in the Simulator (a
+4032×3024 HEIC from the photo library: Safari hands the page a JPEG) and one from the owner's phone (kept at
+1440×810). Each time the sheet closed by itself, with the row at On and the toast. Started cold with the
+Homebrew Channel first, the first page drawn was the wallpaper (60 fps, one late frame in the first 129). Apps
+Without Artwork went to Trending Now and back. With another picture chosen, the address before answered 404
+and the launcher's GPU memory was what it had been (58.5 MB, the wallpaper one 1920×1080 texture of it).
+
+What it showed: the Top Shelf follows the focus in the first row only, so only an app there has a page. On the
+C3 each of those six has artwork or titles of its own, and a wallpaper saved from a phone changed nothing on
+the home screen until an app with neither was put first. Whether the wallpaper should show elsewhere too is
+open, and the owner's to decide.
+
+Not tried: the sheet's Remove Wallpaper (the picture was removed through the API), the Wallpaper row of
+Settings over another app, the pointer, Chrome on Android, and by eye the picture on the panel under the scrims
+and what it does to the ambient LEDs.
