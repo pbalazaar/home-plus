@@ -6,7 +6,8 @@ Asked for in issue 116. Approved by the owner in conversation on 2026-12-18:
 - with a TMDB key, a switch in Settings says whether apps with no artwork show the wallpaper or Trending Now.
 
 What the owner wasn't asked is decided here and his to change: the name (Wallpaper), the rows' place and
-words, that the picture is cut around its middle, and that its page has no big tile.
+words, that the picture is cut around its middle, that its page has no big tile, and that Remove Wallpaper
+doesn't ask first.
 
 ## Goal
 
@@ -61,7 +62,8 @@ first: the picture is still on the phone it came from.
 ### The phone's page
 
 The keys page, opened with `{"for": "wallpaper"}`: a file field (`accept="image/*"`), and once a picture is
-chosen, the picture as the TV will show it and a Send to TV button. The script:
+chosen, the picture as the TV will show it and a Send to TV button. A picture the browser can't open, or one
+too small, is said so there, and another can be chosen. The script:
 
 - draws the picture on a canvas, cut around its middle to 16:9 and no larger than 1920×1080 (a smaller
   picture keeps its size; one under 640×360 is turned down);
@@ -90,8 +92,9 @@ Routes, with the API's token as every route but `/api/status`:
   and a request for the one before finds nothing).
 - `GET /api/apps` says `wallpaper` too (the path, or ""), so the launcher knows before it draws its first page.
 
-Events: `wallpaper` when one is saved or removed, and `featured` with it, and when Apps Without Artwork
-changes: what those apps' Top Shelf holds has changed.
+Events: `wallpaper` when one is saved or removed (the launcher then asks `/api/wallpaper` where it is, and
+asks again about its apps' Top Shelf, since Trending Now comes and goes with a wallpaper); `featured` when Apps
+Without Artwork changes: what those apps' Top Shelf holds has changed.
 
 `/api/featured`: an app with no artwork counts as having some while there's a wallpaper and the pref
 `appsWithoutArtwork` isn't `"trending"`. So Trending Now goes; what's popular on a service, an app's own
@@ -102,20 +105,28 @@ the canvas makes a new JPEG.
 
 ### The launcher
 
-- A picture kind, `PIC_WALL`: `page_pic()` gives it wherever it gave the glow (`PIC_GLOW`, `PIC_COVER`) once
-  the wallpaper's texture is in. It's drawn as an app's artwork is (covering the screen at 80% under the
-  scrims, the app's name and hint on the left), with no big tile.
+- A picture kind, `PIC_WALL`: `page_pic()` gives it where it gave the glow, on the page of an app with no
+  artwork (`PIC_GLOW`) and behind a title of such an app that has no picture (`PIC_COVER`), once the
+  wallpaper's texture is in. It's drawn as an app's artwork is (covering the screen at 80% under the scrims,
+  the app's name and hint on the left), with no big tile. An app whose artwork is still on its way keeps its
+  glow until that's in: the wallpaper never shows for a moment before a picture of the app's own. Calm Colours
+  doesn't darken it, as it doesn't darken artwork: it changes only the glows, which are made from icons.
 - One texture, asked for when a page first wants it (`shelf_load()`); a page that will show it waits for it,
-  as a page waits for an app's artwork (`page_ready()`). Hidden, Home+ lets go of it unless it's on show.
-- The `wallpaper` event asks `/api/wallpaper`: a new path drops the old texture (held on screen until the next
-  one covers it, as any picture whose owner lets go) and the request for it; its answer is told from the
-  one before by a generation, as the Control Center's list is.
-- Settings' rows and sheets above; the keys sheet with its own words (`S.keys_for`).
+  as a page waits for an app's artwork (`page_ready()`). Hidden, Home+ lets go of it unless it's on show or
+  on the page Home+ comes back to. One that can't be had leaves the glow, and is tried again once Home+ has
+  been hidden.
+- Where the wallpaper is comes with the app list (`/api/apps`) and, on the `wallpaper` event, from
+  `/api/wallpaper`: a new path drops the old texture (held on screen until the next one covers it, as any
+  picture whose owner lets go) and the request for it. Late answers are dropped: a picture's by a generation
+  (`S.wall_gen`), the service's by the count of the questions (`S.wall_req`), an app list asked for before the
+  last question says nothing about the wallpaper.
+- Settings' rows and sheets above; the keys sheet with its own words (`S.keys_for`), closed by the answer that
+  says a picture is in, with the toast.
 
 ### Settings over other apps
 
-`service/settings.js` has both rows in Display & OLED. Wallpaper opens Home+ on that page (the QR code needs
-Home+'s own screen); Apps Without Artwork changes in place.
+`service/settings.js` has both rows in Display & OLED. Wallpaper opens Home+ on that page, the focus on its
+row (the `display` event: the QR code needs Home+'s own screen); Apps Without Artwork changes in place.
 
 ## Tests
 
@@ -124,16 +135,25 @@ Home+'s own screen); Apps Without Artwork changes in place.
   and over the real service: the routes and their token, the page opened for a wallpaper, a picture sent to it
   (kept, said to the launcher, the page closed), one turned down (the page stays), one too large, one sent to
   a page since closed; what `/api/featured` gives an app with no artwork, with and without a wallpaper and
-  with the switch either way; Remove Home+.
-- `test/settings.test.js`: the rows over other apps. `test/qml-sizes.test.js` holds their words to the launcher's.
-- `native/test/state_test.c`: a late answer for the picture before is dropped.
-- Preview: `HOMEPLUS_PREVIEW_WALLPAPER=1` gives the harness a picture (drawn by `tools/native-preview/`); scenes
-  for an app's page with the wallpaper, Settings' rows, the QR sheet and the Wallpaper sheet, checked by
-  `check-screens.py`.
-- The page's script, tried by hand in a browser against the real service: a wide, a tall and a small picture.
+  with the switch either way; the rows over other apps, and the page Home+ is asked for.
+- `test/settings.test.js`: the rows over other apps, and when Apps Without Artwork is there.
+  `test/qml-sizes.test.js` holds their words to the launcher's. `test/setup.test.js`: Remove Home+ takes the
+  picture.
+- `native/test/state_test.c` (`test_wallpaper()`): which pages show it, a page waiting for it, a picture
+  replaced while on show, answers that come late (a picture's, the service's, an app list's), what's let go of
+  while hidden, the rows and the sheets.
+- Preview: `HOMEPLUS_PREVIEW_WALLPAPER=1` gives the harness a picture (drawn by `make-assets.py`);
+  `HOMEPLUS_PREVIEW_SCENE=wallpaper` renders the scenes alone: Settings' rows, the QR sheet, a picture sent to
+  the page as a phone sends it, the home screen with it, the Wallpaper sheet, Remove, Apps Without Artwork
+  either way with a TMDB key, and the row asked for from another app's Settings. `check-screens.py` holds the
+  pictures to the wallpaper itself.
+- The page's script, driven in a browser (headless Chromium at a phone's size) against the service: wide, tall,
+  large, exact and small pictures (each kept at the size and cut expected, and shown by the launcher), one too
+  small and a file that's no picture (each turned down in words), in English, German, Chinese and Russian.
 
 ## Not checked without a TV
 
-Nothing here has run on a TV. To try there: the page from a real phone over Wi-Fi (an iPhone's photo library
-hands a browser JPEGs; a 48-megapixel one is the test), the picture on the C3's panel under the scrims, and
-memory with the extra texture while PicCap and HyperHDR run.
+Nothing here has run on a TV, nor on a phone: the page was driven in Chromium on a desktop, not in Safari or
+on Android. To try: the page from a real phone over Wi-Fi (an iPhone's photo library hands a browser JPEGs; a
+48-megapixel one is the test), the picture on the C3's panel under the scrims, and memory with the extra
+texture while PicCap and HyperHDR run.

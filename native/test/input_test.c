@@ -17,6 +17,8 @@ void shelf_load(void) {}
 int shelf_jump(void) { return 0; }
 void r_tex_free(Tex **t) { if (t) *t = NULL; }
 int pic_rail(int i) { (void)i; return 0; }
+int shelf_wants_wall(void) { return 0; }
+void wall_release(int keep) { (void)keep; }
 App *item_app(int item) { (void)item; return NULL; }
 void sw_key(SDL_Keycode k) { (void)k; }
 int origin_key(SDL_Keycode k, int digit) { (void)k; (void)digit; return 0; }

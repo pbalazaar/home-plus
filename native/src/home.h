@@ -15,6 +15,7 @@
  *   draw.c      shared drawing, the home screen             tiles.c    an icon's logo and cover
  *   util.c      small helpers                               perf.c     frame timing (off unless asked)
  *   origin.c    Stremio Origin: pairing, for its titles from their start
+ *   wallpaper.c a picture of your own, behind apps with no artwork
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -131,7 +132,8 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_SYSTEM, TAG_TRAKT_LINK, TAG_TRAKT_STATUS, TAG_RUNNING, TAG_CLOSED, TAG_HOME, TAG_HOME_SET, TAG_KEY_SET,
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
-       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE };
+       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE,
+       TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */ };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
@@ -140,6 +142,7 @@ enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
 #define YOUTUBE_APP "youtube.leanback.v4" /* its Top Shelf has your subscriptions, signed in */
 #define ACCOUNT_STREMIO_ORIGIN (SRC_COUNT + 3) /* Settings -> Accounts: Home+ paired with Stremio Origin */
 #define STREMIO_ORIGIN_APP "tv.stremioorigin.app" /* a Stremio for webOS that opens a title Home+ names (origin.c) */
+#define KEYS_WALLPAPER (SRC_COUNT + 4) /* the phone's page, opened for a wallpaper's picture (keys_for) */
 
 /* Control Center, like tvOS's: opened from the clock, its controls float under it on the
  * right, on Apple's grid of four round-button-sized units (91 px, 20 px apart). Which
@@ -237,9 +240,10 @@ typedef struct {
 } RailItem;
 
 /* A picture the Top Shelf can show: app i's artwork, its glow (its icon blurred, with its
- * tile large; the cover: the glow alone), title i's picture, or held picture i (one whose
- * owner let go of it while it was on show, kept until something covers it). */
-enum { PIC_NONE, PIC_ART, PIC_GLOW, PIC_COVER, PIC_RAIL, PIC_HELD };
+ * tile large; the cover: the glow alone), title i's picture, held picture i (one whose
+ * owner let go of it while it was on show, kept until something covers it), or the
+ * wallpaper (the owner's own picture, where an app has none: the same behind each, i 0). */
+enum { PIC_NONE, PIC_ART, PIC_GLOW, PIC_COVER, PIC_RAIL, PIC_HELD, PIC_WALL };
 typedef struct { int kind, i; } Pic;
 
 typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELETE, ACT_UNHIDE, ACT_UNHIDE_ALL, ACT_CANCEL,
@@ -252,7 +256,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET,
                ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE, ACT_LANGUAGE_OFFER, ACT_LANGUAGE_REPORT, ACT_DESIGN, ACT_ACCESS_STEP, ACT_PRESET,
-               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET } Action;
+               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_ARTLESS } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -359,7 +363,8 @@ typedef struct {
     int cc_blur_video, piccap; /* Settings -> Control Center: Blur Over Video (over other apps, with PicCap installed) */
     Uint32 trakt_poll; /* while showing a Trakt code: next status check */
     int youtube_configured, youtube_connected; /* YouTube: its Google client is in (the keys page), signed in */
-    int keys_for; /* whose row opened the phone's page: SRC_JELLYFIN for a server's address, SRC_EMBY to sign in; else for the keys */
+    int keys_for; /* whose row opened the phone's page: SRC_JELLYFIN for a server's address, SRC_EMBY to sign in,
+                   * KEYS_WALLPAPER for a picture; else for the keys */
     Uint32 youtube_poll; /* while showing Google's code: next status check */
     /* Stremio Origin (origin.c): Home+ is paired with it; it was asked for a code (Home+ asks for it when it's back),
      * at origin_asked_at; the card whose Play From Beginning asked, played from its start once they're paired; the
@@ -385,6 +390,14 @@ typedef struct {
     Pic pic_under, pic_top;      /* the picture on show, and the next one fading in over it */
     float pic_a;
     Tex *pic_held[2];
+    /* The wallpaper (wallpaper.c): the owner's picture, behind apps with no artwork. Its path on the service
+     * ("": none), one for each picture; its texture, loaded when a page wants it (state: 0 idle, 1 loading, 2 ready,
+     * 3 failed; gen: bumps with the path, so a picture on its way for another is dropped); req: how many times the
+     * service was asked about it or told to remove it (an answer to an older one is dropped). */
+    char wall_path[40];
+    Tex *wall_tex;
+    int wall_state, wall_gen, wall_req;
+    int artless_trending;        /* Settings: with a wallpaper, apps with no artwork show what's trending instead */
 
     /* App Switcher (Recents, like tvOS): the running apps as big cards over the
      * blurred home screen, most recent first */
@@ -550,7 +563,8 @@ static const char *const SRC_ID[SRC_COUNT] = { "", "stremio", "jellyfin", "plex"
 static const char *const SRC_NAME[SRC_COUNT] = { "", "Stremio", "Jellyfin", "Plex", "Emby" };
 
 /* what the Control Center over another app can ask Home+ to open */
-enum { OPEN_SETTINGS = 1, OPEN_RECENTS, OPEN_ACCESSIBILITY, OPEN_GENERAL, OPEN_ACCOUNTS, OPEN_ABOUT, OPEN_UPDATES, OPEN_DESIGN };
+enum { OPEN_SETTINGS = 1, OPEN_RECENTS, OPEN_ACCESSIBILITY, OPEN_GENERAL, OPEN_ACCOUNTS, OPEN_ABOUT, OPEN_UPDATES, OPEN_DESIGN,
+       OPEN_DISPLAY };
 
 /* OK on a card: an app can't be sent to its title, so a toast over it says where the title is (its name, the app's) */
 #define CONTINUE_HINT TN("\xE2\x80\x9C%s\xE2\x80\x9D is in %s\xE2\x80\x99s Continue Watching")
@@ -774,6 +788,7 @@ void draw_cc_gallery(float a, float in);
 /* shelf.c */
 void pic_hold(Pic *p, Tex **tex);
 int pic_rail(int i);
+int shelf_wants_wall(void);
 void rail_focus(int i);
 App *shelf_app(void);
 int want_source(void);
@@ -802,7 +817,8 @@ void draw_shelf_content(Uint8 alpha, int backdrop);
 void rebuild_items(void);
 void save_layout(void);
 void parse_layout(const char *json);
-int parse_apps(const char *json);
+void apps_ask(void);
+int parse_apps(const char *json, int asked);
 void request_icons(void);
 void launch_app(const char *id, const char *params, const char *hint);
 void launch_recommendation(const char *id, const char *recommendation_id, const char *hint);
@@ -890,6 +906,16 @@ void on_origin(Result *r);
 void draw_code(float px, float pw, float y, Uint8 ca);
 void draw_keypad(float bx, float y, float bw, int focused, Uint8 a);
 int keypad_at(float mx);
+
+/* wallpaper.c */
+int wall_for(const App *a);
+void wall_set(const char *path);
+void wall_ask(void);
+void wall_load(void);
+void wall_release(int keep);
+int wall_picture(Result *r);
+void on_wallpaper(Result *r);
+void wall_action(int arg);
 
 /* input.c */
 float top_w(void);

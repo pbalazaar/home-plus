@@ -2,7 +2,7 @@
  * Center that opens over what's playing (native/qml/SettingsPanel.qml only draws them). The pages, rows and
  * words are the launcher's: test/qml-sizes.test.js keeps them the same. A row's set() is left out of the
  * answer, so all the panel can do is ask for a row by its id. What can't be done over an app (a sign-in's
- * codes, Hidden Apps, About's QR codes and notices, Remove Home+) opens Home+ on its page.
+ * codes, the wallpaper's, Hidden Apps, About's QR codes and notices, Remove Home+) opens Home+ on its page.
  *
  * A row's kind: step (OK, Left and Right change it), check (a choice: OK picks it), tint (colours: Left and
  * Right pick one), home (OK opens Home+ on `page`), app (OK opens `app`). A row that `closes` closes the
@@ -44,7 +44,8 @@ function along(list, cur, dir) {
 const minutes = (v, dflt) => (v < 0 ? tr('Never') : tr('%d min', v > 0 ? v : dflt));
 
 module.exports = function createSettings({ log, readConfig, setPrefs, home, setHome, apps, tvApps, accounts, version, elevated, updates,
-  language = () => ({ languages: [] }) }) { /* (/api/language's answer: English alone, without) */
+  language = () => ({ languages: [] }), /* (/api/language's answer: English alone, without) */
+  wallpaper = () => false }) { /* whether there's a picture behind apps with no artwork */
   const step = (id, label, value, desc, set) => ({ id, kind: 'step', label, value, desc, set });
   const inHome = (id, label, value, desc, page) => ({ id, kind: 'home', label, value, desc, page });
   // a pref that's on or off
@@ -72,9 +73,12 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     return { rows, body: '' };
   }
 
-  function display(p) {
+  // Wallpaper: its picture comes from a phone, by a QR code on Home+'s own screen. With one, and a TMDB key, apps
+  // that have no artwork show it or what's trending: Apps Without Artwork says which.
+  function display(p, wall, tmdb) {
     const dim = p.dimMinutes || DIM_DEFAULT, off = p.offMinutes || OFF_DEFAULT;
     const details = DETAILS.find(([id]) => id === p.topShelfDetails) || DETAILS[2];
+    const trending = p.appsWithoutArtwork === 'trending';
     return { rows: [
       step('dimAfter', tr('Dim After'), minutes(p.dimMinutes, DIM_DEFAULT), tr('With no key pressed, all but the focused tile dims.'),
         (dir) => setPrefs({ dimMinutes: along(DIM, dim, dir) })),
@@ -85,8 +89,12 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
       step('topShelf', tr('Top Shelf'), p.shelfTurns === false ? tr('Stays Still') : tr('Turns Pages'), tr('A new title every 10 seconds, or only when you ask.'),
         () => setPrefs({ shelfTurns: p.shelfTurns === false, accessibilityPreset: 'custom' })),
       step('topShelfDetails', tr('Top Shelf Details'), tr(details[1]), tr('Off: open hint. Compact: genre and rating. Full: synopsis.'),
-        (dir) => setPrefs({ topShelfDetails: along(DETAILS.map(([id]) => id), details[0], dir) }))
-    ] };
+        (dir) => setPrefs({ topShelfDetails: along(DETAILS.map(([id]) => id), details[0], dir) })),
+      inHome('wallpaper', tr('Wallpaper'), wall ? tr('On') : tr('Off'), tr('Your own picture, behind apps that have no artwork.'), 'display')
+    ].concat(wall && tmdb ? [
+      step('appsWithoutArtwork', tr('Apps Without Artwork'), trending ? tr('Trending Now') : tr('Wallpaper'), tr('Your wallpaper, or what’s trending now from TMDB.'),
+        () => setPrefs({ appsWithoutArtwork: trending ? 'wallpaper' : 'trending' }))
+    ] : []) };
   }
 
   function tiles(p) {
@@ -181,7 +189,8 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
     const [h, { installed, tv }] = await Promise.all([home(), theApps()]);
     const list = [
       Object.assign({ id: 'remote', name: tr('Remote & Startup'), about: tr('Choose what your buttons open and how your TV starts.'), icon: 'remote' }, remote(h)),
-      Object.assign({ id: 'display', name: tr('Display & OLED'), about: tr('Looking after the screen while Home+ is on it.'), icon: 'brightness' }, display(p)),
+      Object.assign({ id: 'display', name: tr('Display & OLED'), about: tr('Looking after the screen while Home+ is on it.'), icon: 'brightness' },
+        display(p, wallpaper(), accounts().tmdb.configured)),
       Object.assign({ id: 'tiles', name: tr('App Tiles'), about: tr('How every app’s tile looks.'), icon: 'tiles' }, tiles(p))
     ];
     if (h.settingsKey.available && h.piccap) {

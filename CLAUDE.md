@@ -206,8 +206,35 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   full width (the fonts here have none). It says how many of the launcher's texts it can measure nowhere (drawn
   without a limit, as a piece of a line, or in no scene), and `--unplaced` lists them. The list is of the words
   as drawn, so a reworded text leaves a place of words Home+ no longer has until the scenes are rendered again
-  (reported, not refused); three scenes differ between two runs of one build and say nothing about a change:
-  `back-focus` (taken 10 ms after the return), `first-run-add-keys` and `signin-emby` (their QR code's link is random).
+  (reported, not refused); four scenes differ between two runs of one build and say nothing about a change:
+  `back-focus` (taken 10 ms after the return), `first-run-add-keys`, `signin-emby` and `wallpaper-phone` (their QR
+  code's link is random).
+- Wallpaper (`service/wallpaper.js`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):
+  one picture of the owner's own, which the Top Shelf shows where the glow was: on the page of an app with no
+  artwork, and behind a title of such an app that has no picture (`PIC_WALL`, `page_wall()` in `shelf.c`), drawn as
+  artwork is, with no big tile. An app whose artwork is still on its way keeps its glow, so the wallpaper never
+  shows for a moment before a picture of the app's own; one that can't be loaded leaves the glow. It comes from a
+  phone through the keys page (`{"for": "wallpaper"}`, Settings → Display & OLED → Wallpaper; the only one of its
+  pages with a script): the browser draws the picture on a canvas, cut to 16:9 around its middle, 1920×1080 at
+  most and never enlarged (under 640×360 once cut, it's turned down), and posts a JPEG. `cut()` in `wallpaper.js`
+  is written into the page as it is, so the tests run the phone's own arithmetic: it must name nothing outside
+  itself and stay ES5. The service has nothing to shrink a picture with, so it takes only a JPEG whose own frame
+  header says 1920×1080 at most, of 4 MB at most (a phone's photo is 12 megapixels, 48 MB decoded, and can be 48:
+  `net.c` decodes nothing over 16): `wallpaper.jpg` beside config.json (0600), served at `/wallpaper/<version>`
+  (the first 16 hex digits of its SHA-1: another picture is another address, and the one before answers 404). `/api/apps` says
+  where it is, so the first page drawn has it; a save or a removal is the event `wallpaper`, on which the launcher
+  asks `/api/wallpaper`, lets go of the old texture (a layer showing it keeps it until the next covers it) and asks
+  its apps about their Top Shelf again. Late answers: a picture's by `S.wall_gen`, the service's by `S.wall_req`.
+  With a TMDB key, an app with no artwork gets Trending Now only with no wallpaper, or with prefs
+  `appsWithoutArtwork` `"trending"` (`apiFeatured`; the row Apps Without Artwork, there only with a wallpaper and a
+  key; changing it emits `featured`). Over another app, the Wallpaper row opens Home+ on Display & OLED with the
+  focus on it (the event `display`: the QR code needs Home+'s own screen). Remove Wallpaper doesn't ask first, and
+  Remove Home+ takes the picture with its folder. Preview: `HOMEPLUS_PREVIEW_WALLPAPER=1` gives the harness a
+  picture (`make-assets.py` draws it) and `HOMEPLUS_PREVIEW_SCENE=wallpaper` renders its eleven scenes alone; in
+  `wallpaper-saved` a stand-in for the phone posts the picture to the page while the launcher shows the QR code.
+  The page was driven in headless Chromium (Playwright from the npx cache, at a phone's size: wide, tall, large,
+  small, EXIF-turned and too-small pictures, a file that's no picture), not in Safari, not on a phone, and nothing
+  of this has run on a TV (2026-12-18).
 
 ## Building
 - Native for the TV needs the Linux toolchain `openlgtv/buildroot-nc4`

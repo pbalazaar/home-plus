@@ -70,8 +70,16 @@ static void free_app(App *a)
     tex_free(&a->big);
 }
 
-/* 0: no apps in it (not JSON, or none: webOS always has some), an answer as good as none */
-int parse_apps(const char *json)
+/* The app list is asked for with the count of questions about the wallpaper so far: its answer says where the
+ * wallpaper is too, and one asked for before the last of those may say where it was. */
+void apps_ask(void)
+{
+    net_get_json("/api/apps", TAG_APPS, 0, S.wall_req);
+}
+
+/* 0: no apps in it (not JSON, or none: webOS always has some), an answer as good as none. asked: what its
+ * request was sent with (apps_ask). */
+int parse_apps(const char *json, int asked)
 {
     cJSON *o = cJSON_Parse(json);
     cJSON *arr = cJSON_GetObjectItem(o, "apps"), *v;
@@ -79,6 +87,8 @@ int parse_apps(const char *json)
         cJSON_Delete(o);
         return 0;
     }
+    /* the wallpaper, known with the list so the first page drawn has it (a service from before it says nothing: none) */
+    if (asked == S.wall_req) wall_set(jstr(o, "wallpaper"));
 
     /* skip the rebuild when nothing changed: keeps textures and focus (64-bit FNV-1a over all IDs: never truncates) */
     Uint64 sig = 1469598103934665603ULL;

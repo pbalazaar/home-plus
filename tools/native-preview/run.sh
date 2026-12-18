@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about|language|large-text
+# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about|language|large-text|wallpaper
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -46,7 +46,7 @@ chooser() { # the harness service, with Home Chooser installed beside Home+ on a
   echo 'Rockhopper release 9.2.1-1 (preview)' > "$APPS/starfish-release"
   service "$@" HOMEPLUS_APP_DIR="$APPS/com.github.pbalazaar.homeplus" HOMEPLUS_STARFISH_RELEASE="$APPS/starfish-release"
 }
-trap 'kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps" "${TMPDIR:-/tmp}/homeplus-preview-locales" "${TMPDIR:-/tmp}/homeplus-preview-draft"' EXIT
+trap 'kill ${PHONE:-} ${ASKS:-} 2>/dev/null || true; kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps" "${TMPDIR:-/tmp}/homeplus-preview-locales" "${TMPDIR:-/tmp}/homeplus-preview-draft"' EXIT
 service HOMEPLUS_PREVIEW=1
 # Prefer a real GLES2 renderer (Mesa under Xvfb) so the glass effects show, like on the TV.
 if command -v xvfb-run >/dev/null; then
@@ -86,6 +86,56 @@ const rows = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').map((l)
 const apps = rows.filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params.id);
 assert.deepStrictEqual(apps, [process.argv[3]], 'the real launcher must open the intended app');
 JS
+}
+phone() { # a phone, for the shot that follows: once the page for a picture is open, it sends the picture $1 there,
+          # as the page's script does (keys.js); "wait $PHONE" says whether the page took it
+  node - "$1" <<'JS' &
+const fs = require('fs'), http = require('http'), { URL } = require('url');
+const token = () => { try { return fs.readFileSync(process.env.HOMEPLUS_TOKEN_FILE, 'utf8').trim(); } catch (e) { return ''; } };
+const page = () => new Promise((resolve) => {
+  http.get({ host: '127.0.0.1', port: Number(process.env.HOMEPLUS_PORT) || 47823, path: '/api/keys', headers: { 'x-homeplus-token': token() } }, (res) => {
+    let body = '';
+    res.on('data', (c) => { body += c; });
+    res.on('end', () => { try { resolve(JSON.parse(body)); } catch (e) { resolve({}); } });
+  }).on('error', () => resolve({}));
+});
+(async () => {
+  for (let i = 0; i < 300; i++) { /* (30 s: a shot is over by then) */
+    const s = await page();
+    if (s.open && s.url) {
+      const picture = fs.readFileSync(process.argv[2]), at = new URL(s.url);
+      const req = http.request({ host: '127.0.0.1', port: at.port, path: at.pathname, method: 'POST',
+        headers: { 'Content-Type': 'image/jpeg', 'Content-Length': picture.length } }, (res) => {
+        res.resume();
+        res.on('end', () => process.exit(res.statusCode === 200 ? 0 : 1));
+      });
+      req.on('error', () => process.exit(1));
+      return req.end(picture);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  process.exit(1);
+})();
+JS
+  PHONE=$!
+}
+asks() { # another app's Settings, for the shot that follows: 2.5 s from now they ask Home+ for its page $1, as OK does
+         # on a row there that needs Home+'s own screen (the overlay's "open"); "wait $ASKS" says whether the service took it
+  node - "$1" <<'JS' &
+const fs = require('fs'), http = require('http');
+setTimeout(() => {
+  const body = JSON.stringify({ event: 'open', target: process.argv[2] });
+  const req = http.request({ host: '127.0.0.1', port: Number(process.env.HOMEPLUS_PORT) || 47823, path: '/api/overlay', method: 'POST',
+    headers: { 'x-homeplus-token': fs.readFileSync(process.env.HOMEPLUS_TOKEN_FILE, 'utf8').trim(),
+      'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+    res.resume();
+    res.on('end', () => process.exit(res.statusCode === 200 ? 0 : 1));
+  });
+  req.on('error', () => process.exit(1));
+  req.end(body);
+}, 2500);
+JS
+  ASKS=$!
 }
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
   updates)
@@ -171,6 +221,30 @@ JS
     shot xl-toast "......UO" 3400
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"hideHints":true}'
     shot recents-no-tips "B" 3800
+    exit 0 ;;
+  wallpaper) # a picture of your own behind apps with no artwork: its row, the phone's page, one sent, the home
+             # screen with it, its sheet, removing it, and Apps Without Artwork (as in the full run, below)
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_KEYS_HOST=192.168.1.23
+    shot wallpaper-row "UODDDDRODODDDDDD" 5800
+    shot wallpaper-phone "UODDDDRODODDDDDDO" 6400
+    asks display
+    shot wallpaper-from-app "" 4800
+    wait $ASKS || { echo "wallpaper-from-app: the service didn't ask Home+ for the page" >&2; exit 1; }
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_KEYS_HOST=192.168.1.23
+    phone "$ASSETS/wallpaper.jpg"
+    shot wallpaper-saved "UODDDDRODODDDDDDO" 6400
+    wait $PHONE || { echo "wallpaper-saved: the picture didn't reach the page" >&2; exit 1; }
+    cmp "$ASSETS/wallpaper.jpg" "$HOMEPLUS_CONFIG_DIR/wallpaper.jpg"
+    shot wallpaper "" 3000
+    shot wallpaper-sheet "UODDDDRODODDDDDDO" 6400
+    shot wallpaper-removed "UODDDDRODODDDDDDODO" 7000
+    if [ -e "$HOMEPLUS_CONFIG_DIR/wallpaper.jpg" ]; then echo "wallpaper-removed: the picture is still there" >&2; exit 1; fi
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+    shot wallpaper-artless "......R" 5200
+    shot wallpaper-apps-row "UUODDDDRODODDDDDDD" 6000
+    shot wallpaper-apps-trending "UUODDDDRODODDDDDDDR" 6400
+    node -e 'const p = require(process.argv[1]).prefs; if (p.appsWithoutArtwork !== "trending") process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
+    shot wallpaper-trending "......R" 5200
     exit 0 ;;
   pointer-entry)
     pointer_case pointer-home netflix "......ML.X.YVJC" "500,850 800,850"
@@ -296,6 +370,33 @@ shot popular "" 5200
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_PREFS='{"topShelfDetails":"compact"}'
 shot popular-compact "" 5200
 shot popular-browse "URR" 5600
+# A picture of your own behind apps that have no artwork: Settings -> Display & OLED -> Wallpaper. None yet: the
+# row, and OK on it, a QR code for a phone; OK on that row in the Settings over another app opens Home+ on it,
+# as the QR code needs Home+'s own screen. A phone sends one (as the page's script does): the page closes, the
+# row says On, and the home screen has it behind Netflix, with no big tile over it; OK on the row then asks what
+# to do with it, and Remove Wallpaper takes it away. With TMDB's key too, an app with nothing of its own (YouTube
+# here) has the wallpaper, not what's trending, and Apps Without Artwork changes that.
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_KEYS_HOST=192.168.1.23
+shot wallpaper-row "UODDDDRODODDDDDD" 5800
+shot wallpaper-phone "UODDDDRODODDDDDDO" 6400
+asks display
+shot wallpaper-from-app "" 4800
+wait $ASKS || { echo "wallpaper-from-app: the service didn't ask Home+ for the page" >&2; exit 1; }
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_KEYS_HOST=192.168.1.23
+phone "$ASSETS/wallpaper.jpg"
+shot wallpaper-saved "UODDDDRODODDDDDDO" 6400
+wait $PHONE || { echo "wallpaper-saved: the picture didn't reach the page" >&2; exit 1; }
+cmp "$ASSETS/wallpaper.jpg" "$HOMEPLUS_CONFIG_DIR/wallpaper.jpg"
+shot wallpaper "" 3000
+shot wallpaper-sheet "UODDDDRODODDDDDDO" 6400
+shot wallpaper-removed "UODDDDRODODDDDDDODO" 7000
+if [ -e "$HOMEPLUS_CONFIG_DIR/wallpaper.jpg" ]; then echo "wallpaper-removed: the picture is still there" >&2; exit 1; fi
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+shot wallpaper-artless "......R" 5200
+shot wallpaper-apps-row "UUODDDDRODODDDDDDD" 6000
+shot wallpaper-apps-trending "UUODDDDRODODDDDDDDR" 6400
+node -e 'const p = require(process.argv[1]).prefs; if (p.appsWithoutArtwork !== "trending") process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
+shot wallpaper-trending "......R" 5200
 # back from an app opened from Stremio's tile (the Home button, a moment later): as it was left, Stremio's tile
 # focused and its Continue Watching in the Top Shelf, in on the first frame back (kept while hidden), which comes
 # into focus from blurred and dim (the shot is that first frame: this machine's frames can take longer than the

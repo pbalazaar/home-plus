@@ -1,7 +1,9 @@
-/* Home+ native: state/lifecycle regression tests (results.c, apps.c, cc.c, cc_list.c, sheet.c, settings.c, accounts.c).
+/* Home+ native: state/lifecycle regression tests (results.c, apps.c, shelf.c, cc.c, cc_list.c, sheet.c, settings.c,
+ * accounts.c, wallpaper.c).
  * Exercises texture lifecycle, bounds guards, apps_sig hashing past 4 KB, sheet_close zeroing,
  * input_key() cleanup, cc_gallery_build() zero-throwaway measurement, cc_list_pointer(), Large Text in the
- * Control Center, and answers that come after what they're about has changed (the Control Center's list, a sign-in). */
+ * Control Center, and answers that come after what they're about has changed (the Control Center's list, a sign-in,
+ * the wallpaper). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +16,8 @@ State S;
 static char posted[1024];
 static int live_tex, tex_created, tex_freed, actions_run, posts_sent, offset_resets;
 static struct { char path[96]; int tag, index, generation; } asked; /* the last request made, a GET or a POST */
+static struct { char path[96]; int tag, index, generation, n; } pictured; /* the last picture asked for, and how many */
+static int drops; /* what net_drop() says it dropped */
 
 Tex *r_tex(const unsigned char *rgba, int w, int h)
 {
@@ -113,8 +117,13 @@ void net_post_for(const char *path, const char *body, int tag, int index, int ge
 }
 void net_post(const char *path, const char *body, int tag) { net_post_for(path, body, tag, 0, 0); }
 void net_get_image(const char *path, int tag, int index, int generation, int sample, int fit_w, int fit_h, int prio)
-{ (void)path; (void)tag; (void)index; (void)generation; (void)sample; (void)fit_w; (void)fit_h; (void)prio; }
-int net_drop(int tag, int index, int generation) { (void)tag; (void)index; (void)generation; return 0; }
+{
+    (void)sample; (void)fit_w; (void)fit_h; (void)prio;
+    snprintf(pictured.path, sizeof pictured.path, "%s", path);
+    pictured.tag = tag, pictured.index = index, pictured.generation = generation;
+    pictured.n++;
+}
+int net_drop(int tag, int index, int generation) { (void)tag; (void)index; (void)generation; return drops; }
 void net_wake_service(void) {}
 void snd_enable(int on) { (void)on; }
 void snd_play(int which, float x) { (void)which; (void)x; }
@@ -207,13 +216,15 @@ static void reset(void)
     tex_free(&S.rail_plays);
     tex_free(&S.pic_held[0]);
     tex_free(&S.pic_held[1]);
+    tex_free(&S.wall_tex);
     memset(&S, 0, sizeof S);
     S.home_trial_available = 1;
     S.cc.picked = S.cc.ran = -1;
     fake_ticks = 5000;
     access_speak_reset();
-    live_tex = tex_created = tex_freed = actions_run = posts_sent = offset_resets = 0;
+    live_tex = tex_created = tex_freed = actions_run = posts_sent = offset_resets = drops = 0;
     memset(&asked, 0, sizeof asked);
+    memset(&pictured, 0, sizeof pictured);
     posted[0] = 0;
 }
 
@@ -288,10 +299,10 @@ static void test_apps_sig_past_4k(void)
     snprintf(json1 + p1, cap - p1, "]}");
     snprintf(json2 + p2, cap - p2, "]}");
 
-    check(parse_apps(json1) == 1 && S.napps == MAX_APPS, "parse_apps loads 128 long-ID apps");
+    check(parse_apps(json1, 0) == 1 && S.napps == MAX_APPS, "parse_apps loads 128 long-ID apps");
     int g1 = S.generation;
-    check(parse_apps(json1) == 1 && S.generation == g1, "identical 128-app list skips rebuild");
-    check(parse_apps(json2) == 1 && S.generation == g1 + 1, "change in 128th app (>4 KB) triggers rebuild");
+    check(parse_apps(json1, 0) == 1 && S.generation == g1, "identical 128-app list skips rebuild");
+    check(parse_apps(json2, 0) == 1 && S.generation == g1 + 1, "change in 128th app (>4 KB) triggers rebuild");
     free(json1);
     free(json2);
     reset();
@@ -826,6 +837,210 @@ static void test_rail_switch_to_empty(void)
     reset();
 }
 
+/* What main.c does for the Top Shelf, a frame at a time: the focused app's page is wanted, what it needs is asked
+ * for, and it shows once that's in. */
+static void frame(void)
+{
+    int anim = 0;
+    if (S.focus < COLS) S.shelf_cur = S.focus;
+    shelf_load();
+    update_page(0.016f, &anim);
+}
+
+static void frames(int n) { while (n-- > 0) frame(); }
+
+/* a picture's answer: its pixels, or none (it couldn't be had) */
+static int picture(int tag, int index, int generation, int ok)
+{
+    unsigned char px[16] = { 255 };
+    Result r = { 0 };
+    r.kind = JOB_IMAGE, r.tag = tag, r.index = index, r.generation = generation, r.status = ok ? 200 : 404;
+    if (ok) r.rgba = px, r.w = r.h = 2;
+    return handle_result(&r);
+}
+
+/* The wallpaper: where it is comes with the app list and after the "wallpaper" event; its picture is loaded when a
+ * page with no artwork wants it and shown where the glow was; and what comes late changes nothing (a picture asked
+ * for at the address before, an app list or an answer from before the last question). */
+static void test_wallpaper(void)
+{
+    static const char first[] = "/wallpaper/0123456789abcdef", second[] = "/wallpaper/fedcba9876543210";
+    static const char list[] = "{\"apps\":[{\"id\":\"com.example.art\",\"title\":\"Art\",\"art\":\"/art/com.example.art\"},"
+                               "{\"id\":\"com.example.plain\",\"title\":\"Plain\"}],\"wallpaper\":\"/wallpaper/0123456789abcdef\"}";
+    static const char bare[] = "{\"apps\":[{\"id\":\"com.example.art\",\"title\":\"Art\",\"art\":\"/art/com.example.art\"},"
+                               "{\"id\":\"com.example.plain\",\"title\":\"Plain\"}]}";
+    static const char none[] = "{\"kind\":\"\",\"provider\":\"\",\"items\":[]}", event[] = "{\"events\":[\"wallpaper\"]}";
+    static const char is_first[] = "{\"set\":true,\"path\":\"/wallpaper/0123456789abcdef\"}";
+    static const char is_second[] = "{\"set\":true,\"path\":\"/wallpaper/fedcba9876543210\"}", is_none[] = "{\"set\":false,\"path\":\"\"}";
+    reset();
+    S.page_rail = S.prev_rail = S.want_rail = -2, S.feat_req = -1; /* (as Home+ starts) */
+
+    /* the app list says where it is, so the first page drawn can have it */
+    apps_ask();
+    check(!strcmp(asked.path, "/api/apps") && asked.tag == TAG_APPS && asked.generation == S.wall_req, "the app list is asked for with the wallpaper's question count");
+    answer(TAG_APPS, 0, asked.generation, 200, list);
+    check(S.napps == 2 && S.service_ok && !strcmp(S.wall_path, first), "the app list says where the wallpaper is");
+    check(!wall_for(&S.apps[0]) && wall_for(&S.apps[1]), "an app with no artwork shows it, one with artwork doesn't");
+    check(!pictured.n || pictured.tag != TAG_WALL, "its picture isn't asked for until a page wants it");
+
+    /* the app with no artwork: its page waits for the picture, then shows it where the glow was */
+    S.focus = 1;
+    frame();
+    check(asked.tag == TAG_FEATURED && S.wall_state == 0, "not while the app's carousel may still come");
+    answer(TAG_FEATURED, 1, S.generation, 200, none);
+    frame();
+    check(pictured.tag == TAG_WALL && !strcmp(pictured.path, first) && pictured.generation == S.wall_gen && S.wall_state == 1,
+          "its own page asks for the picture");
+    int asked_once = pictured.n;
+    frame();
+    check(pictured.n == asked_once && S.page_app != 1, "asked for once, and the page waits for it");
+    check(picture(TAG_WALL, 0, S.wall_gen, 1) == 1 && S.wall_tex && S.wall_state == 2, "the picture is in");
+    frame();
+    check(S.page_app == 1 && S.page_rail == -1 && S.pic_top.kind == PIC_WALL, "the page shows the wallpaper, where its glow was");
+    frames(200);
+    check(S.pic_a >= 1 && S.pic_under.kind == PIC_NONE, "it has faded in");
+
+    /* the app with artwork keeps its own */
+    S.focus = 0;
+    frame();
+    answer(TAG_FEATURED, 0, S.generation, 200, none);
+    frame();
+    check(pictured.tag == TAG_ART && S.apps[0].art_state == 1, "an app with artwork asks for its own");
+    picture(TAG_ART, 0, S.generation, 1);
+    frames(200);
+    check(S.page_app == 0 && S.pic_top.kind == PIC_ART && S.pic_top.i == 0 && S.wall_tex, "and shows that, not the wallpaper (kept for the other app)");
+    int with_both = live_tex;
+
+    /* another app is in front: the wallpaper goes with the other big pictures, unless it's on show or wanted back */
+    wall_release(1);
+    check(S.wall_tex && S.wall_state == 2, "hidden, it's kept for the page Home+ comes back to");
+    wall_release(0);
+    check(!S.wall_tex && S.wall_state == 0 && live_tex == with_both - 1, "hidden and not on show, its texture goes");
+    S.focus = 1;
+    frame();
+    check(pictured.tag == TAG_WALL && S.wall_state == 1, "back on the app with no artwork, it's asked for again");
+    wall_release(0); /* (net_drop says it couldn't: the answer is on its way) */
+    check(S.wall_state == 1, "one that can't be dropped is still on its way");
+    drops = 1;
+    wall_release(0);
+    check(S.wall_state == 0, "one dropped is asked for again when it's wanted");
+    drops = 0;
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.page_app == 1 && S.pic_top.kind == PIC_WALL && S.pic_a >= 1, "the wallpaper is on show again");
+    wall_release(0);
+    check(S.wall_tex != NULL, "on show, it isn't let go of while hidden");
+
+    /* another picture is sent from a phone: the service says so, and Home+ asks where the wallpaper is now */
+    int gen = S.wall_gen, shown = live_tex;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    check(!strcmp(asked.path, "/api/wallpaper") && asked.tag == TAG_WALLPAPER && asked.generation == S.wall_req && S.wall_req == 1,
+          "the wallpaper event asks where it is");
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(!strcmp(S.wall_path, second) && S.wall_gen == gen + 1 && !S.wall_tex && S.wall_state == 0, "another address is another picture");
+    check(S.pic_top.kind == PIC_HELD && S.pic_held[S.pic_top.i] && live_tex == shown, "the one on show stays, held by its layer");
+    frame();
+    check(pictured.tag == TAG_WALL && !strcmp(pictured.path, second) && pictured.generation == gen + 1, "the new picture is asked for");
+    check(S.pic_top.kind == PIC_HELD, "with no glow in between");
+    check(picture(TAG_WALL, 0, gen, 1) == 0 && !S.wall_tex && S.wall_state == 1, "a picture asked for at the address before isn't this wallpaper's");
+    picture(TAG_WALL, 0, gen + 1, 1);
+    frame();
+    check(S.pic_top.kind == PIC_WALL && S.pic_under.kind == PIC_HELD, "the new one fades in over the one before");
+    frames(200);
+    check(S.pic_a >= 1 && S.pic_under.kind == PIC_NONE && !S.pic_held[0] && !S.pic_held[1] && live_tex == shown, "which goes once it's covered");
+
+    /* an app list asked for before a change, answered after it, says where the wallpaper was */
+    apps_ask();
+    int stale = asked.generation;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_none);
+    check(!S.wall_path[0] && S.pic_top.kind == PIC_HELD, "removed: none now, the picture on show held until the glow covers it");
+    answer(TAG_APPS, 0, stale, 200, list);
+    check(!S.wall_path[0], "an app list asked for before the change doesn't bring it back");
+    frames(200);
+    check(S.pic_top.kind == PIC_GLOW && S.pic_top.i == 1 && !S.pic_held[0] && !S.pic_held[1], "the app's glow is back");
+    apps_ask();
+    answer(TAG_APPS, 0, asked.generation, 200, list);
+    check(!strcmp(S.wall_path, first), "one asked for since is believed");
+    answer(TAG_APPS, 0, asked.generation, 200, bare);
+    check(!S.wall_path[0], "a list with no word of one: none");
+
+    /* two questions on their way: only the last one's answer counts */
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    int older = asked.generation;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    int newer = asked.generation;
+    answer(TAG_WALLPAPER, 0, older, 200, is_first);
+    check(newer == older + 1 && !S.wall_path[0], "an answer to an older question is dropped");
+    answer(TAG_WALLPAPER, 0, newer, 200, is_none);
+    check(!S.wall_path[0], "the last question's answer is how things are");
+
+    /* Settings: the Wallpaper row, and with a wallpaper and a TMDB key the choice between it and Trending Now */
+    settings_page(PAGE_DISPLAY, 0);
+    check(S.sheet.n == 7 && S.sheet.it[6].act == ACT_WALLPAPER, "Display & OLED has a Wallpaper row");
+    S.tmdb_configured = 1;
+    settings_page(PAGE_DISPLAY, 0);
+    check(S.sheet.n == 7, "no choice to make without a wallpaper");
+
+    /* its row, with none: the phone's page for a picture (actions.c posts /api/keys/open; here its answer) */
+    S.at_page = PAGE_DISPLAY, S.at_index = 6;
+    int ran = actions_run;
+    wall_action(0);
+    check(actions_run == ran + 1 && S.sheet.page == PAGE_DISPLAY, "with no wallpaper, the row opens the phone's page");
+    S.keys_for = KEYS_WALLPAPER;
+    answer(TAG_KEYS, 0, 0, 200, "{\"open\":true}");
+    check(S.sheet.open && S.sheet.page == PAGE_KEYS && S.sheet.parent == PAGE_DISPLAY && S.sheet.parent_index == 6 && S.sheet_qr_s,
+          "its QR code is on show, and Back goes back to the row");
+    answer(TAG_KEYS_STATUS, 0, 0, 200, "{\"tmdb\":true}");
+    check(S.sheet.open && S.sheet.page == PAGE_KEYS && S.keys_for == KEYS_WALLPAPER, "keys saved elsewhere don't close a picture's page");
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(!strcmp(S.wall_path, first) && S.sheet.open && S.sheet.page == PAGE_DISPLAY && S.sheet.index == 6 && S.keys_for == SRC_NONE && S.toast_tex,
+          "the picture sent is in: back on its row, and it says so");
+    check(S.sheet.n == 8 && S.sheet.it[7].act == ACT_ARTLESS && settings_steps(ACT_ARTLESS) && !settings_steps(ACT_WALLPAPER),
+          "with a wallpaper and a TMDB key, Apps Without Artwork chooses between them");
+
+    /* the same picture sent again is the same address: the page still closes */
+    S.at_page = PAGE_DISPLAY, S.at_index = 6;
+    wall_action(0);
+    check(S.sheet.open && S.sheet.page == PAGE_CONFIRM && S.sheet.n == 3 && S.sheet.parent == PAGE_DISPLAY && S.sheet.parent_index == 6,
+          "with a wallpaper, the row asks what to do with it");
+    S.at_page = PAGE_CONFIRM, S.at_index = 0, S.at_parent_index = 6;
+    wall_action(1);
+    S.keys_for = KEYS_WALLPAPER;
+    answer(TAG_KEYS, 0, 0, 200, "{\"open\":true}");
+    check(S.sheet.page == PAGE_KEYS && S.sheet.parent == PAGE_DISPLAY && S.sheet.parent_index == 6, "Choose Another Picture opens the phone's page, from the same row");
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(S.sheet.page == PAGE_DISPLAY && S.sheet.index == 6, "the same picture sent again closes the page too");
+
+    /* Remove Wallpaper: gone at once, and the service is told; if that didn't reach it, the row says what's true */
+    S.at_page = PAGE_CONFIRM, S.at_index = 1, S.at_parent_index = 6;
+    wall_action(2);
+    check(!S.wall_path[0] && !strcmp(asked.path, "/api/wallpaper") && asked.tag == TAG_WALLPAPER && asked.generation == S.wall_req &&
+          !strcmp(posted, "{\"remove\":true}"), "Remove Wallpaper tells the service");
+    check(S.sheet.page == PAGE_DISPLAY && S.sheet.index == 6 && S.sheet.n == 7, "and its row says so, with no choice left to make");
+    Result failed = { 0 };
+    failed.kind = JOB_POST, failed.tag = TAG_WALLPAPER, failed.generation = S.wall_req;
+    handle_result(&failed);
+    check(!strcmp(asked.path, "/api/wallpaper") && asked.generation == S.wall_req, "it didn't reach the service: Home+ asks how things are");
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(!strcmp(S.wall_path, first) && S.sheet.page == PAGE_DISPLAY && S.sheet.n == 8, "and the page on show says there's still one");
+
+    /* a picture that can't be had: the glow, as with no wallpaper */
+    sheet_close();
+    S.focus = 1;
+    frame();
+    check(S.wall_state == 1, "asked for");
+    check(picture(TAG_WALL, 0, S.wall_gen, 0) == 1 && S.wall_state == 3 && !wall_for(&S.apps[1]), "it couldn't be had");
+    frames(200);
+    check(S.page_app == 1 && S.pic_top.kind == PIC_GLOW && S.pic_top.i == 1, "the app's glow stands in");
+    wall_release(0);
+    check(S.wall_state == 0 && wall_for(&S.apps[1]), "and it's tried again after Home+ was hidden");
+    reset();
+}
+
 int main(void)
 {
     test_art_leak_and_bounds();
@@ -839,6 +1054,7 @@ int main(void)
     test_signin_older_answers();
     test_large_text_control_center();
     test_rail_switch_to_empty();
+    test_wallpaper();
     printf(failures ? "state: %d failed\n" : "state: all passed\n", failures);
     return failures != 0;
 }

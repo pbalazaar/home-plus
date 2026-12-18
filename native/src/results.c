@@ -54,7 +54,7 @@ int handle_result(Result *r)
         }
         break;
     case TAG_APPS:
-        if (r->status == 200 && parse_apps(r->body)) {
+        if (r->status == 200 && parse_apps(r->body, r->generation)) {
             S.service_ok = 1;
             S.wake_tries = 0; /* (the next time it fails, it gets its tries again) */
         } else {
@@ -114,7 +114,7 @@ int handle_result(Result *r)
             rebuild_items();
             toast(msg, 4000);
         } else {
-            net_get_json("/api/apps", TAG_APPS, 0, 0); /* the list without it, once webOS has caught up */
+            apps_ask(); /* the list without it, once webOS has caught up */
         }
         break;
     case TAG_CLOSED:
@@ -131,11 +131,12 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"prefs\"")) net_get_json("/api/prefs", TAG_PREFS, 0, 0); /* TV Audio Guidance changed */
         if (r->body && strstr(r->body, "\"featured\"")) /* an app's Top Shelf changed (YouTube's subscriptions): asked again when on show */
             for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
+        if (r->body && strstr(r->body, "\"wallpaper\"")) wall_ask(); /* a picture sent from a phone, or removed */
         if (r->body) { /* asked for from the Control Center over another app, which brings Home+ to the front */
             int want = strstr(r->body, "\"settings\"") ? OPEN_SETTINGS : strstr(r->body, "\"recents\"") ? OPEN_RECENTS
                      : strstr(r->body, "\"accessibility\"") ? OPEN_ACCESSIBILITY : strstr(r->body, "\"general\"") ? OPEN_GENERAL
                      : strstr(r->body, "\"accounts\"") ? OPEN_ACCOUNTS : strstr(r->body, "\"about\"") ? OPEN_ABOUT
-                     : strstr(r->body, "\"updates\"") ? OPEN_UPDATES : 0;
+                     : strstr(r->body, "\"updates\"") ? OPEN_UPDATES : strstr(r->body, "\"display\"") ? OPEN_DISPLAY : 0;
             static const char *const pages[] = { "homeButton", "remoteGuide", "remoteAdvanced", "presets",
                 "textDisplay", "focusSettings", "motionSettings", "remoteControls", "audioHints", NULL };
             for (int i = 0; !want && pages[i]; i++) {
@@ -247,6 +248,7 @@ int handle_result(Result *r)
                 request_icons();
             }
             S.shelf_still = o && cJSON_IsFalse(cJSON_GetObjectItem(o, "shelfTurns"));
+            S.artless_trending = o && !strcmp(jstr(o, "appsWithoutArtwork"), "trending");
             const char *details = o ? jstr(o, "topShelfDetails") : "";
             int was_details = S.shelf_details;
             shelf_set_details(!strcmp(details, "off") ? SHELF_DETAILS_OFF :
@@ -314,6 +316,11 @@ int handle_result(Result *r)
     case TAG_KEYS_STATUS:
         on_keys_status(r);
         break;
+    case TAG_WALLPAPER:
+        on_wallpaper(r);
+        break;
+    case TAG_WALL:
+        return wall_picture(r);
     case TAG_ICON:
         if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0; /* (an old list's) */
         {

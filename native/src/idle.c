@@ -150,6 +150,7 @@ static void release_images(void)
         if (it->bg_tex) tex_free(&it->bg_tex), it->bg_state = 0;
         if (it->logo_tex) tex_free(&it->logo_tex), it->logo_state = 0;
     }
+    wall_release(shelf_wants_wall());
 }
 
 /* Back from an app opened from Home+, the home screen is as it was left, the focus on what opened the app (as

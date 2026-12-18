@@ -29,7 +29,7 @@
 
 ## What it does
 
-- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin, Plex and Emby show what you're partway through; streaming apps show what's popular on them (with a free TMDB key), and YouTube new videos from your subscriptions; other apps get a glow taken from their icon.
+- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin, Plex and Emby show what you're partway through; streaming apps show what's popular on them (with a free TMDB key), and YouTube new videos from your subscriptions; other apps get a glow taken from their icon, or [a picture of your own](#wallpaper).
 - **Liquid Glass:** the dock, clock, buttons and menus bend the light at their edges and blur only what sits behind text. Focused tiles lift, sway and catch a moving light. The Magic Remote pointer steers that light.
 - **App tiles:** like iOS 26's, every app can show its own colours, sit on a dark tile, or turn to glass: clear, or tinted in one of ten colours.
 - **Motion and sound:** everything moves on springs, and menus grow out of the button that opened them. A soft click plays when focus moves, played the way tvOS plays its own: deeper on bigger items, softer when you move fast, and from where the focus is, in stereo. **Settings → General → Sounds** turns it off.
@@ -132,7 +132,7 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 | Section | What's there |
 |---|---|
 | **Remote & Startup** | Home, startup, Settings and Input buttons, Learn Your Remote, and Advanced Settings for Default Home App and No Flash where supported. Home Chooser manages Home when installed. |
-| **Display & OLED** | Dim After, Turn Off After, Pixel Shift, Calm Colours (dark app backgrounds, so ambient lights don't flood the room), whether the Top Shelf turns pages by itself, and Top Shelf Details (Off, Compact or Full) |
+| **Display & OLED** | Dim After, Turn Off After, Pixel Shift, Calm Colours (dark app backgrounds, so ambient lights don't flood the room), whether the Top Shelf turns pages by itself, Top Shelf Details (Off, Compact or Full), and Wallpaper (a picture of your own behind apps with no artwork; with a TMDB key too, Apps Without Artwork chooses between it and Trending Now) |
 | **App Tiles** | Default, Dark, Clear or Tinted, and Tinted's colour |
 | **Control Center** | Blur Over Video (with PicCap installed, where the Settings button opens the Control Center over other apps): pauses PicCap's capture while the Control Center is open over an app, so its glass can blur the video |
 | **General** | Language, focus sounds, a 12-hour or 24-hour clock, and Hidden Apps (once you've hidden one) |
@@ -258,7 +258,7 @@ Streaming apps (Netflix, Prime Video, Disney+, Apple TV, Max and others) show wh
    luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/tmdbSetup '{"key":"…"}'
    ```
 
-Home+ checks the key with TMDB before keeping it, and `{"key":""}` removes it. The catalogs are your TV's LG store country's; if you watch from elsewhere, give the two-letter country code with `{"region":"AL"}` (`""` goes back to the TV's). Apps with no picture of their own (Smart IPTV and the like, or YouTube with its recommendations hidden) rotate through what's trending on TMDB instead, under "Trending Now".
+Home+ checks the key with TMDB before keeping it, and `{"key":""}` removes it. The catalogs are your TV's LG store country's; if you watch from elsewhere, give the two-letter country code with `{"region":"AL"}` (`""` goes back to the TV's). Apps with no picture of their own (Smart IPTV and the like, or YouTube with its recommendations hidden) rotate through what's trending on TMDB instead, under "Trending Now". With a [wallpaper](#wallpaper) they show that instead, unless **Settings → Display & OLED → Apps Without Artwork** says Trending Now.
 
 ![Trending Now in the Top Shelf](docs/screenshots/trending.jpg)
 
@@ -280,6 +280,16 @@ Signed in to YouTube, its Top Shelf shows new videos from the channels you subsc
 5. Go to **Settings → Accounts → YouTube** again, then enter the code it shows at <https://www.google.com/device>. Your app isn't one Google has reviewed, so it says it hasn't verified it: choose **Advanced**, then **Go to** your app's name.
 
 Home+ asks Google only to view your YouTube account. It takes up to 200 of your subscriptions and each one's three newest videos, and shows the 15 newest. A project may spend 10,000 units a day and each channel costs one or two, so the list is fetched when you focus YouTube, no more than every 30 minutes (less often with many subscriptions). **Settings → Accounts → YouTube** signs out; YouTube's Top Shelf then shows its own recommendations again, or what's trending if you've hidden them.
+
+### Wallpaper
+
+An app with no artwork of its own (the Homebrew Channel, a browser, LG's apps with their stock backgrounds) shows a glow taken from its icon. A picture of your own can take the glow's place:
+1. On the TV, go to **Settings → Display & OLED → Wallpaper** and scan the QR code with your phone, on the same network as the TV.
+2. On the page it opens, choose a picture. The page shows it cut to the shape of the TV's screen, around its middle; **Send to TV** sends it.
+
+Your phone's browser shrinks the picture to the TV's size before sending it (1920×1080 at most), so a large photo is fine; one that's under 640×360 once cut is turned down. Home+ keeps one picture, on the TV only: **Wallpaper → Choose Another Picture** replaces it, and **Remove Wallpaper** brings the glow back. Apps with artwork of their own, and titles with a picture, keep theirs.
+
+With a TMDB key, apps with no artwork show what's trending rather than a glow. Once there's a wallpaper they show it instead, and **Settings → Display & OLED → Apps Without Artwork** chooses between the two.
 
 ## Home button
 
@@ -333,7 +343,7 @@ Change the timings, or turn any of these off, in **Settings → Display & OLED**
 
 **Settings → About → Remove Home+** undoes everything Home+ set up, then uninstalls it:
 - it turns off the Home button takeover, puts back the TV's default Home app, and takes its key filter out of LG's compositor;
-- it deletes its boot script, the boot script's log, and its settings;
+- it deletes its boot script, the boot script's log, its settings and your wallpaper;
 - it deletes its sign-ins and keys (Stremio, Stremio Origin's pairing, Trakt, Jellyfin, Plex, Emby, TMDB, YouTube) from the TV. To also end its sessions with Stremio and your Jellyfin or Emby server, and its access to YouTube, sign out under **Settings → Accounts** first;
 - it removes its lginputhook keybinds, the Home, Settings and Input keys' (your others stay);
 - it deletes the root access files the Homebrew Channel created.
@@ -362,7 +372,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 - **The Home button still opens LG's home screen:** check **Settings → Remote & Startup → Home Button** (with Home Chooser installed, choose Home+ in Home Chooser). If you use lginputhook, restart the TV after changing its keybinds. With No Flash, `/tmp/homeplus-service.log` has a `key filter:` line, with the buttons it takes, whenever Home+ adds or changes its key filter.
 - **Now and then the TV starts without Home+:** look in `/var/lib/webosbrew/homeplus-boots.log`. A start-up whose line says "Home+'s boot script didn't run in this start-up" is one the Homebrew Channel started in failsafe mode (see above), usually because the TV was turned off within a minute of being turned on. Restart the TV once, and give it a minute before turning it off again.
 - **No Continue Watching:** sign in under **Settings → Accounts**, and make sure the app's tile is in the top row.
-- **A streaming app shows a glow, not what's popular:** check **Settings → Accounts → TMDB**, and that the app's name is one TMDB lists for your TV's country.
+- **A streaming app shows a glow or your wallpaper, not what's popular:** check **Settings → Accounts → TMDB**, and that the app's name is one TMDB lists for your TV's country.
 - **"No Jellyfin server found":** the TV and the server must be on the same network, with the server's auto-discovery on (it is by default). Or give Home+ its address (see [Jellyfin](#jellyfin)).
 - **Plex: "none of your servers answered":** the server must be running and reachable from the TV. If it's only reachable from outside, turn on Remote Access in Plex.
 - **Emby: "Home+ couldn't reach that server":** the server must be running and reachable from the TV, and its address on the phone's page needs `http://` or `https://` and usually a port (Emby's own is 8096).
@@ -389,9 +399,9 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 - **Update checks:** a manual check, or an automatic check after you turn it on, reads Home+'s entry in the Homebrew Channel's app list from `repo.webosbrew.org`. It sends no account configuration and downloads no package.
 - **Signing out:** Settings → Accounts signs out of Stremio, ends Home+'s session on your Jellyfin or Emby server, and ends its access to your YouTube account at Google. Plex lists Home+ under your account's **Authorized Devices**; remove it there to revoke its access. Google lists your YouTube app on [its security settings page](https://security.google.com/settings/security/permissions), where you can remove its access too.
 - **YouTube:** Home+ uses YouTube API Services, so signing in to YouTube means you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms), and [Google's Privacy Policy](https://policies.google.com/privacy) applies. The videos' list is kept in memory only.
-- **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, and the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB). Both are readable only by root, and **Remove Home+** deletes them.
+- **What's stored:** sign-ins, your layout and preferences, in `/var/lib/homeplus/config.json`, the Top Shelf's pictures, so they show at once the next time, in `/var/lib/homeplus/images` (up to 64 MB), and your wallpaper, if you sent one, in `/var/lib/homeplus/wallpaper.jpg`. All are readable only by root, and **Remove Home+** deletes them.
 - **The local API:** the service runs as root and answers only on `127.0.0.1`. Every request needs a token the service writes into Home+'s app folder, and requests from web pages and other hosts are refused. Home+'s key filter in LG's compositor passes keys on with a token of its own, which is good for nothing else.
-- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt, YouTube, Emby or Jellyfin's Enter Address on Phone), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret), your Google client's ID and secret, a manual Jellyfin server URL, or your Emby server's URL, user name and password, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes. The page isn't encrypted, so someone listening in on your network could read what you type there. Home+ sends the Emby password to the server whose URL you entered, and doesn't keep it.
+- **The keys page:** while the TV shows its QR code (Settings → Accounts → TMDB, Trakt, YouTube, Emby or Jellyfin's Enter Address on Phone, or Display & OLED → Wallpaper), the service also answers on your local network, on a port of its own, at a link with 128 random bits in it that only the TV shows. It takes TMDB's key, Trakt's Client ID (and an optional older app's Client Secret), your Google client's ID and secret, a manual Jellyfin server URL, or your Emby server's URL, user name and password, or, opened for a wallpaper, one picture, nothing else, and closes once they're saved, when you close the QR code, or after 10 minutes. The page isn't encrypted, so someone listening in on your network could read what you type there, or see the picture you send. The picture is a new one your phone's browser makes from the one you chose: the photo's name, and what a camera writes into it (where and when it was taken), stay on the phone. Home+ sends the Emby password to the server whose URL you entered, and doesn't keep it.
 - **The Control Center over other apps:** its glass is made from frames of the video, which only exist while it's open. They're kept in memory (`/tmp/homeplus-cc`), readable only by root, and deleted when it closes. Nothing is saved or sent anywhere. LG's compositor runs it from Home+'s app folder.
 
 ## Building from source

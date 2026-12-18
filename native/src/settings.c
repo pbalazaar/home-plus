@@ -103,7 +103,7 @@ int settings_steps(Action act)
 {
     switch (act) {
     case ACT_HOME_TOGGLE: case ACT_HOME_MODE: case ACT_DEFAULT_HOME: case ACT_STARTUP: case ACT_SETTINGS_KEY: case ACT_INPUT_KEY:
-    case ACT_DIM: case ACT_OFF: case ACT_ORBIT: case ACT_CALM: case ACT_SHELF: case ACT_SHELF_DETAILS:
+    case ACT_DIM: case ACT_OFF: case ACT_ORBIT: case ACT_CALM: case ACT_SHELF: case ACT_SHELF_DETAILS: case ACT_ARTLESS:
     case ACT_UPDATE_AUTO: case ACT_SOUNDS: case ACT_CLOCK: case ACT_REDUCE_MOTION: case ACT_REDUCE_TRANSPARENCY: case ACT_CC_BLUR_VIDEO:
     case ACT_ACCESS_STEP:
         return 1;
@@ -200,6 +200,13 @@ void settings_page(int page, int index)
         row(T("Top Shelf Details"), S.shelf_details == SHELF_DETAILS_OFF ? T("Off") :
             S.shelf_details == SHELF_DETAILS_COMPACT ? T("Compact") : T("Full"), ACT_SHELF_DETAILS, 0, 0,
             T("Off: open hint. Compact: genre and rating. Full: synopsis."));
+        /* a picture of your own, sent from a phone (wallpaper.c); with one and a TMDB key, which of the two an
+         * app with no artwork shows */
+        row(T("Wallpaper"), S.wall_path[0] ? T("On") : T("Off"), ACT_WALLPAPER, 0, 1,
+            T("Your own picture, behind apps that have no artwork."));
+        if (S.wall_path[0] && S.tmdb_configured)
+            row(T("Apps Without Artwork"), S.artless_trending ? T("Trending Now") : T("Wallpaper"), ACT_ARTLESS, 0, 0,
+                T("Your wallpaper, or what\xE2\x80\x99s trending now from TMDB."));
         break;
     case PAGE_ICONS: {
         static const char *const about[] = { TN("Each app\xE2\x80\x99s own colours."), TN("Each logo on a dark tile."),

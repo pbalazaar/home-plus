@@ -2,6 +2,7 @@
 blank, and (but for the home screen) isn't the home screen again, which would mean the keys did nothing.
    python3 tools/native-preview/check-screens.py <folder run.sh saved them in>
 """
+import os
 import re
 import sys
 from pathlib import Path
@@ -11,6 +12,22 @@ from PIL import Image, ImageChops, ImageStat
 out = Path(sys.argv[1])
 scenes = re.findall(r'^shot ([\w-]+) ', (Path(__file__).parent / 'run.sh').read_text(), re.M)
 problems, home = [], None
+# the wallpaper the scenes were given (run.sh's ASSETS, make-assets.py), and the part of the screen where nothing is
+# drawn over the Top Shelf's picture: right of the left scrim, above the bottom one, under the clock. A picture
+# there is at 80% on black (shelf.c: BACKDROP_IMAGE_OPACITY).
+WALLPAPER = Path(os.environ.get('TMPDIR') or '/tmp') / 'homeplus-native-preview' / 'wallpaper.jpg'
+CLEAR = (1200, 130, 1850, 570)
+
+
+def off_wallpaper(shot):
+    """The share of that part of the shot that isn't the wallpaper (None: no wallpaper to compare with)."""
+    if not WALLPAPER.exists():
+        return None
+    want = Image.open(WALLPAPER).convert('RGB').crop(CLEAR).point(lambda v: v * 0.8)
+    diff = ImageChops.difference(shot.crop(CLEAR), want).convert('L').histogram()
+    return sum(diff[17:]) / sum(diff)
+
+
 for name in scenes:
     path = out / f'native-{name}.png'
     if not path.exists():
@@ -47,14 +64,37 @@ for name in scenes:
         white = sum(row[230:]) / sum(row)
         if white < 0.9:
             problems.append(f'{name}: the row in focus is dimmed at the list\'s edge ({white:.0%} of it white)')
-    if name in ('about-github', 'signin-emby', 'about-report', 'language-report'):
+    if name in ('about-github', 'signin-emby', 'wallpaper-phone', 'about-report', 'language-report'):
         # the service's QR code on the sheet's white card: the card's middle is dark modules and light ones,
         # about half each (a picture that never came leaves the card white; with no sheet, it's the dark glass)
-        box = (840, 452, 1080, 692) if name in ('about-github', 'signin-emby') else (840, 473, 1080, 713)
+        box = (840, 452, 1080, 692) if name in ('about-github', 'signin-emby', 'wallpaper-phone') else (840, 473, 1080, 713)
         card = img.convert('L').crop(box).histogram()
         dark, light = sum(card[:80]) / sum(card), sum(card[200:]) / sum(card)
         if dark < 0.3 or light < 0.3:
             problems.append(f'{name}: no QR code on its card ({dark:.0%} dark, {light:.0%} light)')
+    if name == 'wallpaper-from-app' and (out / 'native-wallpaper-row.png').exists():
+        # asked for from the Settings over another app, Home+ opens on Display & OLED with the focus on Wallpaper:
+        # its rows are as they are with the keys taken there (wallpaper-row)
+        rows = (660, 280, 1720, 810)
+        diff = ImageChops.difference(img.crop(rows), Image.open(out / 'native-wallpaper-row.png').convert('RGB').crop(rows)).convert('L').histogram()
+        if sum(diff[17:]) / sum(diff) > 0.01:
+            problems.append(f'{name}: Settings isn\'t open on its Wallpaper row ({sum(diff[17:]) / sum(diff):.1%} of the rows differ from wallpaper-row)')
+    if name == 'wallpaper-saved':
+        # a phone sent the picture while its QR code was on show: the sheet has gone (where the code's white card
+        # was, Settings' rows on their dark glass)
+        card = img.convert('L').crop((840, 452, 1080, 692)).histogram()
+        if sum(card[200:]) / sum(card) > 0.2:
+            problems.append(f'{name}: the QR code is still on show after the picture came')
+    if name in ('wallpaper', 'wallpaper-artless', 'wallpaper-trending'):
+        # behind an app with nothing of its own, the wallpaper, and no big tile over it (Netflix with no key for
+        # TMDB, YouTube with one); with Apps Without Artwork on Trending Now, what's trending instead
+        off = off_wallpaper(img)
+        if off is None:
+            problems.append(f'{name}: nothing to compare with (no {WALLPAPER})')
+        elif name == 'wallpaper-trending' and off < 0.5:
+            problems.append(f'{name}: the wallpaper is behind the app, not what\'s trending')
+        elif name != 'wallpaper-trending' and off > 0.02:
+            problems.append(f'{name}: {off:.0%} of the Top Shelf\'s picture isn\'t the wallpaper')
     if name == 'youtube-signin':
         # Google's code (3-3-4 letters) is wider than a sheet: the sheet grows, so the code keeps clear of the
         # ends of the Cancel button below it (white on the dark glass, both)

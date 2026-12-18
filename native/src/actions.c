@@ -306,10 +306,17 @@ void run_action(Action act, int arg, const char *id)
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index);
         else sheet_dismiss();
         break;
-    case ACT_KEYS: /* TMDB's, Trakt's, YouTube's keys, Jellyfin's server address and Emby's sign-in, entered on a phone: the service opens a page for it, its link a QR code */
+    case ACT_KEYS: /* TMDB's, Trakt's, YouTube's keys, Jellyfin's server address and Emby's sign-in, entered on a phone: the service opens a page for it, its link a QR code. A wallpaper's picture is sent from there too */
         S.keys_for = arg;
-        net_post("/api/keys/open", arg == SRC_EMBY ? "{\"for\":\"emby\"}" : "{}", TAG_KEYS);
+        net_post("/api/keys/open", arg == SRC_EMBY ? "{\"for\":\"emby\"}" : arg == KEYS_WALLPAPER ? "{\"for\":\"wallpaper\"}" : "{}", TAG_KEYS);
         if (S.at_page != PAGE_CONFIRM) settings_again();
+        break;
+    case ACT_WALLPAPER: wall_action(arg); break; /* Settings' Wallpaper row and its sheet (wallpaper.c) */
+    case ACT_ARTLESS: /* with a wallpaper and a TMDB key: which of the two an app with no artwork shows. The service says
+                       * their Top Shelf changed (the "featured" event), and they ask again */
+        S.artless_trending = !S.artless_trending;
+        net_post("/api/prefs", S.artless_trending ? "{\"appsWithoutArtwork\":\"trending\"}" : "{\"appsWithoutArtwork\":\"wallpaper\"}", 0);
+        settings_again();
         break;
     case ACT_ACCESSIBILITY:
         settings_page(PAGE_ACCESS, 0);
