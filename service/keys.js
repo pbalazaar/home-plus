@@ -131,7 +131,9 @@ function wallpaperForm() {
       if (c) {
         canvas.width = c.w;
         canvas.height = c.h;
-        canvas.getContext('2d').drawImage(img, c.sx, c.sy, c.sw, c.sh, 0, 0, c.w, c.h);
+        var ctx = canvas.getContext('2d');
+        ctx.imageSmoothingQuality = 'high'; /* (a photo is shrunk to half or less, and a browser's own choice may be its coarsest) */
+        ctx.drawImage(img, c.sx, c.sy, c.sw, c.sh, 0, 0, c.w, c.h);
       }
       URL.revokeObjectURL(at);
       if (!c) return tell(say.small);

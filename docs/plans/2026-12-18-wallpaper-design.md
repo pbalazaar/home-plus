@@ -66,7 +66,8 @@ chosen, the picture as the TV will show it and a Send to TV button. A picture th
 too small, is said so there, and another can be chosen. The script:
 
 - draws the picture on a canvas, cut around its middle to 16:9 and no larger than 1920×1080 (a smaller
-  picture keeps its size; one under 640×360 is turned down);
+  picture keeps its size; one under 640×360 is turned down), asking the browser for its best smoothing
+  (`imageSmoothingQuality`: the default is "low", and a photo is shrunk to half or less);
 - takes the canvas as a JPEG (quality 0.9, and 0.7 if that's over 3 MB);
 - posts it to the page's own address as `image/jpeg`, and says what the service answered.
 
@@ -148,8 +149,10 @@ row (the `display` event: the QR code needs Home+'s own screen); Apps Without Ar
   either way with a TMDB key, and the row asked for from another app's Settings. `check-screens.py` holds the
   pictures to the wallpaper itself.
 - The page's script, driven in a browser (headless Chromium at a phone's size) against the service: wide, tall,
-  large, exact and small pictures (each kept at the size and cut expected, and shown by the launcher), one too
-  small and a file that's no picture (each turned down in words), in English, German, Chinese and Russian.
+  large, exact and small pictures (each kept at the size and cut expected, and shown by the launcher), a
+  portrait photo stored on its side with an EXIF tag (kept upright), one too small and a file that's no
+  picture (each turned down in words), in English, German, Chinese and Russian. In Chromium the smoothing
+  asked for changes nothing (the picture kept is the same, byte for byte); it's there for other browsers.
 
 ## Not checked without a TV
 
