@@ -15,7 +15,7 @@
  *   draw.c      shared drawing, the home screen             tiles.c    an icon's logo and cover
  *   util.c      small helpers                               perf.c     frame timing (off unless asked)
  *   origin.c    Stremio Origin: pairing, for its titles from their start
- *   wallpaper.c a picture of your own, behind apps with no artwork
+ *   wallpaper.c a picture of your own, behind apps with no artwork and behind the apps below the first row
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -120,6 +120,7 @@
 #define HINT_PX 26                     /* a hint: what the remote's keys do here */
 #define HEADING_PX 27                  /* the clock, and the Top Shelf's heading as big */
 #define RAIL_TEXT_MAX_W (W / 2 - LEFT - 5) /* the Top Shelf's words: in the left half, with their shadow */
+#define BACKDROP_IMAGE_OPACITY 0.8f    /* a picture of the Top Shelf's, on black */
 #define BLUR_DIM 110                   /* the blurred picture behind the grid and Recents, dimmed (of 255) */
 
 #define MAX_APPS 128
@@ -397,6 +398,10 @@ typedef struct {
     char wall_path[40];
     Tex *wall_tex;
     int wall_state, wall_gen, wall_req;
+    /* ...and behind the apps below the first row: how far it's in there (0 on the first row, 1 below it), and
+     * the picture before it, which stays there until the next has covered it, or fades out if none comes */
+    float grid_wall, grid_old_a;
+    Tex *grid_old;
     int artless_trending;        /* Settings: with a wallpaper, apps with no artwork show what's trending instead */
 
     /* App Switcher (Recents, like tvOS): the running apps as big cards over the
@@ -909,11 +914,15 @@ int keypad_at(float mx);
 
 /* wallpaper.c */
 int wall_for(const App *a);
+int wall_wanted(void);
 void wall_set(const char *path);
 void wall_ask(void);
 void wall_load(void);
 void wall_release(int keep);
 int wall_picture(Result *r);
+void wall_grid_tick(float dt, int *anim);
+int wall_grid_covers(void);
+void draw_wall_grid(int backdrop);
 void on_wallpaper(Result *r);
 void wall_action(int arg);
 

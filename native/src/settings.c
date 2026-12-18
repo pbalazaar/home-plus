@@ -203,7 +203,7 @@ void settings_page(int page, int index)
         /* a picture of your own, sent from a phone (wallpaper.c); with one and a TMDB key, which of the two an
          * app with no artwork shows */
         row(T("Wallpaper"), S.wall_path[0] ? T("On") : T("Off"), ACT_WALLPAPER, 0, 1,
-            T("Your own picture, behind apps that have no artwork."));
+            T("Your own picture, behind your apps."));
         if (S.wall_path[0] && S.tmdb_configured)
             row(T("Apps Without Artwork"), S.artless_trending ? T("Trending Now") : T("Wallpaper"), ACT_ARTLESS, 0, 0,
                 T("Your wallpaper, or what\xE2\x80\x99s trending now from TMDB."));

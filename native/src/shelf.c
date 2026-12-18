@@ -17,7 +17,6 @@
 #define RAIL_HINT_Y (RAIL_DOTS_Y - 56)
 #define RAIL_PROGRESS_Y (RAIL_HINT_Y - 20)
 #define OVERVIEW_MAX_CHARS 250 /* cap long synopses in Full mode so they read cleanly with an ellipsis */
-#define BACKDROP_IMAGE_OPACITY 0.8f
 #define TITLE_PX 66
 #define TITLE_LONG_PX 56 /* a title too long for a line (a video's): two lines, a size down */
 #define SHELF_DETAIL_ALPHA 230 /* readable over bright artwork without a text panel */
@@ -549,9 +548,8 @@ static int page_wall(const App *a, int rail)
     return rail >= S.nrail || !S.rail[rail].bg[0] || S.rail[rail].bg_state == 3;
 }
 
-/* The page on show, or the one the Top Shelf wants next, has the wallpaper for its picture: so it's loaded
- * (shelf_load), and kept while another app is in front (idle.c). Not for an app whose carousel is still on its
- * way: its own page may never show. */
+/* The page on show, or the one the Top Shelf wants next, has the wallpaper for its picture: one of the two that
+ * want it (wall_wanted). Not for an app whose carousel is still on its way: its own page may never show. */
 int shelf_wants_wall(void)
 {
     App *a = item_app(S.shelf_cur), *p = item_app(S.page_app);
@@ -605,7 +603,7 @@ static Pic page_pic(int item, int rail)
  * its neighbours go too. */
 void shelf_load(void)
 {
-    if (shelf_wants_wall()) wall_load();
+    if (wall_wanted()) wall_load();
     int want = want_source();
     if (want && want != SRC_FEATURED && want != S.rail_source && want != S.rail_req && S.service_ok) rail_request(want);
     App *sa = shelf_app();
@@ -717,7 +715,8 @@ void update_page(float dt, int *anim)
 
 /* The Top Shelf is a picture (artwork, or the app's tile large on a glow, under
  * scrims) and content (titles, the Continue Watching rail). The picture stays
- * behind the grid when you scroll down, blurred; the content scrolls away. */
+ * behind the grid when you scroll down, blurred (under the wallpaper, if there's
+ * one: wallpaper.c); the content scrolls away. */
 
 /* Apps without artwork also get their tile, large, on the right. */
 static void draw_app_bigtile(App *a, Uint8 alpha, int backdrop)

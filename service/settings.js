@@ -90,7 +90,7 @@ module.exports = function createSettings({ log, readConfig, setPrefs, home, setH
         () => setPrefs({ shelfTurns: p.shelfTurns === false, accessibilityPreset: 'custom' })),
       step('topShelfDetails', tr('Top Shelf Details'), tr(details[1]), tr('Off: open hint. Compact: genre and rating. Full: synopsis.'),
         (dir) => setPrefs({ topShelfDetails: along(DETAILS.map(([id]) => id), details[0], dir) })),
-      inHome('wallpaper', tr('Wallpaper'), wall ? tr('On') : tr('Off'), tr('Your own picture, behind apps that have no artwork.'), 'display')
+      inHome('wallpaper', tr('Wallpaper'), wall ? tr('On') : tr('Off'), tr('Your own picture, behind your apps.'), 'display')
     ].concat(wall && tmdb ? [
       step('appsWithoutArtwork', tr('Apps Without Artwork'), trending ? tr('Trending Now') : tr('Wallpaper'), tr('Your wallpaper, or what’s trending now from TMDB.'),
         () => setPrefs({ appsWithoutArtwork: trending ? 'wallpaper' : 'trending' }))

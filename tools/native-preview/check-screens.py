@@ -7,25 +7,47 @@ import re
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 out = Path(sys.argv[1])
 scenes = re.findall(r'^shot ([\w-]+) ', (Path(__file__).parent / 'run.sh').read_text(), re.M)
 problems, home = [], None
 # the wallpaper the scenes were given (run.sh's ASSETS, make-assets.py), and the part of the screen where nothing is
 # drawn over the Top Shelf's picture: right of the left scrim, above the bottom one, under the clock. A picture
-# there is at 80% on black (shelf.c: BACKDROP_IMAGE_OPACITY).
+# there is at 80% on black (home.h: BACKDROP_IMAGE_OPACITY). Below the first row the wallpaper is behind the apps,
+# dimmed as the blurred picture there was (BLUR_DIM: 116 of 255 in all), and nothing is drawn over it above them:
+# all of that, and the upper rim of its sun (make-assets.py), which shows above the tiles and tells a sharp
+# picture from a blurred one (blurred, about a fifth of that box is off; the rest of the sky hardly changes).
 WALLPAPER = Path(os.environ.get('TMPDIR') or '/tmp') / 'homeplus-native-preview' / 'wallpaper.jpg'
 CLEAR = (1200, 130, 1850, 570)
+ABOVE_GRID = (60, 30, 1860, 335)
+SUN_RIM = (1470, 270, 1650, 340)
+# ...and in Clear a tile is glass over it: the left edge of some tiles out of focus, clear of their logos (the
+# first, third and fifth of the first row, the first and last of the second)
+GLASS = [(103 + 298 * col, 364 + 230 * row, 151 + 298 * col, 486 + 230 * row) for col, row in ((0, 0), (2, 0), (4, 0), (0, 1), (5, 1))]
 
 
-def off_wallpaper(shot):
+def off_wallpaper(shot, box=CLEAR, strength=0.8):
     """The share of that part of the shot that isn't the wallpaper (None: no wallpaper to compare with)."""
     if not WALLPAPER.exists():
         return None
-    want = Image.open(WALLPAPER).convert('RGB').crop(CLEAR).point(lambda v: v * 0.8)
-    diff = ImageChops.difference(shot.crop(CLEAR), want).convert('L').histogram()
+    want = Image.open(WALLPAPER).convert('RGB').crop(box).point(lambda v: v * strength)
+    diff = ImageChops.difference(shot.crop(box), want).convert('L').histogram()
     return sum(diff[17:]) / sum(diff)
+
+
+def glass_off_wallpaper(shot):
+    """The tiles' glass (GLASS) whose colour isn't the wallpaper's behind it, blurred, dimmed as the picture behind
+    the apps is and darkened by the glass itself (to between 0.6 and 1 of that: 0.8, measured). Over a title's
+    picture in its place, each is well under half."""
+    soft = Image.open(WALLPAPER).convert('RGB').filter(ImageFilter.GaussianBlur(20))
+    off = []
+    for box in GLASS:
+        want = [v * 116 / 255 for v in ImageStat.Stat(soft.crop(box)).mean]
+        got = ImageStat.Stat(shot.crop(box)).mean
+        if any(w >= 20 and not 0.6 <= g / w <= 1 for w, g in zip(want, got)):
+            off.append(box)
+    return off
 
 
 for name in scenes:
@@ -95,6 +117,20 @@ for name in scenes:
             problems.append(f'{name}: the wallpaper is behind the app, not what\'s trending')
         elif name != 'wallpaper-trending' and off > 0.02:
             problems.append(f'{name}: {off:.0%} of the Top Shelf\'s picture isn\'t the wallpaper')
+    if name in ('wallpaper-grid', 'wallpaper-grid-clear', 'scrolled'):
+        # below the first row, the wallpaper behind the apps, dimmed and sharp (its tiles opaque, or in Clear);
+        # with no wallpaper (scrolled), the Top Shelf's picture, blurred, as before
+        off, rim = off_wallpaper(img, ABOVE_GRID, 116 / 255), off_wallpaper(img, SUN_RIM, 116 / 255)
+        if off is None:
+            problems.append(f'{name}: nothing to compare with (no {WALLPAPER})')
+        elif name == 'scrolled' and rim < 0.5:
+            problems.append(f'{name}: the wallpaper is behind the apps, and there\'s none')
+        elif name != 'scrolled' and off > 0.02:
+            problems.append(f'{name}: {off:.0%} of what\'s above the apps isn\'t the wallpaper')
+        elif name != 'scrolled' and rim > 0.02:
+            problems.append(f'{name}: the wallpaper behind the apps isn\'t sharp ({rim:.0%} of its sun\'s rim is off)')
+        elif name == 'wallpaper-grid-clear' and glass_off_wallpaper(img):
+            problems.append(f'{name}: the glass of {len(glass_off_wallpaper(img))} of {len(GLASS)} tiles hasn\'t the wallpaper behind it')
     if name == 'youtube-signin':
         # Google's code (3-3-4 letters) is wider than a sheet: the sheet grows, so the code keeps clear of the
         # ends of the Cancel button below it (white on the dark glass, both)

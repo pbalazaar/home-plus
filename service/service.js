@@ -1666,7 +1666,8 @@ const media = {
   emby: require('./emby')({ readConfig, writeConfig, log, version: pkg.version })
 };
 // TMDB's key, Trakt's and YouTube's clients, a manual Jellyfin server address, and Emby's sign-in, entered on a phone: a page on the local network while the launcher shows its QR code
-// A picture of the owner's own, behind apps that have no artwork: sent from a phone, through the keys page
+// A picture of the owner's own, behind apps that have no artwork and behind the apps below the first row: sent from
+// a phone, through the keys page
 const wallpaper = require('./wallpaper')({ dir: () => path.dirname(findConfigPath()), writeFile: writeFileAtomic, log, changed: () => emit('wallpaper') });
 const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, emby: media.emby, wallpaper, log, emit });
 const about = require('./about')({ version: pkg.version, language: lang.tag });

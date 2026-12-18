@@ -223,7 +223,8 @@ JS
     shot recents-no-tips "B" 3800
     exit 0 ;;
   wallpaper) # a picture of your own behind apps with no artwork: its row, the phone's page, one sent, the home
-             # screen with it, its sheet, removing it, and Apps Without Artwork (as in the full run, below)
+             # screen with it, its sheet, removing it, Apps Without Artwork, and the wallpaper behind the apps
+             # below the first row (as in the full run, below)
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_KEYS_HOST=192.168.1.23
     shot wallpaper-row "UODDDDRODODDDDDD" 5800
     shot wallpaper-phone "UODDDDRODODDDDDDO" 6400
@@ -245,6 +246,10 @@ JS
     shot wallpaper-apps-trending "UUODDDDRODODDDDDDDR" 6400
     node -e 'const p = require(process.argv[1]).prefs; if (p.appsWithoutArtwork !== "trending") process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
     shot wallpaper-trending "......R" 5200
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+    shot wallpaper-grid "......D" 5200
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false,"iconLook":"clear"}'
+    shot wallpaper-grid-clear "......DR" 5200
     exit 0 ;;
   pointer-entry)
     pointer_case pointer-home netflix "......ML.X.YVJC" "500,850 800,850"
@@ -375,7 +380,8 @@ shot popular-browse "URR" 5600
 # as the QR code needs Home+'s own screen. A phone sends one (as the page's script does): the page closes, the
 # row says On, and the home screen has it behind Netflix, with no big tile over it; OK on the row then asks what
 # to do with it, and Remove Wallpaper takes it away. With TMDB's key too, an app with nothing of its own (YouTube
-# here) has the wallpaper, not what's trending, and Apps Without Artwork changes that.
+# here) has the wallpaper, not what's trending, and Apps Without Artwork changes that. (Behind the apps below the
+# first row: further down.)
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_KEYS_HOST=192.168.1.23
 shot wallpaper-row "UODDDDRODODDDDDD" 5800
 shot wallpaper-phone "UODDDDRODODDDDDDO" 6400
@@ -397,6 +403,15 @@ shot wallpaper-apps-row "UUODDDDRODODDDDDDD" 6000
 shot wallpaper-apps-trending "UUODDDDRODODDDDDDDR" 6400
 node -e 'const p = require(process.argv[1]).prefs; if (p.appsWithoutArtwork !== "trending") process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
 shot wallpaper-trending "......R" 5200
+# Below the first row the wallpaper is behind the apps, sharp and dimmed, where the Top Shelf's picture was,
+# blurred: under Netflix, whose Top Shelf has a title's picture of its own (the wallpaper shows nowhere on such a
+# first row), and with the tiles in Clear, frosted glass over the wallpaper, not over that title's picture.
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
+shot wallpaper-grid "......D" 5200
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false,"iconLook":"clear"}'
+shot wallpaper-grid-clear "......DR" 5200
+# (the service the scenes below had before the wallpaper's came in between)
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_PREFS='{"topShelfDetails":"compact"}'
 # back from an app opened from Stremio's tile (the Home button, a moment later): as it was left, Stremio's tile
 # focused and its Continue Watching in the Top Shelf, in on the first frame back (kept while hidden), which comes
 # into focus from blurred and dim (the shot is that first frame: this machine's frames can take longer than the

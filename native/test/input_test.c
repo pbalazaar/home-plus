@@ -17,8 +17,9 @@ void shelf_load(void) {}
 int shelf_jump(void) { return 0; }
 void r_tex_free(Tex **t) { if (t) *t = NULL; }
 int pic_rail(int i) { (void)i; return 0; }
-int shelf_wants_wall(void) { return 0; }
-void wall_release(int keep) { (void)keep; }
+static int wall_is_wanted, wall_kept = -1; /* what wallpaper.c would say, and what idle.c told it */
+int wall_wanted(void) { return wall_is_wanted; }
+void wall_release(int keep) { wall_kept = keep; }
 App *item_app(int item) { (void)item; return NULL; }
 void sw_key(SDL_Keycode k) { (void)k; }
 int origin_key(SDL_Keycode k, int digit) { (void)k; (void)digit; return 0; }
@@ -188,6 +189,18 @@ int main(void)
     S.ptr_dismiss = 1;
     go_offscreen();
     check(!S.ok_down && !S.ok_long && !S.ptr_press && !S.ptr_dismiss, "go_offscreen clears held OK and pointer press state");
+
+    /* As Home+ hides, the wallpaper's picture is kept only if what Home+ comes back to wants it (a page of the Top
+     * Shelf's, or the apps below the first row: wallpaper.c says which), an app opened from it in front or not */
+    for (int away = 0; away < 2; away++)
+        for (int wanted = 0; wanted < 2; wanted++) {
+            memset(&S, 0, sizeof S);
+            S.away = away;
+            wall_is_wanted = wanted, wall_kept = -1;
+            go_offscreen();
+            check(wall_kept == wanted, "hidden, the wallpaper is kept only if what Home+ comes back to wants it");
+        }
+    wall_is_wanted = 0;
 
     memset(&S, 0, sizeof S);
     S.ok_down = SDL_GetTicks() | 1;

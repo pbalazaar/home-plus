@@ -1,8 +1,9 @@
 /* The wallpaper: one picture of the owner's own, which the Top Shelf shows behind an app that has no artwork
- * (the launcher's PIC_WALL, shelf.c). It comes from a phone, through the keys page (keys.js), already cut to
- * the screen's shape and no larger than it: a phone's photo is 12 megapixels or more, which the launcher won't
- * decode, and the service has nothing to shrink one with. Kept beside config.json, so Remove Home+ takes it,
- * and sent nowhere. Design: docs/plans/2026-12-18-wallpaper-design.md. */
+ * (the launcher's PIC_WALL, shelf.c), and the home screen behind the apps below the first row (wallpaper.c). It
+ * comes from a phone, through the keys page (keys.js), already cut to the screen's shape and no larger than it: a
+ * phone's photo is 12 megapixels or more, which the launcher won't decode, and the service has nothing to shrink
+ * one with. Kept beside config.json, so Remove Home+ takes it, and sent nowhere. Design:
+ * docs/plans/2026-12-18-wallpaper-design.md. */
 'use strict';
 
 const fs = require('fs');

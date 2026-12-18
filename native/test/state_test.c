@@ -18,6 +18,7 @@ static int live_tex, tex_created, tex_freed, actions_run, posts_sent, offset_res
 static struct { char path[96]; int tag, index, generation; } asked; /* the last request made, a GET or a POST */
 static struct { char path[96]; int tag, index, generation, n; } pictured; /* the last picture asked for, and how many */
 static int drops; /* what net_drop() says it dropped */
+static struct { const Tex *t; int shade, alpha, n; } shaded; /* the last picture drawn darkened, and how many were */
 
 Tex *r_tex(const unsigned char *rgba, int w, int h)
 {
@@ -138,6 +139,12 @@ void icon_apply(App *a, const IconPrep *ip) { (void)a; (void)ip; }
 void make_logo(App *a, const unsigned char *px, int w, int h) { (void)a; (void)px; (void)w; (void)h; }
 void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float r)
 { (void)t; (void)x; (void)y; (void)w; (void)h; (void)a; (void)r; }
+void r_cover_shaded(const Tex *t, float x, float y, float w, float h, Uint8 shade, Uint8 a)
+{
+    (void)x; (void)y; (void)w; (void)h;
+    if (!t || !a) return; /* (as the renderer: nothing to draw) */
+    shaded.t = t, shaded.shade = shade, shaded.alpha = a, shaded.n++;
+}
 void draw_shelf_text(Tex *t, int w, int h, float x, float y, Uint8 a)
 { (void)t; (void)w; (void)h; (void)x; (void)y; (void)a; }
 void draw_hint(Tex *t, int w, int h, float x, float y, Uint8 a)
@@ -217,6 +224,7 @@ static void reset(void)
     tex_free(&S.pic_held[0]);
     tex_free(&S.pic_held[1]);
     tex_free(&S.wall_tex);
+    tex_free(&S.grid_old);
     memset(&S, 0, sizeof S);
     S.home_trial_available = 1;
     S.cc.picked = S.cc.ran = -1;
@@ -225,6 +233,7 @@ static void reset(void)
     live_tex = tex_created = tex_freed = actions_run = posts_sent = offset_resets = drops = 0;
     memset(&asked, 0, sizeof asked);
     memset(&pictured, 0, sizeof pictured);
+    memset(&shaded, 0, sizeof shaded);
     posted[0] = 0;
 }
 
@@ -837,14 +846,15 @@ static void test_rail_switch_to_empty(void)
     reset();
 }
 
-/* What main.c does for the Top Shelf, a frame at a time: the focused app's page is wanted, what it needs is asked
- * for, and it shows once that's in. */
+/* What main.c does for the Top Shelf and the wallpaper, a frame at a time: the focused app's page is wanted, what
+ * it needs is asked for, and it shows once that's in; below the first row, the wallpaper comes in behind the apps. */
 static void frame(void)
 {
     int anim = 0;
     if (S.focus < COLS) S.shelf_cur = S.focus;
     shelf_load();
     update_page(0.016f, &anim);
+    wall_grid_tick(0.016f, &anim);
 }
 
 static void frames(int n) { while (n-- > 0) frame(); }
@@ -1041,6 +1051,213 @@ static void test_wallpaper(void)
     reset();
 }
 
+/* how many pictures a draw of the wallpaper behind the apps makes (on the screen, or in a backdrop) */
+static int grid_draws(int backdrop)
+{
+    int before = shaded.n;
+    draw_wall_grid(backdrop);
+    return shaded.n - before;
+}
+
+/* The wallpaper behind the apps below the first row, where the Top Shelf's picture was, blurred: asked for at the
+ * first move there, in as its picture is, gone on the first row; kept while another app is in front only if the
+ * focus is there; the one before it held until the next has covered it, or fading out when it's removed; not with
+ * High Contrast. The Top Shelf's own pages stay as they are. */
+static void test_wallpaper_behind_the_grid(void)
+{
+    static const char second[] = "/wallpaper/fedcba9876543210";
+    /* a first row of apps that all have artwork, as on the owner's TV, and two apps below it */
+    static const char list[] = "{\"apps\":[{\"id\":\"a.one\",\"title\":\"One\",\"art\":\"/art/a.one\"},{\"id\":\"a.two\",\"title\":\"Two\",\"art\":\"/art/a.two\"},"
+                               "{\"id\":\"a.three\",\"title\":\"Three\",\"art\":\"/art/a.three\"},{\"id\":\"a.four\",\"title\":\"Four\",\"art\":\"/art/a.four\"},"
+                               "{\"id\":\"a.five\",\"title\":\"Five\",\"art\":\"/art/a.five\"},{\"id\":\"a.six\",\"title\":\"Six\",\"art\":\"/art/a.six\"},"
+                               "{\"id\":\"b.seven\",\"title\":\"Seven\"},{\"id\":\"b.eight\",\"title\":\"Eight\"}],"
+                               "\"wallpaper\":\"/wallpaper/0123456789abcdef\"}";
+    static const char none[] = "{\"kind\":\"\",\"provider\":\"\",\"items\":[]}", event[] = "{\"events\":[\"wallpaper\"]}";
+    static const char is_first[] = "{\"set\":true,\"path\":\"/wallpaper/0123456789abcdef\"}";
+    static const char is_second[] = "{\"set\":true,\"path\":\"/wallpaper/fedcba9876543210\"}", is_none[] = "{\"set\":false,\"path\":\"\"}";
+    reset();
+    S.page_rail = S.prev_rail = S.want_rail = -2, S.feat_req = -1; /* (as Home+ starts) */
+    apps_ask();
+    answer(TAG_APPS, 0, asked.generation, 200, list);
+    check(S.nitems == 8 && COLS == 6 && S.wall_path[0], "eight apps, six to a row, and a wallpaper");
+
+    /* the first row: an app's own artwork, and no wallpaper anywhere */
+    frame();
+    answer(TAG_FEATURED, 0, S.generation, 200, none);
+    frame();
+    picture(TAG_ART, 0, S.generation, 1);
+    frames(200);
+    check(S.pic_top.kind == PIC_ART && S.pic_top.i == 0 && S.pic_a >= 1, "on the first row, the app's own artwork");
+    check(!wall_wanted() && S.wall_state == 0 && pictured.tag != TAG_WALL, "nothing there wants the wallpaper: it isn't asked for");
+    check(S.grid_wall == 0 && !wall_grid_covers() && !grid_draws(0) && !grid_draws(1), "and nothing of it is drawn");
+
+    /* down to the second row: asked for at once, and in behind the apps once its picture is */
+    S.focus = 6;
+    frame();
+    check(wall_wanted() && pictured.tag == TAG_WALL && pictured.generation == S.wall_gen && S.wall_state == 1, "below the first row, it's asked for");
+    int asked_once = pictured.n;
+    frames(20);
+    check(pictured.n == asked_once && S.grid_wall == 0 && !wall_grid_covers() && !grid_draws(0), "asked for once, and not drawn before it's in");
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frame();
+    check(S.grid_wall > 0 && S.grid_wall < 1 && !wall_grid_covers(), "its picture in, it comes in over the blurred picture");
+    check(grid_draws(0) == 1 && shaded.t == S.wall_tex && shaded.alpha > 0 && shaded.alpha < 255, "drawn as far as it's in");
+    frames(200);
+    check(S.grid_wall >= 1 && wall_grid_covers(), "and covers it");
+    check(grid_draws(0) == 1 && shaded.t == S.wall_tex && shaded.shade == 116 && shaded.alpha == 255,
+          "on the screen: dimmed as the blurred picture was (45% of the picture)");
+    check(grid_draws(1) == 1 && shaded.shade == 204 && shaded.alpha == 255, "in a backdrop: at the Top Shelf's strength, for the glass over it");
+    check(S.page_app == 0 && S.pic_top.kind == PIC_ART && S.pic_top.i == 0, "the Top Shelf's page keeps its own picture");
+    int with_it = live_tex;
+
+    /* another app in front, opened from there: kept, and there on the first frame back */
+    wall_release(wall_wanted());
+    check(S.wall_tex && S.grid_wall >= 1 && live_tex == with_it, "hidden with the focus below the first row, it's kept");
+
+    /* back up: it goes, and the first row is as it was */
+    S.focus = 0;
+    frame();
+    check(S.grid_wall < 1 && S.grid_wall > 0 && !wall_grid_covers(), "back on the first row, it goes");
+    frames(200);
+    check(S.grid_wall == 0 && !grid_draws(0) && !grid_draws(1) && S.wall_tex, "and is gone (its picture kept while Home+ is in front)");
+    check(S.pic_top.kind == PIC_ART && S.pic_top.i == 0, "the Top Shelf has the app's artwork");
+    wall_release(wall_wanted());
+    check(!S.wall_tex && S.wall_state == 0 && live_tex == with_it - 1, "hidden on the first row, nothing wants it: its texture goes");
+    S.focus = 7;
+    frame();
+    check(pictured.tag == TAG_WALL && S.wall_state == 1, "down again, it's asked for again");
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.grid_wall >= 1 && live_tex == with_it, "and in");
+
+    /* another picture sent while it's on show: the one before stays until the next has covered it */
+    int gen = S.wall_gen;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(!strcmp(S.wall_path, second) && !S.wall_tex && S.grid_old && S.grid_old_a >= 1 && S.grid_wall == 0 && live_tex == with_it,
+          "another picture: the one on show is kept behind the apps");
+    check(wall_grid_covers() && grid_draws(0) == 1 && shaded.t == S.grid_old && shaded.alpha == 255, "and still covers what's behind");
+    frame();
+    check(pictured.tag == TAG_WALL && !strcmp(pictured.path, second) && pictured.generation == gen + 1, "the new one is asked for");
+    frames(50);
+    check(S.grid_old && S.grid_old_a >= 1 && S.grid_wall == 0, "the one before waits for it");
+    check(picture(TAG_WALL, 0, gen, 1) == 0 && !S.wall_tex, "a picture asked for at the address before isn't this wallpaper's");
+    picture(TAG_WALL, 0, gen + 1, 1);
+    frame();
+    check(S.grid_old && S.grid_wall > 0 && grid_draws(0) == 2, "the new one comes in over it");
+    frames(200);
+    check(S.grid_wall >= 1 && !S.grid_old && S.grid_old_a == 0 && live_tex == with_it && grid_draws(0) == 1 && shaded.t == S.wall_tex,
+          "and the one before goes once it's covered");
+
+    /* Home+ hidden from the first row while the layer is still on its way out, the picture before it too: nothing
+     * of it is kept, and nothing is left to fade on the first frame back */
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    S.focus = 0;
+    frame();
+    check(S.grid_old && S.grid_old_a > 0 && S.grid_old_a < 1 && !S.wall_tex, "another picture, and up before it came: the one before is on its way out");
+    wall_release(wall_wanted());
+    check(!S.grid_old && S.grid_old_a == 0 && S.grid_wall == 0 && live_tex == with_it - 1, "hidden then, it goes at once, with its texture");
+    S.focus = 6;
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.grid_wall >= 1 && live_tex == with_it, "down again, the new one is in");
+    S.focus = 0;
+    frame();
+    check(S.grid_wall > 0 && S.grid_wall < 1 && S.wall_tex, "up, it's on its way out");
+    wall_release(wall_wanted());
+    check(S.grid_wall == 0 && !S.wall_tex && live_tex == with_it - 1, "hidden then, it's gone too");
+    S.focus = 6;
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.grid_wall >= 1 && live_tex == with_it, "and back when it's wanted again");
+
+    /* removed while it's on show: it fades out to the blurred picture */
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_none);
+    check(!S.wall_path[0] && !S.wall_tex && S.grid_old && live_tex == with_it, "removed: the picture on show is kept for its way out");
+    frame();
+    check(S.grid_old && S.grid_old_a < 1 && S.grid_old_a > 0 && !wall_grid_covers(), "it fades out");
+    frames(200);
+    check(!S.grid_old && S.grid_old_a == 0 && live_tex == with_it - 1 && !grid_draws(0) && !wall_wanted(), "and is gone, with its texture");
+
+    /* one that can't be had leaves the blurred picture, and is tried again after Home+ was hidden */
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    frame();
+    check(S.wall_state == 1, "a wallpaper again: asked for");
+    picture(TAG_WALL, 0, S.wall_gen, 0);
+    frames(50);
+    check(S.wall_state == 3 && !wall_wanted() && S.grid_wall == 0 && !grid_draws(0), "it couldn't be had: nothing behind the apps but the blurred picture");
+    wall_release(wall_wanted());
+    frame();
+    check(S.wall_state == 1, "tried again after Home+ was hidden");
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.grid_wall >= 1 && live_tex == with_it, "and in this time");
+
+    /* High Contrast keeps its plain dark background behind the rows */
+    S.high_contrast = 1;
+    frames(200);
+    check(S.grid_wall == 0 && !wall_wanted() && !grid_draws(0), "with High Contrast, no wallpaper behind the apps");
+    wall_release(wall_wanted());
+    check(!S.wall_tex && live_tex == with_it - 1, "nor its texture, once Home+ was hidden");
+    S.high_contrast = 0;
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.grid_wall >= 1, "without it, the wallpaper is back");
+
+    /* Reduce Motion: there at once, and gone at once */
+    S.reduce_motion = 1;
+    S.focus = 0;
+    frame();
+    check(S.grid_wall == 0, "with Reduce Motion, it's gone at once");
+    S.focus = 6;
+    frame();
+    check(S.grid_wall >= 1 && wall_grid_covers(), "and there at once");
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_none);
+    frame();
+    check(!S.grid_old && S.grid_wall == 0 && live_tex == with_it - 1, "removed, it's gone at once too");
+    S.reduce_motion = 0;
+
+    /* a first-row app with no artwork shows the wallpaper in its Top Shelf, and the rows below it have it too: one
+     * texture, with one owner when another picture comes */
+    S.apps[0].art[0] = 0;
+    tex_free(&S.apps[0].art_tex);
+    S.apps[0].art_state = 0;
+    S.focus = 0;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.pic_top.kind == PIC_WALL && S.pic_a >= 1 && S.grid_wall == 0, "an app with no artwork: the wallpaper is its page's picture");
+    int both = live_tex;
+    S.focus = 6;
+    frames(200);
+    check(S.grid_wall >= 1 && S.pic_top.kind == PIC_WALL && live_tex == both, "below it, the same picture behind the apps");
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(S.grid_old && S.pic_top.kind != PIC_WALL && S.pic_top.kind != PIC_HELD && !S.pic_held[0] && !S.pic_held[1] && live_tex == both,
+          "another picture: the apps' layer keeps the one before, the Top Shelf's under it lets go");
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.grid_wall >= 1 && !S.grid_old && S.pic_top.kind == PIC_WALL && S.pic_a >= 1 && live_tex == both,
+          "the new one is behind the apps, and the page's picture again");
+    S.focus = 0;
+    frames(200);
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(!S.grid_old && S.pic_top.kind == PIC_HELD && live_tex == both, "on the first row, the page's layer is the one that keeps it");
+    reset();
+    check(live_tex == 0, "nothing of it is left");
+}
+
 int main(void)
 {
     test_art_leak_and_bounds();
@@ -1055,6 +1272,7 @@ int main(void)
     test_large_text_control_center();
     test_rail_switch_to_empty();
     test_wallpaper();
+    test_wallpaper_behind_the_grid();
     printf(failures ? "state: %d failed\n" : "state: all passed\n", failures);
     return failures != 0;
 }

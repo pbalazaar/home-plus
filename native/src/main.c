@@ -94,6 +94,7 @@ int update(float dt)
     }
     shelf_load();
     update_page(dt, &anim);
+    wall_grid_tick(dt, &anim);
     if (!S.reduce_motion && !S.offscreen && apps_loading()) anim = 1; /* placeholders shimmer */
     if (!S.reduce_motion && !S.offscreen) /* so do tiles while their icons load */
         for (int i = 0; i < S.nitems && !anim; i++) {

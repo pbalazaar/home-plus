@@ -104,7 +104,7 @@ function wallpaperForm() {
   return `
 <form id="form">
   <h2>${esc(tr('Wallpaper'))}</h2>
-  <p>${esc(tr('A picture of your own, shown on your TV behind apps that have no artwork.'))}</p>
+  <p>${esc(tr('A picture of your own, shown on your TV behind your apps.'))}</p>
   <label>${esc(tr('Your picture'))}<input id="file" type="file" accept="image/*"></label>
   <canvas id="cut" hidden></canvas>
   <p class="small" id="fit" hidden>${esc(tr('Cut to fit the TV’s screen, as shown. It stays on your TV.'))}</p>

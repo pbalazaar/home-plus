@@ -56,7 +56,8 @@ if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
 // HOMEPLUS_PREVIEW_WALLPAPER: a picture of the owner's own is there already, as a phone sent it (the assets'
-// wallpaper.jpg): behind apps that have no artwork. Without it there's none, whatever the run before left.
+// wallpaper.jpg): behind apps that have no artwork, and behind the apps below the first row. Without it there's
+// none, whatever the run before left.
 {
   const kept = path.join(CONFIG_DIR, 'wallpaper.jpg');
   if (process.env.HOMEPLUS_PREVIEW_WALLPAPER) fs.copyFileSync(path.join(assets, 'wallpaper.jpg'), kept);

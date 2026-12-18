@@ -29,7 +29,7 @@
 
 ## What it does
 
-- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin, Plex and Emby show what you're partway through; streaming apps show what's popular on them (with a free TMDB key), and YouTube new videos from your subscriptions; other apps get a glow taken from their icon, or [a picture of your own](#wallpaper).
+- **Top Shelf:** focus an app in the top row and the screen fills with its pictures, one title at a time, like tvOS. Stremio, Jellyfin, Plex and Emby show what you're partway through; streaming apps show what's popular on them (with a free TMDB key), and YouTube new videos from your subscriptions; other apps get a glow taken from their icon, or [a picture of your own](#wallpaper), which is also behind your apps below the top row.
 - **Liquid Glass:** the dock, clock, buttons and menus bend the light at their edges and blur only what sits behind text. Focused tiles lift, sway and catch a moving light. The Magic Remote pointer steers that light.
 - **App tiles:** like iOS 26's, every app can show its own colours, sit on a dark tile, or turn to glass: clear, or tinted in one of ten colours.
 - **Motion and sound:** everything moves on springs, and menus grow out of the button that opened them. A soft click plays when focus moves, played the way tvOS plays its own: deeper on bigger items, softer when you move fast, and from where the focus is, in stereo. **Settings → General → Sounds** turns it off.
@@ -132,7 +132,7 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 | Section | What's there |
 |---|---|
 | **Remote & Startup** | Home, startup, Settings and Input buttons, Learn Your Remote, and Advanced Settings for Default Home App and No Flash where supported. Home Chooser manages Home when installed. |
-| **Display & OLED** | Dim After, Turn Off After, Pixel Shift, Calm Colours (dark app backgrounds, so ambient lights don't flood the room), whether the Top Shelf turns pages by itself, Top Shelf Details (Off, Compact or Full), and Wallpaper (a picture of your own behind apps with no artwork; with a TMDB key too, Apps Without Artwork chooses between it and Trending Now) |
+| **Display & OLED** | Dim After, Turn Off After, Pixel Shift, Calm Colours (dark app backgrounds, so ambient lights don't flood the room), whether the Top Shelf turns pages by itself, Top Shelf Details (Off, Compact or Full), and Wallpaper (a picture of your own behind apps with no artwork and behind the apps below the top row; with a TMDB key too, Apps Without Artwork chooses between it and Trending Now) |
 | **App Tiles** | Default, Dark, Clear or Tinted, and Tinted's colour |
 | **Control Center** | Blur Over Video (with PicCap installed, where the Settings button opens the Control Center over other apps): pauses PicCap's capture while the Control Center is open over an app, so its glass can blur the video |
 | **General** | Language, focus sounds, a 12-hour or 24-hour clock, and Hidden Apps (once you've hidden one) |
@@ -283,13 +283,13 @@ Home+ asks Google only to view your YouTube account. It takes up to 200 of your 
 
 ### Wallpaper
 
-An app with no artwork of its own (the Homebrew Channel, a browser, LG's apps with their stock backgrounds) shows a glow taken from its icon. A picture of your own can take the glow's place:
+A picture of your own shows in two places. An app with no artwork of its own (the Homebrew Channel, a browser, LG's apps with their stock backgrounds) shows a glow taken from its icon in the Top Shelf, and your picture takes the glow's place. And once you move below the top row, it's behind your apps (dimmed, so they stand out), in place of the Top Shelf's picture, blurred. To send one:
 1. On the TV, go to **Settings → Display & OLED → Wallpaper** and scan the QR code with your phone, on the same network as the TV.
 2. On the page it opens, choose a picture. The page shows it cut to the shape of the TV's screen, around its middle; **Send to TV** sends it.
 
-Your phone's browser shrinks the picture to the TV's size before sending it (1920×1080 at most), so a large photo is fine; one that's under 640×360 once cut is turned down. Home+ keeps one picture, on the TV only: **Wallpaper → Choose Another Picture** replaces it, and **Remove Wallpaper** brings the glow back. Apps with artwork of their own, and titles with a picture, keep theirs.
+Your phone's browser shrinks the picture to the TV's size before sending it (1920×1080 at most), so a large photo is fine; one that's under 640×360 once cut is turned down. Home+ keeps one picture, on the TV only: **Wallpaper → Choose Another Picture** replaces it, and **Remove Wallpaper** brings the glow back. In the Top Shelf, apps with artwork of their own, and titles with a picture, keep theirs: if every app in your top row has its own, you'll see your wallpaper once you move down a row. High Contrast keeps its plain dark background behind the rows.
 
-With a TMDB key, apps with no artwork show what's trending rather than a glow. Once there's a wallpaper they show it instead, and **Settings → Display & OLED → Apps Without Artwork** chooses between the two.
+With a TMDB key, apps with no artwork show what's trending rather than a glow. Once there's a wallpaper they show it instead, and **Settings → Display & OLED → Apps Without Artwork** chooses between the two for the Top Shelf; below the top row the wallpaper shows either way.
 
 ## Home button
 

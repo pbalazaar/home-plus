@@ -213,7 +213,17 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   one picture of the owner's own, which the Top Shelf shows where the glow was: on the page of an app with no
   artwork, and behind a title of such an app that has no picture (`PIC_WALL`, `page_wall()` in `shelf.c`), drawn as
   artwork is, with no big tile. An app whose artwork is still on its way keeps its glow, so the wallpaper never
-  shows for a moment before a picture of the app's own; one that can't be loaded leaves the glow. It comes from a
+  shows for a moment before a picture of the app's own; one that can't be loaded leaves the glow. Below the first
+  row it's behind the apps too, where the Top Shelf's picture was, blurred: a layer of its own over that picture and
+  its blurred copy (`S.grid_wall`, `wall_grid_tick()`, `draw_wall_grid()` in `wallpaper.c`), which leaves the Top
+  Shelf's pages as they are. On the screen it's sharp, and dimmed as the blurred copy was (`BLUR_DIM`: 45% of the
+  picture, where the Top Shelf shows one at 80%); in both backdrops it's at the Top Shelf's strength, so glass over
+  the rows (tiles in Clear or Tinted, a sheet, the Control Center, Recents) has the wallpaper behind it. It comes in
+  at `S.scrolled`'s pace once its picture is in (asked for at the first move below the first row, `wall_wanted()`,
+  and kept while hidden if the focus is there), and goes on the first row; the picture before stays until the next
+  has covered it (`S.grid_old`), or fades out when it's removed. Not with High Contrast, and whatever Apps Without
+  Artwork says. While the layer's alpha changes, backdrop 0 is drawn again each frame, as on a page turn of the
+  Top Shelf's (the move between the first two rows drew none before). It comes from a
   phone through the keys page (`{"for": "wallpaper"}`, Settings → Display & OLED → Wallpaper; the only one of its
   pages with a script): the browser draws the picture on a canvas, cut to 16:9 around its middle, 1920×1080 at
   most and never enlarged (under 640×360 once cut, it's turned down), and posts a JPEG. `cut()` in `wallpaper.js`
@@ -230,7 +240,7 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   key; changing it emits `featured`). Over another app, the Wallpaper row opens Home+ on Display & OLED with the
   focus on it (the event `display`: the QR code needs Home+'s own screen). Remove Wallpaper doesn't ask first, and
   Remove Home+ takes the picture with its folder. Preview: `HOMEPLUS_PREVIEW_WALLPAPER=1` gives the harness a
-  picture (`make-assets.py` draws it) and `HOMEPLUS_PREVIEW_SCENE=wallpaper` renders its eleven scenes alone; in
+  picture (`make-assets.py` draws it) and `HOMEPLUS_PREVIEW_SCENE=wallpaper` renders its thirteen scenes alone; in
   `wallpaper-saved` a stand-in for the phone posts the picture to the page while the launcher shows the QR code.
   The page was driven in headless Chromium (Playwright from the npx cache, at a phone's size: wide, tall, large,
   small, EXIF-turned and too-small pictures, a file that's no picture). Tried on the C3 on 2026-12-18: the row, the
@@ -239,8 +249,14 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   owner's phone, the wallpaper behind the Homebrew Channel put first, Apps Without Artwork both ways, Choose
   Another Picture, and a removal through the API. Not tried there: the sheet's Remove Wallpaper, the Wallpaper row
   of Settings over another app, the pointer. Only an app in the first row has a page (the Top Shelf follows the
-  focus there alone), so a home screen whose first row is all apps with artwork or titles of their own shows the
-  wallpaper nowhere: the C3's is one, and a picture saved there changed nothing on it (see Open items).
+  focus there alone), so a home screen whose first row is all apps with artwork or titles of their own showed the
+  wallpaper nowhere: the C3's is one, a picture saved there changed nothing on it, and that's why it's behind the
+  rows below the first too. That layer ran on the C3 the same day (its launcher alone, put in place of the one
+  installed): the owner's picture (1440×810, decoded in 50 ms) behind his rows, his tiles in Clear and the Control
+  Center as glass over it, and the Top Shelf's own picture again on the first row. 60 fps; down a row and back,
+  6 of 320 frames came late where the launcher before had 0 to 3 of about 300, the backdrop drawn again on 28 to
+  53 frames a move (about 5 ms of GPU each, by the probe). Not tried there: a picture replaced or removed while
+  it's behind the rows, coming back from an app with the focus below the first row, High Contrast.
 
 ## Building
 - Native for the TV needs the Linux toolchain `openlgtv/buildroot-nc4`
@@ -600,7 +616,7 @@ appears in your own SSH command line** — it kills the session. Use:
   after that isn't logged). Home Chooser is a web app in a transparent overlay window of its
   own. Next to try: close the panel first, and ask Home Chooser once the panel's `closed` event has come, as the Home
   and app rows close it without waiting. Not a release blocker (the owner's call).
-- Where the wallpaper shows: only on the page of a first-row app with no artwork and no titles of its own, which on
-  the C3 is none (2026-12-18: a picture saved from a phone changed nothing on its home screen until the Homebrew
-  Channel was put first). Whether it should show elsewhere too (behind the apps below the first row, say) is the
-  owner's call; nothing was changed for it.
+- The Settings key in Home+ with the focus below the first row (seen on the C3 on 2026-12-18, in code main has too):
+  the Control Center opens from the top bar's button (`settings_key()`, `enter_top()`), which isn't on screen
+  there, so once Back has closed it no tile is in focus (the first row's tile in that column is outlined, where
+  Down lands; Up does nothing). Not changed.

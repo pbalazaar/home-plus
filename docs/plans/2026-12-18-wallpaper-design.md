@@ -1,19 +1,23 @@
-# Wallpaper: a picture of your own behind apps with no artwork
+# Wallpaper: a picture of your own behind your apps
 
 Asked for in issue 116. Approved by the owner in conversation on 2026-12-18:
 - one picture, sent from a phone through the page the keys use; several pictures and an Immich album are
   left for later;
-- with a TMDB key, a switch in Settings says whether apps with no artwork show the wallpaper or Trending Now.
+- with a TMDB key, a switch in Settings says whether apps with no artwork show the wallpaper or Trending Now;
+- after the first try on the C3 (below), where nothing in his first row could show it: the wallpaper is also
+  behind the apps below the first row.
 
 What the owner wasn't asked is decided here and his to change: the name (Wallpaper), the rows' place and
-words, that the picture is cut around its middle, that its page has no big tile, and that Remove Wallpaper
-doesn't ask first.
+words, that the picture is cut around its middle, that its page has no big tile, that Remove Wallpaper
+doesn't ask first, and how it looks behind the rows below the first (sharp and dimmed, not blurred; not with
+High Contrast; whatever Apps Without Artwork says).
 
 ## Goal
 
-Someone picks a photo on their phone, and the Top Shelf shows it behind every app that has no artwork of its
-own (Homebrew Channel, a browser, LG's apps with their generic backgrounds), where today there's the glow made
-from the app's icon.
+Someone picks a photo on their phone, and the home screen shows it in two places: in the Top Shelf, behind
+every app that has no artwork of its own (Homebrew Channel, a browser, LG's apps with their generic
+backgrounds), where today there's the glow made from the app's icon; and behind the apps below the first row,
+where today there's the Top Shelf's picture, blurred.
 
 **Not doing:**
 - several pictures, or one that changes: one picture, replaced by the next one sent;
@@ -21,7 +25,7 @@ from the app's icon.
 - a picture per app;
 - moving the cut by hand: a picture that isn't 16:9 keeps its middle, and the phone shows the cut before it's sent;
 - a picture from a USB stick or an address: the TV would have to shrink it (below);
-- the wallpaper behind an app that has artwork, or in place of a title's picture.
+- the wallpaper in the Top Shelf of an app that has artwork, or in place of a title's picture.
 
 ## What was found
 
@@ -124,6 +128,33 @@ the canvas makes a new JPEG.
 - Settings' rows and sheets above; the keys sheet with its own words (`S.keys_for`), closed by the answer that
   says a picture is in, with the toast.
 
+### Behind the apps below the first row
+
+Decided after the first try on the C3: a home screen whose first row is all apps with artwork or titles of
+their own had nowhere to show the picture.
+
+- **Where.** With the focus below the first row, the grid is on show and the Top Shelf has gone: its picture
+  stays behind the apps, blurred and dimmed. With a wallpaper, that's the wallpaper instead. Back on the first
+  row, the Top Shelf has its own picture again. Apps Without Artwork doesn't change this: it's about what the
+  Top Shelf of an app with no artwork shows.
+- **How it looks.** Sharp, and dimmed as the blurred picture was (`BLUR_DIM`: 45% of the picture, where the
+  Top Shelf shows one at 80%), so the apps stand out as before. Blurred it would be a wash of its colours, and
+  nobody would know their own picture. Not with High Contrast, whose rows stay on their plain dark background.
+- **A layer of its own** (`S.grid_wall`, `wall_grid_tick()` and `draw_wall_grid()` in `wallpaper.c`), over
+  the Top Shelf's picture and its blurred copy, which it covers. The Top Shelf's pages and pictures are left as
+  they are: making the wallpaper the page's picture below the first row would show it in the Top Shelf on the
+  way back up. It comes in as the grid does (at the pace of `S.scrolled`, at once with Reduce Motion) and goes
+  as the focus returns to the first row.
+- **In the backdrops too**, at the strength of the Top Shelf's pictures: what glass refracts is the wallpaper,
+  so tiles in Clear or Tinted are frosted glass over it, and a sheet, the Control Center or Recents over the
+  grid blur it. On the screen the blurred copy isn't drawn once the wallpaper covers it.
+- **The picture.** The texture the Top Shelf uses, asked for at the first move below the first row
+  (`wall_wanted()`), and kept while another app is in front if the focus is there, so it's in on the first
+  frame back. One that can't be had leaves the blurred picture.
+- **Changed while it's on show.** Another picture sent: the one before stays behind the apps until the next has
+  covered it (`S.grid_old`). Removed: it fades out to the blurred picture. A layer of the Top Shelf that showed
+  it gives way to the grid's when both do (the grid's covers it).
+
 ### Settings over other apps
 
 `service/settings.js` has both rows in Display & OLED. Wallpaper opens Home+ on that page, the focus on its
@@ -143,11 +174,26 @@ row (the `display` event: the QR code needs Home+'s own screen); Apps Without Ar
 - `native/test/state_test.c` (`test_wallpaper()`): which pages show it, a page waiting for it, a picture
   replaced while on show, answers that come late (a picture's, the service's, an app list's), what's let go of
   while hidden, the rows and the sheets.
+- `test_wallpaper_behind_the_grid()`, the same file: a first row of apps that all have artwork, as on the
+  owner's TV. Nothing of the wallpaper on the first row; asked for once at the first move below it; in as its
+  picture is, at 45% on the screen and at the Top Shelf's strength in a backdrop; the Top Shelf's page left as
+  it was; kept while hidden only with the focus below the first row, and nothing left mid-fade when hidden from
+  the first row; a picture replaced or removed while on show; one that can't be had; High Contrast; Reduce
+  Motion; and a first-row app with no artwork, whose page and the rows below share the one texture.
+  `native/test/input_test.c` (the real `idle.c`): hidden, the picture is kept only if it's wanted.
+- Each guard of the layer taken out in turn (31 changes to `wallpaper.c`, `shelf.c` and `idle.c`): the tests
+  above fail on every one. One survived the first time, what's let go of when Home+ hides from the first row
+  mid-fade, and has its test now.
 - Preview: `HOMEPLUS_PREVIEW_WALLPAPER=1` gives the harness a picture (drawn by `make-assets.py`);
   `HOMEPLUS_PREVIEW_SCENE=wallpaper` renders the scenes alone: Settings' rows, the QR sheet, a picture sent to
   the page as a phone sends it, the home screen with it, the Wallpaper sheet, Remove, Apps Without Artwork
-  either way with a TMDB key, and the row asked for from another app's Settings. `check-screens.py` holds the
-  pictures to the wallpaper itself.
+  either way with a TMDB key, the row asked for from another app's Settings, and the wallpaper behind the apps
+  below the first row, under a first-row app with a title's picture of its own: with opaque tiles
+  (`wallpaper-grid`) and in Clear (`wallpaper-grid-clear`). `check-screens.py` holds the pictures to the
+  wallpaper itself: above the apps the shot is the wallpaper at 45%, the rim of its sun sharp, and in Clear
+  the tiles' glass has its colours, not the title's picture's; `scrolled`, with no wallpaper, must not have
+  it. With each of the layer's draws taken out (the scene's, the backdrop's, its tick, its dimming) the check
+  names the scene.
 - The page's script, driven in a browser (headless Chromium at a phone's size) against the service: wide, tall,
   large, exact and small pictures (each kept at the size and cut expected, and shown by the launcher), a
   portrait photo stored on its side with an EXIF tag (kept upright), one too small and a file that's no
@@ -166,9 +212,30 @@ and the launcher's GPU memory was what it had been (58.5 MB, the wallpaper one 1
 
 What it showed: the Top Shelf follows the focus in the first row only, so only an app there has a page. On the
 C3 each of those six has artwork or titles of its own, and a wallpaper saved from a phone changed nothing on
-the home screen until an app with neither was put first. Whether the wallpaper should show elsewhere too is
-open, and the owner's to decide.
+the home screen until an app with neither was put first. The owner's answer, the same day: show it behind the
+apps below the first row too (above).
+
+That layer ran there the same evening. Only the launcher was changed for it: this branch's, put in place of
+the one installed (the service's two reworded texts stay the old ones on that TV until an update), and Home+
+started again. The TV was idle under LG's screensaver; arrow keys and Back only.
+
+- Down from the first row: the owner's picture (1440×810, decoded in 50 ms) came in behind his rows, sharp and
+  dimmed. His tiles are in Clear: each is frosted glass over the part of the picture behind it.
+- Up: the Top Shelf's own picture again (a title of Continue Watching), with nothing of the wallpaper left.
+- The Control Center opened over the rows (as the Settings key opens it): its glass over the wallpaper.
+- Frames, with `perf.c`: 60 fps. The first move down, which loads the picture, 97 frames with 1 late. Down and
+  back up, 320 frames with 6 late (gaps 16.6 ms median, 21.1 at the 95th percentile), where the launcher before
+  it had 308 with 0 late and 303 with 3 (20.3 and 21.8). The backdrop was drawn again on 28 frames of a move
+  down and 53 of a move down and back; by the GPU probe that's about 5 ms each, beside 6.5 for the screen.
+- GPU memory: the picture is one more texture (5.3 MB at 1440×810) from the first move below the first row.
+- Home+ started again once, with swap at 31 MB free: every app in the background stayed.
 
 Not tried: the sheet's Remove Wallpaper (the picture was removed through the API), the Wallpaper row of
 Settings over another app, the pointer, Chrome on Android, and by eye the picture on the panel under the scrims
-and what it does to the ambient LEDs.
+and what it does to the ambient LEDs. Of the layer behind the rows: a picture replaced or removed while it's
+there, coming back from an app with the focus below the first row, High Contrast, Reduce Motion (each is in
+the launcher's tests and the preview, not on the TV).
+
+Found on the way, in code this branch doesn't touch: the Settings key with the focus below the first row opens
+the Control Center from the top bar's button, which isn't on screen there, so once Back has closed it no tile
+is in focus until Down (CLAUDE.md, Open items).

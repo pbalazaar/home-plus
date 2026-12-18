@@ -774,13 +774,23 @@ void r_logo(const Tex *t, float x, float y, float w, float h, float radius, cons
     quad(&R.logo, x, y, w, h);
 }
 
-void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius)
+static void cover(const Tex *t, float x, float y, float w, float h, Uint8 shade, Uint8 a, float radius)
 {
     if (!t) return;
     float s = fmaxf(w / t->w, h / t->h);
     float sw = w / s, sh = h / s;
     float x0 = (t->w - sw) / 2, y0 = (t->h - sh) / 4; /* bias upward, like the old cover crop */
-    image_uv(t, x, y, w, h, x0 / t->w, y0 / t->h, (x0 + sw) / t->w, (y0 + sh) / t->h, 255, 255, 255, a, radius);
+    image_uv(t, x, y, w, h, x0 / t->w, y0 / t->h, (x0 + sw) / t->w, (y0 + sh) / t->h, shade, shade, shade, a, radius);
+}
+
+void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius)
+{
+    cover(t, x, y, w, h, 255, a, radius);
+}
+
+void r_cover_shaded(const Tex *t, float x, float y, float w, float h, Uint8 shade, Uint8 a)
+{
+    cover(t, x, y, w, h, shade, a, 0);
 }
 
 void r_shape(float x, float y, float w, float h, float radius, Uint8 r, Uint8 g, Uint8 b, Uint8 a,
