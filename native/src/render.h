@@ -56,6 +56,8 @@ typedef struct {
 void r_logo(const Tex *t, float x, float y, float w, float h, float radius, const LogoLook *l, Uint8 a);
 /* Same, scaled to cover the rect and cropped (biased upward, like the shelf art). */
 void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius);
+/* ...and darkened as it's drawn (shade of 255), with no fill over what's behind it */
+void r_cover_shaded(const Tex *t, float x, float y, float w, float h, Uint8 shade, Uint8 a);
 /* Rounded rect (radius = h/2 for a capsule). stroke > 0 draws only a ring that
  * fades from top_a at the top edge to bottom_a at the bottom (both 0..1). */
 void r_shape(float x, float y, float w, float h, float radius, Uint8 r, Uint8 g, Uint8 b, Uint8 a,

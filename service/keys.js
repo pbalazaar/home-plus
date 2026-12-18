@@ -2,7 +2,8 @@
 // YouTube (youtube.js), and a manual Jellyfin server URL (jellyfin.js), entered on a phone rather than typed with the remote. The TV shows a QR code (qr.js) for a link to this page, served on the local network
 // while it's asked for: on a port of its own, at a path no one can guess (128 random bits), and only
 // until the keys are saved or KEYS_TTL_MS goes by. The service's own API stays on 127.0.0.1.
-// Opened for Emby, it's a sign-in instead: Emby takes a user name and a password (emby.js).
+// Opened for Emby, it's a sign-in instead: Emby takes a user name and a password (emby.js). Opened for a wallpaper, it
+// takes a picture (wallpaper.js): the page's script cuts it to the screen's shape and size, and sends that.
 'use strict';
 
 const http = require('http');
@@ -12,6 +13,7 @@ const qr = require('./qr');
 const { sortStable } = require('./sort');
 const { tr, tn, shown } = require('./lang');
 const { URLSearchParams } = require('url');
+const { cut, MAX_BYTES: PICTURE_MAX } = require('./wallpaper');
 
 const TTL_MS = Number(process.env.HOMEPLUS_KEYS_TTL_MS) || 10 * 60 * 1000;
 
@@ -83,6 +85,94 @@ function embyForm({ server, user = '' }) {
 </form>`;
 }
 
+// A value in the page's script: JSON, without what would end the script early.
+const js = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
+// The wallpaper: a picture from the phone. Its script draws the one chosen on a canvas, cut as the TV will show it
+// (wallpaper.js: cut, the same function), so what's seen on the phone is what's sent: a JPEG no larger than the
+// TV's screen, as the request's body. A photo as the phone keeps it is too big for the TV to open.
+function wallpaperForm() {
+  const say = {
+    unread: tr('This page can’t open that picture. Try another one.'),
+    small: tr('That picture is too small for a TV’s screen.'),
+    old: tr('This browser can’t prepare the picture. Try another browser.'),
+    sending: tr('Sending…'),
+    failed: tr('The picture didn’t reach the TV. Is the QR code still on its screen?'),
+    saved: tr('Wallpaper saved. It’s on your TV now.'),
+    close: tr('You can close this page.')
+  };
+  return `
+<form id="form">
+  <h2>${esc(tr('Wallpaper'))}</h2>
+  <p>${esc(tr('A picture of your own, shown on your TV behind your apps.'))}</p>
+  <label>${esc(tr('Your picture'))}<input id="file" type="file" accept="image/*"></label>
+  <canvas id="cut" hidden></canvas>
+  <p class="small" id="fit" hidden>${esc(tr('Cut to fit the TV’s screen, as shown. It stays on your TV.'))}</p>
+  <p id="note"></p>
+  <button id="send" type="button" disabled>${esc(tr('Send to TV'))}</button>
+  <noscript><p class="err">${esc(tr('This page needs JavaScript, to shrink the picture before it’s sent.'))}</p></noscript>
+</form>
+<script>(function () {
+  var say = ${js(say)}, cut = ${cut.toString()};
+  var form = document.getElementById('form'), file = document.getElementById('file'), canvas = document.getElementById('cut');
+  var fit = document.getElementById('fit'), note = document.getElementById('note'), send = document.getElementById('send');
+  function tell(text, ok) { note.className = ok ? 'ok' : 'err'; note.textContent = text; }
+  function ready(on) { send.disabled = !on; canvas.hidden = !on; fit.hidden = !on; }
+  file.onchange = function () {
+    var chosen = file.files && file.files[0];
+    ready(false);
+    tell('');
+    if (!chosen) return;
+    if (!canvas.toBlob || !window.URL || !URL.createObjectURL) return tell(say.old);
+    var img = new Image(), at = URL.createObjectURL(chosen);
+    img.onerror = function () { URL.revokeObjectURL(at); tell(say.unread); };
+    img.onload = function () {
+      var c = cut(img.naturalWidth, img.naturalHeight);
+      if (c) {
+        canvas.width = c.w;
+        canvas.height = c.h;
+        var ctx = canvas.getContext('2d');
+        ctx.imageSmoothingQuality = 'high'; /* (a photo is shrunk to half or less, and a browser's own choice may be its coarsest) */
+        ctx.drawImage(img, c.sx, c.sy, c.sw, c.sh, 0, 0, c.w, c.h);
+      }
+      URL.revokeObjectURL(at);
+      if (!c) return tell(say.small);
+      ready(true);
+    };
+    img.src = at;
+  };
+  function failed(text) { tell(text || say.failed); send.disabled = false; }
+  function post(blob) {
+    var x = new XMLHttpRequest();
+    x.open('POST', location.href);
+    x.setRequestHeader('Content-Type', 'image/jpeg');
+    x.onload = function () {
+      var a = {};
+      try { a = JSON.parse(x.responseText) || {}; } catch (e) { /* (not the page's answer) */ }
+      if (x.status !== 200 || !a.ok) return failed(a.error);
+      while (form.firstChild) form.removeChild(form.firstChild);
+      var done = document.createElement('p'), close = document.createElement('p');
+      done.className = 'ok';
+      done.textContent = say.saved;
+      close.textContent = say.close;
+      form.appendChild(done);
+      form.appendChild(close);
+    };
+    x.onerror = function () { failed(); };
+    x.send(blob);
+  }
+  send.onclick = function () {
+    send.disabled = true;
+    tell(say.sending, true);
+    canvas.toBlob(function (first) {
+      if (!first) return failed();
+      if (first.size <= 3000000) return post(first);
+      canvas.toBlob(function (smaller) { if (smaller) post(smaller); else failed(); }, 'image/jpeg', 0.7);
+    }, 'image/jpeg', 0.9);
+  };
+})();</script>`;
+}
+
 const closing = () => `<p>${esc(tr('You can close this page.'))}</p>`;
 
 function page({ title, notes = [], form }) {
@@ -94,7 +184,9 @@ h1{font-size:24px;margin:0 0 8px}h2{font-size:18px;margin:28px 0 4px}h2 span{fon
 a{color:#6cb4ff}p{color:#bbb;margin:6px 0;overflow-wrap:anywhere}code{color:#ddd;word-break:break-all}.small{font-size:13px;color:#888}
 label{display:block;margin:12px 0;font-size:14px;color:#ccc}
 input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:12px;font:15px ui-monospace,monospace;border-radius:10px;border:1px solid #333;background:#1c1c20;color:#fff}
+input[type=file]{font:15px -apple-system,system-ui,sans-serif}canvas{display:block;width:100%;margin:16px 0 8px;border-radius:12px}
 button{margin-top:20px;width:100%;padding:14px;font-size:17px;font-weight:600;border:0;border-radius:12px;background:#f5f5f7;color:#1c1c1e}
+button:disabled{opacity:.4}[hidden]{display:none}
 .ok{color:#5ad17a}.err{color:#ff6a5f}
 </style></head><body><h1>Home+</h1>${note}${form}</body></html>`;
 }
@@ -118,8 +210,26 @@ function readForm(req) {
   });
 }
 
-module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby, log, emit }) {
+// A picture sent as a request's body: all of it, "large" for one over max (which isn't kept), null if it never
+// came whole.
+function readPicture(req, max) {
+  return new Promise((resolve) => {
+    let parts = [], size = 0, settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > max) parts = null;
+      else if (parts) parts.push(c);
+    });
+    req.on('end', () => done(parts ? Buffer.concat(parts) : 'large'));
+    req.on('aborted', () => done(null));
+    req.on('error', () => done(null));
+  });
+}
+
+module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby, wallpaper, log, emit }) {
   let server = null, secret = '', url = '', timer = null;
+  let mode = ''; /* what it's open for: the keys, or "emby" (its sign-in), or "wallpaper" (a picture) */
   let embyServer = null; /* opened for Emby: a promise of the address to start from */
   const sockets = new Set(); /* Node 16 (the TV's) has no closeAllConnections: a phone's kept-alive one goes too */
 
@@ -146,7 +256,7 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby,
       log('keys page closed');
     }
     server = embyServer = null;
-    secret = url = '';
+    secret = url = mode = '';
   }
 
   // The link works once: the page goes as soon as the phone has its answer, unless the TV opens it again first.
@@ -164,9 +274,33 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby,
     if (!secret || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return send(404, 'Not found');
     /* What's sent may wait seconds for a server's answer. By then the TV may have closed this page, or opened it for
      * something else: that one isn't this request's to close, or to say is done. */
-    const mine = secret, forEmby = !!embyServer;
-    const stillOpen = () => secret === mine && !!embyServer === forEmby;
-    return forEmby ? signIn(req, send, stillOpen) : keys(req, send, stillOpen);
+    const mine = secret, was = mode;
+    const stillOpen = () => secret === mine && mode === was;
+    return was === 'emby' ? signIn(req, send, stillOpen) : was === 'wallpaper' ? picture(req, res, send, stillOpen) : keys(req, send, stillOpen);
+  }
+
+  // The wallpaper's page, and the picture its script sends back: kept if it's what that script makes (wallpaper.js
+  // looks), and the launcher hears of it from there. The script reads the answer, so it's JSON.
+  async function picture(req, res, send, stillOpen) {
+    if (req.method !== 'POST') return send(200, page({ title: tr('Home+ Wallpaper'), form: wallpaperForm() }));
+    const answer = (code, o) => {
+      res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+      res.end(JSON.stringify(o));
+    };
+    const jpeg = /^image\/jpeg\s*(;|$)/i.test(String(req.headers['content-type'] || ''));
+    const body = await readPicture(req, PICTURE_MAX);
+    if (!stillOpen()) return send(404, 'Not found');
+    if (body === null) return res.end(); /* (it stopped part-way: there's no one to tell) */
+    if (!jpeg) return answer(415, { ok: false, error: tr('That isn’t a JPEG picture') });
+    if (body === 'large') return answer(413, { ok: false, error: tr('The picture is too large') });
+    try {
+      wallpaper.save(body);
+    } catch (e) {
+      log('keys page: picture turned down:', e.message);
+      return answer(400, { ok: false, error: shown(e) });
+    }
+    answer(200, { ok: true });
+    closeSoon();
   }
 
   async function signIn(req, send, stillOpen) {
@@ -241,12 +375,13 @@ module.exports = function createKeysPage({ tmdb, trakt, youtube, jellyfin, emby,
   }
 
   // opens the page (or keeps the one open), for TTL_MS from now: its link, and the QR code's. It's the keys', or
-  // ("emby") Emby's sign-in, whose server is looked for while the code is scanned.
+  // ("emby") Emby's sign-in, whose server is looked for while the code is scanned, or ("wallpaper") a picture's.
   function open(wanted) {
     return new Promise((resolve, reject) => {
       const host = process.env.HOMEPLUS_KEYS_HOST || lanAddress(); /* (tests: 127.0.0.1) */
       if (!host) return reject(new Error(tn('The TV isn’t on a network')));
-      embyServer = wanted === 'emby' ? emby.suggest().catch((e) => { log('keys page', e.message); return ''; }) : null;
+      mode = wanted === 'emby' || (wanted === 'wallpaper' && wallpaper) ? wanted : '';
+      embyServer = mode === 'emby' ? emby.suggest().catch((e) => { log('keys page', e.message); return ''; }) : null;
       clearTimeout(timer);
       timer = setTimeout(close, TTL_MS);
       if (server) return resolve(status());

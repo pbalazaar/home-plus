@@ -397,10 +397,13 @@ static void draw_scene(int backdrop)
      * picture at full strength and never holds its own blur: blurring last frame's blur
      * smeared it wider every frame. */
     draw_shelf_art(backdrop ? 255 : shelf_a, backdrop);
-    if (S.scrolled > 0.004f && !backdrop) { /* below the dock the picture stays, blurred and dimmed, so the apps stand out */
+    /* below the dock the picture stays, blurred and dimmed, so the apps stand out (not drawn once the wallpaper
+     * covers it) */
+    if (S.scrolled > 0.004f && !backdrop && !wall_grid_covers()) {
         if (S.high_contrast) r_fill(3, 6, 9, (Uint8)(255 * S.scrolled));
         else r_backdrop_image(1, (Uint8)(255 * S.scrolled), (Uint8)(BLUR_DIM * S.scrolled));
     }
+    draw_wall_grid(backdrop); /* ...or, with a wallpaper, that: sharp, and dimmed as much */
     /* the shelf's content leaves faster than the grid arrives, drifting up behind it */
     r_translate(0, 0.35f * S.scroll);
     draw_shelf_content((Uint8)(255 * fmaxf(0, 1 - 2.5f * S.scrolled)), backdrop);
@@ -496,12 +499,14 @@ static void draw_toast(void)
 
 extern int homeplus_screenshot(const char *path);
 
-/* What a backdrop holds: 0 the Top Shelf picture alone, what the dock and top bar refract (the icons
- * sit on the glass), and the blurred background below the dock; 1 the whole scene, what overlays refract */
+/* What a backdrop holds: 0 the Top Shelf picture alone (under the wallpaper, below the first row), what the dock
+ * and top bar refract (the icons sit on the glass), and the blurred background below the dock; 1 the whole scene,
+ * what overlays refract */
 static void backdrop_content(int which)
 {
     if (which == 0) {
         draw_shelf_art(255, 1);
+        draw_wall_grid(1);
         return;
     }
     draw_scene(1);

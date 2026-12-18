@@ -271,6 +271,7 @@ test('setup: the service\'s log of its start before is kept beside this one\'s',
 test('setup: Remove Home+ takes away its boot script and log, its binds and its settings, and nothing else', async () => {
   const copy = () => { try { return fs.lstatSync(path.join(initd, '50-homeplus')).isFile(); } catch (e) { return false; } };
   await until(() => !copy(), 8000, 'the service to see to the boot script'); /* 2 s after it starts */
+  fs.writeFileSync(path.join(dir, 'config', 'wallpaper.jpg'), 'a picture'); /* (the wallpaper is kept there: wallpaper.js) */
   const r = await svc.call('POST', '/api/uninstall');
   assert.equal(r.status, 200);
   assert.equal(r.json.bootScript, true);
@@ -282,7 +283,7 @@ test('setup: Remove Home+ takes away its boot script and log, its binds and its 
   assert.deepEqual(binds(), theirs);
   for (const f of ['homeplus-home.sh', 'homeplus-settings.sh', 'homeplus-input.sh'])
     assert.equal(fs.existsSync(path.join(path.dirname(bindsFile), f)), false, `the binds' ${f}`);
-  assert.equal(fs.existsSync(path.join(dir, 'config')), false, 'settings, sign-ins and pictures');
+  assert.equal(fs.existsSync(path.join(dir, 'config')), false, 'settings, sign-ins, the wallpaper and other pictures');
 });
 
 test('setup: Remove Home+ keeps its own elevation files until dev/remove runs, then cleans leftovers', async () => {

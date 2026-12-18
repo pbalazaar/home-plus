@@ -36,6 +36,7 @@ Inter-Medium.ttf	35	360	App Tiles
 Inter-SemiBold.ttf	44	900	App Tiles
 Inter-Medium.ttf	24	402	App options
 Inter-Medium.ttf	24	300	Apply preset
+Inter-Medium.ttf	31	600	Apps Without Artwork
 Inter-Medium.ttf	26	912	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Asking Google for a code…
@@ -63,6 +64,7 @@ Inter-Medium.ttf	24	760	Check daily. Updates are installed in the Homebrew Chann
 Inter-Medium.ttf	31	600	Check for Updates
 Inter-Medium.ttf	24	760	Check for a newer Home+ release.
 Inter-Medium.ttf	24	335	Choose
+Inter-Medium.ttf	31	600	Choose Another Picture
 Inter-Bold.ttf	34	622	Choose a preset
 Inter-SemiBold.ttf	30	900	Choose a preset
 Inter-Medium.ttf	26	1060	Choose what your buttons open and how your TV starts.
@@ -300,6 +302,7 @@ Inter-Medium.ttf	38	839	Remote Controls
 Inter-Medium.ttf	31	600	Remove
 Inter-Medium.ttf	31	600	Remove Home+
 Inter-SemiBold.ttf	30	900	Remove Home+?
+Inter-Medium.ttf	31	600	Remove Wallpaper
 Inter-Medium.ttf	31	600	Report a Wrong Line
 Inter-SemiBold.ttf	30	900	Report a Wrong Line
 Inter-SemiBold.ttf	24	352	Reset
@@ -309,9 +312,11 @@ Inter-Medium.ttf	24	650	Return here when you close an app, too.
 Inter-Medium.ttf	24	760	Say how Home+ runs on this TV, from your phone.
 Inter-Medium.ttf	26	900x8	Scan this with your phone to report a wrong line in this translation.\nThe form is on GitHub, with the language and your Home+ version filled in.\nIt needs a GitHub account.
 Inter-Medium.ttf	26	900x8	Scan this with your phone to say how Home+ runs on this TV.\nThe form is on GitHub, with your Home+ version filled in.\nIt needs a GitHub account.
+Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand choose a picture. It stays on this TV.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand sign in to your Emby server.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to\ngithub.com/pbalazaar/home-plus
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to plex.tv/link\nand enter the code below.
+Inter-SemiBold.ttf	30	900	Send a Picture from Your Phone
 Inter-Bold.ttf	34	1530	Set up your home screen in two quick steps.
 Inter-SemiBold.ttf	24	1530	Set up your home screen in two quick steps.
 Inter-SemiBold.ttf	30	900	Setting Up Home+
@@ -374,6 +379,7 @@ Inter-Medium.ttf	40	600	Tinted
 Inter-SemiBold.ttf	24	310	Tinted
 Inter-Medium.ttf	31	600	Top Shelf
 Inter-Medium.ttf	31	600	Top Shelf Details
+Inter-Medium.ttf	31	380	Trending Now
 Inter-SemiBold.ttf	27	864	Trending Now
 Inter-Medium.ttf	31	600	Try Again
 Inter-Medium.ttf	24	155	Try it
@@ -389,6 +395,10 @@ Inter-Bold.ttf	34	1580	Use the arrows to preview your app tiles.
 Inter-SemiBold.ttf	24	1580	Use the arrows to preview your app tiles.
 Inter-Medium.ttf	24	650	Use your TV’s original home screen.
 Inter-Medium.ttf	24	300	Vivid
+Inter-Medium.ttf	31	380	Wallpaper
+Inter-Medium.ttf	31	600	Wallpaper
+Inter-SemiBold.ttf	30	900	Wallpaper
+Inter-Medium.ttf	26	1300	Wallpaper saved
 Inter-Bold.ttf	42	1520	Welcome to Home+
 Inter-SemiBold.ttf	30	900	Welcome to Home+
 Inter-SemiBold.ttf	38	900	Welcome to Home+
@@ -403,4 +413,8 @@ Inter-Medium.ttf	24	856	You can change this later in Home Chooser.
 Inter-SemiBold.ttf	24	856	You can change this later in Home Chooser.
 Inter-Medium.ttf	24	856	You can change this later in Settings → Remote & Startup.
 Inter-Medium.ttf	24	620	You can fine-tune it later.
+Inter-Medium.ttf	24	760	Your own picture, behind your apps.
+Inter-Medium.ttf	26	900x8	Your own picture, behind your apps.
+Inter-Medium.ttf	24	679	Your wallpaper, or what’s trending now from TMDB.
+Inter-Medium.ttf	24	739	Your wallpaper, or what’s trending now from TMDB.
 Inter-Medium.ttf	22	1060	← → change  ·  Back returns to the list

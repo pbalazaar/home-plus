@@ -21,7 +21,7 @@ State S;
 void request_data(void)
 {
     if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
-    net_get_json("/api/apps", TAG_APPS, 0, 0);
+    apps_ask();
     rail_request(SRC_STREMIO);
     if (want_source() > SRC_STREMIO) rail_request(want_source());
     net_get_json("/api/system", TAG_SYSTEM, 0, 0);
@@ -43,6 +43,11 @@ void open_asked(int what)
     else if (what == OPEN_ABOUT) settings_page(PAGE_ABOUT, 0);
     else if (what == OPEN_DESIGN) design_open(S.design_request);
     else if (what == OPEN_UPDATES) updates_open(1);
+    else if (what == OPEN_DISPLAY) { /* Wallpaper, asked for over another app: its QR code needs Home+'s own screen, so on that row */
+        settings_page(PAGE_DISPLAY, 0);
+        for (int i = 0; i < S.sheet.n; i++)
+            if (S.sheet.it[i].act == ACT_WALLPAPER) { settings_page(PAGE_DISPLAY, i); break; }
+    }
 }
 
 /* Advances every animated value once per frame. Drawing only reads them: the
@@ -89,6 +94,7 @@ int update(float dt)
     }
     shelf_load();
     update_page(dt, &anim);
+    wall_grid_tick(dt, &anim);
     if (!S.reduce_motion && !S.offscreen && apps_loading()) anim = 1; /* placeholders shimmer */
     if (!S.reduce_motion && !S.offscreen) /* so do tiles while their icons load */
         for (int i = 0; i < S.nitems && !anim; i++) {
@@ -501,7 +507,7 @@ int main(int argc, char **argv)
         }
         if (S.next_retry && (Sint32)(now - S.next_retry) >= 0) {
             S.next_retry = 0;
-            net_get_json("/api/apps", TAG_APPS, 0, 0);
+            apps_ask();
             rail_request(SRC_STREMIO);
             if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
         }

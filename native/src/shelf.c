@@ -17,7 +17,6 @@
 #define RAIL_HINT_Y (RAIL_DOTS_Y - 56)
 #define RAIL_PROGRESS_Y (RAIL_HINT_Y - 20)
 #define OVERVIEW_MAX_CHARS 250 /* cap long synopses in Full mode so they read cleanly with an ellipsis */
-#define BACKDROP_IMAGE_OPACITY 0.8f
 #define TITLE_PX 66
 #define TITLE_LONG_PX 56 /* a title too long for a line (a video's): two lines, a size down */
 #define SHELF_DETAIL_ALPHA 230 /* readable over bright artwork without a text panel */
@@ -538,15 +537,36 @@ int carousel_coming(const App *a)
     return S.service_ok && (a->feat <= 1 || (a->feat == 2 && !rail_for(a)));
 }
 
+/* The wallpaper is the picture of the page (app a, rail): a has no artwork of its own (wall_for), and on a title's
+ * page (rail >= 0) the title has no picture either, or it couldn't be had. A picture on its way is waited for:
+ * the wallpaper doesn't show for a moment before it. */
+static int page_wall(const App *a, int rail)
+{
+    if (!wall_for(a) || rail < -1) return 0;
+    if (rail == -1) return 1;
+    if (!rail_for(a)) return 0;
+    return rail >= S.nrail || !S.rail[rail].bg[0] || S.rail[rail].bg_state == 3;
+}
+
+/* The page on show, or the one the Top Shelf wants next, has the wallpaper for its picture: one of the two that
+ * want it (wall_wanted). Not for an app whose carousel is still on its way: its own page may never show. */
+int shelf_wants_wall(void)
+{
+    App *a = item_app(S.shelf_cur), *p = item_app(S.page_app);
+    if (a && !carousel_coming(a) && page_wall(a, rail_for(a) ? S.rail_index : -1)) return 1;
+    return p && page_wall(p, S.page_rail);
+}
+
 /* Whether the Top Shelf can show the page (item, rail) yet: a title once its picture and
  * logo are in (or failed, or it has none); an app's own page once no carousel is on the
- * way for it and its artwork isn't loading. */
+ * way for it and its artwork isn't loading. A page whose picture is the wallpaper, once that's in (or failed). */
 static int page_ready(int item, int rail)
 {
     App *a = item_app(item);
     if (!a) return 1;
-    if (rail >= 0) return rail_ready(rail);
-    return !carousel_coming(a) && !(a->art[0] && a->art_state < 2);
+    int wall = page_wall(a, rail) && S.wall_state < 2;
+    if (rail >= 0) return rail_ready(rail) && !wall;
+    return !carousel_coming(a) && !(a->art[0] && a->art_state < 2) && !wall;
 }
 
 /* carousel title i's picture and logo are in (or failed, or it has none): it can be shown */
@@ -557,8 +577,8 @@ int rail_ready(int i)
     return (r->bg_state >= 2 || !r->bg[0]) && (r->logo_state >= 2 || !r->logo[0]);
 }
 
-/* a page's picture: its title's, else its app's artwork, else the app's glow (with its
- * tile large on its own page; the glow alone behind a title). Once another carousel has
+/* a page's picture: its title's, else its app's artwork, else the wallpaper if there's one, else the
+ * app's glow (with its tile large on its own page; the glow alone behind a title). Once another carousel has
  * taken its place, the picture on show stays. */
 static Pic page_pic(int item, int rail)
 {
@@ -567,6 +587,12 @@ static Pic page_pic(int item, int rail)
     if (rail == -2 || (rail >= 0 && !mine)) return S.pic_top;
     if (rail >= 0 && rail < S.nrail && S.rail[rail].bg_tex) return (Pic){ PIC_RAIL, rail };
     if (!a) return (Pic){ PIC_NONE, 0 };
+    if (page_wall(a, rail)) {
+        if (S.wall_tex) return (Pic){ PIC_WALL, 0 };
+        /* another picture was sent while the one before was on show (wall_set left it with the layer): it
+         * stays until the next is in, with no glow in between */
+        if (S.wall_state < 2 && S.pic_top.kind == PIC_HELD) return S.pic_top;
+    }
     return (Pic){ a->art_tex ? PIC_ART : rail == -1 ? PIC_GLOW : PIC_COVER, (int)(a - S.apps) };
 }
 
@@ -577,6 +603,7 @@ static Pic page_pic(int item, int rail)
  * its neighbours go too. */
 void shelf_load(void)
 {
+    if (wall_wanted()) wall_load();
     int want = want_source();
     if (want && want != SRC_FEATURED && want != S.rail_source && want != S.rail_req && S.service_ok) rail_request(want);
     App *sa = shelf_app();
@@ -688,7 +715,8 @@ void update_page(float dt, int *anim)
 
 /* The Top Shelf is a picture (artwork, or the app's tile large on a glow, under
  * scrims) and content (titles, the Continue Watching rail). The picture stays
- * behind the grid when you scroll down, blurred; the content scrolls away. */
+ * behind the grid when you scroll down, blurred (under the wallpaper, if there's
+ * one: wallpaper.c); the content scrolls away. */
 
 /* Apps without artwork also get their tile, large, on the right. */
 static void draw_app_bigtile(App *a, Uint8 alpha, int backdrop)
@@ -760,12 +788,14 @@ static void draw_pic(Pic p, Uint8 alpha)
         r_shape(0, 0, W, H, 0, r, g, b, (Uint8)(alpha * 0.25f), 0, 1, 1);
     } else if (p.kind == PIC_RAIL && p.i >= 0 && p.i < S.nrail) r_cover(S.rail[p.i].bg_tex, 0, 0, W, H, image_alpha, 0);
     else if (p.kind == PIC_HELD && p.i >= 0 && p.i < 2) r_cover(S.pic_held[p.i], 0, 0, W, H, image_alpha, 0);
+    else if (p.kind == PIC_WALL) r_cover(S.wall_tex, 0, 0, W, H, image_alpha, 0);
 }
 
 /* A picture, rather than an app's plain colour glow. */
 static int pic_has_image(Pic p)
 {
-    return p.kind == PIC_ART || p.kind == PIC_RAIL || p.kind == PIC_HELD || ((p.kind == PIC_GLOW || p.kind == PIC_COVER) && S.apps[p.i].cover_tex);
+    return p.kind == PIC_ART || p.kind == PIC_RAIL || p.kind == PIC_HELD || p.kind == PIC_WALL ||
+           ((p.kind == PIC_GLOW || p.kind == PIC_COVER) && S.apps[p.i].cover_tex);
 }
 
 /* The line under the title while you step through them: rail_browse, or "OK plays" on Stremio Origin's (its carousel

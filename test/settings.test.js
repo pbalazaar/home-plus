@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const createSettings = require('../service/settings');
 const { configStore } = require('./helpers');
 
-function setup({ config = {}, home = {}, apps = [], tv = [{ id: 'com.palm.app.settings', label: 'All Settings' }], accounts = {}, language } = {}) {
+function setup({ config = {}, home = {}, apps = [], tv = [{ id: 'com.palm.app.settings', label: 'All Settings' }], accounts = {}, language, wallpaper } = {}) {
   const store = configStore(config), homeAsked = [];
   const setPrefs = (b) => {
     const cfg = store.readConfig();
@@ -28,7 +28,8 @@ function setup({ config = {}, home = {}, apps = [], tv = [{ id: 'com.palm.app.se
       plex: { connected: false }, emby: { connected: false }, tmdb: { configured: false } }, accounts),
     version: '1.2.3',
     elevated: () => true,
-    language: language && (() => language)
+    language: language && (() => language),
+    wallpaper: wallpaper === undefined ? undefined : () => wallpaper
   });
   const pages = async () => (await settings.state()).pages;
   const page = async (id) => (await pages()).find((p) => p.id === id);
@@ -130,6 +131,28 @@ test('settings: Top Shelf Details goes off, compact, full, both ways', async () 
   assert.equal(store.get().prefs.topShelfDetails, 'full');
   await settings.act('topShelfDetails', -1);
   assert.equal((await row('display', 'topShelfDetails')).value, 'Compact');
+});
+
+test('settings: Wallpaper opens Home+ on its page, and Apps Without Artwork is there only with a picture and a TMDB key', async () => {
+  const ids = async (o) => (await setup(o).page('display')).rows.map((r) => r.id);
+  const usual = ['dimAfter', 'offAfter', 'pixelShift', 'calmColours', 'topShelf', 'topShelfDetails', 'wallpaper'];
+  const tmdb = { tmdb: { configured: true } };
+  assert.deepEqual(await ids(), usual);
+  assert.deepEqual(await ids({ wallpaper: true }), usual, 'no TMDB key: nothing would be trending');
+  assert.deepEqual(await ids({ accounts: tmdb }), usual, 'no picture: nothing to choose between');
+  assert.deepEqual(await ids({ wallpaper: false, accounts: tmdb, config: { prefs: { appsWithoutArtwork: 'trending' } } }), usual, 'nor once it\'s removed');
+  const none = await setup().row('display', 'wallpaper');
+  assert.deepEqual([none.kind, none.value, none.page], ['home', 'Off', 'display'], 'its QR code needs Home+\'s own screen');
+  const { settings, store, page, row } = setup({ wallpaper: true, accounts: tmdb });
+  assert.deepEqual((await page('display')).rows.map((r) => r.id), usual.concat('appsWithoutArtwork'));
+  assert.equal((await row('display', 'wallpaper')).value, 'On');
+  assert.equal((await row('display', 'appsWithoutArtwork')).value, 'Wallpaper', 'the picture, until Settings says otherwise');
+  await settings.act('appsWithoutArtwork', 1);
+  assert.equal(store.get().prefs.appsWithoutArtwork, 'trending');
+  assert.equal((await row('display', 'appsWithoutArtwork')).value, 'Trending Now');
+  await settings.act('appsWithoutArtwork', -1);
+  assert.equal(store.get().prefs.appsWithoutArtwork, 'wallpaper', 'two choices: either way is the other one');
+  await assert.rejects(settings.act('wallpaper', 1), /not a setting/, 'the picture isn\'t changed from over another app');
 });
 
 test('settings: Remote & Startup changes keys here and opens the Home button trial in Home+', async () => {

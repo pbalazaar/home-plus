@@ -31,6 +31,32 @@ for i, (a, b) in enumerate(SHOWS):
     d.ellipse([820, 120, 1160, 460], fill=tuple(min(255, c + 40) for c in b))
     im = im.filter(ImageFilter.GaussianBlur(6))
     im.save(f"{out}/show{i}.jpg", quality=88)
+# A wallpaper, as a phone sends one (harness.js: HOMEPLUS_PREVIEW_WALLPAPER; run.sh's phone): a JPEG the size of
+# the screen. Dusk over hills, the sun at the upper right, where an app's glow has its big tile: a shot shows at
+# a glance which of the two is behind the dock (check-screens.py compares that part with this picture).
+import math
+WW, WH = 1920, 1080
+SKY = [(0.0, (20, 28, 66)), (0.34, (64, 54, 118)), (0.52, (150, 84, 122)), (0.62, (232, 132, 92)), (1.0, (252, 208, 142))]
+def sky(t):
+    for (t0, a), (t1, b) in zip(SKY, SKY[1:]):
+        if t <= t1:
+            k = (t - t0) / (t1 - t0)
+            return tuple(int(a[c] + (b[c] - a[c]) * k) for c in range(3))
+    return SKY[-1][1]
+wall = Image.new("RGB", (WW, WH))
+d = ImageDraw.Draw(wall)
+for y in range(WH):
+    d.line([(0, y), (WW, y)], fill=sky(y / (WH - 1)))
+for radius, blur, colour in ((210, 90, (255, 196, 128)), (74, 3, (255, 244, 214))):  # its glow, then the sun
+    disc = Image.new("L", (WW, WH), 0)
+    ImageDraw.Draw(disc).ellipse([1560 - radius, 360 - radius, 1560 + radius, 360 + radius], fill=255 if blur < 10 else 150)
+    wall = Image.composite(Image.new("RGB", (WW, WH), colour), wall, disc.filter(ImageFilter.GaussianBlur(blur)))
+d = ImageDraw.Draw(wall)
+for i, (base, height, colour) in enumerate([(650, 60, (118, 72, 112)), (740, 80, (70, 48, 88)), (860, 100, (30, 24, 48))]):
+    ridge = [(x, base + height * (0.6 * math.sin(x / 210 + i * 1.7) + 0.3 * math.sin(x / 83 + i * 0.9) + 0.1 * math.sin(x / 31 + i)))
+             for x in range(0, WW + 8, 8)]
+    d.polygon([(0, WH)] + ridge + [(WW, WH)], fill=colour)
+wall.save(f"{out}/wallpaper.jpg", quality=90)
 # A QR-code-like picture for the sign-in sheets (not a real code)
 import random
 random.seed(7)

@@ -1666,7 +1666,10 @@ const media = {
   emby: require('./emby')({ readConfig, writeConfig, log, version: pkg.version })
 };
 // TMDB's key, Trakt's and YouTube's clients, a manual Jellyfin server address, and Emby's sign-in, entered on a phone: a page on the local network while the launcher shows its QR code
-const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, emby: media.emby, log, emit });
+// A picture of the owner's own, behind apps that have no artwork and behind the apps below the first row: sent from
+// a phone, through the keys page
+const wallpaper = require('./wallpaper')({ dir: () => path.dirname(findConfigPath()), writeFile: writeFileAtomic, log, changed: () => emit('wallpaper') });
+const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, emby: media.emby, wallpaper, log, emit });
 const about = require('./about')({ version: pkg.version, language: lang.tag });
 const ambient = require('./ambient')({ luna, log });
 const control = require('./control')({ luna, log, readConfig, writeConfig, extra: ambient }); /* the Control Center's TV controls, and ambient light (HyperHDR, PicCap) */
@@ -1680,8 +1683,11 @@ const picCapture = ambient.find((c) => c.id === 'screenCapture'); /* Blur Over V
 // to YouTube (youtube.js), its Top Shelf has the owner's subscriptions instead.
 async function apiFeatured(id) {
   if (!titles[id]) await listApps();
-  const hasArt = !!(images[id] && images[id].art && images[id].art.length); /* else: what's trending */
   const prefs = readConfig().prefs || {};
+  /* an app with no artwork of its own: what's trending, unless there's a wallpaper to show behind it instead
+   * (Settings -> Display & OLED -> Apps Without Artwork says which) */
+  const hasArt = !!(images[id] && images[id].art && images[id].art.length) ||
+    (wallpaper.status().set && prefs.appsWithoutArtwork !== 'trending');
   const detailsEnabled = prefs.topShelfDetails !== 'off';
   const own = !(Array.isArray(prefs.hiddenRecommendations) && prefs.hiddenRecommendations.indexOf(id) >= 0);
   const f = await youtube.featured(id) || (own && await recommendations.featured(id, titles[id], detailsEnabled)) ||
@@ -2072,9 +2078,10 @@ async function savePrefs(b) {
 }
 
 function setPrefs(b) {
-  const cfg = readConfig();
+  const cfg = readConfig(), artless = (cfg.prefs || {}).appsWithoutArtwork;
   cfg.prefs = Object.assign({}, cfg.prefs, b);
   writeConfig(cfg);
+  if (cfg.prefs.appsWithoutArtwork !== artless) emit('featured'); /* those apps' Top Shelf: the wallpaper, or what's trending */
   if (typeof b.ccBlurVideo === 'boolean') overlay.setFrameBlur(b.ccBlurVideo); /* (the panel open now too) */
   if (b.reduceTransparency === false || b.highContrast === false) overlay.syncFrames(cfg.prefs);
   return cfg.prefs;
@@ -2087,7 +2094,7 @@ const overlay = require('./overlay')({
   token: TOKEN,
   appMgr: APPMGR,
   settingsApps: SETTINGS_APPS,
-  homeTargets: ['recents', 'accessibility', 'settings', 'general', 'accounts', 'about', 'updates',
+  homeTargets: ['recents', 'accessibility', 'settings', 'general', 'accounts', 'about', 'updates', 'display',
     'homeButton', 'remoteGuide', 'remoteAdvanced', 'presets', 'textDisplay', 'focusSettings', 'motionSettings', 'remoteControls', 'audioHints'],
   wantsFrames: (prefs) => !prefs.reduceTransparency && !prefs.highContrast,
   stateForPrefs: (prefs) => ({
@@ -2132,7 +2139,7 @@ const settings = require('./settings')({
   apps: apiApps, tvApps: async () => (await apiSystem()).settings,
   accounts: () => ({ stremio: stremioStatus(), trakt: trakt.status(), jellyfin: media.jellyfin.status(), plex: media.plex.status(), emby: media.emby.status(),
     tmdb: tmdb.status(), youtube: youtube.status(), stremioOrigin: stremioOrigin.status() }),
-  version: pkg.version, elevated: isRoot, updates, language: languageState
+  version: pkg.version, elevated: isRoot, updates, language: languageState, wallpaper: () => wallpaper.status().set
 });
 
 async function handleApi(req, res) {
@@ -2142,7 +2149,7 @@ async function handleApi(req, res) {
       if (!['GET', 'POST'].includes(req.method)) return sendJSON(res, 405, { returnValue: false, errorText: 'Method not allowed' });
       return sendJSON(res, 200, req.method === 'POST' ? await updates.act(await readBody(req)) : updates.state());
     }
-    if (url.pathname === '/api/apps') return sendJSON(res, 200, { apps: await apiApps() });
+    if (url.pathname === '/api/apps') return sendJSON(res, 200, { apps: await apiApps(), wallpaper: wallpaper.status().path });
     if (url.pathname === '/api/stremio' || url.pathname === '/api/continue') {
       const source = url.searchParams.get('source');
       return sendJSON(res, 200, media[source] ? await apiMediaContinue(source) : await apiContinue());
@@ -2199,9 +2206,13 @@ async function handleApi(req, res) {
     }
     if (url.pathname === '/api/events') return listen(req, res);
     if (url.pathname === '/api/key' && req.method === 'POST') return sendJSON(res, 200, await remoteKey(String((await readBody(req)).key || '')));
+    if (url.pathname === '/api/wallpaper') { /* the picture behind apps with no artwork: whether there's one, and removing it */
+      if (req.method === 'POST' && (await readBody(req)).remove === true) wallpaper.remove();
+      return sendJSON(res, 200, wallpaper.status());
+    }
     if (url.pathname === '/api/keys') return sendJSON(res, 200, keysPage.status());
     if (url.pathname === '/api/keys/open' && req.method === 'POST') {
-      const wanted = (await readBody(req)).for; /* "emby": its sign-in, not the keys */
+      const wanted = (await readBody(req)).for; /* "emby": its sign-in, not the keys; "wallpaper": a picture */
       try { return sendJSON(res, 200, await keysPage.open(wanted)); } catch (e) { return sendJSON(res, 200, { open: false, errorText: lang.shown(e) }); }
     }
     if (url.pathname === '/api/keys/close' && req.method === 'POST') { keysPage.close(); return sendJSON(res, 200, keysPage.status()); }
@@ -2336,6 +2347,12 @@ const imageServer = http.createServer(async (req, res) => {
       return;
     }
     if (/^\/(api|img)\//.test(req.url || '')) return handleApi(req, res);
+    const wall = /^\/wallpaper\/([0-9a-f]{16})$/.exec(req.url || '');
+    if (wall) { /* the wallpaper, by its version: a new picture is a new address, so this one never changes */
+      const jpeg = wallpaper.read(wall[1]);
+      res.writeHead(jpeg ? 200 : 404, jpeg ? { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': 'no-store' } : {});
+      return res.end(jpeg || undefined);
+    }
     const m = /^\/(icon|art)\/([^/?]+)/.exec(req.url || '');
     let id = null;
     try { id = m ? decodeURIComponent(m[2]) : null; } catch (e) { /* malformed: not found */ }
