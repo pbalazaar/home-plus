@@ -816,13 +816,15 @@ void net_get_json(const char *path, int tag, int index, int generation)
     push_job(new_job(JOB_JSON, path, tag, index, generation));
 }
 
-void net_post(const char *path, const char *body, int tag)
+void net_post_for(const char *path, const char *body, int tag, int index, int generation)
 {
-    Job *j = new_job(JOB_POST, path, tag, 0, 0);
+    Job *j = new_job(JOB_POST, path, tag, index, generation);
     if (!j) return;
     j->post = body ? strdup(body) : NULL;
     push_job(j);
 }
+
+void net_post(const char *path, const char *body, int tag) { net_post_for(path, body, tag, 0, 0); }
 
 void net_get_image(const char *path, int tag, int index, int generation, int sample, int fit_w, int fit_h, int prio)
 {

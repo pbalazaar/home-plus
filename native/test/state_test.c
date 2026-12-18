@@ -1,6 +1,7 @@
-/* Home+ native: state/lifecycle regression tests (results.c, apps.c, cc.c, cc_list.c, sheet.c, settings.c).
+/* Home+ native: state/lifecycle regression tests (results.c, apps.c, cc.c, cc_list.c, sheet.c, settings.c, accounts.c).
  * Exercises texture lifecycle, bounds guards, apps_sig hashing past 4 KB, sheet_close zeroing,
- * input_key() cleanup, cc_gallery_build() zero-throwaway measurement, and cc_list_pointer(). */
+ * input_key() cleanup, cc_gallery_build() zero-throwaway measurement, cc_list_pointer(), Large Text in the
+ * Control Center, and answers that come after what they're about has changed (the Control Center's list, a sign-in). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@ State S;
 /* ---- lightweight stand-ins for renderer/text/network/other features ---- */
 static char posted[1024];
 static int live_tex, tex_created, tex_freed, actions_run, posts_sent, offset_resets;
+static struct { char path[96]; int tag, index, generation; } asked; /* the last request made, a GET or a POST */
 
 Tex *r_tex(const unsigned char *rgba, int w, int h)
 {
@@ -43,6 +45,12 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int
     if (out_w) *out_w = w;
     if (out_h) *out_h = h;
     return r_tex(NULL, w, h);
+}
+
+Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h)
+{
+    (void)minimum;
+    return text_render(f, (float)px, s, limit, w, h);
 }
 
 int text_width(Font *f, float px, const char *utf8)
@@ -91,8 +99,19 @@ void draw_marquee(Tex *t, int tw, int th, float x, float y, float room, Uint8 c,
 void sway(float *dx, float *dy) { *dx = *dy = 0; }
 int app_shown(int i) { (void)i; return 1; }
 
-void net_get_json(const char *path, int tag, int index, int generation) { (void)path; (void)tag; (void)index; (void)generation; }
-void net_post(const char *path, const char *body, int tag) { (void)path; (void)tag; snprintf(posted, sizeof posted, "%s", body); posts_sent++; }
+static void note_asked(const char *path, int tag, int index, int generation)
+{
+    snprintf(asked.path, sizeof asked.path, "%s", path);
+    asked.tag = tag, asked.index = index, asked.generation = generation;
+}
+void net_get_json(const char *path, int tag, int index, int generation) { note_asked(path, tag, index, generation); }
+void net_post_for(const char *path, const char *body, int tag, int index, int generation)
+{
+    note_asked(path, tag, index, generation);
+    snprintf(posted, sizeof posted, "%s", body);
+    posts_sent++;
+}
+void net_post(const char *path, const char *body, int tag) { net_post_for(path, body, tag, 0, 0); }
 void net_get_image(const char *path, int tag, int index, int generation, int sample, int fit_w, int fit_h, int prio)
 { (void)path; (void)tag; (void)index; (void)generation; (void)sample; (void)fit_w; (void)fit_h; (void)prio; }
 int net_drop(int tag, int index, int generation) { (void)tag; (void)index; (void)generation; return 0; }
@@ -129,12 +148,7 @@ void updates_result(Result *r) { (void)r; }
 void on_status(Result *r) { (void)r; }
 void on_language(Result *r) { (void)r; }
 void on_elevate(Result *r) { (void)r; }
-void on_media_signin(Result *r) { (void)r; }
-void on_trakt_signin(Result *r) { (void)r; }
-void on_youtube_signin(Result *r) { (void)r; }
 void on_origin(Result *r) { (void)r; }
-void on_keys(Result *r) { (void)r; }
-void on_keys_status(Result *r) { (void)r; }
 void setup_set(int state) { S.setup = state; }
 void welcome_page(int index) { (void)index; }
 void welcome_next(void) {}
@@ -147,8 +161,6 @@ void language_ask(void) {}
 const char *language_name(const char *tag) { (void)tag; return "English"; }
 void language_list(void) {}
 void open_asked(int what) { (void)what; }
-int source_installed(int src) { (void)src; return 0; }
-int stremio_installed(void) { return 0; }
 void run_action(Action act, int arg, const char *id) { (void)act; (void)arg; (void)id; actions_run++; }
 void draw_code(float px, float pw, float y, Uint8 ca) { (void)px; (void)pw; (void)y; (void)ca; }
 void draw_keypad(float bx, float y, float bw, int focused, Uint8 a) { (void)bx; (void)y; (void)bw; (void)focused; (void)a; }
@@ -176,6 +188,7 @@ static void reset(void)
         tex_free(&S.cc.it[i].title);
         tex_free(&S.cc.it[i].value);
     }
+    tex_free(&S.cc.problem);
     tex_free(&S.cc.list_title);
     for (int i = 0; i < 24; i++) {
         tex_free(&S.cc.list_row[i]);
@@ -200,6 +213,8 @@ static void reset(void)
     fake_ticks = 5000;
     access_speak_reset();
     live_tex = tex_created = tex_freed = actions_run = posts_sent = offset_resets = 0;
+    memset(&asked, 0, sizeof asked);
+    posted[0] = 0;
 }
 
 static void test_art_leak_and_bounds(void)
@@ -503,7 +518,7 @@ static void test_cc_input_key_gallery_and_pointer(void)
         "],"
         "\"inputs\":[{\"appId\":\"com.webos.app.hdmi1\",\"label\":\"HDMI 1\",\"plugged\":true},"
         "{\"appId\":\"com.webos.app.hdmi2\",\"label\":\"HDMI 2\",\"plugged\":false}]}";
-    parse_control(ctrl);
+    parse_control(ctrl, S.cc.edits);
 
     /* gallery build must not create throwaway textures to measure widths */
     tex_created = tex_freed = 0;
@@ -533,6 +548,240 @@ static void test_cc_input_key_gallery_and_pointer(void)
     check(cc_list_pointer((int)lx, (int)ly1, 1) == 1 && S.cc.list_index == 1, "cc_list_pointer selects second input row");
     check(cc_list_pointer((int)lx, (int)ly0, 1) == 1 && S.cc.list_index == 0, "cc_list_pointer selects first input row");
     check(cc_list_pointer(50, 50, 1) == 0, "cc_list_pointer misses outside Inputs list");
+    reset();
+}
+
+/* an answer from the service: its request's tag, index and generation, as net.c gives them back */
+static void answer(int tag, int index, int generation, int status, const char *body)
+{
+    Result r = { 0 };
+    r.tag = tag, r.index = index, r.generation = generation, r.status = status;
+    r.body = (char *)body;
+    handle_result(&r);
+}
+
+/* a Control Center as the service says it: Sleep Timer at a size, Mute on or off, Dynamic Tone Mapping placed or
+ * not, and one input or two */
+static const char *control_state(const char *size, int mute_on, int hdr, int inputs)
+{
+    static char json[1600];
+    snprintf(json, sizeof json,
+             "{\"controls\":[{\"id\":\"sleep\",\"kind\":\"stepper\",\"title\":\"Sleep Timer\",\"value\":\"Off\",\"icon\":\"sleep\",\"size\":\"%s\",\"available\":true},"
+             "{\"id\":\"mute\",\"kind\":\"switch\",\"title\":\"Mute\",\"value\":\"\",\"icon\":\"mute\",\"size\":\"small\",\"on\":%s,\"available\":true}%s],"
+             "\"catalog\":["
+             "{\"id\":\"sleep\",\"title\":\"Sleep Timer\",\"group\":\"General\",\"sizes\":[\"small\",\"wide\"],\"available\":true,\"placed\":true,\"icon\":\"sleep\"},"
+             "{\"id\":\"mute\",\"title\":\"Mute\",\"group\":\"Sound\",\"sizes\":[\"small\",\"wide\"],\"available\":true,\"placed\":true,\"icon\":\"mute\"},"
+             "{\"id\":\"hdr\",\"title\":\"Dynamic Tone Mapping\",\"group\":\"Picture\",\"sizes\":[\"wide\"],\"available\":true,\"placed\":%s,\"icon\":\"hdr\"}],"
+             "\"inputs\":[{\"appId\":\"com.webos.app.hdmi1\",\"label\":\"HDMI 1\",\"plugged\":true}%s]}",
+             size, mute_on ? "true" : "false",
+             hdr ? ",{\"id\":\"hdr\",\"kind\":\"switch\",\"title\":\"Dynamic Tone Mapping\",\"value\":\"\",\"icon\":\"hdr\",\"size\":\"wide\",\"on\":true,\"available\":true}" : "",
+             hdr ? "true" : "false", inputs > 1 ? ",{\"appId\":\"com.webos.app.hdmi2\",\"label\":\"HDMI 2\",\"plugged\":false}" : "");
+    return json;
+}
+
+/* The Control Center's list is changed here (a size, a move, one added, one removed) while an answer is on its way:
+ * that answer is the list from before the change, and must not put it back. The save that follows each change
+ * answers with the list as it is then. */
+static void test_cc_older_answers(void)
+{
+    reset();
+    cc_ask(1);
+    check(!strcmp(asked.path, "/api/control") && asked.tag == TAG_CONTROL && asked.index == 1, "the controls are asked for quietly as Home+ starts");
+    cc_open();
+    check(!strcmp(asked.path, "/api/control") && asked.tag == TAG_CONTROL && !asked.index, "opening the Control Center asks for them");
+    answer(TAG_CONTROL, 0, asked.generation, 200, control_state("small", 0, 0, 1));
+    check(S.cc.n == 2 && S.cc.it[0].units == 1 && !S.cc.it[1].on && S.cc.ninputs == 1, "the opening's answer is the list on show");
+
+    /* Mute is switched, and its answer is still on its way when Sleep Timer is made Wide */
+    S.cc.index = 1;
+    cc_activate();
+    int ran = asked.generation;
+    check(strstr(posted, "\"run\"") != NULL, "OK on a switch asks the service to switch it");
+    S.cc.index = 0;
+    cc_resize(2);
+    int saved = asked.generation;
+    check(S.cc.it[0].units == 2 && strstr(posted, "\"layout\"") && strstr(posted, "\"wide\"") && saved != ran,
+          "a new size is saved, in a request that says the list has changed");
+    answer(TAG_CONTROL, 0, ran, 200, control_state("small", 1, 0, 2));
+    check(S.cc.n == 2 && S.cc.it[0].units == 2, "an answer from before a new size doesn't put the old one back");
+    check(S.cc.ninputs == 2, "...but what isn't the list is taken from it: the inputs");
+    answer(TAG_CONTROL, 0, saved, 200, control_state("wide", 1, 0, 2));
+    check(S.cc.it[0].units == 2 && S.cc.it[1].on, "the save's own answer is the list from then on");
+
+    /* one is moved (picked up, a place right, put down), with an answer from before on its way */
+    cc_ask(0);
+    int old = asked.generation;
+    S.cc.editing = 1;
+    S.cc.index = 0;
+    cc_activate();
+    cc_move(1, 0);
+    cc_activate();
+    saved = asked.generation;
+    check(S.cc.picked < 0 && !strcmp(S.cc.it[0].id, "mute") && !strcmp(S.cc.it[1].id, "sleep") && saved != old, "a control is moved, and the list saved");
+    answer(TAG_CONTROL, 0, old, 200, control_state("wide", 1, 0, 2));
+    check(!strcmp(S.cc.it[0].id, "mute") && !strcmp(S.cc.it[1].id, "sleep"), "an answer from before a move doesn't undo it");
+
+    /* one is added from the gallery */
+    cc_ask(0);
+    old = asked.generation;
+    cc_add(2);
+    saved = asked.generation;
+    check(S.cc.n == 3 && !strcmp(S.cc.it[2].id, "hdr") && saved != old, "a control is added, and the list saved");
+    answer(TAG_CONTROL, 0, old, 200, control_state("wide", 1, 0, 2));
+    check(S.cc.n == 3 && !strcmp(S.cc.it[2].id, "hdr"), "an answer from before one was added doesn't take it off");
+
+    /* ...and removed again */
+    cc_ask(0);
+    old = asked.generation;
+    S.cc.index = 2;
+    cc_remove();
+    saved = asked.generation;
+    check(S.cc.n == 2 && saved != old, "a control is removed, and the list saved");
+    answer(TAG_CONTROL, 0, old, 200, control_state("wide", 1, 1, 2));
+    check(S.cc.n == 2, "an answer from before one was removed doesn't bring it back");
+
+    /* What there's no room for changes nothing, so an answer on its way is still the list. The grid is full: the
+     * three in its first row (Sleep Timer and Mute small, Dynamic Tone Mapping wide), six Large ones in the six under it. */
+    answer(TAG_CONTROL, 0, asked.generation, 200, control_state("small", 0, 1, 1));
+    for (int i = 0; i < 6; i++) {
+        CCItem *c = &S.cc.it[S.cc.n++];
+        memset(c, 0, sizeof *c);
+        snprintf(c->id, sizeof c->id, "large%d", i);
+        c->units = 4;
+        c->available = 1;
+    }
+    cc_pack();
+    check(S.cc.n == 9 && cc_placed() == 9 && S.cc.plus_row < 0, "the grid is full, every control on it");
+    cc_ask(0);
+    old = asked.generation;
+    int edits = S.cc.edits, posts = posts_sent;
+    S.cc.index = 0;
+    cc_resize(3);
+    check(S.cc.edits == edits && posts_sent == posts, "a size that isn't one changes nothing");
+    cc_resize(2);
+    check(S.cc.it[0].units == 1 && cc_placed() == 9 && S.cc.edits == edits && posts_sent == posts && S.cc.problem != NULL,
+          "a size there's no room for is said, and changes nothing");
+    cc_add(2);
+    check(S.cc.n == 9 && cc_placed() == 9 && S.cc.edits == edits && posts_sent == posts, "nor does a control there's no room for");
+    answer(TAG_CONTROL, 0, old, 200, control_state("small", 1, 1, 1));
+    check(S.cc.n == 3 && S.cc.it[1].on, "with nothing changed here, the answer that was on its way is the list");
+    reset();
+}
+
+/* What the service says about a sign-in belongs to that sign-in: an answer about one that was cancelled, or that
+ * another has replaced, doesn't start asking again, show its code as another account's, or mark another account
+ * connected. */
+static void test_signin_older_answers(void)
+{
+    static const char pending[] = "{\"connected\":false,\"pending\":{\"code\":\"123456\",\"url\":\"example.test/link\",\"qr\":\"\"}}";
+    static const char connected[] = "{\"connected\":true}";
+    reset();
+
+    /* Jellyfin's sign-in: its code shows, and Home+ asks whether it was approved */
+    signin_start("/api/jellyfin/link", TAG_MEDIA_LINK, SRC_JELLYFIN);
+    int jellyfin = asked.generation;
+    check(!strcmp(asked.path, "/api/jellyfin/link") && asked.tag == TAG_MEDIA_LINK && asked.index == SRC_JELLYFIN && !strcmp(posted, "{}"),
+          "a sign-in's request says whose it is");
+    answer(TAG_MEDIA_LINK, SRC_JELLYFIN, jellyfin, 200, pending);
+    check(S.sheet.open && S.sheet.page == PAGE_SIGNIN && S.signin_for == SRC_JELLYFIN && S.sheet_big && S.media_poll, "its code is on show");
+    fake_ticks += 3100;
+    signin_poll(fake_ticks);
+    check(!strcmp(asked.path, "/api/jellyfin/status") && asked.tag == TAG_MEDIA_STATUS && asked.index == SRC_JELLYFIN && asked.generation == jellyfin && !S.media_poll,
+          "it asks whether the code was approved, as the same sign-in");
+    answer(TAG_MEDIA_STATUS, SRC_JELLYFIN, jellyfin, 200, pending);
+    check(S.media_poll && S.sheet.open, "not yet: it'll ask again");
+    fake_ticks += 3100;
+    signin_poll(fake_ticks);
+
+    /* Cancel, with that question on its way: its answer doesn't start the asking again */
+    sheet_dismiss();
+    check(!S.sheet.open && !S.media_poll, "Cancel closes the code and stops asking");
+    answer(TAG_MEDIA_STATUS, SRC_JELLYFIN, jellyfin, 200, pending);
+    check(!S.media_poll && !S.sheet.open, "an answer about a cancelled sign-in doesn't start asking again");
+
+    /* Plex's sign-in, then Jellyfin's code approved on a phone after all: that's not Plex connected */
+    signin_start("/api/plex/link", TAG_MEDIA_LINK, SRC_PLEX);
+    int plex = asked.generation;
+    check(plex != jellyfin, "another sign-in is another request");
+    answer(TAG_MEDIA_LINK, SRC_JELLYFIN, jellyfin, 200, pending);
+    check(!S.sheet.open, "the cancelled sign-in's code isn't shown as the new one's");
+    answer(TAG_MEDIA_LINK, SRC_PLEX, plex, 200, pending);
+    check(S.sheet.open && S.signin_for == SRC_PLEX && S.media_poll, "Plex's code is on show");
+    answer(TAG_MEDIA_STATUS, SRC_JELLYFIN, jellyfin, 200, connected);
+    check(!S.src_connected[SRC_PLEX] && !S.src_connected[SRC_JELLYFIN] && S.sheet.open && S.signin_for == SRC_PLEX && S.media_poll,
+          "Jellyfin's late answer doesn't connect Plex, or close its code");
+    fake_ticks += 3100;
+    signin_poll(fake_ticks);
+    check(!strcmp(asked.path, "/api/plex/status") && asked.index == SRC_PLEX && asked.generation == plex, "Plex's code is asked about as Plex's");
+    answer(TAG_MEDIA_STATUS, SRC_PLEX, plex, 200, connected);
+    check(S.src_connected[SRC_PLEX] && !S.src_connected[SRC_JELLYFIN] && !S.sheet.open && !S.media_poll, "its own answer connects Plex, and closes its code");
+    answer(TAG_MEDIA_STATUS, SRC_PLEX, plex, 200, pending);
+    check(!S.media_poll, "an answer after the sign-in is done doesn't start asking again");
+
+    /* Trakt's and YouTube's the same way */
+    signin_start("/api/trakt/link", TAG_TRAKT_LINK, 0);
+    int trakt = asked.generation;
+    answer(TAG_TRAKT_LINK, 0, trakt, 200, pending);
+    check(S.sheet.open && S.sheet_big && S.trakt_poll, "Trakt's code is on show");
+    fake_ticks += 3100;
+    signin_poll(fake_ticks);
+    check(!strcmp(asked.path, "/api/trakt/status") && asked.tag == TAG_TRAKT_STATUS && asked.generation == trakt, "it's asked about as that sign-in");
+    sheet_dismiss();
+    answer(TAG_TRAKT_STATUS, 0, trakt, 200, pending);
+    check(!S.trakt_poll && !S.sheet.open, "Trakt's cancelled sign-in doesn't start asking again");
+    answer(TAG_TRAKT_STATUS, 0, trakt, 200, connected);
+    check(!S.trakt_connected, "...and isn't said to have worked here (the Top Shelf's next answer says who's connected)");
+
+    signin_start("/api/youtube/link", TAG_YOUTUBE_LINK, 0);
+    int youtube = asked.generation;
+    answer(TAG_TRAKT_LINK, 0, trakt, 200, pending);
+    check(!S.sheet.open && !S.trakt_poll, "Trakt's late code doesn't take the screen from YouTube's sign-in");
+    answer(TAG_YOUTUBE_LINK, 0, youtube, 200, pending);
+    check(S.sheet.open && S.sheet.page == PAGE_SIGNIN && S.signin_for == ACCOUNT_YOUTUBE && S.youtube_poll, "Google's code is on show");
+    fake_ticks += 3100;
+    signin_poll(fake_ticks);
+    check(!strcmp(asked.path, "/api/youtube/status") && asked.tag == TAG_YOUTUBE_STATUS && asked.generation == youtube, "it's asked about as that sign-in");
+    sheet_dismiss();
+    answer(TAG_YOUTUBE_STATUS, 0, youtube, 200, pending);
+    check(!S.youtube_poll && !S.sheet.open, "YouTube's cancelled sign-in doesn't start asking again");
+    reset();
+}
+
+/* Large Text reaches the Control Center's words, its lists' and a toast's, by the overlay's steps (names and values
+ * 2 px a step, hints and toasts 3, a list's rows 4), and a change of size makes them again. (The stand-in text is as
+ * tall as its size and 4 px.) */
+static void test_large_text_control_center(void)
+{
+    static const char prefs[3][20] = { "{\"largeText\":0}", "{\"largeText\":1}", "{\"largeText\":2}" };
+    reset();
+    parse_control("{\"controls\":["
+                  "{\"id\":\"sleep\",\"kind\":\"stepper\",\"title\":\"Sleep Timer\",\"value\":\"Off\",\"icon\":\"sleep\",\"size\":\"wide\",\"available\":true},"
+                  "{\"id\":\"pictureMode\",\"kind\":\"list\",\"title\":\"Picture Mode\",\"value\":\"\",\"icon\":\"picture\",\"size\":\"large\",\"available\":true}],"
+                  "\"inputs\":[{\"appId\":\"com.webos.app.hdmi1\",\"label\":\"HDMI 1\",\"plugged\":true},"
+                  "{\"appId\":\"com.webos.app.hdmi2\",\"label\":\"HDMI 2\",\"plugged\":false}]}", S.cc.edits);
+    cc_list_open(2);
+    for (int step = 0; step < 4; step++) {
+        int size = step == 3 ? 0 : step; /* Standard, Large, Extra Large, and Standard again */
+        char what[96];
+        cJSON *o = cJSON_Parse(prefs[size]);
+        cc_problem("No room for it at that size");
+        int had = live_tex;
+        access_read(o);
+        cJSON_Delete(o);
+        snprintf(what, sizeof what, "text size %d: the Control Center's names and values", size);
+        check(S.large_text == size && S.cc.it[0].th == CC_TITLE_PX + 2 * size + 4 && S.cc.it[0].vh == 18 + 2 * size + 4 &&
+              S.cc.it[1].th == 24 + 2 * size + 4, what);
+        snprintf(what, sizeof what, "text size %d: a list's title, its rows and their details", size);
+        check(S.cc.lth == 24 + 2 * size + 4 && S.cc.lrh[0] == CC_LIST_PX + 4 * size + 4 && S.cc.lvh[1] == CC_DETAIL_PX + 4 * size + 4, what);
+        if (step) {
+            snprintf(what, sizeof what, "text size %d: what went wrong before the change goes, and no text is left behind", size);
+            check(!S.cc.problem && live_tex == had - 1, what);
+        }
+        cc_problem("No room for it at that size");
+        toast("Saved", 1000);
+        snprintf(what, sizeof what, "text size %d: what went wrong, and a toast", size);
+        check(S.cc.prh == HINT_PX + 3 * size + 4 && S.toast_h == HINT_PX + 3 * size + 4, what);
+    }
     reset();
 }
 
@@ -586,6 +835,9 @@ int main(void)
     test_access_actions();
     test_cc_adjacent_controls();
     test_cc_input_key_gallery_and_pointer();
+    test_cc_older_answers();
+    test_signin_older_answers();
+    test_large_text_control_center();
     test_rail_switch_to_empty();
     printf(failures ? "state: %d failed\n" : "state: all passed\n", failures);
     return failures != 0;

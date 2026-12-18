@@ -48,10 +48,36 @@ static void jellyfin_server_sheet(int not_found)
     S.sheet.parent = parent, S.sheet.parent_index = parent_index;
 }
 
+/* A sign-in starts: the service is asked for its code. What it says about a sign-in comes back with that sign-in's
+ * number (the request's generation) and, for Stremio, Jellyfin and Plex, whose it is (its index). One starting ends
+ * the one before, and so does its code leaving the screen (sheet_close): what's still on its way about that one is
+ * dropped, so it can't mark another account connected, show its code as another's, or start asking again. */
+void signin_start(const char *path, int tag, int src) { net_post_for(path, "{}", tag, src, ++S.signin_gen); }
+
+/* While a code is on show, every 3 s: was it approved? (update(), main.c) */
+void signin_poll(Uint32 now)
+{
+    if (S.trakt_poll && (Sint32)(now - S.trakt_poll) >= 0) {
+        S.trakt_poll = 0;
+        net_get_json("/api/trakt/status", TAG_TRAKT_STATUS, 0, S.signin_gen);
+    }
+    if (S.youtube_poll && (Sint32)(now - S.youtube_poll) >= 0) {
+        S.youtube_poll = 0;
+        net_get_json("/api/youtube/status", TAG_YOUTUBE_STATUS, 0, S.signin_gen);
+    }
+    if (S.media_poll && (Sint32)(now - S.media_poll) >= 0) {
+        char path[48];
+        S.media_poll = 0;
+        snprintf(path, sizeof path, "/api/%s/status", SRC_ID[S.media_poll_src]);
+        net_get_json(path, TAG_MEDIA_STATUS, S.media_poll_src, S.signin_gen);
+    }
+}
+
 /* Stremio, Jellyfin and Plex sign-in: the code to show, and whether it was approved */
 void on_media_signin(Result *r)
 {
-    int src = S.media_poll_src;
+    int src = r->index; /* whose sign-in this is about: the request's, not the one going on now */
+    if (r->generation != S.signin_gen || src <= SRC_NONE || src >= SRC_COUNT) return; /* (about one that's over) */
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     const char *err = o ? jstr(o, "error") : "";
     cJSON *pend = o ? cJSON_GetObjectItem(o, "pending") : NULL;
@@ -93,6 +119,7 @@ void on_media_signin(Result *r)
             S.signin_for = src;
             S.sheet.parent = parent, S.sheet.parent_index = parent_index;
         }
+        S.media_poll_src = src;
         S.media_poll = (SDL_GetTicks() + 3000) | 1;
     } else {
         S.media_poll = 0;
@@ -115,6 +142,7 @@ void on_media_signin(Result *r)
 /* Trakt sign-in, the same way */
 void on_trakt_signin(Result *r)
 {
+    if (r->generation != S.signin_gen) return; /* about a sign-in that's over (signin_start) */
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     if (!o) {
         if (r->tag == TAG_TRAKT_LINK) toast(T("Trakt isn\xE2\x80\x99t set up yet. The README\xE2\x80\x99s Trakt section says how."), 7000);
@@ -156,6 +184,7 @@ void on_trakt_signin(Result *r)
  * asks Google whether it was, and the launcher asks the service) */
 void on_youtube_signin(Result *r)
 {
+    if (r->generation != S.signin_gen) return; /* about a sign-in that's over (signin_start) */
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     const char *err = o ? jstr(o, "error") : "";
     cJSON *pend = o ? cJSON_GetObjectItem(o, "pending") : NULL;

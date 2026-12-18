@@ -49,7 +49,7 @@ static void language_changed(void)
     rail_request(SRC_STREMIO);
     if (want_source() > SRC_STREMIO) rail_request(want_source());
     for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
-    net_get_json("/api/control", TAG_CONTROL, 1, 0);
+    cc_ask(1);
     net_get_json("/api/system", TAG_SYSTEM, 0, 0);
     net_get_json("/api/home", TAG_HOME, 0, 0);
     S.updates_poll = 0;

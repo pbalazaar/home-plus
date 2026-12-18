@@ -50,6 +50,8 @@ void net_stop(void);
 
 void net_get_json(const char *path, int tag, int index, int generation);
 void net_post(const char *path, const char *body, int tag);
+/* ...one whose answer comes back with index and generation, as net_get_json's: which request it's to */
+void net_post_for(const char *path, const char *body, int tag, int index, int generation);
 /* fit_w x fit_h: the largest the image is ever drawn (scaled to cover it). Bigger images are
  * shrunk to that when decoded, since GPU memory, not the file, is what they cost. 0 = as is.
  * prio: PRIO_*. The same picture asked for again while it waits is asked for once. */

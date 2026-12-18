@@ -57,6 +57,26 @@ test('stremio: opened again within the grace, its server stays', async () => {
   assert.deepEqual(s.killed, []);
 });
 
+test('stremio: opened again while SAM is asked what runs, its server stays', async () => {
+  processes({ 135: SERVER });
+  let asked, answer;
+  const asking = new Promise((resolve) => { asked = resolve; });
+  const held = new Promise((resolve) => { answer = resolve; });
+  const killed = [];
+  const s = freshRequire('../service/stremio-server')({
+    luna: async () => { asked(); await held; return { returnValue: true, running: [] }; }, /* as it was before Stremio opened */
+    log: quiet, kill: (pid, sig) => killed.push([pid, sig]) });
+  s.onLife('io.strem.tv', 'close');
+  await asking; /* the grace is over: SAM is being asked */
+  s.onLife('io.strem.tv', 'launch');
+  answer();
+  await sleep(50);
+  assert.deepEqual(killed, [], 'SAM\'s answer is from before it opened');
+  s.onLife('io.strem.tv', 'close'); /* closed again: that's a new check, and this one stops it */
+  await sleep(150);
+  assert.deepEqual(killed, [[135, 'SIGTERM']]);
+});
+
 test('stremio: still running (in the background), or SAM not saying, its server stays', async () => {
   processes({ 140: SERVER });
   const running = server(['io.strem.tv']);

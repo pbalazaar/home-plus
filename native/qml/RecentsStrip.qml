@@ -64,8 +64,9 @@ Item {
         if (index < 0 || index >= cards.count) return;
         var c = cards.get(index), mine = openings;
         if (!c || c.flying) return;
+        var id = c.appId; // read before it flies: with Reduce Motion (duration 0) gone() removes the card there and then, and c is then the next one
         cards.setProperty(index, "flying", true);
-        view.host.call("close", { id: c.appId }, function (r) {
+        view.host.call("close", { id: id }, function (r) {
             if (mine === openings && r.returnValue === false) problem = view.tr("Couldn’t close that app");
         });
     }

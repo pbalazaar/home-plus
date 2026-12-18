@@ -79,11 +79,11 @@ int handle_result(Result *r)
         break;
     case TAG_CONTROL:
         if (r->status == 200) {
-            parse_control(r->body);
+            parse_control(r->body, r->generation);
         } else if (S.cc.ran >= 0 && S.cc.ran < S.cc.n) { /* a control the TV refused shakes, says so, and shows how things are */
             S.cc.it[S.cc.ran].shake = SDL_GetTicks();
             cc_problem(T("The TV didn\xE2\x80\x99t do that"));
-            net_get_json("/api/control", TAG_CONTROL, 0, 0);
+            cc_ask(0);
         } else if (r->status && !r->index) { /* (not when nothing asked for it) */
             toast(T("The TV didn\xE2\x80\x99t do that"), 3000);
         }

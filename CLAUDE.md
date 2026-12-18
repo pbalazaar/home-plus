@@ -103,6 +103,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `settingsservice/getSystemSettings` for `option.audioGuidance` so Home+ mirrors it automatically (emitting
   `prefs` on `/api/events`), and toggling **Spoken guidance** in Home+ updates `option.audioGuidance` via
   `setSystemSettings` (reverting it if TTS still fails).
+  Large Text (`S.large_text`: 0, 1 Large, 2 Extra Large) also grows the Control Center's words, its lists', Recents'
+  and a toast's, by the steps the overlay takes (`CC_BIG`, `HINT_BIG`, `LIST_BIG` in `home.h`; `test/qml-sizes.test.js`
+  holds the two to the same steps): a pill's name too long for it then scrolls while it has the focus, as over other
+  apps. `HOMEPLUS_PREVIEW_SCENE=large-text` renders those, and Recents with On-screen tips off.
   Frame timing (`perf.c`), off unless `/tmp/homeplus-perf` exists in Home+'s jail
   (`/var/palm/jail/com.github.pbalazaar.homeplus/tmp/`, `HOMEPLUS_PERF=1` in the preview): each run of frames is
   then a `perf:` line in the service's log (fps, the gaps in refreshes, late frames, CPU per frame, the first dt,
@@ -141,6 +145,18 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (a light icon's logo on a dark tile kept a rim of it); Default's sizes still come from the plain key.
   Build only against the vendored SDL **2.0.14** headers in `third_party/SDL2` — newer SDL
   functions don't exist on the TV. Design: `docs/plans/2026-10-20-liquid-glass-design.md`.
+- An answer that comes late (about a sign-in that was cancelled, replaced or signed out of; to a request older than a
+  change made since) is dropped, and each place has one way to tell. In the service a code on show is its `pending`
+  object: a poll goes on only while `pending` is still its own, looked at again after every `await` (approved, a code
+  no longer runs out: `finishing`, or `status()` would end a sign-in under way); a signed-in account is its token
+  (`current(a)`, `media-server.js` and `plex.js`), or where tokens renew a count of sign-ins (`signIn`, `trakt.js` and
+  `youtube.js`), so a list or a 401 that arrives for the account before isn't kept or acted on. config.json is read
+  again after anything awaited, then changed and written at once: written as read before, it undoes what was saved
+  meanwhile (`tmdb.setKey`, `changeHome`); Stremio's sign-out forgets first and tells Stremio after. In the launcher a
+  sign-in is `S.signin_gen` and the Control Center's list `S.cc.edits`, sent as the request's generation
+  (`net_post_for`, `net_get_json`) and compared with its answer's (`accounts.c`, `parse_control`); the overlay's list
+  has its own `edits`. Tests hold a stand-in's answer back until what comes in between has happened (`test/held.js`:
+  `gate()`), and the launcher's are in `native/test/state_test.c`.
 - Release checks (`service/updates.js`, `update-release.js`, `/api/updates`; the launcher's `updates.c`):
   Settings → About → Check for Updates, and Automatic Update Checks (off until asked; then daily, an hour after a
   failure). The version asked for is the one in the Homebrew Channel's app list

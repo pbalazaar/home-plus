@@ -27,7 +27,9 @@ void access_read(cJSON *o)
         }
         S.clock_min = -1;
     }
+    int resized = S.large_text != size;
     S.large_text = size;
+    if (resized) cc_text_size();
     S.columns = cols;
     S.high_contrast = yes(o, "highContrast");
     S.strong_focus = yes(o, "strongFocus");

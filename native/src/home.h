@@ -156,6 +156,13 @@ enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
 #define CC_LIST_HEAD 66  /* and its title's band */
 #define CC_LIST_PX 24    /* a row's name, and its tick */
 #define CC_DETAIL_PX 18  /* a row's detail: "Nothing Connected" */
+/* With Large Text (Settings -> Accessibility) its words grow as over other apps (ControlCenterView.qml): names and
+ * values two pixels a step, hints (and toasts, which are their size) three, a list's rows (and the names over
+ * Recents' cards) four. Where the room is fixed they're made with text_fit(), which keeps whole what fitted at the
+ * usual size. */
+#define CC_BIG(px) ((px) + 2 * S.large_text)
+#define HINT_BIG (HINT_PX + 3 * S.large_text)
+#define LIST_BIG(px) ((px) + 4 * S.large_text)
 
 /* A control on show: what the service says it is, and where it's placed (cc_pack) */
 typedef struct {
@@ -335,6 +342,7 @@ typedef struct {
     int src_connected[SRC_COUNT];     /* signed in (Stremio counts Trakt too) */
     int media_poll_src;               /* Jellyfin/Plex sign-in: whose code is on screen */
     int signin_for;                   /* the sign-in sheet's account: a source, or ACCOUNT_YOUTUBE */
+    int signin_gen;                   /* the sign-in going on: what the service says about an earlier one (cancelled, or another account's) is dropped */
     Uint32 media_poll;                /* and when to ask again whether it was approved */
     Tex *connect_tex[SRC_COUNT];      /* "Connect … to see Continue Watching" */
     int connect_w[SRC_COUNT], connect_h[SRC_COUNT];
@@ -511,6 +519,7 @@ typedef struct {
         int to_network;              /* just opened: the focus goes to Wi-Fi once the list is in */
         /* editing, like iOS 18's: picked is the control being moved (-1 none) */
         int editing, picked;
+        int edits;                   /* changes made here to the list on show: an answer to a request older than one doesn't undo it (as the overlay's) */
         Tex *edit_hint, *move_hint, *no_room, *reset;
         int ehw, ehh, mhw, mhh, nrw, nrh, rsw, rsh;
         Tex *problem;                /* what went wrong (no room for one), under the grid until the focus moves or something changes */
@@ -722,7 +731,8 @@ void draw_switcher(void);
 
 /* cc.c */
 void cc_texts(CCItem *c, const char *title, const char *value);
-void parse_control(const char *json);
+void cc_text_size(void);
+void parse_control(const char *json, int asked);
 void parse_system(const char *json);
 float cc_grid_x(void);
 float cc_grid_y(void);
@@ -735,6 +745,7 @@ float cc_shift(int i);
 int cc_find(const char *id);
 void cc_problem(const char *text);
 void cc_post(const char *body);
+void cc_ask(int quiet);
 void cc_open(void);
 void cc_close(void);
 void cc_save(void);
@@ -742,6 +753,8 @@ void cc_move(int dx, int dy);
 float cc_dim(void);
 void cc_long_press(void);
 void cc_add(int cat);
+void cc_resize(int units);
+void cc_remove(void);
 void cc_activate(void);
 Tex *cc_glyph(int icon, int big);
 void cc_warm(void);
@@ -817,6 +830,8 @@ void welcome_next(void);
 void welcome_finish(void);
 
 /* accounts.c */
+void signin_start(const char *path, int tag, int src);
+void signin_poll(Uint32 now);
 void on_media_signin(Result *r);
 void on_trakt_signin(Result *r);
 void on_youtube_signin(Result *r);

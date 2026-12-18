@@ -55,31 +55,10 @@ void run_action(Action act, int arg, const char *id)
         cc_add(arg);
         break;
     case ACT_CC_SIZE:
-        if (S.cc.index >= 0 && S.cc.index < S.cc.n && (arg == 1 || arg == 2 || arg == 4)) {
-            CCItem *c = &S.cc.it[S.cc.index];
-            const char size[2] = { (char)arg, 0 };
-            if (!cc_fit(S.cc.index, size, cc_placed())) { /* it, or one after it, would leave the grid */
-                cc_problem(T("No room for it at that size"));
-                break;
-            }
-            char title[sizeof c->title_s];
-            text_fmt(title, sizeof title, "%s", c->title_s);
-            c->title_s[0] = 0; /* Large has a bigger name */
-            cc_texts(c, title, "");
-            cc_save();
-        }
+        cc_resize(arg);
         break;
     case ACT_CC_REMOVE:
-        if (S.cc.index >= 0 && S.cc.index < S.cc.n) {
-            CCItem *c = &S.cc.it[S.cc.index];
-            tex_free(&c->title);
-            tex_free(&c->value);
-            memmove(c, c + 1, (size_t)(S.cc.n - S.cc.index - 1) * sizeof *c);
-            S.cc.n--;
-            cc_pack();
-            if (S.cc.index >= S.cc.n) S.cc.index = S.cc.n ? S.cc.n - 1 : 0;
-            cc_save();
-        }
+        cc_remove();
         break;
     case ACT_CC_RESET:
         cc_post("{\"action\":\"reset\"}");
@@ -265,8 +244,7 @@ void run_action(Action act, int arg, const char *id)
         if (arg == SRC_JELLYFIN) text_fmt(wait, sizeof wait, T("Looking for your Jellyfin server\xE2\x80\xA6"));
         else text_fmt(wait, sizeof wait, T("Asking %s for a code\xE2\x80\xA6"), SRC_NAME[arg]);
         toast(wait, 6000);
-        net_post(path, "{}", TAG_MEDIA_LINK);
-        S.media_poll_src = arg;
+        signin_start(path, TAG_MEDIA_LINK, arg);
         if (S.at_page != PAGE_CONFIRM) settings_again();
         break;
     }
@@ -283,7 +261,7 @@ void run_action(Action act, int arg, const char *id)
     }
     case ACT_TRAKT_LINK:
         toast(T("Asking Trakt for a code\xE2\x80\xA6"), 4000);
-        net_post("/api/trakt/link", "{}", TAG_TRAKT_LINK);
+        signin_start("/api/trakt/link", TAG_TRAKT_LINK, 0);
         break;
     case ACT_TRAKT_UNLINK:
         net_post("/api/trakt/disconnect", "{}", 0);
@@ -296,7 +274,7 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_YOUTUBE_LINK:
         toast(T("Asking Google for a code\xE2\x80\xA6"), 6000);
-        net_post("/api/youtube/link", "{}", TAG_YOUTUBE_LINK);
+        signin_start("/api/youtube/link", TAG_YOUTUBE_LINK, 0);
         break;
     case ACT_YOUTUBE_UNLINK: /* (the service says YouTube's Top Shelf changed: the "featured" event) */
         net_post("/api/youtube/disconnect", "{}", 0);

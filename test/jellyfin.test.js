@@ -7,6 +7,7 @@ const http = require('http');
 const { EventEmitter } = require('events');
 const { mockServer, configStore, quiet, last, sleep, until } = require('./helpers');
 const createJellyfin = require('../service/jellyfin');
+const { gate, quickPolls, clock } = require('./held');
 
 const MIN = 600000000; /* Jellyfin times are 100 ns ticks: one minute */
 const EPISODE = {
@@ -25,13 +26,14 @@ const NEXT = { Id: 'e2', Type: 'Episode', Name: 'Next', SeriesName: 'Show', Pare
 /* A stand-in Jellyfin server; mode changes how it behaves. */
 let server, mode;
 test.before(async () => {
-  server = await mockServer((req, url) => {
+  server = await mockServer(async (req, url) => {
+    if (mode.held) await mode.held.at(url.pathname); /* (held.js: its answer waits there) */
     const signedIn = /Token="tok"/.test(req.headers.authorization || '');
     switch (url.pathname) {
       case '/QuickConnect/Initiate':
-        return mode.quickConnectOff ? { status: 401, json: {} } : { json: { Code: '123456', Secret: 's1' } };
-      case '/QuickConnect/Connect':
-        return { json: { Authenticated: !!mode.approved } };
+        return mode.quickConnectOff ? { status: 401, json: {} } : { json: (mode.codes && mode.codes.shift()) || { Code: '123456', Secret: 's1' } };
+      case '/QuickConnect/Connect': /* approved: every code, or (approvedSecret) the one with that secret */
+        return { json: { Authenticated: mode.approvedSecret ? url.searchParams.get('secret') === mode.approvedSecret : !!mode.approved } };
       case '/Users/AuthenticateWithQuickConnect':
         return { json: { AccessToken: 'tok', User: { Id: 'u1', Name: 'Ann' } } };
       case '/Sessions/Logout':
@@ -153,6 +155,82 @@ test('jellyfin: sign-in with Quick Connect, approved on another device', async (
   mode.approved = true;
   await until(() => jf.status().connected, 8000, 'the sign-in');
   assert.deepEqual(store.get().jellyfin, { url: server.base, name: 'Jellyfin', userId: 'u1', user: 'Ann', token: 'tok' });
+});
+
+/* A sign-in that was signed out of while its server was still answering stays signed out: once on each of the two
+ * things the server is asked (was the code approved? then, the sign-in itself). */
+for (const [asked, path] of [['whether the code was approved', '/QuickConnect/Connect'], ['to sign in', '/Users/AuthenticateWithQuickConnect']]) {
+  test(`jellyfin: signed out while the server is asked ${asked}, it stays signed out`, async (t) => {
+    quickPolls(t);
+    mode.approved = true;
+    mode.held = gate(path);
+    const { jf, store } = makeJellyfin({ jellyfinServer: server.base });
+    assert.equal((await jf.startLink()).pending.code, '123456');
+    await mode.held.reached;
+    assert.equal((await jf.disconnect()).pending, null, 'the code is gone');
+    mode.held.open();
+    await sleep(150);
+    assert.equal(jf.status().connected, false);
+    assert.equal(store.get().jellyfin, undefined, 'nothing of it was kept');
+    const hits = server.hits.length;
+    await sleep(100);
+    assert.equal(server.hits.length, hits, 'and the code isn\'t asked about again');
+  });
+}
+
+test('jellyfin: a code that another has replaced doesn\'t sign in any more', async (t) => {
+  quickPolls(t);
+  mode.codes = [{ Code: '111111', Secret: 'first' }, { Code: '222222', Secret: 'second' }];
+  mode.approvedSecret = 'first';
+  mode.held = gate('/QuickConnect/Connect');
+  const { jf, store } = makeJellyfin({ jellyfinServer: server.base });
+  assert.equal((await jf.startLink()).pending.code, '111111');
+  await mode.held.reached; /* the first code is being asked about */
+  assert.equal((await jf.startLink()).pending.code, '222222', 'Sign In again: another code is on show');
+  mode.held.open(); /* ...and the server says the first one was approved */
+  await sleep(200);
+  assert.equal(jf.status().connected, false, 'only the code on show signs in');
+  assert.equal(jf.status().pending.code, '222222');
+  assert.equal(store.get().jellyfin, undefined);
+  await jf.disconnect(); /* (nothing left asking) */
+});
+
+test('jellyfin: a code approved in its last seconds still signs in, though it runs out meanwhile', async (t) => {
+  quickPolls(t);
+  const time = clock(t);
+  mode.approved = true;
+  mode.held = gate('/Users/AuthenticateWithQuickConnect');
+  const { jf } = makeJellyfin({ jellyfinServer: server.base });
+  await jf.startLink();
+  await mode.held.reached; /* approved, and the server is signing it in */
+  time.ahead(11 * 60 * 1000); /* ...which takes until after the code's 10 minutes */
+  assert.equal(jf.status().pending.code, '123456', 'a look meanwhile (the launcher\'s, every 3 s) doesn\'t end it');
+  mode.held.open();
+  await until(() => jf.status().connected, 8000, 'the sign-in');
+});
+
+test('jellyfin: a list that arrives after signing out isn\'t kept, nor shown', async () => {
+  const { jf } = makeJellyfin(signedIn());
+  mode.held = gate('/Shows/NextUp');
+  const list = jf.items();
+  await mode.held.reached; /* the server is still answering */
+  await jf.disconnect();
+  mode.held.open();
+  assert.deepEqual(await list, []);
+  assert.deepEqual(await jf.items(), [], 'signed out: nothing of that account\'s is shown');
+});
+
+test('jellyfin: a token refused after signing in again doesn\'t sign the new sign-in out', async () => {
+  const { jf, store } = makeJellyfin(signedIn());
+  mode.held = gate('/UserItems/Resume');
+  mode.expired = '/UserItems/Resume'; /* (the server will say the token is no good) */
+  const list = jf.items();
+  await mode.held.reached;
+  const again = Object.assign({}, signedIn().jellyfin, { token: 'tok2', user: 'Bea' });
+  store.writeConfig(Object.assign({}, store.get(), { jellyfin: again })); /* signed in again meanwhile, as another */
+  mode.held.open();
+  assert.deepEqual(await list, []);
+  assert.deepEqual(store.get().jellyfin, again, 'the answer was about the sign-in before');
 });
 
 test('jellyfin: signing out ends the session on the server too', async () => {

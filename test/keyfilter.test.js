@@ -15,7 +15,7 @@ const { URL } = require('url');
 const { EventEmitter } = require('events');
 const createKeyFilter = require('../service/keyfilter');
 const { rmSync } = require('../service/remove'); /* (runtime.test.js runs this file on the TV's Node too: no fs.rmSync before 14.14) */
-const { startService, until, last } = require('./helpers');
+const { startService, until, last, sleep } = require('./helpers');
 
 const { filterSource, withFilter, KEY_FILTERS } = createKeyFilter;
 const KF = '/usr/lib/qt5/qml/KeyFilters/';
@@ -450,6 +450,31 @@ test('key filter: a button configd doesn\'t take stays as it was, and Settings h
     const home = await svc.call('POST', '/api/home', { body: { mode: 'redirect' } });
     assert.equal(home.status, 500);
     assert.match(home.json.errorText, /key filter/);
+  } finally {
+    await svc.stop();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+/* That TV again. A setting saved while configd is being asked isn't undone when the button is put back as it was. */
+test('key filter: what\'s saved while configd is asked about a button is still there when it doesn\'t take it', async () => {
+  const dir = tempDir();
+  fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix');
+  const svc = await startService(dir, {
+    HOMEPLUS_INPUTHOOK_BINDS: path.join(dir, 'no-lginputhook', 'keybinds.json'),
+    HOMEPLUS_APP_DIR: path.join(dir, 'app'), HOMEPLUS_INITD_DIR: path.join(dir, 'init.d'),
+    HOMEPLUS_PREVIEW_LUNA_SILENT: 'setConfigs$', HOMEPLUS_LUNA_TIMEOUT_MS: '1000',
+    HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify({ getConfigs: [[100, { returnValue: true, subscribed: true, configs: { [KEY_FILTERS]: LG_LIST } }]] })
+  });
+  try {
+    await until(async () => (await svc.call('GET', '/api/home')).json.settingsKey.available, 8000, 'the key filter');
+    const change = svc.call('POST', '/api/home', { body: { settingsKey: true } }).catch((e) => e); /* (waits a second on configd, in vain) */
+    await sleep(300);
+    assert.equal((await svc.call('POST', '/api/prefs', { body: { sounds: false } })).status, 200); /* a setting, changed meanwhile */
+    assert.equal((await change).status, 500, 'Settings hears the button didn\'t change');
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config', 'config.json'), 'utf8'));
+    assert.equal(cfg.prefs.sounds, false, 'still as it was set');
+    assert.notEqual(cfg.settingsKey, true, 'and the button is as it was');
   } finally {
     await svc.stop();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

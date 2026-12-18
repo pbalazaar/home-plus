@@ -166,10 +166,52 @@ test('qml sizes: Settings\' choices are the launcher\'s', () => {
 });
 
 test('qml sizes: the editing hints say the same in both', () => {
-  const hints = [...C.matchAll(/S\.cc\.(?:edit_hint|move_hint|no_room) = text_render\(S\.f_medium, HINT_PX, T\("([^"]+)"\)/g)]
+  const hints = [...C.matchAll(/S\.cc\.(?:edit_hint|move_hint|no_room) = text_fit\(S\.f_medium, HINT_BIG, HINT_PX, T\("([^"]+)"\)/g)]
     .map((m) => m[1].replace(/\\xC2\\xB7/g, '·'));
   assert.equal(hints.length, 3, 'Home+ has three');
   for (const h of hints) assert.ok(QML.includes(`"${h}"`), `the overlay says "${h}"`);
+});
+
+/* Large Text (Settings -> Accessibility) grows the Control Center's words, Recents' and a toast's by a step for each
+ * size: the launcher's steps (CC_BIG, HINT_BIG, LIST_BIG in home.h) are the overlay's, on the same sizes. */
+test('qml sizes: Large Text grows the Control Center\'s and Recents\' words by the same steps in both', () => {
+  const step = (name) => { /* from its line: #define NAME (<a size> + <the step> * S.large_text) */
+    const line = C.split('\n').find((l) => l.startsWith(`#define ${name} (`)) || '';
+    const m = / \+ (\d+) \* S\.large_text\)\s*$/.exec(line);
+    assert.ok(m, `the launcher defines ${name} as a size and a step for each size of text`);
+    return Number(m[1]);
+  };
+  const names = step('CC_BIG(px)'), hints = step('HINT_BIG'), rows = step('LIST_BIG(px)');
+  const count = (text, part) => text.split(part).length - 1;
+  /* what it is, the overlay's size, the launcher's call, and how many of the overlay's texts are that one (1 unless said) */
+  const both = (qml, where, list) => {
+    const sizes = {};
+    for (const [what, size, call, n = 1] of list) {
+      sizes[size] = (sizes[size] || 0) + n;
+      assert.ok(C.includes(call), `${where}${what}: the launcher's grows too`);
+    }
+    /* every text of a size is counted, so one of the overlay's put back to a fixed size is missed */
+    for (const size of Object.keys(sizes)) assert.equal(count(qml, `font.pixelSize: ${size}\n`), sizes[size], `${where}the overlay's texts at ${size}`);
+  };
+  both(QML, '', [
+    ['a Large control\'s name', `24 + ${names} * view.large`, 'text_fit(S.f_semi, CC_BIG(24), 24, title,'],
+    ['a control\'s name', `${define('CC_TITLE_PX')} + ${names} * view.large`, 'text_render(S.f_semi, CC_BIG(CC_TITLE_PX), title,'],
+    ['a control\'s value (in its pill, and under a small one as it changes)', `18 + ${names} * view.large`, 'text_render(S.f_medium, CC_BIG(18), value,', 2],
+    ['Reset', `24 + ${names} * view.large`, 'text_fit(S.f_semi, CC_BIG(24), 24, T("Reset"),'],
+    ['a list\'s title', `24 + ${names} * view.large`, 'text_fit(S.f_semi, CC_BIG(24), 24, S.cc.list == 1 ?'],
+    ['the gallery\'s title', `24 + ${names} * view.large`, 'text_fit(S.f_semi, CC_BIG(24), 24, T("Add a Control"),'],
+    ['a list\'s rows', `view.listPx + ${rows} * view.large`, 'text_fit(S.f_medium, LIST_BIG(CC_LIST_PX), CC_LIST_PX, name,'],
+    ['a row\'s tick or detail', `(parent.it.ticked ? view.listPx : view.detailPx) + ${rows} * view.large`, 'text_fit(S.f_medium, LIST_BIG(px), px, val,'],
+    ['the editing hints, and what went wrong', `view.hintPx + ${hints} * view.large`, 'S.cc.problem = text_fit(S.f_medium, HINT_BIG, HINT_PX, text,', 2]
+  ]);
+  both(RECENTS, 'Recents, ', [
+    ['a card\'s name', `24 + ${rows} * strip.view.large`, 'text_fit(S.f_semi, LIST_BIG(30), 30, jstr(v, "title"),'],
+    ['what the keys do, and "No apps running"', `strip.view.hintPx + ${hints} * strip.view.large`, 'text_fit(S.f_medium, HINT_BIG, HINT_PX, T("OK opens']
+  ]);
+  assert.ok(C.includes('S.toast_tex = text_fit(S.f_medium, HINT_BIG, HINT_PX, text,'), 'a toast is a hint\'s size');
+  /* On-screen tips off: no "OK opens · Up closes" under Recents' cards, in either */
+  assert.ok(RECENTS.includes('!strip.view.cc.hideHints || !cards.count'), 'the overlay hides it');
+  assert.match(C, /if \(!S\.hide_hints\) \{[^}]*T\("OK opens/, 'and so does the launcher');
 });
 
 /* The words the launcher writes for sheets, as C has them: each sheet_body() call's string literals, and the formats

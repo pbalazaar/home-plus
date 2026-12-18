@@ -27,13 +27,19 @@ function validServerUri(uri) {
 }
 
 module.exports = function createPlex({ readConfig, writeConfig, log, version }) {
-  let pending = null; // { id, code, expires_at }
+  let pending = null; // { id, code, expires_at, finishing: approved, its sign-in under way (it doesn't run out any more) }
   let error = '';
   let pollTimer = null;
   let cache = { at: 0, items: null };
 
   function account() {
     return readConfig().plex || null; // { token, url, server, serverToken, user }
+  }
+
+  // is a, an account read before something was awaited, still the one signed in? (not after a sign-out, or another sign-in)
+  function current(a) {
+    const now = account();
+    return !!now && now.serverToken === a.serverToken && now.url === a.url;
   }
 
   function headers(token) {
@@ -56,7 +62,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
 
   function status() {
     const a = account();
-    if (pending && Date.now() > pending.expires_at) pending = null;
+    if (pending && !pending.finishing && Date.now() > pending.expires_at) pending = null;
     return {
       connected: !!(a && a.serverToken),
       server: a ? a.server : '',
@@ -86,8 +92,11 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
     return null;
   }
 
-  async function finish(token) {
+  // Finishes the sign-in a code (p) was approved for: which server, and whose account. If it isn't the code on show any
+  // more by the time those have answered (signed out, or another code asked for), nothing is kept.
+  async function finish(p, token) {
     const server = await pickServer(token);
+    if (pending !== p) return;
     if (!server) {
       error = tr('Signed in, but none of your Plex servers answered from this TV.');
       return;
@@ -97,6 +106,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
       const u = await requestJSON('GET', `${PLEX_TV}/api/v2/user`, { headers: headers(token) });
       user = (u.json && (u.json.username || u.json.title)) || '';
     } catch (e) { /* the name is only for show */ }
+    if (pending !== p) return;
     const cfg = readConfig();
     cfg.plex = Object.assign({ token, user }, server);
     writeConfig(cfg);
@@ -112,17 +122,24 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
       return status();
     }
     const pin = r.json;
-    pending = { id: pin.id, code: pin.code, qr: pin.qr || '', expires_at: Date.now() + (pin.expiresIn || 900) * 1000 };
+    const p = pending = { id: pin.id, code: pin.code, qr: pin.qr || '', expires_at: Date.now() + (pin.expiresIn || 900) * 1000 };
     log('plex: link code issued');
     clearTimeout(pollTimer);
+    /* Asks about this code, p, while it's the one on show: after anything awaited, a sign-out or another code asked
+     * for meanwhile ends it there, with nothing kept and nothing asked again. */
     const poll = async () => {
-      const p = pending;
-      if (!p || Date.now() > p.expires_at) { pending = null; return; }
+      if (pending !== p) return;
+      if (Date.now() > p.expires_at) { pending = null; return; }
       try {
         const c = await requestJSON('GET', `${PLEX_TV}/api/v2/pins/${p.id}`, { headers: headers() });
+        if (pending !== p) return;
         if (c.status === 200 && c.json && c.json.authToken) {
-          pending = null;
-          await finish(c.json.authToken);
+          /* the code stays the one on show until the sign-in is finished (or has failed): that's how finish() can
+           * tell it's still wanted, and a look at status() meanwhile doesn't find neither a code nor an account.
+           * Approved, it doesn't run out any more: one that did meanwhile would look like one signed out of */
+          p.finishing = true;
+          try { await finish(p, c.json.authToken); }
+          finally { if (pending === p) pending = null; }
           return;
         }
         if (c.status === 404) {
@@ -133,7 +150,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
       } catch (e) {
         log('plex: poll error', e.message);
       }
-      pollTimer = setTimeout(poll, 3000);
+      if (pending === p) pollTimer = setTimeout(poll, 3000);
     };
     pollTimer = setTimeout(poll, 3000);
     return status();
@@ -200,6 +217,7 @@ module.exports = function createPlex({ readConfig, writeConfig, log, version }) 
       r = await requestJSON('GET', `${a.url}/library/onDeck`, { headers: headers(a.serverToken) });
       if (r.status === 200 && r.json && r.json.MediaContainer) list = r.json.MediaContainer.Metadata || [];
     }
+    if (!current(a)) return []; /* signed out (or in as another) while the server answered: what it said isn't kept */
     if (r.status === 401) {
       log('plex: token rejected; sign in again');
       disconnect();

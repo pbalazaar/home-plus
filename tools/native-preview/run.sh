@@ -1,7 +1,7 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about|language runs just that
-#   workflow.
+# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about|language|large-text
+#   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
 # HOMEPLUS_PREVIEW_LANGUAGE=<tag>: the screens in that language, into a folder that isn't preview/. qps is the
@@ -155,6 +155,22 @@ JS
     shot about-report "UODDDDRODDDDDDDODDDO" 6600
     shot about-acknowledgements "UODDDDRODDDDDDDODDDDO" 6500
     shot settings-remove "UODDDDRODDDDDDDODDDDDO" 6700
+    exit 0 ;;
+  large-text) # Large Text in the Control Center, its lists, Recents and a toast; On-screen tips off in Recents (as in
+              # the full run, below)
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":1}'
+    shot large-control-center "UO" 3600
+    shot large-recents "B" 3800
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
+    shot xl-control-center "UO" 3600
+    shot xl-cc-picture "UODDLDO" 4400
+    shot xl-cc-editing "UOHO" 4800
+    shot xl-cc-gallery "UOHOLDDDDO" 5800
+    shot xl-recents "B" 3800
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
+    shot xl-toast "......UO" 3400
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"hideHints":true}'
+    shot recents-no-tips "B" 3800
     exit 0 ;;
   pointer-entry)
     pointer_case pointer-home netflix "......ML.X.YVJC" "500,850 800,850"
@@ -314,6 +330,22 @@ node -e 'const p = require(process.argv[1]).prefs; if (p.accessibilityPreset !==
 shot accessibility-home "" 3500
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"showNames":true}'
 shot accessibility-names "" 3500
+# Large Text reaches Home+'s own Control Center, its lists, Recents and a toast, as it does the ones over other apps
+# (Large, then Extra Large: a control's name and value, a list's rows, the editing hints, the names over Recents'
+# cards, "Opening Jellyfin..."); and with On-screen tips off, Recents says nothing under its cards
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":1}'
+shot large-control-center "UO" 3600
+shot large-recents "B" 3800
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
+shot xl-control-center "UO" 3600
+shot xl-cc-picture "UODDLDO" 4400
+shot xl-cc-editing "UOHO" 4800
+shot xl-cc-gallery "UOHOLDDDDO" 5800
+shot xl-recents "B" 3800
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
+shot xl-toast "......UO" 3400
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"hideHints":true}'
+shot recents-no-tips "B" 3800
 service HOMEPLUS_PREVIEW_FRESH=1
 shot first-run-welcome "" 3000
 shot first-run-access "DDO" 3800
