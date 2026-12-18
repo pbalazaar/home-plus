@@ -228,7 +228,9 @@ test('wallpaper api: opened for a wallpaper, the keys page asks for a picture, a
   assert.ok(page.html.includes(createWallpaper.cut.toString()), 'the service\'s own cut, as it is');
   assert.match(page.html, /<noscript>/);
   /* the script, as a browser would read it: it parses, and what it says is text in it, not markup */
-  const script = /<script>([\s\S]*)<\/script>/.exec(page.html)[1];
+  const from = page.html.indexOf('<script>'), to = page.html.lastIndexOf('</script>');
+  assert.ok(from >= 0 && to > from, 'the page has its script');
+  const script = page.html.slice(from + '<script>'.length, to);
   assert.doesNotThrow(() => new vm.Script(script));
   assert.ok(!script.includes('</'), 'nothing in it ends the script early');
   assert.doesNotMatch(script, /innerHTML/);
