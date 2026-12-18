@@ -131,17 +131,19 @@ for name in scenes:
             problems.append(f'{name}: the wallpaper behind the apps isn\'t sharp ({rim:.0%} of its sun\'s rim is off)')
         elif name == 'wallpaper-grid-clear' and glass_off_wallpaper(img):
             problems.append(f'{name}: the glass of {len(glass_off_wallpaper(img))} of {len(GLASS)} tiles hasn\'t the wallpaper behind it')
-    if name in ('settings-key-row', 'settings-key-back') and (out / 'native-scrolled.png').exists():
-        # the remote's Settings key with the focus below the first row, where the home screen has scrolled the
-        # clock away: the Control Center is over the rows (the top right isn't the rows alone, as in scrolled, the
-        # scene before the key), and closed with Back, the tile the key was pressed on is in focus again: around
-        # it the screen is as in scrolled. Left on the clock, the focus was on no tile (a third of that box is off).
-        box = (1440, 120, 1890, 680) if name == 'settings-key-row' else (350, 545, 680, 800)
+    if name in ('settings-key-row', 'settings-key-back', 'input-key-row', 'input-key-back') and (out / 'native-scrolled.png').exists():
+        # the remote's Settings key, and its Input key, with the focus below the first row, where the home screen
+        # has scrolled the clock away: the Control Center (the Input key's: its inputs alone) is over the rows (the
+        # top right isn't the rows alone, as in scrolled, the scene before the key), and closed with Back, the tile
+        # the key was pressed on is in focus again: around it the screen is as in scrolled. Left on the clock, the
+        # focus was on no tile (a third of that box is off).
+        opened = name.endswith('-row')
+        box = (1440, 120, 1890, 680) if opened else (350, 545, 680, 800)
         diff = ImageChops.difference(img.crop(box), Image.open(out / 'native-scrolled.png').convert('RGB').crop(box)).convert('L').histogram()
         off = sum(diff[17:]) / sum(diff)
-        if name == 'settings-key-row' and off < 0.1:
+        if opened and off < 0.1:
             problems.append(f'{name}: no Control Center over the rows (only {off:.0%} of its place differs from scrolled)')
-        elif name == 'settings-key-back' and off > 0.05:
+        elif not opened and off > 0.05:
             problems.append(f'{name}: the tile the key was pressed on isn\'t in focus again ({off:.0%} around it differs from scrolled)')
     if name == 'youtube-signin':
         # Google's code (3-3-4 letters) is wider than a sheet: the sheet grows, so the code keeps clear of the

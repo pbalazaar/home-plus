@@ -252,10 +252,13 @@ JS
     shot wallpaper-grid-clear "......DR" 5200
     exit 0 ;;
   settings-key) # the remote's Settings key with the focus below the first row: the Control Center over the rows,
-                # and closed, the tile it was pressed on in focus again, as before the key (as in the full run, below)
+                # and closed, the tile it was pressed on in focus again, as before the key; the Input key and its
+                # list of inputs the same (as in the full run, below)
     shot scrolled "DR" 3000
     shot settings-key-row "DRS" 3600
     shot settings-key-back "DRS....B" 4200
+    shot input-key-row "DRI" 3600
+    shot input-key-back "DRI....B" 4200
     exit 0 ;;
   pointer-entry)
     pointer_case pointer-home netflix "......ML.X.YVJC" "500,850 800,850"
@@ -274,6 +277,9 @@ shot scrolled "DR" 3000
 # marked, and closed with Back that tile is in focus again, the screen as it was before the key (scrolled).
 shot settings-key-row "DRS" 3600
 shot settings-key-back "DRS....B" 4200
+# ...and its Input key (I), which opens the Control Center on its inputs alone: the same
+shot input-key-row "DRI" 3600
+shot input-key-back "DRI....B" 4200
 shot sheet "H" 3500
 shot topbar "U" 3000
 shot control-center "UO" 3600

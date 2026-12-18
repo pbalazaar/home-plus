@@ -580,7 +580,7 @@ appears in your own SSH command line** — it kills the session. Use:
   nothing and Down going to the first row), so there the tile the key was pressed on has the focus again, however
   the Control Center closes (`S.cc.from_row`, taken in `cc_close()`); while it's open that tile is the one marked
   (`top_down_tile()`). The preview's key script presses the two keys as `S` and `I`, and
-  `HOMEPLUS_PREVIEW_SCENE=settings-key` renders the three scenes alone.
+  `HOMEPLUS_PREVIEW_SCENE=settings-key` renders the five scenes alone.
 - What LG's compositor itself draws, and switches for it, are in its config
   (`/etc/configd/layers/base/com.webos.surfacemanager.json`, read live with
   `com.webos.service.config/getConfigs`): its system UIs (Quick Settings, the Input picker, the on-screen
