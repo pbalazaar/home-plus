@@ -580,7 +580,13 @@ appears in your own SSH command line** — it kills the session. Use:
   nothing and Down going to the first row), so there the tile the key was pressed on has the focus again, however
   the Control Center closes (`S.cc.from_row`, taken in `cc_close()`); while it's open that tile is the one marked
   (`top_down_tile()`). The preview's key script presses the two keys as `S` and `I`, and
-  `HOMEPLUS_PREVIEW_SCENE=settings-key` renders the five scenes alone.
+  `HOMEPLUS_PREVIEW_SCENE=settings-key` renders the five scenes alone. Tried on the C3 on 2026-12-19 (the launcher
+  alone, put in place of the one installed; the two keys through `POST /api/key`, where the key filter sends them,
+  the arrows and Back as the remote's own key events): from the second row, the Control Center closed with Back,
+  with the key again and with Up out of the panel, and the Input key's list closed with Back, each left the tile
+  in focus and the screen as it was before the key (the captures before and after the same, pixel for pixel),
+  where the launcher before left no tile in focus and Up did nothing; on the first row the key closed to the clock
+  as before. Not tried there: a control that closes the panel, the pointer.
 - What LG's compositor itself draws, and switches for it, are in its config
   (`/etc/configd/layers/base/com.webos.surfacemanager.json`, read live with
   `com.webos.service.config/getConfigs`): its system UIs (Quick Settings, the Input picker, the on-screen
