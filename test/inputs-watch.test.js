@@ -47,3 +47,25 @@ test('inputs watch: the event reaches the launcher, and not with the row off', a
   assert.ok(!(await heard(off, 4000)).includes('apps'), 'the row off: nothing to follow');
   assert.ok(!off.log().includes(' inputs changed\n'));
 });
+
+test('inputs: the device in use behind a port is named, one behind an AV receiver too (an LG G4 on webOS 10.3.1)', () => {
+  const { inputDevice } = require('../service/control');
+  /* HDMI 2 as that TV said it: a Marantz receiver, and a player behind it in use (lastUniqueId 11) */
+  const receiver = { id: 'HDMI_2', label: 'SR6010', appId: 'com.webos.app.hdmi2', hdmiPlugIn: true, spdProductDescription: 'SR6010',
+    lastUniqueId: 11, subList: [
+      { id: 'SIMPLINK', uniqueId: 3, depth: 1, osdName: 'AV Receiver', cecPower: 'On' },
+      { id: 'SIMPLINK', uniqueId: 5, depth: 1, osdName: 'SR6010', cecPower: 'On' },
+      { id: 'SIMPLINK', uniqueId: 11, depth: 2, osdName: 'Z9X 8K', cecPower: 'On' }] };
+  assert.equal(inputDevice(receiver), 'Z9X 8K', 'the player behind the receiver, as LG\'s list of inputs names it');
+  const off = Object.assign({}, receiver, { subList: receiver.subList.map((s) => s.uniqueId === 11 ? Object.assign({}, s, { cecPower: 'Off' }) : s) });
+  assert.equal(inputDevice(off), 'SR6010', 'turned off: the port\'s own name again');
+  assert.equal(inputDevice({ label: 'PS5', lastUniqueId: -1, hdmiPlugIn: true,
+    subList: [{ id: 'URCU', brandName: 'PS5' }] }), '', 'nothing in use and no name of its own: none');
+});
+
+test('inputs watch: a player behind an AV receiver turned on changes the row', async (t) => {
+  const port = (sub) => ({ id: 'HDMI_2', label: 'SR6010', appId: 'com.webos.app.hdmi2', hdmiPlugIn: true, spdProductDescription: 'SR6010',
+    lastUniqueId: 11, subList: [{ id: 'SIMPLINK', uniqueId: 11, depth: 2, osdName: 'Z9X 8K', cecPower: sub }] });
+  const svc = await start(t, true, [[0, says(port('Off'))], [1500, says(port('On'))]]);
+  await until(() => svc.log().includes(' inputs changed\n'), 10000, 'the player on');
+});

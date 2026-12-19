@@ -53,6 +53,15 @@ const DEFAULT_LAYOUT = [['power', 'large'], ['network', 'wide'], ['screenOff', '
   ['pictureMode', 'wide'], ['eyeComfort', 'wide'], ['inputs', 'small'], ['recents', 'small'], ['accessibility', 'small'],
   ['settings', 'small']].map(([id, size]) => ({ id, size }));
 
+// What's plugged into an input, by its CEC name: the device in use behind the port (its lastUniqueId in subList,
+// one behind an AV receiver too, as LG's own list of inputs names it; not once CEC says it's off), else the port's own
+// (spdProductDescription)
+function inputDevice(d) {
+  const sub = (Array.isArray(d.subList) ? d.subList : [])
+    .filter((s) => s && s.uniqueId === d.lastUniqueId && s.osdName && s.cecPower !== 'Off')[0];
+  return (sub && String(sub.osdName)) || d.spdProductDescription || '';
+}
+
 /* extra: more catalogue entries ({ id, title, short, kind, icon, group, sizes, available(), read(), run() }),
  * like ambient.js's. short: a name for the tile, when the whole one doesn't fit a Wide tile (the
  * gallery and a control's options use the whole one: its `name`) */
@@ -106,7 +115,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
     return {
       list: (live ? [{ appId: 'com.webos.app.livetv', label: tr('Live TV'), device: '', plugged: true }] : []).concat(
         ((r && r.devices) || []).filter((d) => d.appId).map((d) => ({
-          appId: d.appId, label: d.label || d.id, device: d.spdProductDescription || '', plugged: !!d.hdmiPlugIn
+          appId: d.appId, label: d.label || d.id, device: inputDevice(d), plugged: !!d.hdmiPlugIn
         })))
     };
   }
@@ -317,3 +326,4 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
 
   return { state, act, layout, clean, inputs };
 };
+module.exports.inputDevice = inputDevice;

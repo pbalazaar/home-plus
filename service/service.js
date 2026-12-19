@@ -1202,6 +1202,7 @@ watchForeground();
 // A device turned on or off (an input plugged in or out, or what's plugged in renamed by CEC) while Home+ is up:
 // with the inputs' row on, the launcher asks for its apps again (the event "apps"), so the row follows. eim says
 // so to a subscriber; the first answer is how things are, so it says nothing.
+const inputDevice = require('./control').inputDevice;
 let inputsSeen = null;
 function watchInputs() {
   try {
@@ -1209,8 +1210,9 @@ function watchInputs() {
     sub.on('response', (m) => {
       const p = m.payload || {};
       if (!Array.isArray(p.devices)) return;
+      /* (what's behind a port changes there, not in hdmiPlugIn: a player behind an AV receiver turned on) */
       const now = p.devices.filter((d) => d.appId && d.hdmiPlugIn)
-        .map((d) => [d.appId, d.label || '', d.spdProductDescription || ''].join('\t')).join('\n');
+        .map((d) => [d.appId, d.label || '', inputDevice(d)].join('\t')).join('\n');
       const changed = inputsSeen !== null && now !== inputsSeen;
       inputsSeen = now;
       if (changed && (readConfig().prefs || {}).inputsRow === true) { log('inputs changed'); emit('apps'); }
