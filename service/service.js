@@ -1199,6 +1199,30 @@ function watchForeground() {
 }
 watchForeground();
 
+// A device turned on or off (an input plugged in or out, or what's plugged in renamed by CEC) while Home+ is up:
+// with the inputs' row on, the launcher asks for its apps again (the event "apps"), so the row follows. eim says
+// so to a subscriber; the first answer is how things are, so it says nothing.
+let inputsSeen = null;
+function watchInputs() {
+  try {
+    const sub = service.subscribe('luna://com.webos.service.eim/getAllInputStatus', { subscribe: true });
+    sub.on('response', (m) => {
+      const p = m.payload || {};
+      if (!Array.isArray(p.devices)) return;
+      const now = p.devices.filter((d) => d.appId && d.hdmiPlugIn)
+        .map((d) => [d.appId, d.label || '', d.spdProductDescription || ''].join('\t')).join('\n');
+      const changed = inputsSeen !== null && now !== inputsSeen;
+      inputsSeen = now;
+      if (changed && (readConfig().prefs || {}).inputsRow === true) { log('inputs changed'); emit('apps'); }
+    });
+    sub.on('cancel', () => { log('inputs subscription cancelled; retrying'); setTimeout(watchInputs, 10000); });
+  } catch (e) {
+    log('inputs watch failed', e.message);
+    setTimeout(watchInputs, 30000);
+  }
+}
+watchInputs();
+
 register('setHomeOverride', async (msg) => {
   if (changingHome || homeTrial || uninstalling) return fail(msg, tr('A Home change is already in progress'));
   changingHome = true;

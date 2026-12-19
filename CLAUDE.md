@@ -130,7 +130,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `inputs()`, eim's `getAllInputStatus`), the launcher keeps them out of the grid while the row is on (an HDMI input
   webOS lists, `listed`, is a tile again while it's off; Live TV, `visible: false` on the C3, never is). Up from the
   top row goes to the capsule above, Up again to the Top Shelf's carousel (or the clock), Down back; OK opens the
-  input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). Preview:
+  input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). A device turned on or off while Home+ is up
+  changes the row at once: the service subscribes to `getAllInputStatus` and, with the row on, sends the event `apps`
+  for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. Preview:
   `HOMEPLUS_PREVIEW_SCENE=inputs` (`HOMEPLUS_PREVIEW_INPUTS` turns it on).
   Settings is two panes (`settings.c`, drawn by `draw_split()` in `sheet.c`): `CATS[]` is the sidebar (a page, a line
   about it, a glyph), `PAGE_MAIN` means the sidebar has focus and its pane shows that section's rows; rows have a
