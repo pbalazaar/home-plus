@@ -269,6 +269,13 @@ int main(void)
     enter_top(5);
     S.columns = 4;
     check(top_down_tile() == 3, "changing columns from Settings clamps the remembered dock column");
+    int was = S.focus;
+    S.focus = 9;
+    S.cc.from_row = 1; /* (cc.c: a key opened the Control Center with the focus below the first row) */
+    check(top_down_tile() == 9, "opened by a key below the first row, the tile marked is the one the focus goes back to");
+    S.cc.from_row = 0;
+    S.focus = was;
+    check(top_down_tile() == 3, "and from the clock again, the dock tile in its column");
 
     custom_sheet = S.sheet.open = 1;
     S.sheet.n = 3;

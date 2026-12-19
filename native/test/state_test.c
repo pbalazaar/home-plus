@@ -688,6 +688,93 @@ static void test_cc_older_answers(void)
     reset();
 }
 
+/* The remote's Settings key with the focus below the first row. The Control Center opens from the clock, and the
+ * home screen has scrolled the clock away there: left on it, the focus was on nothing on screen once the Control
+ * Center had closed (Up did nothing, and Down went to the first row). So however it's closed there (Back, the key
+ * again, Up out of it, a control that closes it, the Input key's list) the tile the key found the focus on has it
+ * again. On the first row the clock is on screen, and it closes back to the clock as it always did; so does one
+ * opened from the clock. */
+static void test_keys_below_the_first_row(void)
+{
+    static const char list[] = "{\"apps\":[{\"id\":\"a.one\",\"title\":\"One\"},{\"id\":\"a.two\",\"title\":\"Two\"},{\"id\":\"a.three\",\"title\":\"Three\"},"
+                               "{\"id\":\"a.four\",\"title\":\"Four\"},{\"id\":\"a.five\",\"title\":\"Five\"},{\"id\":\"a.six\",\"title\":\"Six\"},"
+                               "{\"id\":\"b.seven\",\"title\":\"Seven\"},{\"id\":\"b.eight\",\"title\":\"Eight\"}]}";
+    static const char recents[] = "{\"controls\":[{\"id\":\"recents\",\"kind\":\"action\",\"title\":\"Recents\",\"icon\":\"recents\",\"size\":\"wide\",\"available\":true}],"
+                                  "\"catalog\":[],\"inputs\":[{\"appId\":\"com.webos.app.hdmi1\",\"label\":\"HDMI 1\",\"plugged\":true}]}";
+    reset();
+    apps_ask();
+    answer(TAG_APPS, 0, asked.generation, 200, list);
+    check(S.nitems == 8 && COLS == 6, "eight apps, six to a row");
+
+    /* the second row: Back (input.c: cc_close()) */
+    S.focus = 7;
+    settings_key();
+    check(S.cc.open && S.zone == ZONE_TOP && S.focus == 7, "the Settings key opens the Control Center from the second row, as from the clock");
+    cc_close();
+    check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "Back: that tile has the focus again");
+
+    /* the key again */
+    settings_key();
+    settings_key();
+    check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "the key again: the same");
+
+    /* Up out of it */
+    settings_key();
+    answer(TAG_CONTROL, 0, asked.generation, 200, control_state("small", 0, 0, 1));
+    S.cc.index = 0;
+    cc_move(0, -1);
+    check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "Up out of it: the same");
+
+    /* a control that closes it for something else (Recents), which then opens over that tile */
+    settings_key();
+    answer(TAG_CONTROL, 0, asked.generation, 200, recents);
+    S.cc.index = 0;
+    cc_activate();
+    check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "a control that closes it: the same");
+
+    /* the Input key's inputs, opened for them alone: Back, the key again, and an input chosen */
+    input_key();
+    check(S.cc.open && S.cc.list == 2 && S.cc.list_only && S.zone == ZONE_TOP, "the Input key opens its inputs from the second row");
+    cc_list_key(SDLK_ESCAPE);
+    check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "Back from the inputs: the tile again");
+    input_key();
+    input_key();
+    check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "the Input key again: the same");
+    input_key();
+    cc_list_ok();
+    check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "an input chosen: the same, for when Home+ is back");
+
+    /* its tile gone while it was open (the app removed): the focus is on a tile all the same */
+    settings_key();
+    S.nitems = 6;
+    S.focus = 5;
+    cc_close();
+    check(S.zone == ZONE_GRID && S.focus == 5, "closed after its tile went, the focus is on the tile it was moved to");
+    S.nitems = 8;
+
+    /* the first row, where the clock is on screen: as before, it closes to the clock */
+    S.focus = 2;
+    settings_key();
+    check(S.cc.open && S.zone == ZONE_TOP, "on the first row the key opens it from the clock too");
+    cc_close();
+    check(S.zone == ZONE_TOP && S.focus == 2, "and closed, the clock has the focus, as it had before");
+
+    /* ...and from the clock itself, after one opened below the first row */
+    S.zone = ZONE_GRID;
+    S.focus = 7;
+    settings_key();
+    cc_close();
+    S.focus = 1;
+    S.zone = ZONE_TOP; /* (Up from the first row) */
+    cc_open();         /* (OK on the clock) */
+    cc_close();
+    check(S.zone == ZONE_TOP && S.focus == 1, "one opened from the clock closes to the clock, whatever the one before did");
+    settings_key(); /* (and the key, pressed with the focus on the clock) */
+    cc_close();
+    check(S.zone == ZONE_TOP && S.focus == 1, "as does the key's, pressed with the focus on the clock");
+    reset();
+}
+
 /* What the service says about a sign-in belongs to that sign-in: an answer about one that was cancelled, or that
  * another has replaced, doesn't start asking again, show its code as another account's, or mark another account
  * connected. */
@@ -1268,6 +1355,7 @@ int main(void)
     test_cc_adjacent_controls();
     test_cc_input_key_gallery_and_pointer();
     test_cc_older_answers();
+    test_keys_below_the_first_row();
     test_signin_older_answers();
     test_large_text_control_center();
     test_rail_switch_to_empty();

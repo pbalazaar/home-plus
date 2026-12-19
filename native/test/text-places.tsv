@@ -183,6 +183,7 @@ Inter-Medium.ttf	26	1060	How every app’s tile looks.
 Inter-Medium.ttf	31	600	Input
 Inter-SemiBold.ttf	24	292	Input
 Inter-Medium.ttf	31	600	Input Button
+Inter-SemiBold.ttf	24	348	Inputs
 Inter-Medium.ttf	26	900x8	Its Continue Watching leaves the Top Shelf until you sign in again.
 Inter-Medium.ttf	26	900x8	Its titles still play from where you left off.\nPlay From Beginning asks to pair again.
 Inter-Medium.ttf	31	600	Keep English
@@ -232,6 +233,7 @@ Inter-Medium.ttf	31	380	Not Paired
 Inter-Medium.ttf	31	380	Not Set Up
 Inter-Medium.ttf	31	380	Not Signed In
 Inter-Medium.ttf	26	900x8	Not affiliated with LG, Apple, Google, Stremio, Trakt,\nJellyfin, Plex or Emby.\nUses the TMDB API but is not endorsed or certified by TMDB.\nStreaming availability data from JustWatch.\nUses YouTube API Services: youtube.com/t/terms
+Inter-Medium.ttf	18	200	Nothing Connected
 Inter-Medium.ttf	24	760	Notices for the services Home+ works with.
 Inter-Medium.ttf	20	44	OK
 Inter-Medium.ttf	23	64	OK
