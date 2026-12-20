@@ -132,8 +132,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   top row goes to the capsule above, Up again to the Top Shelf's carousel (or the clock), Down back; OK opens the
   input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). A device turned on or off while Home+ is up
   changes the row at once: the service subscribes to `getAllInputStatus` and, with the row on, sends the event `apps`
-  for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's `device` is the CEC
-  device in use behind its port (`lastUniqueId` in eim's `subList`, a player behind an AV receiver too: `inputDevice()`,
+  for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
+  and the device's together) is the CEC device in use behind its port (`lastUniqueId` in eim's `subList`, a player behind an AV receiver too: `inputDevice()`,
   `control.js`), else the port's `spdProductDescription`; seen on an LG G4 (webOS 10.3.1), whose receiver's port gave
   only the receiver's name there. Preview:
   `HOMEPLUS_PREVIEW_SCENE=inputs` (`HOMEPLUS_PREVIEW_INPUTS` turns it on).

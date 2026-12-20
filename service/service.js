@@ -1652,7 +1652,7 @@ async function deleteApp(id) {
 
 // Live TV and the inputs with something plugged in now (the Control Center's Inputs), for the row of capsules
 // above the dock (`input: true`, first in the list; webOS lists them as apps, Live TV with visible false): LG's
-// name, what's plugged in (a CEC device's name, "PS5"), and the one in front last (`active`, its green dot).
+// name, or what's plugged in when CEC names it ("PS5", one behind an AV receiver too), and the one in front last (`active`, its green dot).
 // Settings -> Display -> Inputs Row (prefs.inputsRow, off unless true) shows the row in the launcher; while it's off,
 // an input webOS lists as an app to show (`listed`: an HDMI input, not Live TV) is a tile, as before the row.
 // Its icon is the app's, for Recents (apiRunning lists what's open from this list).
@@ -1664,8 +1664,8 @@ function inputEntries(list, apps) {
     const e = images[d.appId] || {}, app = apps.find((a) => a.id === d.appId);
     return {
       id: d.appId,
-      title: d.label,
-      device: d.device && d.device !== d.label ? d.device : '',
+      title: d.device || d.label, /* one name: what's plugged in, by its CEC name, else the port's (not both) */
+      device: '',
       icon: e.icon && e.icon.length ? `/icon/${encodeURIComponent(d.appId)}` : '',
       art: '',
       color: '',
