@@ -61,8 +61,8 @@ test('control: what the panel shows: network, sound output, sleep timer and inpu
   assert.equal(st.sleepTimer, 'off');
   assert.deepEqual(st.inputs, [
     { appId: 'com.webos.app.livetv', label: 'Live TV', device: '', plugged: true },
-    { appId: 'com.webos.app.hdmi1', label: 'HDMI 1', device: '', plugged: false },
-    { appId: 'com.webos.app.hdmi2', label: 'HW-Q990F', device: 'PS5', plugged: true }]);
+    { appId: 'com.webos.app.hdmi1', label: 'HDMI 1', device: '', plugged: false, behind: [], last: undefined },
+    { appId: 'com.webos.app.hdmi2', label: 'HW-Q990F', device: 'PS5', plugged: true, behind: [], last: undefined }]);
 });
 
 test('control: no Wi-Fi: Ethernet (the tile says so; its line says "Connected"), or not connected', async () => {

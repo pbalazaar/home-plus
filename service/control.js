@@ -62,6 +62,15 @@ function inputDevice(d) {
   return (sub && String(sub.osdName)) || d.spdProductDescription || '';
 }
 
+// The devices turned on behind another on a port (a player behind an AV receiver: CEC depth 2 or more in subList,
+// not once CEC says it's off), each its own capsule in the inputs row: [{ uniqueId, name, address }] (address: its CEC
+// physical address in hex, as LG's own launch points for these devices give it)
+function inputsBehind(d) {
+  return (Array.isArray(d.subList) ? d.subList : [])
+    .filter((s) => s && s.id === 'SIMPLINK' && s.depth >= 2 && s.osdName && s.cecPower !== 'Off' && s.uniqueId !== undefined)
+    .map((s) => ({ uniqueId: s.uniqueId, name: String(s.osdName), address: typeof s.physicalAddress === 'number' ? s.physicalAddress.toString(16) : '' }));
+}
+
 /* extra: more catalogue entries ({ id, title, short, kind, icon, group, sizes, available(), read(), run() }),
  * like ambient.js's. short: a name for the tile, when the whole one doesn't fit a Wide tile (the
  * gallery and a control's options use the whole one: its `name`) */
@@ -115,7 +124,8 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
     return {
       list: (live ? [{ appId: 'com.webos.app.livetv', label: tr('Live TV'), device: '', plugged: true }] : []).concat(
         ((r && r.devices) || []).filter((d) => d.appId).map((d) => ({
-          appId: d.appId, label: d.label || d.id, device: inputDevice(d), plugged: !!d.hdmiPlugIn
+          appId: d.appId, label: d.label || d.id, device: inputDevice(d), plugged: !!d.hdmiPlugIn,
+          behind: inputsBehind(d), last: d.lastUniqueId
         })))
     };
   }
@@ -327,3 +337,4 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
   return { state, act, layout, clean, inputs };
 };
 module.exports.inputDevice = inputDevice;
+module.exports.inputsBehind = inputsBehind;

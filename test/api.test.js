@@ -64,8 +64,11 @@ test('api: everything else needs the token', async () => {
   assert.equal(r.status, 200);
   const apps = r.json.apps.filter((a) => !a.input), inputs = r.json.apps.filter((a) => a.input);
   assert.deepEqual(apps.map((a) => a.id).sort(), ['netflix', 'stremio', 'youtube']);
-  /* the inputs with something plugged in, first, for the row above the apps (the stand-in TV has HDMI 2 in use) */
-  assert.deepEqual(inputs.map((a) => a.id), ['com.webos.app.livetv', 'com.webos.app.hdmi2']);
+  /* the inputs with something plugged in, first, for the row above the apps (the stand-in TV has HDMI 2 in use, and
+   * an AV receiver on HDMI 3 with a player behind it: a capsule of its own, after the receiver's) */
+  assert.deepEqual(inputs.map((a) => a.id), ['com.webos.app.livetv', 'com.webos.app.hdmi2', 'com.webos.app.hdmi3', 'com.webos.app.hdmi3#11#2300']);
+  assert.deepEqual(inputs.slice(2).map((a) => a.title), ['Receiver', 'Blu-ray'], 'the receiver by its own name, the player by its own');
+  assert.equal(inputs[3].listed, false);
   assert.equal(r.json.apps[0].id, 'com.webos.app.livetv');
   assert.equal(inputs[1].removable, false);
   assert.equal(inputs[1].title, 'PS5', 'one name: what\'s plugged in, not the port\'s with it');
@@ -121,6 +124,24 @@ test('api: what\'s popular on a streaming app, and what\'s trending for an app w
   assert.ok(netflix.json.items.every((it) => it.background.startsWith('/img/')));
   assert.equal((await call('GET', '/api/featured?app=youtube')).json.kind, 'trending');
   assert.equal((await call('GET', '/api/featured?app=nothing.installed')).json.items.length, 0);
+});
+
+test('api: a device behind another on a port opens that port as LG\'s own launch point for it does', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-input-behind-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  const log = path.join(d, 'luna.log');
+  const s = await startService(d, { HOMEPLUS_PREVIEW_LUNA_LOG: log });
+  try {
+    const r = await s.call('POST', '/api/launch', { body: { id: 'com.webos.app.hdmi3#11#2300' } });
+    assert.equal(r.json.returnValue, true);
+    const launches = fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+      .filter((l) => l.uri === 'luna://com.webos.applicationManager/launch');
+    /* (as an LG G4's eim names the Z9X 8K behind its receiver: uniqueId 11, physical address 8960 = 0x2300) */
+    assert.deepEqual(launches.map((l) => l.params), [{ id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } }]);
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
 
 test('api: recommendation launches open the title without a search hint, or fall back to the app with its hint', async () => {

@@ -1202,7 +1202,7 @@ watchForeground();
 // A device turned on or off (an input plugged in or out, or what's plugged in renamed by CEC) while Home+ is up:
 // with the inputs' row on, the launcher asks for its apps again (the event "apps"), so the row follows. eim says
 // so to a subscriber; the first answer is how things are, so it says nothing.
-const inputDevice = require('./control').inputDevice;
+const inputDevice = require('./control').inputDevice, inputsBehind = require('./control').inputsBehind;
 let inputsSeen = null;
 function watchInputs() {
   try {
@@ -1212,7 +1212,7 @@ function watchInputs() {
       if (!Array.isArray(p.devices)) return;
       /* (what's behind a port changes there, not in hdmiPlugIn: a player behind an AV receiver turned on) */
       const now = p.devices.filter((d) => d.appId && d.hdmiPlugIn)
-        .map((d) => [d.appId, d.label || '', inputDevice(d)].join('\t')).join('\n');
+        .map((d) => [d.appId, d.label || '', inputDevice(d)].concat(inputsBehind(d).map((b) => b.uniqueId + ':' + b.name)).join('\t')).join('\n');
       const changed = inputsSeen !== null && now !== inputsSeen;
       inputsSeen = now;
       if (changed && (readConfig().prefs || {}).inputsRow === true) { log('inputs changed'); emit('apps'); }
@@ -1660,21 +1660,30 @@ function inputEntries(list, apps) {
   const shown = (a) => a.visible !== false && !HIDDEN_APPS.includes(a.id);
   let active = '', at = 0;
   for (const d of list) if ((lastUsed.get(d.appId) || 0) > at) { active = d.appId; at = lastUsed.get(d.appId); }
-  return list.map((d) => {
+  const entry = (d, id, title, on) => {
     const e = images[d.appId] || {}, app = apps.find((a) => a.id === d.appId);
     return {
-      id: d.appId,
-      title: d.device || d.label, /* one name: what's plugged in, by its CEC name, else the port's (not both) */
+      id,
+      title, /* one name a capsule, never the port's and the device's together */
       device: '',
       icon: e.icon && e.icon.length ? `/icon/${encodeURIComponent(d.appId)}` : '',
       art: '',
       color: '',
       removable: false,
       input: true,
-      listed: !!app && shown(app),
-      active: d.appId === active
+      listed: id === d.appId && !!app && shown(app),
+      active: on
     };
-  });
+  };
+  /* a device behind another on the port (a player behind an AV receiver) is a capsule of its own, after the port's:
+   * "<port's app>#<CEC uniqueId>#<physical address>", which opens the port on that device; the green dot on it while it's the one in use there */
+  return list.reduce((out, d) => {
+    const behind = d.behind || [], inUse = behind.filter((b) => b.uniqueId === d.last)[0];
+    /* (the port's own name: what's plugged into it, by its CEC name, else the port's; not the one behind with its own) */
+    out.push(entry(d, d.appId, inUse ? d.label : d.device || d.label, d.appId === active && !inUse));
+    for (const b of behind) out.push(entry(d, d.appId + '#' + b.uniqueId + '#' + b.address, b.name, d.appId === active && b === inUse));
+    return out;
+  }, []);
 }
 
 async function apiApps() {
@@ -1845,6 +1854,14 @@ const showToast = (message) => luna('luna://com.webos.notification/createToast',
 let hint = null; /* the toast waiting for its app to open: { message, timer } */
 
 // Opens an app. toast: a hint shown by the system, so it appears over the app that just opened.
+// An inputs row capsule's id for a device behind another on a port: "<port's app>#<uniqueId>#<physical address>". It
+// opens as LG's own launch points for those devices do (seen on an LG G4, webOS 10.3.1): the port's app with
+// {"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}
+function inputLaunch(id) {
+  const m = /^(com\.webos\.app\.[a-z0-9]+)#(\d+)#([0-9a-f]*)$/.exec(String(id || ''));
+  return m ? { id: m[1], params: Object.assign({ id: 'uniqueId', value: m[2] }, m[3] ? { PhysicalAddress: m[3] } : {}) } : null;
+}
+
 async function openApp(id, params, toast, recommendationId) {
   clearWake();
   const video = youtube.contentId(id, recommendationId); /* one from the owner's YouTube subscriptions */
@@ -2296,6 +2313,8 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/launch' && req.method === 'POST') {
       const { id, params, toast, recommendationId } = await readBody(req);
       if (!id) return sendJSON(res, 400, { returnValue: false, errorText: 'id is required' });
+      const behind = inputLaunch(id); /* (a device behind another on a port: the port, told which device) */
+      if (behind) return sendJSON(res, 200, await openApp(behind.id, behind.params, toast));
       return sendJSON(res, 200, await openApp(id, params, toast, recommendationId));
     }
     if (url.pathname === '/api/resume' && req.method === 'POST') { /* OK on a Jellyfin or Stremio card: { app, source, id, fromStart } */

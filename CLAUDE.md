@@ -133,9 +133,15 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). A device turned on or off while Home+ is up
   changes the row at once: the service subscribes to `getAllInputStatus` and, with the row on, sends the event `apps`
   for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
-  and the device's together) is the CEC device in use behind its port (`lastUniqueId` in eim's `subList`, a player behind an AV receiver too: `inputDevice()`,
-  `control.js`), else the port's `spdProductDescription`; seen on an LG G4 (webOS 10.3.1), whose receiver's port gave
-  only the receiver's name there. Preview:
+  and the device's together) is the CEC device in use behind its port (`lastUniqueId` in eim's `subList`: `inputDevice()`,
+  `control.js`), else the port's `spdProductDescription`. A device turned on behind another on the port (CEC depth 2
+  or more in `subList`, not `cecPower` "Off": `inputsBehind()`), a player behind an AV receiver, is a capsule of its
+  own after the port's (id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which `/api/launch` opens as LG's own
+  launch points for those devices do, eim's `updateLaunchPoint` seen in `ls-monitor`: the port's app with
+  `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`; the green dot on it while
+  it's the port's `lastUniqueId`), and the port's then keeps the port's own name. Seen on an LG G4 (webOS 10.3.1):
+  HDMI 2 "SR6010" (a Marantz receiver) with "Z9X 8K" at depth 2, which LG's Source list shows as an input of its own;
+  turning it on changes `subList`, not `hdmiPlugIn`. Preview:
   `HOMEPLUS_PREVIEW_SCENE=inputs` (`HOMEPLUS_PREVIEW_INPUTS` turns it on).
   Settings is two panes (`settings.c`, drawn by `draw_split()` in `sheet.c`): `CATS[]` is the sidebar (a page, a line
   about it, a glyph), `PAGE_MAIN` means the sidebar has focus and its pane shows that section's rows; rows have a
