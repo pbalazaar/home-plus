@@ -141,7 +141,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`; the green dot on it while
   it's the port's `lastUniqueId`), and the port's then keeps the port's own name. Seen on an LG G4 (webOS 10.3.1):
   HDMI 2 "SR6010" (a Marantz receiver) with "Z9X 8K" at depth 2, which LG's Source list shows as an input of its own;
-  turning it on changes `subList`, not `hdmiPlugIn`. Preview:
+  turning it on changes `subList`, not `hdmiPlugIn`. Tried there on 2026-12-20: the capsule came and went with the
+  player at the same moment as in LG's Source list, and OK on it switched the receiver to it. Preview:
   `HOMEPLUS_PREVIEW_SCENE=inputs` (`HOMEPLUS_PREVIEW_INPUTS` turns it on).
   Settings is two panes (`settings.c`, drawn by `draw_split()` in `sheet.c`): `CATS[]` is the sidebar (a page, a line
   about it, a glyph), `PAGE_MAIN` means the sidebar has focus and its pane shows that section's rows; rows have a
