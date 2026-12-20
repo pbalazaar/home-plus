@@ -427,7 +427,7 @@ void run_action(Action act, int arg, const char *id)
         S.inputs_off = !S.inputs_off;
         net_post("/api/prefs", S.inputs_off ? "{\"inputsRow\":false}" : "{\"inputsRow\":true}", 0);
         inputs_rebuild();
-        rebuild_items(); /* (an HDMI input is a tile again while the row is off) */
+        rebuild_items_keep(); /* (an HDMI input is a tile again while the row is off; the service then sends "apps") */
         settings_again();
         break;
     case ACT_CALM: /* covers are made from the icons: fetch them again to remake them */

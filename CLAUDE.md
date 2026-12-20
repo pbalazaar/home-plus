@@ -126,9 +126,14 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Motion: it's there at once).
   The inputs' row (`inputs.c`, `ZONE_INPUTS`; Settings → Display & OLED → Inputs Row, prefs `inputsRow`, off unless
   `true`): Live TV and the inputs with something plugged in, as glass capsules between the Top Shelf and the dock.
-  The service lists them first in `/api/apps` (`input: true`, `device`, `active`, `listed`; from the Control Center's
-  `inputs()`, eim's `getAllInputStatus`), the launcher keeps them out of the grid while the row is on (an HDMI input
-  webOS lists, `listed`, is a tile again while it's off; Live TV, `visible: false` on the C3, never is). Up from the
+  With the row on, the service lists them first in `/api/apps` (`input: true`, `device`, `active`, `listed`; from the Control Center's
+  `inputs()`, eim's `getAllInputStatus`, waited for 2 s at most: later, the event `apps`); with it off, none, so the
+  list and the dock are as before the row (a change of `inputsRow` emits `apps`). The launcher keeps the apps first in
+  `S.apps` and the inputs after them, out of the grid (`save_layout()` puts an HDMI input webOS lists, `listed`, back
+  after the id it followed, so it's a tile in its old place once the row is off; Live TV, `visible: false` on the C3,
+  never is; one hidden as a tile stays out of the row). An answer whose apps are the same (`apps_sig` counts only
+  them) changes the inputs in place, no rebuild and no icon asked again. Capsules that don't fit scroll
+  (`S.input_first`, `input_show()`), with ‹ › where there are more. Up from the
   top row goes to the capsule above, Up again to the Top Shelf's carousel (or the clock), Down back; OK opens the
   input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). A device turned on or off while Home+ is up
   changes the row at once: the service subscribes to `getAllInputStatus` and, with the row on, sends the event `apps`

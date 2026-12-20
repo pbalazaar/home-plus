@@ -19,9 +19,11 @@ void inputs_rebuild(void)
 {
     S.ninputs = 0;
     for (int i = 0; i < S.napps && S.ninputs < MAX_INPUTS && !S.inputs_off; i++)
-        if (S.apps[i].input) S.inputs[S.ninputs++] = i;
+        if (S.apps[i].input && !is_hidden(S.apps[i].id)) S.inputs[S.ninputs++] = i; /* (one hidden while it was a tile stays hidden) */
     if (S.input_index >= S.ninputs) S.input_index = S.ninputs ? S.ninputs - 1 : 0;
+    if (S.input_first > S.input_index) S.input_first = S.input_index;
     if (!S.ninputs && S.zone == ZONE_INPUTS) S.zone = ZONE_GRID;
+    input_show(S.input_index);
 }
 
 /* its name, and what's plugged in, made when first drawn */
@@ -46,11 +48,12 @@ static float input_w(App *a)
     return IN_PAD + IN_GLYPH + IN_GAP + a->inw + (a->in_dev ? 12 + a->idw : 0) + (a->active ? 12 + IN_DOT : 0) + IN_PAD;
 }
 
-/* capsule i's place at rest (0: it doesn't fit on the row) */
+/* capsule i's place at rest (0: it isn't on show: before the first, or past the row's end) */
 int input_rect(int i, float *x, float *y, float *w, float *h)
 {
     float cx = LEFT;
-    for (int k = 0; k <= i && k < S.ninputs; k++) {
+    if (i < S.input_first) return 0;
+    for (int k = S.input_first; k <= i && k < S.ninputs; k++) {
         float cw = input_w(&S.apps[S.inputs[k]]);
         if (cx + cw > RIGHT) return 0;
         if (k == i) {
@@ -68,9 +71,9 @@ int input_rect(int i, float *x, float *y, float *w, float *h)
 /* the capsule nearest a point across the screen: Up from a dock tile lands on the one above it */
 int input_nearest(float cx)
 {
-    int best = 0;
     float bd = 1e9f, x, y, w, h;
-    for (int i = 0; i < S.ninputs; i++) {
+    int best = S.input_first;
+    for (int i = S.input_first; i < S.ninputs; i++) {
         if (!input_rect(i, &x, &y, &w, &h)) break;
         float d = cx < x ? x - cx : cx > x + w ? cx - x - w : 0;
         if (d < bd) bd = d, best = i;
@@ -82,7 +85,7 @@ int input_nearest(float cx)
 int input_at(int mx, int my)
 {
     float x, y, w, h;
-    for (int i = 0; i < S.ninputs; i++) {
+    for (int i = S.input_first; i < S.ninputs; i++) {
         if (!input_rect(i, &x, &y, &w, &h)) break;
         if (mx >= x && mx < x + w && my >= y && my < y + h) return i;
     }
@@ -92,9 +95,32 @@ int input_at(int mx, int my)
 int input_last_shown(void)
 {
     float x, y, w, h;
-    int n = 0;
+    int n = S.input_first;
     while (n < S.ninputs && input_rect(n, &x, &y, &w, &h)) n++;
     return n - 1;
+}
+
+/* the row moved along so capsule i is on show (more capsules than fit: Larger Text, many inputs) */
+void input_show(int i)
+{
+    float x, y, w, h;
+    if (i < 0 || i >= S.ninputs) return;
+    if (i < S.input_first) S.input_first = i;
+    while (S.input_first < i && !input_rect(i, &x, &y, &w, &h)) S.input_first++;
+}
+
+/* a chevron where more capsules lie beyond the row's end */
+static void draw_more(float x, float cy, int right, float alpha)
+{
+    static Tex *t[2];
+    static int px[2], tw[2], th[2];
+    if (!t[right] || px[right] != IN_PX) {
+        tex_free(&t[right]);
+        t[right] = text_render(S.f_semi, IN_PX + 6, right ? "\xE2\x80\xBA" : "\xE2\x80\xB9", 60, &tw[right], &th[right]);
+        px[right] = IN_PX;
+    }
+    if (t[right]) r_image(t[right], right ? x : x - tw[right], cy - th[right] / 2.0f, tw[right], th[right], 255, 255, 255,
+                          (Uint8)(255 * alpha * TEXT_SECONDARY / 255), 0);
 }
 
 /* focus springs, as the tiles' (main.c: update) */
@@ -164,4 +190,9 @@ void draw_inputs(float alpha, int backdrop)
                 r_shape(tx, cy - d / 2, d, d, d / 2, 52, 199, 89, (Uint8)(255 * alpha), 0, 1, 1);
             }
         }
+    float x, y, w, h;
+    int last = input_last_shown();
+    if (backdrop || last < S.input_first) return;
+    if (S.input_first > 0 && input_rect(S.input_first, &x, &y, &w, &h)) draw_more(x - 8, y + h / 2, 0, alpha);
+    if (last < S.ninputs - 1 && input_rect(last, &x, &y, &w, &h)) draw_more(x + w + 8, y + h / 2, 1, alpha);
 }

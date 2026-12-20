@@ -73,6 +73,7 @@ int input_rect(int i, float *x, float *y, float *w, float *h)
 int input_nearest(float cx) { int i = (int)((cx - LEFT) / 220); return i < 0 ? 0 : i >= S.ninputs ? S.ninputs - 1 : i; }
 int input_at(int mx, int my) { (void)mx; (void)my; return -1; }
 int input_last_shown(void) { return S.ninputs - 1; }
+void input_show(int i) { (void)i; }
 
 #ifdef INPUT_WEBOS_CURSOR
 static int visible = 1;

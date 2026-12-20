@@ -199,6 +199,8 @@ static void reset(void)
         tex_free(&S.apps[i].cover_tex);
         tex_free(&S.apps[i].label);
         tex_free(&S.apps[i].big);
+        tex_free(&S.apps[i].in_name);
+        tex_free(&S.apps[i].in_dev);
     }
     for (int i = 0; i < S.cc.n; i++) {
         tex_free(&S.cc.it[i].title);
@@ -328,7 +330,9 @@ static void test_inputs_row(void)
         "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
     S.inputs_off = 1;
     check(parse_apps(list, 0) == 1 && S.ninputs == 0 && S.nitems == 2, "row off: no capsules, the HDMI input and the app are tiles");
-    check(item_app(0) && !strcmp(item_app(0)->id, "com.webos.app.hdmi2"), "row off: Live TV, not an app to show, has no tile");
+    check(item_app(0) && item_app(1) && strcmp(item_app(0)->id, "com.webos.app.livetv") && strcmp(item_app(1)->id, "com.webos.app.livetv"),
+          "row off: Live TV, not an app to show, has no tile");
+    check(!S.apps[0].input && !strcmp(S.apps[0].id, "netflix"), "the apps go first in S.apps, the inputs after them");
     S.inputs_off = 0;
     inputs_rebuild();
     rebuild_items();
@@ -344,11 +348,50 @@ static void test_inputs_row(void)
         "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
         "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"device\":\"Switch\"},"
         "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
-    check(parse_apps(other, 0) == 1 && S.generation == g + 1, "another device plugged in rebuilds the list");
+    int ni = 0;
+    for (int i = 0; i < S.napps; i++) if (!strcmp(S.apps[i].id, "netflix")) ni = i;
+    S.apps[ni].icon_tex = (Tex *)1; /* (a picture it has: kept) */
+    check(parse_apps(other, 0) == 1 && S.generation == g && !strcmp(S.apps[S.inputs[1]].device, "Switch"),
+          "another device plugged in: the inputs made again in place, the apps not rebuilt");
+    check(S.apps[ni].icon_tex == (Tex *)1 && !strcmp(S.apps[ni].id, "netflix"), "and the app keeps its place and its picture");
+    const char *behind = "{\"apps\":["
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"SR6010\",\"input\":true,\"listed\":true},"
+        "{\"id\":\"com.webos.app.hdmi2#11#2300\",\"title\":\"Z9X 8K\",\"input\":true},"
+        "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
+    S.zone = ZONE_INPUTS;
+    S.input_index = 1;
+    check(parse_apps(behind, 0) == 1 && S.generation == g && S.ninputs == 3 && !strcmp(S.apps[S.inputs[2]].title, "Z9X 8K"),
+          "a player behind the receiver turned on: one more capsule, no rebuild");
+    check(S.input_index == 1 && S.apps[ni].icon_tex == (Tex *)1, "the focus stays on its capsule, the app keeps its picture");
+    S.apps[ni].icon_tex = NULL;
+    S.zone = ZONE_GRID;
     S.zone = ZONE_INPUTS;
     S.inputs_off = 1;
     inputs_rebuild();
     check(S.ninputs == 0 && S.zone == ZONE_GRID, "turning the row off takes the focus back to the grid");
+
+    /* the row on: an HDMI input webOS lists, out of the grid, keeps its place in the layout when it's saved */
+    reset();
+    const char *three = "{\"apps\":["
+        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"input\":true,\"listed\":true},"
+        "{\"id\":\"a\",\"title\":\"A\"},{\"id\":\"b\",\"title\":\"B\"},{\"id\":\"c\",\"title\":\"C\"}]}";
+    parse_layout("{\"order\":[\"a\",\"com.webos.app.hdmi1\",\"b\",\"c\"],\"hidden\":[]}");
+    S.inputs_off = 0;
+    parse_apps(three, 0);
+    check(S.ninputs == 1 && S.nitems == 3, "row on: the HDMI input in the row, three tiles");
+    save_layout();
+    check(S.norder == 4 && !strcmp(S.order[0], "a") && !strcmp(S.order[1], "com.webos.app.hdmi1") && !strcmp(S.order[2], "b"),
+          "saving the layout keeps the HDMI input where it was, after A");
+    S.inputs_off = 1;
+    rebuild_items();
+    check(S.nitems == 4 && item_app(1) && !strcmp(item_app(1)->id, "com.webos.app.hdmi1"), "the row off: its tile is back in its place");
+
+    /* an input hidden while it was a tile isn't in the row */
+    snprintf(S.hidden[S.nhidden++], ID_LEN, "%s", "com.webos.app.hdmi1");
+    S.inputs_off = 0;
+    inputs_rebuild();
+    check(S.ninputs == 0, "a hidden input stays out of the row");
     reset();
 }
 

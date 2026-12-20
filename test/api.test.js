@@ -60,7 +60,13 @@ test('api: the welcome steps: done once finished or skipped; an install that ans
 test('api: everything else needs the token', async () => {
   assert.equal((await call('GET', '/api/apps', { auth: false })).status, 403);
   assert.equal((await call('GET', '/api/apps', { headers: { 'X-Homeplus-Token': 'wrong' } })).status, 403);
+  /* the inputs' row off (the default): the list is as it was before the row, no inputs in it */
+  const off = await call('GET', '/api/apps');
+  assert.equal(off.status, 200);
+  assert.deepEqual(off.json.apps.filter((a) => a.input), [], 'the row off: no inputs, so the home screen is as before');
+  assert.equal((await call('POST', '/api/prefs', { body: { inputsRow: true } })).status, 200);
   const r = await call('GET', '/api/apps');
+  await call('POST', '/api/prefs', { body: { inputsRow: false } });
   assert.equal(r.status, 200);
   const apps = r.json.apps.filter((a) => !a.input), inputs = r.json.apps.filter((a) => a.input);
   assert.deepEqual(apps.map((a) => a.id).sort(), ['netflix', 'stremio', 'youtube']);

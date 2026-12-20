@@ -345,6 +345,7 @@ typedef struct {
 
     int focus, zone; /* ZONE_* */
     int inputs[MAX_INPUTS], ninputs, input_index; /* the inputs' row: indices into apps; its focus (ZONE_INPUTS) */
+    int input_first;                /* the first capsule on show: more than fit, the row moves along with the focus */
     int inputs_off;                 /* Settings -> Display -> Inputs Row is off (prefs inputsRow; off unless true) */
     int top_index, top_col; /* the top bar's focus; the column it was entered from */
     float top_s[TOP_COUNT], top_v[TOP_COUNT];
@@ -796,6 +797,7 @@ int input_rect(int i, float *x, float *y, float *w, float *h);
 int input_nearest(float cx);
 int input_at(int mx, int my);
 int input_last_shown(void);
+void input_show(int i);
 void inputs_update(float dt, int *anim, float on, float resp, float damp);
 void inputs_open(void);
 void draw_inputs(float alpha, int backdrop);
@@ -843,6 +845,7 @@ void draw_shelf_content(Uint8 alpha, int backdrop);
 
 /* apps.c */
 void rebuild_items(void);
+void rebuild_items_keep(void);
 void save_layout(void);
 void parse_layout(const char *json);
 void apps_ask(void);

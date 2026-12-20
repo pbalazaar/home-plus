@@ -30,11 +30,42 @@ void rebuild_items(void)
     if (S.focus >= S.nitems) S.focus = S.nitems > 0 ? S.nitems - 1 : 0;
 }
 
+/* rebuild_items, the focus kept on the same app (the inputs' row turned on or off adds or takes tiles before it) */
+void rebuild_items_keep(void)
+{
+    char keep[ID_LEN] = "";
+    App *fa = item_app(S.focus);
+    if (fa) copy_id(keep, fa->id);
+    rebuild_items();
+    for (int i = 0; keep[0] && i < S.nitems; i++)
+        if (S.items[i] >= 0 && !strcmp(S.apps[S.items[i]].id, keep)) S.focus = i;
+}
+
+static int app_index(const char *id)
+{
+    for (int i = 0; i < S.napps; i++) if (!strcmp(S.apps[i].id, id)) return i;
+    return -1;
+}
+
 void save_layout(void)
 {
-    /* order = what's on screen, then hidden apps (their position doesn't matter) */
+    /* order = what's on screen, then hidden apps (their position doesn't matter). An HDMI input in the inputs' row
+     * isn't on screen but keeps its place: after the app it followed before */
+    static char old[MAX_APPS][ID_LEN];
+    int nold = S.norder;
+    for (int i = 0; i < nold; i++) copy_id(old[i], S.order[i]);
     S.norder = 0;
     for (int i = 0; i < S.nitems && S.norder < MAX_APPS; i++) if (S.items[i] >= 0) copy_id(S.order[S.norder++], S.apps[S.items[i]].id);
+    for (int k = 0; k < nold && S.norder < MAX_APPS; k++) {
+        int a = app_index(old[k]);
+        if (a < 0 || !S.apps[a].input || !S.apps[a].listed || !in_row(&S.apps[a]) || is_hidden(old[k])) continue;
+        int at = 0; /* after the nearest app before it that's still in the order */
+        for (int p = k - 1; p >= 0 && !at; p--)
+            for (int j = 0; j < S.norder; j++) if (!strcmp(S.order[j], old[p])) { at = j + 1; break; }
+        memmove(S.order[at + 1], S.order[at], (size_t)(S.norder - at) * ID_LEN);
+        copy_id(S.order[at], old[k]);
+        S.norder++;
+    }
     for (int i = 0; i < S.napps && S.norder < MAX_APPS; i++) if (is_hidden(S.apps[i].id)) copy_id(S.order[S.norder++], S.apps[i].id);
 
     cJSON *o = cJSON_CreateObject(), *ord = cJSON_AddArrayToObject(o, "order"), *hid = cJSON_AddArrayToObject(o, "hidden");
@@ -83,6 +114,21 @@ void apps_ask(void)
     net_get_json("/api/apps", TAG_APPS, 0, S.wall_req);
 }
 
+/* one entry of the list into a (cleared) app */
+static void read_app(App *a, cJSON *v)
+{
+    snprintf(a->id, sizeof a->id, "%s", jstr(v, "id"));
+    text_fmt(a->title, sizeof a->title, "%s", jstr(v, "title"));
+    snprintf(a->icon, sizeof a->icon, "%s", jstr(v, "icon"));
+    snprintf(a->art, sizeof a->art, "%s", jstr(v, "art"));
+    a->has_col = parse_hex(jstr(v, "color"), a->col);
+    a->removable = cJSON_IsTrue(cJSON_GetObjectItem(v, "removable"));
+    a->input = cJSON_IsTrue(cJSON_GetObjectItem(v, "input"));
+    a->active = cJSON_IsTrue(cJSON_GetObjectItem(v, "active"));
+    a->listed = cJSON_IsTrue(cJSON_GetObjectItem(v, "listed"));
+    text_fmt(a->device, sizeof a->device, "%s", jstr(v, "device"));
+}
+
 /* 0: no apps in it (not JSON, or none: webOS always has some), an answer as good as none. asked: what its
  * request was sent with (apps_ask). */
 int parse_apps(const char *json, int asked)
@@ -96,26 +142,54 @@ int parse_apps(const char *json, int asked)
     /* the wallpaper, known with the list so the first page drawn has it (a service from before it says nothing: none) */
     if (asked == S.wall_req) wall_set(jstr(o, "wallpaper"));
 
-    /* skip the rebuild when nothing changed: keeps textures and focus (64-bit FNV-1a over all IDs: never truncates) */
+    /* The apps go first in S.apps and the inputs after them (the service lists the inputs first), so a change in the
+     * inputs alone (a device turned on or off, its CEC name) moves no app: then only the inputs are made again, in
+     * place, and every app keeps its pictures. A change in the apps rebuilds the lot. 64-bit FNV-1a over the apps'
+     * ids: never truncates. */
     Uint64 sig = 1469598103934665603ULL;
     int sig_n = 0;
     cJSON_ArrayForEach(v, arr) {
+        if (cJSON_IsTrue(cJSON_GetObjectItem(v, "input"))) continue;
         if (sig_n >= MAX_APPS) break;
         for (const unsigned char *p = (const unsigned char *)jstr(v, "id"); *p; p++)
             sig = (sig ^ *p) * 1099511628211ULL;
-        if (cJSON_IsTrue(cJSON_GetObjectItem(v, "input"))) /* (an input's capsule: its name, in the language in use, and what's plugged in) */
-            for (int f = 0; f < 2; f++)
-                for (const unsigned char *p = (const unsigned char *)jstr(v, f ? "device" : "title"); *p; p++)
-                    sig = (sig ^ (*p + f)) * 1099511628211ULL;
         sig = (sig ^ 255u) * 1099511628211ULL;
         sig_n++;
     }
     if (S.napps && sig_n == S.apps_sig_n && sig == S.apps_sig) {
-        cJSON_ArrayForEach(v, arr) { /* (the input in front last: its green dot, in place) */
-            App *a = cJSON_IsTrue(cJSON_GetObjectItem(v, "input")) ? app_by_id(jstr(v, "id")) : NULL;
-            if (a) a->active = cJSON_IsTrue(cJSON_GetObjectItem(v, "active"));
+        int n = 0; /* the apps stay where they are: only the inputs after them */
+        while (n < S.napps && !S.apps[n].input) n++;
+        char was[MAX_INPUTS][ID_LEN], focus_in[ID_LEN] = "";
+        int nwas = 0;
+        for (int i = n; i < S.napps; i++) {
+            if (nwas < MAX_INPUTS) copy_id(was[nwas++], S.apps[i].id);
+            if (S.zone == ZONE_INPUTS && S.input_index < S.ninputs && S.inputs[S.input_index] == i) copy_id(focus_in, S.apps[i].id);
         }
+        int same = 1, k = 0; /* the same inputs, by id and name: only their green dots may have moved */
+        cJSON_ArrayForEach(v, arr) {
+            if (!cJSON_IsTrue(cJSON_GetObjectItem(v, "input"))) continue;
+            App *a = n + k < S.napps ? &S.apps[n + k] : NULL;
+            char t[sizeof S.apps[0].title], d[sizeof S.apps[0].device];
+            text_fmt(t, sizeof t, "%s", jstr(v, "title"));
+            text_fmt(d, sizeof d, "%s", jstr(v, "device"));
+            if (!a || k >= nwas || strcmp(a->id, jstr(v, "id")) || strcmp(a->title, t) || strcmp(a->device, d)) same = 0;
+            else a->active = cJSON_IsTrue(cJSON_GetObjectItem(v, "active"));
+            k++;
+        }
+        if (same && n + k == S.napps) {
+            cJSON_Delete(o);
+            return 1;
+        }
+        for (int i = n; i < S.napps; i++) free_app(&S.apps[i]);
+        memset(&S.apps[n], 0, (size_t)(MAX_APPS - n) * sizeof S.apps[0]);
+        S.napps = n;
+        cJSON_ArrayForEach(v, arr)
+            if (cJSON_IsTrue(cJSON_GetObjectItem(v, "input")) && S.napps < MAX_APPS) read_app(&S.apps[S.napps++], v);
         cJSON_Delete(o);
+        inputs_rebuild();
+        for (int i = 0; focus_in[0] && i < S.ninputs; i++) /* the focus stays on its capsule, if it's still there */
+            if (!strcmp(S.apps[S.inputs[i]].id, focus_in)) S.input_index = i;
+        rebuild_items_keep(); /* (an HDMI input webOS lists is a tile while the row is off) */
         return 1;
     }
     S.apps_sig = sig;
@@ -138,20 +212,12 @@ int parse_apps(const char *json, int asked)
     net_drop(TAG_ICON, -1, S.generation); /* the old list's pictures, waiting or on their way: their apps are gone */
     net_drop(TAG_ART, -1, S.generation);
     S.generation++;
-    cJSON_ArrayForEach(v, arr) {
-        if (S.napps >= MAX_APPS) break;
-        App *a = &S.apps[S.napps++];
-        snprintf(a->id, sizeof a->id, "%s", jstr(v, "id"));
-        text_fmt(a->title, sizeof a->title, "%s", jstr(v, "title"));
-        snprintf(a->icon, sizeof a->icon, "%s", jstr(v, "icon"));
-        snprintf(a->art, sizeof a->art, "%s", jstr(v, "art"));
-        a->has_col = parse_hex(jstr(v, "color"), a->col);
-        a->removable = cJSON_IsTrue(cJSON_GetObjectItem(v, "removable"));
-        a->input = cJSON_IsTrue(cJSON_GetObjectItem(v, "input"));
-        a->active = cJSON_IsTrue(cJSON_GetObjectItem(v, "active"));
-        a->listed = cJSON_IsTrue(cJSON_GetObjectItem(v, "listed"));
-        text_fmt(a->device, sizeof a->device, "%s", jstr(v, "device"));
-    }
+    for (int pass = 0; pass < 2; pass++) /* the apps, then the inputs */
+        cJSON_ArrayForEach(v, arr) {
+            if (S.napps >= MAX_APPS) break;
+            if (cJSON_IsTrue(cJSON_GetObjectItem(v, "input")) == !pass) continue;
+            read_app(&S.apps[S.napps++], v);
+        }
     cJSON_Delete(o);
 
     inputs_rebuild();

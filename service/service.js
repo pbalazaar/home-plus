@@ -1686,16 +1686,34 @@ function inputEntries(list, apps) {
   }, []);
 }
 
+// eim's answer is waited for this long at most: the apps don't wait on the inputs (an input missing from the row
+// for a moment comes back with the next change, which the watch sends as "apps")
+const INPUTS_WAIT_MS = 2000;
+
 async function apiApps() {
   const listed = listApps();
-  const [r, inp] = await Promise.all([listed, /* (the inputs' status alongside, from the same app list) */
-    control.inputs(listed.catch(() => null)).catch((e) => { log('inputs:', e.message); return null; })]);
+  /* with the inputs' row off (the default), the list is as it was before the row: no inputs, no eim */
+  const row = (readConfig().prefs || {}).inputsRow === true;
+  let wait = null, late = false;
+  const asked = row && control.inputs(listed.catch(() => null)).catch((e) => { log('inputs:', e.message); return null; });
+  const inputs = !row ? Promise.resolve(null) : Promise.race([asked, /* (the inputs' status alongside, from the same app list) */
+    new Promise((resolve) => {
+      wait = setTimeout(() => {
+        late = true;
+        log('inputs: no answer from eim in time');
+        resolve(null);
+      }, INPUTS_WAIT_MS);
+    })
+  ]);
+  if (row) asked.then((v) => { if (late && v) emit('apps'); }); /* (eim answered after all: the launcher asks again) */
+  const [r, inp] = await Promise.all([listed, inputs]);
+  clearTimeout(wait);
   if (!r || !Array.isArray(r.apps)) throw new Error(`the TV didn't list its apps: ${(r && r.errorText) || 'no answer'}`); /* (not an empty list) */
   /* (no apps listed is no list: the launcher keeps asking, inputs or not) */
-  const inputs = r.apps.length ? inputEntries(((inp && inp.list) || []).filter((d) => d.plugged), r.apps) : [];
-  return inputs.concat(r.apps
+  const entries = r.apps.length && inp ? inputEntries(((inp && inp.list) || []).filter((d) => d.plugged), r.apps) : [];
+  return entries.concat(r.apps
     .filter((a) => a.visible !== false && !HIDDEN_APPS.includes(a.id) && !a.id.startsWith('com.atvlauncher.')) // and the pre-1.0 Home+ packages
-    .filter((a) => !inputs.some((d) => d.id === a.id)) /* (in their own row) */
+    .filter((a) => !entries.some((d) => d.id === a.id)) /* (in their own row) */
     .map((a) => {
       const e = images[a.id] || {};
       return {
@@ -2153,9 +2171,10 @@ async function savePrefs(b) {
 }
 
 function setPrefs(b) {
-  const cfg = readConfig(), artless = (cfg.prefs || {}).appsWithoutArtwork;
+  const cfg = readConfig(), artless = (cfg.prefs || {}).appsWithoutArtwork, row = (cfg.prefs || {}).inputsRow === true;
   cfg.prefs = Object.assign({}, cfg.prefs, b);
   writeConfig(cfg);
+  if ((cfg.prefs.inputsRow === true) !== row) emit('apps'); /* the inputs' row on or off: /api/apps lists the inputs or not */
   if (cfg.prefs.appsWithoutArtwork !== artless) emit('featured'); /* those apps' Top Shelf: the wallpaper, or what's trending */
   if (typeof b.ccBlurVideo === 'boolean') overlay.setFrameBlur(b.ccBlurVideo); /* (the panel open now too) */
   if (b.reduceTransparency === false || b.highContrast === false) overlay.syncFrames(cfg.prefs);

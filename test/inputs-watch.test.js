@@ -81,3 +81,15 @@ test('inputs watch: a player behind an AV receiver turned on changes the row', a
   const svc = await start(t, true, [[0, says(port('Off'))], [1500, says(port('On'))]]);
   await until(() => svc.log().includes(' inputs changed\n'), 10000, 'the player on');
 });
+
+test('inputs: with eim silent, the apps don\'t wait for it (the row on)', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-inputs-silent-'));
+  fs.writeFileSync(path.join(home, 'apps.txt'), 'netflix|Netflix');
+  const svc = await startService(home, { HOMEPLUS_PREVIEW_LUNA_SILENT: 'getAllInputStatus', HOMEPLUS_LUNA_TIMEOUT_MS: '15000' });
+  t.after(() => svc.stop());
+  await svc.call('POST', '/api/prefs', { body: { inputsRow: true } });
+  const at = Date.now(), r = await svc.call('GET', '/api/apps');
+  assert.equal(r.status, 200);
+  assert.ok(Date.now() - at < 5000, `answered in ${Date.now() - at} ms, not after luna's 15 s`);
+  assert.deepEqual(r.json.apps.map((a) => a.id), ['netflix'], 'the apps, without the inputs for now');
+});

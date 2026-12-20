@@ -158,7 +158,7 @@ void move_focus(int dx, int dy)
         else if (dy < 0) {
             if (rail_active()) S.zone = ZONE_RAIL;
             else enter_top(S.focus % COLS);
-        } else if (dx && S.input_index + dx >= 0 && S.input_index + dx <= input_last_shown()) S.input_index += dx;
+        } else if (dx && S.input_index + dx >= 0 && S.input_index + dx < S.ninputs) S.input_index += dx, input_show(S.input_index);
         return;
     }
     if (S.zone == ZONE_RAIL) { /* stepping through the carousel's titles */
