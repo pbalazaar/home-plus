@@ -326,13 +326,14 @@ static void test_inputs_row(void)
     reset();
     const char *list = "{\"apps\":["
         "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
-        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"device\":\"PS5\"},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"place\":0,\"device\":\"PS5\"},"
         "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
     S.inputs_off = 1;
     check(parse_apps(list, 0) == 1 && S.ninputs == 0 && S.nitems == 2, "row off: no capsules, the HDMI input and the app are tiles");
     check(item_app(0) && item_app(1) && strcmp(item_app(0)->id, "com.webos.app.livetv") && strcmp(item_app(1)->id, "com.webos.app.livetv"),
           "row off: Live TV, not an app to show, has no tile");
-    check(!S.apps[0].input && !strcmp(S.apps[0].id, "netflix"), "the apps go first in S.apps, the inputs after them");
+    check(!strcmp(S.apps[0].id, "com.webos.app.hdmi2") && !strcmp(S.apps[1].id, "netflix") && !strcmp(S.apps[2].id, "com.webos.app.livetv"),
+          "S.apps: what webOS lists, in its order, then the inputs it doesn't");
     S.inputs_off = 0;
     inputs_rebuild();
     rebuild_items();
@@ -341,12 +342,12 @@ static void test_inputs_row(void)
     int g = S.generation;
     const char *active = "{\"apps\":["
         "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
-        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"device\":\"PS5\",\"active\":true},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"place\":0,\"device\":\"PS5\",\"active\":true},"
         "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
     check(parse_apps(active, 0) == 1 && S.generation == g && S.apps[S.inputs[1]].active, "the input used last changes in place");
     const char *other = "{\"apps\":["
         "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
-        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"device\":\"Switch\"},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"place\":0,\"device\":\"Switch\"},"
         "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
     int ni = 0;
     for (int i = 0; i < S.napps; i++) if (!strcmp(S.apps[i].id, "netflix")) ni = i;
@@ -356,7 +357,7 @@ static void test_inputs_row(void)
     check(S.apps[ni].icon_tex == (Tex *)1 && !strcmp(S.apps[ni].id, "netflix"), "and the app keeps its place and its picture");
     const char *behind = "{\"apps\":["
         "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
-        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"SR6010\",\"input\":true,\"listed\":true},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"SR6010\",\"input\":true,\"listed\":true,\"place\":0},"
         "{\"id\":\"com.webos.app.hdmi2#11#2300\",\"title\":\"Z9X 8K\",\"input\":true},"
         "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
     S.zone = ZONE_INPUTS;
@@ -364,6 +365,17 @@ static void test_inputs_row(void)
     check(parse_apps(behind, 0) == 1 && S.generation == g && S.ninputs == 3 && !strcmp(S.apps[S.inputs[2]].title, "Z9X 8K"),
           "a player behind the receiver turned on: one more capsule, no rebuild");
     check(S.input_index == 1 && S.apps[ni].icon_tex == (Tex *)1, "the focus stays on its capsule, the app keeps its picture");
+    const char *unplugged = "{\"apps\":["
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"TV en direct\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\"},"
+        "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
+    check(parse_apps(unplugged, 0) == 1 && S.generation == g && S.ninputs == 1 && S.nitems == 2 && !strcmp(item_app(0)->id, "com.webos.app.hdmi2"),
+          "a listed HDMI input unplugged: a tile again, in webOS's place, no rebuild");
+    check(!strcmp(S.apps[S.inputs[0]].title, "TV en direct"), "Live TV's name in another language: taken in place");
+    check(parse_apps(behind, 0) == 1 && S.generation == g && S.ninputs == 3 && S.nitems == 1 && S.apps[ni].icon_tex == (Tex *)1
+          && !strcmp(S.apps[S.inputs[0]].id, "com.webos.app.livetv") && !strcmp(S.apps[S.inputs[1]].id, "com.webos.app.hdmi2")
+          && !strcmp(S.apps[S.inputs[2]].id, "com.webos.app.hdmi2#11#2300"),
+          "plugged in again: a capsule, in the row's order, no rebuild and no picture asked again");
     S.apps[ni].icon_tex = NULL;
     S.zone = ZONE_GRID;
     S.zone = ZONE_INPUTS;
@@ -374,7 +386,7 @@ static void test_inputs_row(void)
     /* the row on: an HDMI input webOS lists, out of the grid, keeps its place in the layout when it's saved */
     reset();
     const char *three = "{\"apps\":["
-        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"input\":true,\"listed\":true},"
+        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"input\":true,\"listed\":true,\"place\":0},"
         "{\"id\":\"a\",\"title\":\"A\"},{\"id\":\"b\",\"title\":\"B\"},{\"id\":\"c\",\"title\":\"C\"}]}";
     parse_layout("{\"order\":[\"a\",\"com.webos.app.hdmi1\",\"b\",\"c\"],\"hidden\":[]}");
     S.inputs_off = 0;

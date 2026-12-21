@@ -231,6 +231,7 @@ typedef struct {
     int removable, deleted; /* it can be deleted from the TV; it was, and the app list hasn't caught up */
     int input, active;      /* Live TV or an input in use: a capsule of the inputs' row (inputs.c); the one in front last */
     int listed;             /* ...that webOS lists as an app to show: a tile while the row is off */
+    int row;                /* ...its place among the inputs (S.apps has a listed one where webOS lists its app) */
     char device[64];        /* ...and what's plugged in ("PS5") */
     Tex *in_name, *in_dev;
     int in_px;              /* ...the size they were made at */

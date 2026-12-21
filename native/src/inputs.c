@@ -18,8 +18,12 @@
 void inputs_rebuild(void)
 {
     S.ninputs = 0;
-    for (int i = 0; i < S.napps && S.ninputs < MAX_INPUTS && !S.inputs_off; i++)
-        if (S.apps[i].input && !is_hidden(S.apps[i].id)) S.inputs[S.ninputs++] = i; /* (one hidden while it was a tile stays hidden) */
+    for (int i = 0; i < S.napps && S.ninputs < MAX_INPUTS && !S.inputs_off; i++) {
+        if (!S.apps[i].input || is_hidden(S.apps[i].id)) continue; /* (one hidden while it was a tile stays hidden) */
+        int k = S.ninputs++;
+        for (; k > 0 && S.apps[S.inputs[k - 1]].row > S.apps[i].row; k--) S.inputs[k] = S.inputs[k - 1];
+        S.inputs[k] = i;
+    }
     if (S.input_index >= S.ninputs) S.input_index = S.ninputs ? S.ninputs - 1 : 0;
     if (S.input_first > S.input_index) S.input_first = S.input_index;
     if (!S.ninputs && S.zone == ZONE_INPUTS) S.zone = ZONE_GRID;
