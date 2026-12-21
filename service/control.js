@@ -53,8 +53,9 @@ const DEFAULT_LAYOUT = [['power', 'large'], ['network', 'wide'], ['screenOff', '
   ['pictureMode', 'wide'], ['eyeComfort', 'wide'], ['inputs', 'small'], ['recents', 'small'], ['accessibility', 'small'],
   ['settings', 'small']].map(([id, size]) => ({ id, size }));
 
-// The devices turned on behind another on a port (a player behind an AV receiver: CEC depth 2 or more in eim's
-// subList), as LG's own list of inputs shows them, each an input of its own: [{ appId, label }]. appId is
+// The devices behind another on a port (a player behind an AV receiver: CEC depth 2 or more in eim's subList), less
+// those the TV says are off (webOS 9 gives no cecPower, so there they're listed too), as LG's own list of inputs
+// shows them, each an input of its own: [{ appId, label }]. appId is
 // "<the port's app>#<CEC uniqueId>#<CEC physical address, in hex>", which inputLaunch() opens.
 function inputsBehind(d) {
   if (!d.hdmiPlugIn || !Array.isArray(d.subList)) return [];
