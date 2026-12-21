@@ -377,7 +377,9 @@ appears in your own SSH command line** — it kills the session. Use:
   the owner. Its window opens under the Control Center: Home Button there `closes` the panel once the service has
   asked (`settings.js`); on the C3 the panel stayed open over it all the same (2026-11-29), so since 0.30.0 Home
   Chooser is asked only once the panel's `closed` event has come, or after 1.2 s without one (`deferHomeChooser()`,
-  `overlay.js`; not yet confirmed on the C3, see Open items). On webOS 4 and
+  `overlay.js`). On the C3 (2026-12-21, 0.30.0 over YouTube, one run) the panel closed 417 ms after OK and Home
+  Chooser was launched at 463 ms; its window took 3.3 s to come (a cold start), only the video on screen until then.
+  Home+ was its choice already, so it said so: its question wasn't seen. On webOS 4 and
   6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it snapshots it and refuses to
   change one that changed since ("keyFilters changed externally"), so Home+'s key filter stays out
   (`ownsKeyFilters()`; Settings and Input then need LG Input Hook).
@@ -577,11 +579,16 @@ appears in your own SSH command line** — it kills the session. Use:
   over an open panel, the service asks that panel (`{again: "input"}`) rather than open a new one, so
   its frames go on.
 - A device behind an AV receiver isn't in eim's `getAllInputStatus` as an entry of its own but in its port's `subList`
-  (`id` "SIMPLINK", CEC `depth` 2 or more, `osdName`, `cecPower`, `uniqueId`, `physicalAddress` as a number), as an
-  LG G4 on webOS 10.3.1 gives it (its owner's reports, issue 126 and PR 125; not seen on the C3). The Control
-  Center lists those turned on after their port, with the id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which
+  (`id` "SIMPLINK", CEC `depth` 2 or more, `osdName`, `uniqueId`, `physicalAddress` as a number; on an
+  LG G4 with webOS 10.3.1 `cecPower` too: its owner's reports, issue 126 and PR 125). The C3 (webOS 9.2.1) gives no
+  `cecPower`, so nothing there says that a device is off. The Control
+  Center lists them after their port, but one whose `cecPower` is "Off" (so on the C3 one that's off is listed too,
+  as in LG's Input picker), with the id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which
   goes through both panels as an app's id does; `inputLaunch()` (`control.js`) makes LG's own launch of it: the
-  port's app with `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`.
+  port's app with `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`. Tried on the C3 on
+  2026-12-21 with a PlayStation 5 behind a soundbar on HDMI 2: listed over YouTube and in Home+, and OK on it switched
+  to it from both, waking it the first time. Its port's row names it too while it's on ("HW-Q990F · PS5", from the
+  HDMI signal's label). Not tried there: OK on a port's own row or on Live TV.
 - In Home+ either key opens the Control Center from the clock (`settings_key()`, `input_key()`, `cc.c`, on the
   service's `controlCenter` and `inputs` events), and closed, the clock has the focus. Below the first row the home
   screen has scrolled the clock away (till 0.31.0 the focus was left on it there: on nothing on screen, Up doing
@@ -632,6 +639,3 @@ appears in your own SSH command line** — it kills the session. Use:
 - Confirm the colour keys on a remote that has them.
 - Whether LG's Input picker comes up after a rebuild as Quick Settings does (the guard closes either; only Quick
   Settings was seen), and whether Home Chooser changes the list at each start-up.
-- The Control Center's Home Button with Home Chooser: confirm on the C3 that the panel is gone when Home Chooser's
-  notice shows. Up to 0.29.0 it stayed open over it; 0.30.0 closes the panel first, then asks Home Chooser
-  (`deferHomeChooser()`, `overlay.js`, tested in `test/overlay.test.js` with a stand-in for the TV).
