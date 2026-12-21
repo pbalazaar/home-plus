@@ -1687,22 +1687,39 @@ function inputEntries(list, last, apps) {
 // for a moment comes back with the next change, which the watch sends as "apps")
 const INPUTS_WAIT_MS = 2000;
 
+// An answer of eim's that came after its wait: kept for the next /api/apps, which takes it without asking eim
+// again (asking again could be slow again, and its answer would ask for the apps again, and so on). The one call
+// still under way is shared, so a request while it waits starts no other.
+let inputsKept = null, inputsAsking = null;
+function askInputs(listed) {
+  if (!inputsAsking) {
+    inputsAsking = control.inputs(listed.catch(() => null))
+      .catch((e) => { log('inputs:', e.message); return null; })
+      .then((v) => { inputsAsking = null; return v && v.answered ? v : null; }); /* (a timeout or a refusal: none) */
+  }
+  return inputsAsking;
+}
+
 async function apiApps() {
   const listed = listApps();
   /* with the inputs' row off (the default), the list is as it was before the row: no inputs, no eim */
   const row = (readConfig().prefs || {}).inputsRow === true;
-  let wait = null, late = false;
-  const asked = row && control.inputs(listed.catch(() => null)).catch((e) => { log('inputs:', e.message); return null; });
-  const inputs = !row ? Promise.resolve(null) : Promise.race([asked, /* (the inputs' status alongside, from the same app list) */
-    new Promise((resolve) => {
-      wait = setTimeout(() => {
-        late = true;
-        log('inputs: no answer from eim in time');
-        resolve(null);
-      }, INPUTS_WAIT_MS);
-    })
-  ]);
-  if (row) asked.then((v) => { if (late && v) emit('apps'); }); /* (eim answered after all: the launcher asks again) */
+  let wait = null, late = false, inputs = Promise.resolve(null);
+  if (row && inputsKept && Date.now() - inputsKept.at < 10000) { inputs = Promise.resolve(inputsKept.v); inputsKept = null; }
+  else if (row) {
+    const asked = askInputs(listed);
+    inputs = Promise.race([asked, /* (the inputs' status alongside, from the same app list) */
+      new Promise((resolve) => {
+        wait = setTimeout(() => {
+          late = true;
+          log('inputs: no answer from eim in time');
+          resolve(null);
+        }, INPUTS_WAIT_MS);
+      })
+    ]);
+    /* eim answered after all: the launcher asks again, and gets this answer; nothing after a timeout or a refusal */
+    asked.then((v) => { if (late && v) { inputsKept = { v, at: Date.now() }; emit('apps'); } });
+  }
   const [r, inp] = await Promise.all([listed, inputs]);
   clearTimeout(wait);
   if (!r || !Array.isArray(r.apps)) throw new Error(`the TV didn't list its apps: ${(r && r.errorText) || 'no answer'}`); /* (not an empty list) */

@@ -66,3 +66,39 @@ test('inputs: with eim silent, the apps don\'t wait for it (the row on)', async 
   assert.ok(Date.now() - at < 5000, `answered in ${Date.now() - at} ms, not after luna's 15 s`);
   assert.deepEqual(r.json.apps.map((a) => a.id), ['netflix'], 'the apps, without the inputs for now');
 });
+
+/* the launcher asks for its apps again on each "apps": count the asks over a while */
+async function asks(svc, ms) {
+  let n = 1, last = await svc.call('GET', '/api/apps');
+  for (const till = Date.now() + ms; Date.now() < till;) {
+    const events = (await svc.call('GET', '/api/events')).json.events;
+    if (events.includes('apps')) { n++; last = await svc.call('GET', '/api/apps'); }
+  }
+  return { n, last };
+}
+
+async function slowEim(t, env) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-inputs-slow-'));
+  fs.writeFileSync(path.join(home, 'apps.txt'), 'netflix|Netflix');
+  const svc = await startService(home, Object.assign({ HOMEPLUS_PREVIEW_LUNA_LOG: path.join(home, 'luna.log') }, env));
+  t.after(() => svc.stop());
+  await svc.call('POST', '/api/prefs', { body: { inputsRow: true } });
+  while (!(await svc.call('GET', '/api/events')).json.events.includes('apps')); /* (turning the row on says it once itself) */
+  return Object.assign(svc, {
+    eim: () => fs.readFileSync(path.join(home, 'luna.log'), 'utf8').split('\n').filter((l) => l.includes('getAllInputStatus') && !l.includes('"subscribe":true')).length
+  });
+}
+
+test('inputs: eim that times out never has the launcher ask again (no loop)', async (t) => {
+  const svc = await slowEim(t, { HOMEPLUS_PREVIEW_LUNA_SILENT: 'getAllInputStatus$', HOMEPLUS_LUNA_TIMEOUT_MS: '3000' });
+  const { n } = await asks(svc, 12000);
+  assert.equal(n, 1, 'a timeout is no answer: no "apps", so one ask');
+});
+
+test('inputs: eim that answers late is kept for the next ask, which doesn\'t ask eim again (no loop)', async (t) => {
+  const svc = await slowEim(t, { HOMEPLUS_PREVIEW_LUNA_SLOW: 'getAllInputStatus$=3000' });
+  const { n, last } = await asks(svc, 12000);
+  assert.equal(n, 2, 'the late answer: one "apps", then no more');
+  assert.equal(svc.eim(), 1, 'eim asked once');
+  assert.ok(last.json.apps.some((a) => a.input), 'the second answer has the inputs, from the kept answer');
+});
