@@ -191,6 +191,7 @@ static void srv_handler(HttpReq *req, void *ctx)
         const char *body = http_req_body(req, &blen);
         cJSON_AddStringToObject(o, "body", body);
         cJSON_AddNumberToObject(o, "body_len", (double)blen);
+        cJSON_AddBoolToObject(o, "large", http_req_body_large(req));
         http_reply_json(req, 200, o);
         cJSON_Delete(o);
         return;
@@ -433,7 +434,7 @@ static void test_http_server(void)
         http_client_resp_free(&resp);
     }
 
-    /* Body cap: 8192 bytes allowed, 8193 bytes rejected with 413 */
+    /* A body of 8192 bytes at most here: a larger one is read to its end, and the handler told so */
     {
         char url[256];
         snprintf(url, sizeof url, "http://127.0.0.1:%d/echo", port);
@@ -449,14 +450,31 @@ static void test_http_server(void)
 
         char *big_buf = malloc(8193);
         memset(big_buf, 'B', 8193);
-        HttpClientReq req = { .method = "POST", .url = url, .body = big_buf, .body_len = 8193, .timeout_ms = 2000 };
-        HttpClientResp resp;
-        int frc = http_fetch(&req, NULL, &resp);
-        CHECK((frc == 0 && resp.status == 413) || frc < 0,
-              "8193 byte body rejected (413 or closed): frc=%d status=%d err=%s", frc, resp.status, resp.error);
-        if (frc == 0) CHECK(resp.status == 413, "expected 413, got %d", resp.status);
-        http_client_resp_free(&resp);
+        rc = http_request_json("POST", url, NULL, 0, big_buf, 8193, 2000, NULL, &jr);
+        CHECK(rc == 0 && jr.status == 200 && jr.json &&
+              cJSON_GetObjectItem(jr.json, "body_len")->valueint == 0 &&
+              cJSON_IsTrue(cJSON_GetObjectItem(jr.json, "large")),
+              "8193 byte body not kept: rc=%d status=%d", rc, jr.status);
+        http_json_resp_free(&jr);
         free(big_buf);
+
+        int fd = tcp_connect_local(port);
+        CHECK(fd >= 0, "tcp_connect large chunked POST");
+        const char *head = "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+        send_all_raw(fd, head, strlen(head));
+        char chunk[5000];
+        memset(chunk, 'C', sizeof chunk);
+        for (int i = 0; i < 2; i++) {
+            send_all_raw(fd, "1388\r\n", 6);
+            send_all_raw(fd, chunk, sizeof chunk);
+            send_all_raw(fd, "\r\n", 2);
+        }
+        send_all_raw(fd, "0\r\n\r\n", 5);
+        char *raw = recv_all_raw(fd, NULL);
+        close(fd);
+        CHECK(raw && strstr(raw, "200 OK") && strstr(raw, "\"body_len\":0") && strstr(raw, "\"large\":true"),
+              "two chunks over the limit not kept: %s", raw ? raw : "");
+        free(raw);
     }
 
     /* Streaming response: HTTP/1.1 chunked AND HTTP/1.0 raw identity (for native/src/net.c) */

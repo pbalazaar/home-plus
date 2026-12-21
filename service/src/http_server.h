@@ -57,9 +57,11 @@ const char *http_req_query(const HttpReq *req);
 char *http_req_query_param(const HttpReq *req, const char *name);
 /* Case-insensitive header lookup. Returns NULL if absent. */
 const char *http_req_header(const HttpReq *req, const char *name);
-/* NUL-terminated request body ("" when empty). out_len may be NULL. */
+/* NUL-terminated request body ("" when empty, or too large). out_len may be NULL. */
 const char *http_req_body(const HttpReq *req, size_t *out_len);
-/* Parses request body as JSON; returns an empty object {} if empty or invalid (matching service.js). */
+/* 1 if the body was over max_body_bytes: it was read to its end, and none of it kept. */
+int http_req_body_large(const HttpReq *req);
+/* Parses request body as JSON; returns an empty object {} if empty, invalid or too large. */
 cJSON *http_req_json(const HttpReq *req);
 /* 1 if the client connection is still open, 0 if disconnected/aborted. */
 int http_req_is_open(const HttpReq *req);

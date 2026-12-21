@@ -83,6 +83,8 @@ struct HttpReq {
     ChunkInState ch_state;
     size_t ch_rem;
     StrBuf body;
+    size_t body_read; /* its bytes so far, kept or not */
+    int body_large;   /* over max_body_bytes: read to its end, and none of it kept */
 
     /* response & hold */
     int headers_sent;
@@ -452,10 +454,7 @@ static int parse_request_headers(HttpReq *req, size_t hdr_end)
     }
 
     if (req->chunked_in && req->has_content_length) return 400;
-    if (!req->chunked_in && req->has_content_length &&
-        req->content_length > req->srv->opts.max_body_bytes) {
-        return 413;
-    }
+    if (!req->chunked_in && req->content_length > req->srv->opts.max_body_bytes) req->body_large = 1;
 
     /* Support Expect: 100-continue for clients like curl */
     const char *expect = http_req_header(req, "Expect");
@@ -470,7 +469,7 @@ static int parse_request_headers(HttpReq *req, size_t hdr_end)
 }
 
 /* Consumes chunked body bytes from read_buf[read_off..len].
- * Returns: 1 = body complete, 0 = need more bytes, >1 = HTTP error status (400/413/500). */
+ * Returns: 1 = body complete, 0 = need more bytes, >1 = HTTP error status (400/500). */
 static int feed_chunked_body(HttpReq *req)
 {
     size_t max_body = req->srv->opts.max_body_bytes;
@@ -499,7 +498,7 @@ static int feed_chunked_body(HttpReq *req)
                 else if (uc >= 'a' && uc <= 'f') d = (size_t)(uc - 'a' + 10);
                 else if (uc >= 'A' && uc <= 'F') d = (size_t)(uc - 'A' + 10);
                 else return 400;
-                if (sz > (SIZE_MAX - d) / 16) return 413;
+                if (sz > (SIZE_MAX - d) / 16) return 400;
                 sz = sz * 16 + d;
                 digits++;
                 c++;
@@ -509,14 +508,17 @@ static int feed_chunked_body(HttpReq *req)
             if (sz == 0) {
                 req->ch_state = CH_TRAILER;
             } else {
-                if (sz > max_body || req->body.len > max_body - sz) return 413;
+                if (sz > max_body || req->body.len > max_body - sz) {
+                    req->body_large = 1;
+                    sb_free(&req->body);
+                }
                 req->ch_rem = sz;
                 req->ch_state = CH_DATA;
             }
         } else if (req->ch_state == CH_DATA) {
             size_t avail = len - req->read_off;
             size_t take = avail < req->ch_rem ? avail : req->ch_rem;
-            if (sb_append(&req->body, buf + req->read_off, take) != 0) return 500;
+            if (!req->body_large && sb_append(&req->body, buf + req->read_off, take) != 0) return 500;
             req->read_off += take;
             req->ch_rem -= take;
             if (req->ch_rem == 0) req->ch_state = CH_DATA_CR;
@@ -640,16 +642,17 @@ static void conn_process_read(HttpReq *req)
             }
         } else {
             size_t avail = req->read_buf.len - req->read_off;
-            size_t need = req->content_length > req->body.len ? req->content_length - req->body.len : 0;
+            size_t need = req->content_length - req->body_read;
             size_t take = avail < need ? avail : need;
             if (take > 0) {
-                if (sb_append(&req->body, req->read_buf.data + req->read_off, take) != 0) {
+                if (!req->body_large && sb_append(&req->body, req->read_buf.data + req->read_off, take) != 0) {
                     send_error_and_close(req, 500, "Out of memory");
                     return;
                 }
                 req->read_off += take;
+                req->body_read += take;
             }
-            if (req->body.len >= req->content_length) {
+            if (req->body_read >= req->content_length) {
                 conn_dispatch(req);
             } else if (req->read_off == req->read_buf.len) {
                 sb_clear(&req->read_buf);
@@ -992,6 +995,11 @@ const char *http_req_body(const HttpReq *req, size_t *out_len)
     }
     if (out_len) *out_len = req->body.len;
     return req->body.data ? req->body.data : "";
+}
+
+int http_req_body_large(const HttpReq *req)
+{
+    return req && req->body_large;
 }
 
 cJSON *http_req_json(const HttpReq *req)
