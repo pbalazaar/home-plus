@@ -25,7 +25,7 @@ that thread only, as JavaScript's was.
 | Loop, workers | `loop.c`, `work.c` | blocking work (a request, DNS, a tree of files, a command) runs on a few worker threads, and its answer is taken up on the loop |
 | Luna bus | `luna_bus.h` | `luna_ls2.c`: libluna-service2, on a thread of its own with GLib's loop. Elsewhere `luna_mock.c`: the preview harness stands in for the bus, over a socket (`HOMEPLUS_LUNA_MOCK`) |
 | HTTP | `http_server.c`, `http_client.c` | the API on 127.0.0.1:47823 and the phone's page; requests out, HTTPS with OpenSSL 3 linked in (the TVs' own differ by webOS) and the certificates in `cacert.pem` |
-| Features | a file for each of the old ones (`tmdb.c` for `tmdb.js`, ...); `service.js` itself is `apps.c`, `images.c`, `home.c`, `events.c`, `speech.c`, `stremio.c`, `api.c` and `main.c` | |
+| Features | a file for each of the old ones (`tmdb.c` for `tmdb.js`, ...); `service.js` itself is `apps.c`, `images.c`, `home.c`, `events.c`, `speech.c`, `stremio.c`, `shelf.c`, `open.c`, `prefs.c`, and what puts them together: `parts.c`, `api.c`, `methods.c` and `main.c` | |
 
 `services.json` says `"engine": "native"`; Homebrew Channel's `elevate-service` makes it root as it did the Node one
 (PicCap and Home Chooser are services of this kind). Default Home's recovery guard is the same program started with
@@ -55,19 +55,32 @@ What JavaScript gave for free, each file keeps by hand:
 
 - `make -C service test` and `make -C service sanitize`: a test program for each module, the second under ASan and UBSan.
 - The tests in `test/` that start the service and talk to it over HTTP run on the C program unchanged: they are the
-  old service's own tests. Those that loaded a JavaScript module have a C test each, checked one by one before the
-  JavaScript goes.
+  old service's own tests. Those that loaded a JavaScript module are in `service/test/` now: each old one was looked
+  for there, and what a C test didn't check yet was added, before the JavaScript went.
 - The old service (from git) and the new one side by side on the same stand-in webOS, asked the same things, their
   answers compared.
 - The texts `tools/locales.mjs` collects from the C are the ones it collected from the JavaScript.
 - The package: 32-bit ARM, only libraries the TV has, `webosbrew-ipk-verify` over every firmware from webOS 5.
+- The program for the TV, from the package, on webOS's own `ls-hubd` (the toolchain has it, and `luna-send`) in a
+  container, both emulated: the hub starts it when it's asked for, it answers whom it should and refuses the others,
+  follows a subscription, comes back after a crash, and is started again after it was stopped. That's how a buffer
+  too small for `realpath()` was found, which only the TV's build checked, and stopped at.
 
-No test here reaches the TV's real bus. What only the TV can say is at the end of this file.
+What only the TV can say is at the end of this file.
 
 ## Differences meant
 
 - `--default-home-guard` runs our own program, not a copied script on the TV's Node.
 - The service's package has no `package.json`: the version is compiled in, from `native/appinfo.json`.
+- A crash starts the service again, with its last words in the log before (`crash.c`). Three in a row, and it's left
+  to webOS, which starts it when something asks for it.
+- One HTTP client for everything, so every request has the same `User-Agent` and `Accept`, and none is sent twice:
+  Node's client asked again when a connection it had kept open turned out to be closed; ours keeps none open.
+- An address is refused, where Node made something of it, when its host has letters outside ASCII (Node wrote those
+  in punycode) or `%` codes, when its port is 0, or when it's longer than 8 KB.
+- A request body of `null` counts as an empty one (`POST /api/close` answered it with a 500).
+- A `\u0000` in a text ends it there.
+- A small message goes out at once on every connection. Node's could wait 40 ms behind the one before it.
 
 ## For the TV
 

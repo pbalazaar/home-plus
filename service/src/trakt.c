@@ -1,7 +1,6 @@
 /* Home+ native service: Trakt.tv device sign-in and Continue Watching playback. */
 #include "trakt.h"
 
-#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +8,7 @@
 #include <string.h>
 
 #include "http_client.h"
+#include "js.h"
 #include "util.h"
 
 #define DEFAULT_TRAKT_API "https://api.trakt.tv"
@@ -82,19 +82,6 @@ static void trakt_api_url(const char *path, char *out, size_t cap)
     char base[512];
     env_base("HOMEPLUS_TRAKT_API", DEFAULT_TRAKT_API, base, sizeof base);
     snprintf(out, cap, "%s%s", base, path ? path : "");
-}
-
-static void trim_copy(const char *src, char *out, size_t cap)
-{
-    if (!out || cap == 0) return;
-    out[0] = '\0';
-    if (!src) return;
-    while (*src && isspace((unsigned char)*src)) src++;
-    size_t n = strlen(src);
-    while (n > 0 && isspace((unsigned char)src[n - 1])) n--;
-    if (n >= cap) n = cap - 1;
-    memcpy(out, src, n);
-    out[n] = '\0';
 }
 
 static void job_link(Trakt *t, TraktJob *j)
@@ -266,19 +253,18 @@ int trakt_is_connected(Trakt *t)
 
 cJSON *trakt_setup(Trakt *t, const char *client_id, const char *client_secret)
 {
-    char cid[256], sec[256];
-    trim_copy(client_id, cid, sizeof cid);
-    trim_copy(client_secret, sec, sizeof sec);
-
+    char *cid = js_trimmed(client_id), *sec = js_trimmed(client_secret);
     cJSON *cfg = config_read();
-    if (cfg) {
+    if (cfg && cid && sec) {
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "traktClientId");
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "traktClientSecret");
         cJSON_AddStringToObject(cfg, "traktClientId", cid);
         cJSON_AddStringToObject(cfg, "traktClientSecret", sec);
         config_write(cfg);
-        cJSON_Delete(cfg);
     }
+    cJSON_Delete(cfg);
+    free(cid);
+    free(sec);
     return trakt_status_json(t);
 }
 
