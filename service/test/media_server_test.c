@@ -273,12 +273,6 @@ static void test_url_and_auth_helpers(void)
              "MediaBrowser Client=\"Home+\", Device=\"LG TV\", DeviceId=\"%s\", Version=\"test\", Token=\"tok123\"", d1);
     CHECK(strcmp(ah, expected) == 0, "auth tok='%s'", ah);
 
-    /* media_uri_component matches JS encodeURIComponent */
-    char *enc = media_uri_component("/library/metadata/100/art?a=1&b=!'()*~_-.");
-    CHECK(strcmp(enc, "%2Flibrary%2Fmetadata%2F100%2Fart%3Fa%3D1%26b%3D!'()*~_-.") == 0,
-          "uri_component='%s'", enc);
-    free(enc);
-
     media_server_free(ms);
     cJSON_Delete(st.cfg);
     work_pool_free(work);

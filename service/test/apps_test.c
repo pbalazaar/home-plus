@@ -35,6 +35,9 @@ typedef struct {
     char last_remove_uri[128];
     char last_remove_params[256];
     int remove_fail;
+    int running_waits; /* /running isn't answered until answer_running() */
+    LunaCallCb running_cb;
+    void *running_ctx;
 } MockAppsBus;
 
 static uint64_t next_cid = 1;
@@ -51,7 +54,10 @@ static LunaCallId mock_call(const char *uri, const char *params_json, int timeou
         return id;
     }
     if (strcmp(uri, LUNA_APPMGR "/running") == 0) {
-        if (cb) cb(b->running_resp, ctx);
+        if (b->running_waits) {
+            b->running_cb = cb;
+            b->running_ctx = ctx;
+        } else if (cb) cb(b->running_resp, ctx);
         return id;
     }
     if (strcmp(uri, LUNA_APPMGR "/closeByAppId") == 0) {
@@ -86,11 +92,13 @@ typedef struct {
     int err;
     cJSON *res;
     char err_msg[256];
+    int calls;
 } JsonCap;
 
 static void cap_json_cb(int err, const cJSON *result, const LangProblem *prob, void *ctx)
 {
     JsonCap *c = ctx;
+    c->calls++;
     c->done = 1;
     c->err = err;
     c->res = result ? cJSON_Duplicate(result, 1) : NULL;
@@ -401,10 +409,110 @@ static void test_apps_all(void)
     rm_rf(dir);
 }
 
+static cJSON *app_of(const char *id, const char *folder, const char *icon)
+{
+    cJSON *a = cJSON_CreateObject();
+    cJSON_AddStringToObject(a, "id", id);
+    cJSON_AddStringToObject(a, "title", id);
+    cJSON_AddStringToObject(a, "folderPath", folder);
+    cJSON_AddStringToObject(a, "icon", icon);
+    cJSON_AddBoolToObject(a, "removable", 1);
+    return a;
+}
+
+static const char *found_file;
+static void on_found(const char *file, void *ctx)
+{
+    (void)ctx;
+    free((char *)found_file);
+    found_file = file ? strdup(file) : NULL;
+}
+
+static void test_apps_more(void)
+{
+    puts("apps: an app list that fails, the order of recents, icons at the edges");
+    char dir_tmpl[] = "/tmp/homeplus-apps2-XXXXXX";
+    char *dir = mkdtemp(dir_tmpl);
+    CHECK(dir != NULL, "mkdtemp");
+    if (!dir) return;
+    char app_dir[256], file[300], recents_file[256];
+    snprintf(app_dir, sizeof app_dir, "%s/app", dir);
+    snprintf(recents_file, sizeof recents_file, "%s/recents.json", dir);
+    mkdir_p(app_dir, 0755);
+    snprintf(file, sizeof file, "%s/.png", app_dir);        write_file_atomic(file, "DOT", 3, 0644);
+    snprintf(file, sizeof file, "%s/b_icon.png", app_dir);  write_file_atomic(file, "B", 1, 0644);
+    snprintf(file, sizeof file, "%s/a_icon.png", app_dir);  write_file_atomic(file, "A", 1, 0644);
+    char in_root[300];
+    snprintf(in_root, sizeof in_root, "%s/b_icon.png", app_dir);
+
+    cJSON *list = cJSON_CreateObject();
+    cJSON *arr = cJSON_AddArrayToObject(list, "apps");
+    cJSON_AddItemToArray(arr, app_of("guess.app", app_dir, ".png")); /* (a name, not a .png file) */
+    cJSON_AddItemToArray(arr, app_of("root.app", "/", in_root));
+    cJSON *sys = app_of("sys.app", app_dir, "none.png");
+    cJSON_AddObjectToObject(sys, "systemApp");
+    cJSON_AddItemToArray(arr, sys);
+
+    cJSON *fails = cJSON_Parse("{\"returnValue\":false,\"errorText\":\"busy\"}");
+    cJSON *runs = cJSON_Parse("{\"returnValue\":true,\"running\":[]}");
+
+    Loop *loop = loop_new();
+    MockAppsBus bus = { .list_apps_resp = fails, .running_resp = runs, .running_waits = 1 };
+    LunaTestHooks hooks = { .call = mock_call, .hook_ctx = &bus };
+    luna_set_test_hooks(&hooks);
+    Apps *apps = apps_new(loop, recents_file);
+
+    /* the list's failure is the answer at once, and the answer once */
+    JsonCap cap = { 0 };
+    apps_running(apps, cap_json_cb, &cap);
+    CHECK(cap.done && cap.err == -1 && strcmp(cap.err_msg, "the TV didn't list its apps: busy") == 0,
+          "answered before /running: %s", cap.err_msg);
+    CHECK(bus.running_cb != NULL, "/running asked");
+    if (bus.running_cb) bus.running_cb(runs, bus.running_ctx);
+    CHECK(cap.calls == 1, "answered once (got %d)", cap.calls);
+    cap_free(&cap);
+
+    bus.list_apps_resp = list;
+    bus.running_waits = 0;
+    apps_list(apps, cap_json_cb, &cap);
+    const cJSON *it = NULL;
+    cJSON_ArrayForEach(it, cap.res) {
+        if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(it, "id")), "sys.app"))
+            CHECK(cJSON_IsFalse(cJSON_GetObjectItem(it, "removable")), "a systemApp of any truthy kind stays");
+    }
+    cap_free(&cap);
+
+    apps_image_file(apps, APPS_IMG_ICON, "guess.app", on_found, NULL);
+    CHECK(found_file && strstr(found_file, "/a_icon.png"), "the first by name of the likely ones: %s", found_file ? found_file : "-");
+    apps_image_file(apps, APPS_IMG_ICON, "root.app", on_found, NULL);
+    CHECK(!found_file, "nothing is inside an app at /: %s", found_file ? found_file : "-");
+
+    apps_note_foreground(apps, "b.app");
+    apps_note_foreground(apps, "a.app");
+    apps_note_foreground(apps, "c.app");
+    apps_note_foreground(apps, "b.app");
+    apps_forget_recent(apps, "a.app");
+    char *saved = tmp_read(recents_file, 4096, NULL);
+    const char *b = saved ? strstr(saved, "b.app") : NULL, *c = saved ? strstr(saved, "c.app") : NULL;
+    CHECK(b && c && b < c && !strstr(saved, "a.app"), "kept in the order first seen: %s", saved ? saved : "");
+    free(saved);
+
+    apps_free(apps);
+    luna_set_test_hooks(NULL);
+    loop_free(loop);
+    cJSON_Delete(list);
+    cJSON_Delete(fails);
+    cJSON_Delete(runs);
+    free((char *)found_file);
+    found_file = NULL;
+    rm_rf(dir);
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
     test_apps_all();
+    test_apps_more();
     printf(failures ? "apps_test: %d failed\n" : "apps_test: all passed\n", failures);
     return failures ? 1 : 0;
 }

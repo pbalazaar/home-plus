@@ -1,5 +1,4 @@
-/* Home+ native service: YouTube subscriptions Top Shelf + Google TV device OAuth.
- * 100% parity with service/youtube.js. */
+/* Home+ native service: YouTube subscriptions Top Shelf + Google TV device OAuth (service/youtube.js). */
 #ifndef HOMEPLUS_SVC_YOUTUBE_H
 #define HOMEPLUS_SVC_YOUTUBE_H
 
@@ -55,7 +54,7 @@ cJSON *youtube_disconnect(YouTube *yt);
 /* Returns YouTube's Top Shelf {"kind":"subscriptions","provider":"","items":[...]} or NULL via cb. */
 void youtube_featured(YouTube *yt, const char *app_id, YouTubeJsonCb cb, void *ctx);
 
-/* Pure helpers (100% parity with service/youtube.js exports). */
+/* Pure helpers. The char * ones are the caller's to free. */
 int yt_duration(const char *iso);
 char *yt_fit(const char *text, size_t max_bytes);
 char *yt_blurb(const char *description);

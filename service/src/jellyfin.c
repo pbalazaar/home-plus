@@ -1,5 +1,6 @@
 /* Home+ native service: Jellyfin Quick Connect, Continue Watching, and PlayNow. See jellyfin.h. */
 #include "jellyfin.h"
+#include "js.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -68,30 +69,6 @@ static void jf_unref(Jellyfin *jf)
     jf->refs--;
     if (jf->refs > 0) return;
     free(jf);
-}
-
-static const char *json_str(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return "";
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return (cJSON_IsString(it) && it->valuestring) ? it->valuestring : "";
-}
-
-static int64_t json_i64(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return 0;
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return cJSON_IsNumber(it) ? (int64_t)it->valuedouble : 0;
-}
-
-static int json_truthy(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return 0;
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    if (!it || cJSON_IsNull(it) || cJSON_IsFalse(it)) return 0;
-    if (cJSON_IsNumber(it)) return it->valuedouble != 0.0;
-    if (cJSON_IsString(it)) return it->valuestring && it->valuestring[0];
-    return 1;
 }
 
 static void on_jf_forgotten(void *ctx)
@@ -292,10 +269,10 @@ static void on_qc_finish_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         free(pc);
         return;
     }
-    const char *tok = json_str(resp->json, "AccessToken");
+    const char *tok = js_str(resp->json, "AccessToken");
     const cJSON *user = cJSON_GetObjectItemCaseSensitive(resp->json, "User");
     if (resp->status != 200 || !resp->json || !tok[0] || strlen(tok) >= sizeof(((MediaAccount *)0)->token) ||
-        strlen(json_str(user, "Id")) >= sizeof(((MediaAccount *)0)->user_id)) { /* (one cut short is no sign-in) */
+        strlen(js_str(user, "Id")) >= sizeof(((MediaAccount *)0)->user_id)) { /* (one cut short is no sign-in) */
         media_server_log(jf->server, "jellyfin: poll error sign-in failed (%d)", resp->status);
         qc_schedule_poll(jf);
         jf_unref(jf);
@@ -308,8 +285,8 @@ static void on_qc_finish_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     acct.valid = 1;
     snprintf(acct.url, sizeof acct.url, "%s", pc->url);
     snprintf(acct.name, sizeof acct.name, "%s", pc->name);
-    snprintf(acct.user_id, sizeof acct.user_id, "%s", json_str(user, "Id"));
-    snprintf(acct.user, sizeof acct.user, "%s", json_str(user, "Name"));
+    snprintf(acct.user_id, sizeof acct.user_id, "%s", js_str(user, "Id"));
+    snprintf(acct.user, sizeof acct.user, "%s", js_str(user, "Name"));
     snprintf(acct.token, sizeof acct.token, "%s", tok);
 
     media_server_remember(jf->server, &acct);
@@ -338,7 +315,7 @@ static void on_qc_connect_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         free(pc);
         return;
     }
-    if (resp->status == 200 && resp->json && json_truthy(resp->json, "Authenticated")) {
+    if (resp->status == 200 && resp->json && js_yes(js_get(resp->json, "Authenticated"))) {
         char url[1280];
         snprintf(url, sizeof url, "%s/Users/AuthenticateWithQuickConnect", pc->url);
         char auth_val[512];
@@ -407,7 +384,7 @@ static void on_qc_poll_timer(Loop *loop, void *ctx)
     snprintf(pc->name, sizeof pc->name, "%s", jf->pending.name);
     snprintf(pc->secret, sizeof pc->secret, "%s", jf->pending.secret);
 
-    char *enc = media_uri_component(pc->secret);
+    char *enc = url_encode(pc->secret);
     if (!enc) {
         jf_unref(jf);
         free(pc);
@@ -478,9 +455,9 @@ static void on_initiate_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         start_link_free(sc);
         return;
     }
-    const char *secret = json_str(resp->json, "Secret");
+    const char *secret = js_str(resp->json, "Secret");
     if (resp->status != 200 || !resp->json || !secret[0] || strlen(secret) >= sizeof jf->pending.secret ||
-        strlen(json_str(resp->json, "Code")) >= sizeof jf->pending.code) {
+        strlen(js_str(resp->json, "Code")) >= sizeof jf->pending.code) {
         char *msg = lang_fmt_dup(tr("%s didn't start Quick Connect (%d)."), sc->name, resp->status);
         snprintf(jf->error, sizeof jf->error, "%s", msg ? msg : "");
         free(msg);
@@ -491,7 +468,7 @@ static void on_initiate_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 
     memset(&jf->pending, 0, sizeof jf->pending);
     jf->pending.active = 1;
-    snprintf(jf->pending.code, sizeof jf->pending.code, "%s", json_str(resp->json, "Code"));
+    snprintf(jf->pending.code, sizeof jf->pending.code, "%s", js_str(resp->json, "Code"));
     snprintf(jf->pending.secret, sizeof jf->pending.secret, "%s", secret);
     snprintf(jf->pending.url, sizeof jf->pending.url, "%s", sc->url);
     snprintf(jf->pending.name, sizeof jf->pending.name, "%s", sc->name);
@@ -569,7 +546,7 @@ int jellyfin_start_link(Jellyfin *jf, JellyfinStatusCb cb, void *ctx)
     sc->user_ctx = ctx;
 
     cJSON *st = media_server_status(jf->server);
-    const char *given = json_str(st, "serverUrl");
+    const char *given = js_str(st, "serverUrl");
     if (given[0]) {
         snprintf(sc->url, sizeof sc->url, "%s", given);
         snprintf(sc->name, sizeof sc->name, "Jellyfin");
@@ -637,9 +614,9 @@ static int contains_word_ci(const char *haystack, const char *needle, int whole_
 static int is_tv_session(const cJSON *s, const char *my_dev_id)
 {
     if (!s || !cJSON_IsObject(s)) return 0;
-    if (strcmp(json_str(s, "DeviceId"), my_dev_id) == 0) return 0;
-    const char *dev = json_str(s, "DeviceName");
-    const char *client = json_str(s, "Client");
+    if (strcmp(js_str(s, "DeviceId"), my_dev_id) == 0) return 0;
+    const char *dev = js_str(s, "DeviceName");
+    const char *client = js_str(s, "Client");
     size_t tv_len = strlen(TV_DEVICE);
     if (strncmp(dev, TV_DEVICE, tv_len) == 0) return 1;
     if (contains_word_ci(dev, "webos", 1)) return 1;
@@ -654,8 +631,8 @@ static const cJSON *find_my_session(const cJSON *list, const char *my_dev_id,
     if (!list || !cJSON_IsArray(list)) return NULL;
     const cJSON *s = NULL;
     cJSON_ArrayForEach(s, list) {
-        if (cJSON_IsObject(s) && strcmp(json_str(s, "DeviceId"), my_dev_id) == 0) {
-            normalize_endpoint(json_str(s, "RemoteEndPoint"), mine_ep, mine_cap);
+        if (cJSON_IsObject(s) && strcmp(js_str(s, "DeviceId"), my_dev_id) == 0) {
+            normalize_endpoint(js_str(s, "RemoteEndPoint"), mine_ep, mine_cap);
             return s;
         }
     }
@@ -677,14 +654,14 @@ static void describe_sessions(const cJSON *list, const char *my_dev_id,
         const cJSON *s = NULL;
         cJSON_ArrayForEach(s, list) {
             if (!cJSON_IsObject(s)) continue;
-            if (strcmp(json_str(s, "DeviceId"), my_dev_id) == 0) continue;
+            if (strcmp(js_str(s, "DeviceId"), my_dev_id) == 0) continue;
             if (shown >= 6) break;
             if (shown > 0) sb_puts(&sb, ", ");
-            const char *cl = json_str(s, "Client");
-            const char *dn = json_str(s, "DeviceName");
+            const char *cl = js_str(s, "Client");
+            const char *dn = js_str(s, "DeviceName");
             char ep[128];
-            normalize_endpoint(json_str(s, "RemoteEndPoint"), ep, sizeof ep);
-            int remote = json_truthy(s, "SupportsRemoteControl");
+            normalize_endpoint(js_str(s, "RemoteEndPoint"), ep, sizeof ep);
+            int remote = js_yes(js_get(s, "SupportsRemoteControl"));
             int same = (mine[0] && strcmp(ep, mine) == 0);
             sb_printf(&sb, "%s/%s(remote=%s,same=%s)",
                       cl[0] ? cl : "?",
@@ -872,11 +849,11 @@ static void play_on_confirm_resp(Loop *loop, const HttpJsonResp *resp, int signe
         cJSON_ArrayForEach(s, resp->json) {
             if (!is_tv_session(s, pr->my_dev_id)) continue;
             char ep[128];
-            normalize_endpoint(json_str(s, "RemoteEndPoint"), ep, sizeof ep);
+            normalize_endpoint(js_str(s, "RemoteEndPoint"), ep, sizeof ep);
             if (strcmp(ep, mine) != 0) continue;
             const cJSON *np = cJSON_GetObjectItemCaseSensitive(s, "NowPlayingItem");
-            if (cJSON_IsObject(np) && strcmp(json_str(np, "Id"), pr->item_id) == 0) {
-                play_say(pr, "playing on %s %s", json_str(s, "Client"), json_str(s, "Id"));
+            if (cJSON_IsObject(np) && strcmp(js_str(np, "Id"), pr->item_id) == 0) {
+                play_say(pr, "playing on %s %s", js_str(s, "Client"), js_str(s, "Id"));
                 play_finish(loop, pr, 1);
                 return;
             }
@@ -924,8 +901,8 @@ static void play_send_playnow(Loop *loop, PlayRun *pr)
     play_say(pr, "PlayNow from %lld to %s %s",
              (long long)ticks, pr->session_client, pr->session_id);
 
-    char *enc_sid = media_uri_component(pr->session_id);
-    char *enc_iid = media_uri_component(pr->item_id);
+    char *enc_sid = url_encode(pr->session_id);
+    char *enc_iid = url_encode(pr->item_id);
     if (!enc_sid || !enc_iid) {
         free(enc_sid);
         free(enc_iid);
@@ -1002,9 +979,9 @@ static void play_on_sessions_resp(Loop *loop, const HttpJsonResp *resp, int sign
         const cJSON *s = NULL;
         cJSON_ArrayForEach(s, resp->json) {
             if (!is_tv_session(s, pr->my_dev_id)) continue;
-            if (!json_truthy(s, "SupportsRemoteControl")) continue;
+            if (!js_yes(js_get(s, "SupportsRemoteControl"))) continue;
             char ep[128];
-            normalize_endpoint(json_str(s, "RemoteEndPoint"), ep, sizeof ep);
+            normalize_endpoint(js_str(s, "RemoteEndPoint"), ep, sizeof ep);
             if (strcmp(ep, mine) != 0) continue;
             matched = s;
             open_count++;
@@ -1012,8 +989,8 @@ static void play_on_sessions_resp(Loop *loop, const HttpJsonResp *resp, int sign
     }
 
     if (open_count == 1 && matched) {
-        snprintf(pr->session_id, sizeof pr->session_id, "%s", json_str(matched, "Id"));
-        snprintf(pr->session_client, sizeof pr->session_client, "%s", json_str(matched, "Client"));
+        snprintf(pr->session_id, sizeof pr->session_id, "%s", js_str(matched, "Id"));
+        snprintf(pr->session_client, sizeof pr->session_client, "%s", js_str(matched, "Client"));
         play_send_playnow(loop, pr);
         return;
     }
@@ -1056,7 +1033,7 @@ static void play_on_items(Loop *loop, cJSON *items, const char *err, void *ctx)
     if (items && cJSON_IsArray(items)) {
         const cJSON *el = NULL;
         cJSON_ArrayForEach(el, items) {
-            if (strcmp(json_str(el, "id"), pr->item_id) == 0) {
+            if (strcmp(js_str(el, "id"), pr->item_id) == 0) {
                 found = el;
                 break;
             }
@@ -1068,7 +1045,7 @@ static void play_on_items(Loop *loop, cJSON *items, const char *err, void *ctx)
         play_finish(loop, pr, 0);
         return;
     }
-    pr->position_ticks = json_i64(found, "positionTicks");
+    pr->position_ticks = js_int(found, "positionTicks");
     cJSON_Delete(items);
 
     pr->session_end = monotonic_ms() + pr->session_ms;

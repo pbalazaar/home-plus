@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -120,273 +121,43 @@ char *sb_take(StrBuf *sb)
     return out;
 }
 
-/* ------------------------------------------------------------------ URL */
+/* ------------------------------------------------------------------ text */
 
-static int copy_lower(char *dst, size_t cap, const char *src, size_t len)
+int contains_ci(const char *s, const char *part)
 {
-    if (len >= cap) return -1;
-    for (size_t i = 0; i < len; i++) dst[i] = (char)tolower((unsigned char)src[i]);
-    dst[len] = '\0';
+    size_t n = part ? strlen(part) : 0;
+    if (!s || !n) return 0;
+    for (; *s; s++) {
+        if (strncasecmp(s, part, n) == 0) return 1;
+    }
     return 0;
 }
 
-int url_parse(const char *url, ParsedUrl *out)
+int ends_with(const char *s, const char *end)
 {
-    if (!url || !out) return -1;
-    memset(out, 0, sizeof *out);
+    size_t n = strlen(s), m = strlen(end);
+    return m <= n && memcmp(s + n - m, end, m) == 0;
+}
 
-    const char *sep = strstr(url, "://");
-    if (!sep || sep == url) return -1;
-    size_t slen = (size_t)(sep - url);
-    if (!isalpha((unsigned char)url[0])) return -1;
-    for (size_t i = 1; i < slen; i++) {
-        unsigned char c = (unsigned char)url[i];
-        if (!isalnum(c) && c != '+' && c != '-' && c != '.') return -1;
+int has_token_ci(const char *list, const char *token)
+{
+    size_t n = strlen(token);
+    for (const char *p = list ? list : ""; *p; ) {
+        p += strspn(p, " \t,");
+        size_t len = strcspn(p, ","), used = len;
+        while (len && (p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+        if (len == n && strncasecmp(p, token, n) == 0) return n > 0;
+        p += used;
     }
-    if (copy_lower(out->scheme, sizeof out->scheme, url, slen) < 0) return -1;
-
-    const char *p = sep + 3;
-    /* End of authority: '/', '?', '#', or NUL */
-    const char *auth_end = p;
-    while (*auth_end && *auth_end != '/' && *auth_end != '?' && *auth_end != '#') auth_end++;
-
-    /* Optional userinfo before last '@' in authority */
-    const char *at = NULL;
-    for (const char *q = p; q < auth_end; q++) {
-        if (*q == '@') at = q;
-    }
-    const char *host_start = p;
-    if (at) {
-        size_t ulen = (size_t)(at - p);
-        if (ulen >= sizeof out->userinfo) return -1;
-        memcpy(out->userinfo, p, ulen);
-        out->userinfo[ulen] = '\0';
-        host_start = at + 1;
-    }
-    if (host_start >= auth_end) return -1;
-
-    const char *host_end = auth_end;
-    const char *port_start = NULL;
-    if (*host_start == '[') {
-        const char *rb = memchr(host_start, ']', (size_t)(auth_end - host_start));
-        if (!rb) return -1;
-        host_start++;
-        host_end = rb;
-        if (rb + 1 < auth_end) {
-            if (rb[1] != ':') return -1;
-            port_start = rb + 2;
-        }
-    } else {
-        const char *colon = memchr(host_start, ':', (size_t)(auth_end - host_start));
-        if (colon) {
-            host_end = colon;
-            port_start = colon + 1;
-        }
-    }
-    if (host_end <= host_start) return -1;
-    for (const char *q = host_start; q < host_end; q++) {
-        if (isspace((unsigned char)*q)) return -1;
-    }
-    if (copy_lower(out->host, sizeof out->host, host_start, (size_t)(host_end - host_start)) < 0) return -1;
-
-    if (port_start && port_start < auth_end) {
-        int port = 0;
-        for (const char *q = port_start; q < auth_end; q++) {
-            if (!isdigit((unsigned char)*q)) return -1;
-            port = port * 10 + (*q - '0');
-            if (port > 65535) return -1;
-        }
-        if (port <= 0) return -1;
-        out->port = port;
-    }
-
-    /* Path & query (drop #fragment) */
-    const char *hash = strchr(auth_end, '#');
-    const char *end = hash ? hash : auth_end + strlen(auth_end);
-    const char *qmark = memchr(auth_end, '?', (size_t)(end - auth_end));
-    const char *path_end = qmark ? qmark : end;
-
-    if (path_end == auth_end) {
-        snprintf(out->path, sizeof out->path, "/");
-    } else {
-        size_t plen = (size_t)(path_end - auth_end);
-        if (plen >= sizeof out->path) return -1;
-        memcpy(out->path, auth_end, plen);
-        out->path[plen] = '\0';
-    }
-    if (qmark) {
-        size_t qlen = (size_t)(end - (qmark + 1));
-        if (qlen >= sizeof out->query) return -1;
-        memcpy(out->query, qmark + 1, qlen);
-        out->query[qlen] = '\0';
-    }
-
-    int rn = out->query[0]
-        ? snprintf(out->raw_path, sizeof out->raw_path, "%s?%s", out->path, out->query)
-        : snprintf(out->raw_path, sizeof out->raw_path, "%s", out->path);
-    if (rn < 0 || (size_t)rn >= sizeof out->raw_path) return -1;
     return 0;
 }
 
-int url_effective_port(const ParsedUrl *u)
+int is_word_or_dash(char c)
 {
-    if (!u) return 0;
-    if (u->port > 0) return u->port;
-    if (!strcmp(u->scheme, "https") || !strcmp(u->scheme, "wss")) return 443;
-    if (!strcmp(u->scheme, "http") || !strcmp(u->scheme, "ws")) return 80;
-    return 0;
+    return isalnum((unsigned char)c) || c == '_' || c == '-';
 }
 
-static void normalize_dot_segments(const char *in, char *out, size_t cap)
-{
-    /* RFC 3986 remove_dot_segments for root-anchored path */
-    const char *segs[128];
-    size_t slens[128];
-    int nseg = 0;
-    int trailing_slash = 0;
-    const char *p = in;
-    if (*p == '/') p++;
-    while (*p) {
-        const char *s = p;
-        while (*p && *p != '/') p++;
-        size_t len = (size_t)(p - s);
-        trailing_slash = (*p == '/');
-        if (*p == '/') p++;
-        if (len == 0 || (len == 1 && s[0] == '.')) {
-            if (!*p) trailing_slash = 1;
-            continue;
-        }
-        if (len == 2 && s[0] == '.' && s[1] == '.') {
-            if (nseg > 0) nseg--;
-            if (!*p) trailing_slash = 1;
-            continue;
-        }
-        if (nseg < 128) {
-            segs[nseg] = s;
-            slens[nseg] = len;
-            nseg++;
-        }
-    }
-    size_t pos = 0;
-    if (nseg == 0) {
-        if (cap >= 2) { out[0] = '/'; out[1] = '\0'; }
-        else if (cap) out[0] = '\0';
-        return;
-    }
-    for (int i = 0; i < nseg; i++) {
-        if (pos + 1 + slens[i] >= cap) break;
-        out[pos++] = '/';
-        memcpy(out + pos, segs[i], slens[i]);
-        pos += slens[i];
-    }
-    if (trailing_slash && pos + 1 < cap) out[pos++] = '/';
-    out[pos] = '\0';
-}
-
-static int format_origin(const ParsedUrl *b, char *out, size_t cap)
-{
-    int ipv6 = strchr(b->host, ':') != NULL;
-    char port_s[16] = "";
-    if (b->port > 0) snprintf(port_s, sizeof port_s, ":%d", b->port);
-    int n = snprintf(out, cap, "%s://%s%s%s%s%s%s",
-                     b->scheme,
-                     b->userinfo[0] ? b->userinfo : "",
-                     b->userinfo[0] ? "@" : "",
-                     ipv6 ? "[" : "", b->host, ipv6 ? "]" : "",
-                     port_s);
-    return (n < 0 || (size_t)n >= cap) ? -1 : 0;
-}
-
-int url_resolve(const char *base, const char *ref, char *out, size_t cap)
-{
-    if (!ref || !out || !cap) return -1;
-    /* Strip #fragment from ref */
-    const char *hash = strchr(ref, '#');
-    size_t rlen = hash ? (size_t)(hash - ref) : strlen(ref);
-    char clean[4096];
-    if (rlen >= sizeof clean) return -1;
-    memcpy(clean, ref, rlen);
-    clean[rlen] = '\0';
-
-    /* Absolute URL with scheme? */
-    ParsedUrl tmp;
-    if (url_parse(clean, &tmp) == 0) {
-        int n = snprintf(out, cap, "%s", clean);
-        return (n < 0 || (size_t)n >= cap) ? -1 : 0;
-    }
-    if (!base) return -1;
-    if (isalpha((unsigned char)clean[0])) { /* one with a scheme that can't be read is no path of base's */
-        size_t i = 1;
-        while (isalnum((unsigned char)clean[i]) || (clean[i] && strchr("+-.", clean[i]))) i++;
-        if (clean[i] == ':') return -1;
-    }
-
-    ParsedUrl b;
-    if (url_parse(base, &b) < 0) return -1;
-
-    if (clean[0] == '/' && clean[1] == '/') {
-        int n = snprintf(out, cap, "%s:%s", b.scheme, clean);
-        return (n < 0 || (size_t)n >= cap) ? -1 : 0;
-    }
-
-    char origin[512];
-    if (format_origin(&b, origin, sizeof origin) < 0) return -1;
-
-    if (clean[0] == '\0') {
-        int n = snprintf(out, cap, "%s%s", origin, b.raw_path);
-        return (n < 0 || (size_t)n >= cap) ? -1 : 0;
-    }
-    if (clean[0] == '?') {
-        int n = snprintf(out, cap, "%s%s%s", origin, b.path, clean);
-        return (n < 0 || (size_t)n >= cap) ? -1 : 0;
-    }
-
-    const char *q = strchr(clean, '?');
-    char rel_path[2048];
-    size_t rplen = q ? (size_t)(q - clean) : strlen(clean);
-    if (rplen >= sizeof rel_path) return -1;
-    memcpy(rel_path, clean, rplen);
-    rel_path[rplen] = '\0';
-
-    char merged[4096];
-    if (rel_path[0] == '/') {
-        snprintf(merged, sizeof merged, "%s", rel_path);
-    } else {
-        const char *slash = strrchr(b.path, '/');
-        size_t dlen = slash ? (size_t)(slash - b.path + 1) : 1;
-        if (dlen + rplen >= sizeof merged) return -1;
-        memcpy(merged, b.path, dlen);
-        memcpy(merged + dlen, rel_path, rplen + 1);
-    }
-
-    char norm[2048];
-    normalize_dot_segments(merged, norm, sizeof norm);
-    int n = snprintf(out, cap, "%s%s%s", origin, norm, q ? q : "");
-    return (n < 0 || (size_t)n >= cap) ? -1 : 0;
-}
-
-static char *url_encode_impl(const char *s, int keep_colon)
-{
-    if (!s) return strdup("");
-    StrBuf sb;
-    sb_init(&sb);
-    static const char HEX[] = "0123456789ABCDEF";
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        unsigned char c = *p;
-        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || (keep_colon && c == ':')) {
-            if (sb_putc(&sb, (char)c) < 0) { sb_free(&sb); return NULL; }
-        } else {
-            char enc[3] = { '%', HEX[c >> 4], HEX[c & 0xF] };
-            if (sb_append(&sb, enc, 3) < 0) { sb_free(&sb); return NULL; }
-        }
-    }
-    return sb_take(&sb);
-}
-
-char *url_encode(const char *s) { return url_encode_impl(s, 0); }
-char *url_encode_keep_colon(const char *s) { return url_encode_impl(s, 1); }
-
-static int hex_val(char c)
+int hex_digit(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -394,12 +165,228 @@ static int hex_val(char c)
     return -1;
 }
 
+void strip_slashes(char *s)
+{
+    size_t n = strlen(s);
+    while (n && s[n - 1] == '/') s[--n] = '\0';
+}
+
+/* ------------------------------------------------------------------ URL */
+
+/* Puts a byte of an address in out, percent-encoded if it's a control, a space, outside ASCII or one of also. */
+static int url_put(char *out, size_t *len, unsigned char c, const char *also)
+{
+    int odd = c <= 0x20 || c >= 0x7F || strchr(also, c) != NULL;
+    size_t need = odd ? 3 : 1;
+    if (*len + need >= URL_MAX) return -1;
+    if (odd) snprintf(out + *len, 4, "%%%02X", c);
+    else out[*len] = (char)c;
+    *len += need;
+    out[*len] = '\0';
+    return 0;
+}
+
+/* An address without the spaces and controls around it, nor the tabs and line breaks in it, its "\" before the query
+ * as "/". The caller frees it. */
+static char *url_clean(const char *url)
+{
+    size_t n = strlen(url);
+    while (n && (unsigned char)*url <= 0x20) { url++; n--; }
+    while (n && (unsigned char)url[n - 1] <= 0x20) n--;
+    char *s = malloc(n + 1);
+    if (!s) return NULL;
+    size_t k = 0;
+    int query = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = url[i];
+        if (c == '\t' || c == '\n' || c == '\r') continue;
+        if (c == '?' || c == '#') query = 1;
+        s[k++] = c == '\\' && !query ? '/' : c;
+    }
+    s[k] = '\0';
+    return s;
+}
+
+/* How many dots a part of a path is, if that's all it is ("." or "..", a dot also written %2e), or 0 */
+static int url_dots(const char *s, size_t len)
+{
+    int dots = 0;
+    while (len) {
+        size_t w = *s == '.' ? 1 : len >= 3 && !strncasecmp(s, "%2e", 3) ? 3 : 0;
+        if (!w || ++dots > 2) return 0;
+        s += w;
+        len -= w;
+    }
+    return dots;
+}
+
+/* The path at p, up to its "?" or "#": returns where that is, or NULL if it's too long. */
+static const char *url_parse_path(const char *p, char path[URL_MAX])
+{
+    size_t len = 0;
+    if (*p == '/') p++;
+    for (;; p++) {
+        size_t n = strcspn(p, "/?#");
+        int dots = url_dots(p, n);
+        if (dots == 2) {
+            while (len && path[--len] != '/') {}
+            path[len] = '\0';
+        }
+        /* a part, or what "." and ".." leave at the path's end: a "/" */
+        if ((!dots || p[n] != '/') && url_put(path, &len, '/', "") != 0) return NULL;
+        for (size_t i = 0; !dots && i < n; i++) {
+            if (url_put(path, &len, (unsigned char)p[i], "\"<>`{}^") != 0) return NULL;
+        }
+        p += n;
+        if (*p != '/') return p;
+    }
+}
+
+/* "[user[:password]@]host[:port]", up to end */
+static int url_parse_host(const char *p, const char *end, ParsedUrl *out)
+{
+    const char *at = NULL;
+    for (const char *q = p; q < end; q++) {
+        if (*q == '@') at = q;
+    }
+    if (at) {
+        size_t n = (size_t)(at - p);
+        if (n >= sizeof out->userinfo) return -1;
+        if (n && !(n == 1 && *p == ':')) memcpy(out->userinfo, p, n); /* (":" is neither a name nor a password) */
+        p = at + 1;
+    }
+
+    const char *host_end, *colon;
+    if (*p == '[') {
+        p++;
+        host_end = memchr(p, ']', (size_t)(end - p));
+        if (!host_end || (host_end + 1 < end && host_end[1] != ':')) return -1;
+        colon = host_end + 1 < end ? host_end + 1 : NULL;
+    } else {
+        colon = memchr(p, ':', (size_t)(end - p));
+        host_end = colon ? colon : end;
+    }
+    size_t n = (size_t)(host_end - p);
+    if (!n || n >= sizeof out->host) return -1;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c <= 0x20 || c == 0x7F || strchr("%<>[]^|", c)) return -1;
+        out->host[i] = (char)tolower(c);
+    }
+    struct in6_addr a6;
+    if (p[-1] == '[' && inet_pton(AF_INET6, out->host, &a6) != 1) return -1;
+
+    if (!colon || colon + 1 == end) return 0;
+    int port = 0;
+    for (const char *q = colon + 1; q < end; q++) {
+        if (!isdigit((unsigned char)*q)) return -1;
+        port = port * 10 + (*q - '0');
+        if (port > 65535) return -1;
+    }
+    if (!port) return -1;
+    out->port = port == url_effective_port(out) ? 0 : port;
+    return 0;
+}
+
+int url_parse(const char *url, ParsedUrl *out)
+{
+    memset(out, 0, sizeof *out);
+    char *s = url_clean(url ? url : "");
+    if (!s) return -1;
+
+    int rc = -1;
+    const char *p = s;
+    if (!strncasecmp(p, "https:", 6)) { out->scheme = "https"; p += 6; }
+    else if (!strncasecmp(p, "http:", 5)) { out->scheme = "http"; p += 5; }
+    else goto done;
+    p += strspn(p, "/");
+
+    const char *end = p + strcspn(p, "/?#");
+    if (url_parse_host(p, end, out) != 0 || !(p = url_parse_path(end, out->path))) goto done;
+    size_t len = 0;
+    if (*p == '?') {
+        for (p++; *p && *p != '#'; p++) {
+            if (url_put(out->query, &len, (unsigned char)*p, "\"<>'") != 0) goto done;
+        }
+    }
+    rc = 0;
+done:
+    free(s);
+    return rc;
+}
+
+int url_effective_port(const ParsedUrl *u)
+{
+    return u->port ? u->port : !strcmp(u->scheme, "https") ? 443 : 80;
+}
+
+void url_host_port(const ParsedUrl *u, char out[URL_HOST_MAX])
+{
+    int v6 = strchr(u->host, ':') != NULL;
+    int n = snprintf(out, URL_HOST_MAX, "%s%s%s", v6 ? "[" : "", u->host, v6 ? "]" : "");
+    if (u->port) snprintf(out + n, URL_HOST_MAX - (size_t)n, ":%d", u->port);
+}
+
+int url_resolve(const char *base, const char *ref, char *out, size_t cap)
+{
+    int rc = -1;
+    ParsedUrl u;
+    StrBuf full;
+    sb_init(&full);
+    char *s = url_clean(ref ? ref : "");
+    if (!s) return -1;
+
+    /* One with a scheme stands on its own; the rest is put after as much of base as it leaves out. */
+    size_t scheme = isalpha((unsigned char)*s) ? strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.") : 0;
+    if (!(scheme && s[scheme] == ':')) {
+        char host[URL_HOST_MAX];
+        if (url_parse(base, &u) != 0) goto done;
+        url_host_port(&u, host);
+        sb_printf(&full, "%s:", u.scheme);
+        if (strncmp(s, "//", 2) != 0) {
+            sb_printf(&full, "//%s%s%s", u.userinfo, u.userinfo[0] ? "@" : "", host);
+            if (!*s || *s == '#') sb_printf(&full, "%s%s%s", u.path, u.query[0] ? "?" : "", u.query);
+            else if (*s == '?') sb_puts(&full, u.path);
+            else if (*s != '/') sb_append(&full, u.path, (size_t)(strrchr(u.path, '/') + 1 - u.path));
+        }
+    }
+    if (sb_puts(&full, s) == 0 && url_parse(full.data, &u) == 0) {
+        char host[URL_HOST_MAX];
+        url_host_port(&u, host);
+        int n = snprintf(out, cap, "%s://%s%s%s%s%s%s", u.scheme, u.userinfo, u.userinfo[0] ? "@" : "", host,
+                         u.path, u.query[0] ? "?" : "", u.query);
+        rc = n >= 0 && (size_t)n < cap ? 0 : -1;
+    }
+done:
+    sb_free(&full);
+    free(s);
+    return rc;
+}
+
+/* Percent-encodes all but letters, digits and those in keep. */
+static char *url_encode_but(const char *s, const char *keep)
+{
+    StrBuf sb;
+    sb_init(&sb);
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+        int plain = (*p < 0x80 && isalnum(*p)) || strchr(keep, *p) != NULL;
+        if ((plain ? sb_putc(&sb, (char)*p) : sb_printf(&sb, "%%%02X", *p)) < 0) {
+            sb_free(&sb);
+            return NULL;
+        }
+    }
+    return sb_take(&sb);
+}
+
+char *url_encode(const char *s) { return url_encode_but(s, "-_.!~*'()"); }
+char *url_encode_keep_colon(const char *s) { return url_encode_but(s, "-_.!~*'():"); }
+
 int url_decode_buf(const char *src, size_t len, int plus_as_space, StrBuf *out)
 {
     for (size_t i = 0; i < len; i++) {
         if (src[i] == '%') {
             if (i + 2 >= len) return -1;
-            int hi = hex_val(src[i + 1]), lo = hex_val(src[i + 2]);
+            int hi = hex_digit(src[i + 1]), lo = hex_digit(src[i + 2]);
             if (hi < 0 || lo < 0) return -1;
             if (sb_putc(out, (char)((hi << 4) | lo)) < 0) return -1;
             i += 2;
@@ -1038,6 +1025,12 @@ const char *env_str(const char *name, const char *fallback)
 {
     const char *v = getenv(name);
     return (v && *v) ? v : fallback;
+}
+
+void env_base(const char *name, const char *fallback, char *out, size_t cap)
+{
+    snprintf(out, cap, "%s", env_str(name, fallback));
+    strip_slashes(out);
 }
 
 const char *env_str_raw(const char *name, const char *fallback)

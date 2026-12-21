@@ -1,4 +1,4 @@
-/* Unit tests for service/src/youtube.c (all 16 unit cases from test/youtube.test.js) */
+/* service/src/youtube.c: the unit cases of test/youtube.test.js, and what JavaScript did by itself */
 #include "youtube.h"
 #include "http_client.h"
 #include "http_server.h"
@@ -134,6 +134,7 @@ typedef struct {
     int token_status;
     char token_json[512];
     int revoke_enabled;
+    int broken; /* 1: playlistItems', 2: subscriptions' items aren't a list */
 
     /* Hold mechanism for tests 14 & 15 */
     char hold_path[128];
@@ -293,6 +294,12 @@ static void google_handler(HttpReq *req, void *ctx)
     }
     if (w->refuse) {
         reply_yt_error(req, 403, "quotaExceeded");
+        return;
+    }
+
+    if ((w->broken == 1 && strcmp(name, "playlistItems") == 0) ||
+        (w->broken == 2 && strcmp(name, "subscriptions") == 0)) {
+        http_reply_json_str(req, 200, w->broken == 1 ? "{\"items\":5}" : "{\"items\":{}}");
         return;
     }
 
@@ -1300,6 +1307,134 @@ int main(void)
         sb_free(&emojis);
     }
 
+    /* 17. ties and namesakes in channel order, the query as URLSearchParams writes it, a time kept as text,
+     * and a list of the wrong shape leaving the one before */
+    {
+        mock_world_reset(&w);
+        char ca[32], cb[32];
+        make_chan_id('a', ca);
+        make_chan_id('b', cb);
+        snprintf(w.subs[0], 32, "%s", ca);
+        snprintf(w.subs[1], 32, "%s", cb);
+        w.nsubs = 2;
+        w.nchannels = 2;
+        MockChannel *a = &w.channels[0], *b = &w.channels[1];
+        snprintf(a->id, 32, "%s", ca);
+        snprintf(b->id, 32, "%s", cb);
+        snprintf(a->title, sizeof a->title, "Channel A");
+        snprintf(b->title, sizeof b->title, "Channel B");
+        a->is_long = b->is_long = 1;
+        a->nvideos = b->nvideos = 2;
+        const char *ids[4] = { "videoX00000", "videoY00000", "videoZ00000", "videoX00000" };
+        const double hours[4] = { 2, 5, 2, 1 };
+        for (int i = 0; i < 4; i++) {
+            MockVideo *v = &w.channels[i / 2].videos[i % 2];
+            snprintf(v->id, sizeof v->id, "%s", ids[i]);
+            v->hours = hours[i];
+            v->seconds = 600;
+        }
+
+        YtEnv e;
+        YouTube *yt = make_yt(loop, work, &e, 1, 0);
+        char later[32];
+        snprintf(later, sizeof later, "%lld", (long long)(clock_now_ms() + 2 * HOUR_MS));
+        cJSON_ReplaceItemInObjectCaseSensitive(e.cfg, "youtubeExpires", cJSON_CreateString(later));
+        g_clock_offset_ms = 0;
+        util_set_clock_fn(mock_clock_ms);
+
+        size_t start = w.nhits;
+        cJSON *s1 = featured_sync(loop, yt, YT_APP_ID);
+        CHECK(count_since(&w, start, "/token") == 0, "a time written as text still counts");
+        cJSON *items = cJSON_GetObjectItemCaseSensitive(s1, "items");
+        const char *want[] = { "yt:videoX00000", "yt:videoZ00000", "yt:videoY00000" };
+        CHECK(cJSON_GetArraySize(items) == 3, "3 videos, got %d", cJSON_GetArraySize(items));
+        for (int i = 0; i < 3; i++) SAME(jstr(cJSON_GetArrayItem(items, i), "id"), want[i], "order");
+        /* (the two replies for videoX: the later one is kept, as a Map keeps it) */
+        SAME(jstr(cJSON_GetArrayItem(items, 0), "genre"), "Channel B", "namesake");
+        cJSON_Delete(s1);
+        int videos = 0;
+        for (size_t i = start; i < w.nhits; i++) {
+            if (strcmp(w.hits[i].path, "/youtube/v3/videos") != 0) continue;
+            videos++;
+            SAME(w.hits[i].query,
+                 "part=snippet%2CcontentDetails&id=videoX00000%2CvideoZ00000%2CvideoY00000&maxResults=50",
+                 "videos query");
+        }
+        CHECK(videos == 1, "one videos.list");
+
+        w.broken = 1;
+        g_clock_offset_ms = 31 * MIN_MS;
+        cJSON *s2 = featured_sync(loop, yt, YT_APP_ID);
+        CHECK(s2 != NULL, "the old list is shown while the new one comes");
+        cJSON_Delete(s2);
+        int64_t end = monotonic_ms() + 3000;
+        const char *said = "youtube: list not updated: (j.items || []).map is not a function";
+        while (!has_log(&e, said) && monotonic_ms() < end) loop_step(loop, 15);
+        CHECK(has_log(&e, said), "the wrong shape is said");
+        cJSON *s3 = featured_sync(loop, yt, YT_APP_ID);
+        CHECK(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s3, "items")) == 3, "and the list kept");
+        cJSON_Delete(s3);
+
+        w.broken = 2;
+        snprintf(w.token_json, sizeof w.token_json, "{\"access_token\":\"access-1\",\"expires_in\":3599}");
+        g_clock_offset_ms = 7 * HOUR_MS; /* the token is renewed, the subscriptions asked for again */
+        cJSON *s4 = featured_sync(loop, yt, YT_APP_ID);
+        cJSON_Delete(s4);
+        said = "youtube: list not updated: object is not iterable (cannot read property Symbol(Symbol.iterator))";
+        end = monotonic_ms() + 3000;
+        while (!has_log(&e, said) && monotonic_ms() < end) loop_step(loop, 15);
+        CHECK(has_log(&e, said), "subscriptions of the wrong shape");
+
+        youtube_free(yt);
+        cJSON_Delete(e.cfg);
+        util_set_clock_fn(NULL);
+        g_clock_offset_ms = 0;
+    }
+
+    /* 18. a stale list whose renewal ends the sign-in at once: one refresh, nothing shown */
+    {
+        mock_world_reset(&w);
+        make_chan_id('a', w.subs[0]);
+        w.nsubs = 1;
+        w.nchannels = 1;
+        snprintf(w.channels[0].id, 32, "%s", w.subs[0]);
+        w.channels[0].is_long = 1;
+        w.channels[0].nvideos = 1;
+        snprintf(w.channels[0].videos[0].id, 16, "videoA00000");
+        w.channels[0].videos[0].hours = 1;
+        w.channels[0].videos[0].seconds = 600;
+
+        YtEnv e;
+        YouTube *yt = make_yt(loop, work, &e, 1, clock_now_ms() + HOUR_MS);
+        cJSON_DeleteItemFromObjectCaseSensitive(e.cfg, "youtubeRefresh");
+        g_clock_offset_ms = 0;
+        util_set_clock_fn(mock_clock_ms);
+        cJSON *s1 = featured_sync(loop, yt, YT_APP_ID);
+        CHECK(s1 != NULL, "the list comes while the token is good");
+        cJSON_Delete(s1);
+
+        size_t start = w.nhits, logged = e.nlogs;
+        g_clock_offset_ms = 2 * HOUR_MS;
+        CHECK(featured_sync(loop, yt, YT_APP_ID) == NULL, "signed out: nothing");
+        pump_ms(loop, 100);
+        CHECK(count_since(&w, start, NULL) == 0, "nothing was asked of Google");
+        size_t ended = 0, failed = 0;
+        for (size_t i = logged; i < e.nlogs; i++) {
+            if (strcmp(e.logs[i], "youtube: signed out by Google: no refresh token") == 0) ended++;
+            if (strncmp(e.logs[i], "youtube: list not updated:", 26) == 0) failed++;
+        }
+        CHECK(ended == 1 && failed == 1, "one refresh, one ending (%zu, %zu)", ended, failed);
+        cJSON *st = youtube_status(yt);
+        CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")), "not connected");
+        CHECK(strstr(jstr(st, "error"), "Google ended the YouTube sign-in") != NULL, "says so");
+        cJSON_Delete(st);
+
+        youtube_free(yt);
+        cJSON_Delete(e.cfg);
+        util_set_clock_fn(NULL);
+        g_clock_offset_ms = 0;
+    }
+
     free(w.hits);
     http_server_stop(srv);
     work_pool_free(work);
@@ -1310,6 +1445,6 @@ int main(void)
         printf("youtube_test: %d FAILED\n", failures);
         return 1;
     }
-    printf("youtube_test: ALL 16 CASES PASSED\n");
+    printf("youtube_test: ALL CASES PASSED\n");
     return 0;
 }

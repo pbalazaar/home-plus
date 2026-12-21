@@ -5,6 +5,7 @@
  *   long-poll waiters + dedupe, capture timeout serialization, Blur Over Video
  *   PicCap pause/resume, deferred Home Chooser handoff + safety timer, and
  *   event:"open"/"recents"/againInput/cancel-wait. */
+#include "control.h"
 #include "lang.h"
 #include "loop.h"
 #include "luna_bus.h"
@@ -144,6 +145,7 @@ typedef struct {
     int clear_wake_calls;
     char last_emit[64];
     cJSON *running_apps;
+    const char *eim_reply; /* what eim says of the inputs, if a test gives one */
 
     /* Launch hold controls for lifecycle race tests */
     int hold_launch_at; /* 0=don't hold, 1=hold 1st launch, 2=hold 2nd launch */
@@ -190,12 +192,6 @@ static int count_dir_entries(const char *path)
     }
     closedir(d);
     return n;
-}
-
-static int ends_with(const char *s, const char *suf)
-{
-    size_t sl = strlen(s), sufl = strlen(suf);
-    return sl >= sufl && strcmp(s + sl - sufl, suf) == 0;
 }
 
 static int count_calls(const OvFixture *f, const char *suffix)
@@ -272,8 +268,12 @@ static LunaCallId fx_luna_call(const char *uri, const char *params_json, int tim
     }
 
     cJSON_Delete(params);
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddTrueToObject(r, "returnValue");
+    cJSON *r = NULL;
+    if (f->eim_reply && ends_with(uri, "/getAllInputStatus")) r = cJSON_Parse(f->eim_reply);
+    if (!r) {
+        r = cJSON_CreateObject();
+        cJSON_AddTrueToObject(r, "returnValue");
+    }
     if (cb) cb(r, ctx);
     cJSON_Delete(r);
     return (LunaCallId)f->ncalls;
@@ -356,6 +356,10 @@ static void fx_ip(void *ctx, OverlayDoneCb cb, void *cb_ctx)
     if (cb) cb(NULL, cb_ctx);
 }
 
+static Control *fx_control; /* the Control Center the next overlay asks for its state, if a test sets one */
+
+static int fx_write_cfg(const cJSON *cfg, void *ctx) { (void)cfg; (void)ctx; return 0; }
+
 static Overlay *fx_init(OvFixture *f, Loop *loop, const char *cfg_json, int opened_ms, int cap_rate)
 {
     memset(f, 0, sizeof *f);
@@ -382,7 +386,7 @@ static Overlay *fx_init(OvFixture *f, Loop *loop, const char *cfg_json, int open
     static const char *const settings_apps[] = { "com.palm.app.settings" };
     OverlayOpts opts = {
         .loop = loop,
-        .control = NULL,
+        .control = fx_control,
         .app_dir = f->app_dir,
         .native_id = "com.github.pbalazaar.homeplus",
         .port = 47823,
@@ -902,6 +906,43 @@ static void test_12_events_open_recents_again_and_cancel_wait(Loop *loop)
     fx_cleanup(&f, ov);
 }
 
+static void test_13_behind_a_receiver(Loop *loop)
+{
+    OvFixture f;
+    ControlOpts copts = { .read_config = fx_read_cfg, .write_config = fx_write_cfg, .config_ctx = &f };
+    f.cfg = NULL; /* (control_new reads it) */
+    fx_control = control_new(&copts);
+    Overlay *ov = fx_init(&f, loop, NULL, 120, 20);
+    f.eim_reply = "{\"returnValue\":true,\"devices\":[{\"appId\":\"com.webos.app.hdmi3\",\"label\":\"AVR\",\"hdmiPlugIn\":true,"
+        "\"subList\":[{\"id\":\"SIMPLINK\",\"uniqueId\":11,\"depth\":2,\"osdName\":\"Blu-ray\",\"physicalAddress\":8960}]}]}";
+
+    EvRes open_r = { 0 };
+    overlay_open(ov, "inputs", on_open_res, &open_r);
+    CHECK(open_r.done && open_r.ok, "t13 open");
+    const RecCall *lc = last_call(&f, "systemUIManager/launch");
+    char *got = lc ? cJSON_PrintUnformatted(lc->params) : NULL;
+    CHECK(got && strstr(got, "com.webos.app.hdmi3#11#2300"), "t13 the player offered: %s", got ? got : "no launch");
+    free(got);
+
+    EvRes ev = send_event_sync(ov, "{\"event\":\"open\",\"app\":\"com.webos.app.hdmi3#11#2300\"}");
+    CHECK(ev.done && !ev.has_err, "t13 opens: %s", ev.err);
+    cJSON_Delete(ev.json);
+    lc = last_call(&f, "applicationManager/launch");
+    got = lc ? cJSON_PrintUnformatted(lc->params) : NULL;
+    CHECK_STR(got, "{\"id\":\"com.webos.app.hdmi3\",\"params\":{\"id\":\"uniqueId\",\"value\":\"11\",\"PhysicalAddress\":\"2300\"}}",
+              "t13 on its port");
+    free(got);
+
+    ev = send_event_sync(ov, "{\"event\":\"open\",\"app\":\"com.webos.app.hdmi3#12#2400\"}");
+    CHECK(ev.done && ev.has_err && strcmp(ev.err, "not an app it offered: com.webos.app.hdmi3#12#2400") == 0,
+          "t13 only one it offered: %s", ev.err);
+    cJSON_Delete(ev.json);
+
+    fx_cleanup(&f, ov);
+    control_free(fx_control);
+    fx_control = NULL;
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-ov-log-XXXXXX";
@@ -927,6 +968,7 @@ int main(void)
     test_10_blur_over_video_piccap_pause(loop);
     test_11_deferred_home_chooser_and_safety_timer(loop);
     test_12_events_open_recents_again_and_cancel_wait(loop);
+    test_13_behind_a_receiver(loop);
 
     luna_set_test_hooks(NULL);
     luna_shutdown();
@@ -937,6 +979,6 @@ int main(void)
         printf("overlay_test: %d failure(s)\n", failures);
         return 1;
     }
-    printf("overlay_test: ok (12 cases)\n");
+    printf("overlay_test: ok (13 cases)\n");
     return 0;
 }

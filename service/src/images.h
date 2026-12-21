@@ -1,5 +1,5 @@
 /* Home+ native service: remote image proxy (/img/<16-hex>) with bounded LRU registry,
- * 64 MB disk cache, SSRF guard, redirect/size/deadline caps, and fallback (service.js parity). */
+ * 64 MB disk cache, SSRF guard, redirect/size/deadline caps, and fallback (service/service.js). */
 #ifndef HOMEPLUS_SVC_IMAGES_H
 #define HOMEPLUS_SVC_IMAGES_H
 
@@ -38,7 +38,7 @@ int images_register(Images *im, const char *url, const char *fallback_url,
 /* Convenience returning malloc'd "/img/<16-hex>" or "" (caller frees). */
 char *images_register_dup(Images *im, const char *url, const char *fallback_url);
 
-/* Serves GET /img/<16-hex> (key is the 16-hex portion after "/img/").
+/* Serves GET /img/<16-hex> (key is the 16-hex portion after "/img/"; anything else is not found).
  * Uses disk cache on hit; else streams from upstream via WorkPool + http_client. */
 void images_serve(Images *im, HttpReq *req, const char *key);
 

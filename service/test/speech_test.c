@@ -291,9 +291,67 @@ static void test_speech_audio_guidance_sync_and_retry(void)
     loop_free(loop);
 }
 
+static void test_speech_turned_off_meanwhile(void)
+{
+    puts("speech: turned off again while the sample starts, and what counts as words");
+    Loop *loop = loop_new();
+    MockBus bus = { .loop = loop };
+    LunaTestHooks hooks = { .call = mock_call, .subscribe = mock_sub, .cancel = mock_cancel, .hook_ctx = &bus };
+    luna_set_test_hooks(&hooks);
+    SpeechOpts opts = { .emit = mock_emit, .cb_ctx = &bus, .retry_delay_ms = 20, .sub_retry_ms = 20 };
+    Speech *sp = speech_new(loop, &opts);
+    speech_start(sp);
+    cJSON *cfg = cJSON_CreateObject();
+
+    /* the TV's switch is flipped for it, and it's turned off before the sample comes: refused, and flipped back */
+    push_ag(&bus, "off");
+    bus.tts_fail_first_n = 1;
+    OpRes on = { 0 }, off = { 0 };
+    speech_set_spoken(sp, 1, cfg, on_set_cb, &on);
+    CHECK(!on.done, "waiting to try again");
+    speech_set_spoken(sp, 0, cfg, on_set_cb, &off);
+    CHECK(off.done && off.err == 0, "off saves at once");
+    pump_until(loop, &on.done, 1000);
+    CHECK(on.done && on.err == -1 && !strcmp(on.msg, "Spoken guidance is unavailable."), "no sample: refused");
+    CHECK(bus.set_count == 2 && !strcmp(bus.set_history[1], "off") && speech_tv_audio_guidance(sp) == 0, "switch back");
+    CHECK(bus.tts_calls == 1, "no more tries (got %d)", bus.tts_calls);
+
+    /* the sample comes after all, but it's off again: nothing saved */
+    bus.set_count = bus.tts_calls = 0;
+    bus.tts_fail_first_n = 1;
+    memset(&on, 0, sizeof on);
+    speech_set_spoken(sp, 1, cfg, on_set_cb, &on);
+    pump_until(loop, &on.done, 1000);
+    CHECK(on.done && on.err == 0 && !on.superseded, "on");
+    speech_set_spoken(sp, 0, cfg, on_set_cb, &off);
+
+    /* 512 is counted in UTF-16 units, and a space of any script is no words */
+    push_ag(&bus, "on");
+    bus.tts_calls = 0;
+    bus.tts_fail_first_n = 0;
+    char emoji[256 * 4 + 2] = "";
+    for (int i = 0; i < 256; i++) strcat(emoji, "\xF0\x9F\x98\x80");
+    OpRes r = { 0 };
+    speech_speak(sp, emoji, cfg, on_speak_cb, &r);
+    CHECK(r.done && r.err == 0 && bus.tts_calls == 1, "512 units in 1024 bytes are spoken");
+    strcat(emoji, "x");
+    memset(&r, 0, sizeof r);
+    speech_speak(sp, emoji, cfg, on_speak_cb, &r);
+    CHECK(r.done && r.err == -1 && bus.tts_calls == 1, "513 are not");
+    memset(&r, 0, sizeof r);
+    speech_speak(sp, "\xE3\x80\x80\xC2\xA0\r\n", cfg, on_speak_cb, &r);
+    CHECK(r.done && r.err == -1 && bus.tts_calls == 1, "ideographic and no-break spaces are blank");
+
+    cJSON_Delete(cfg);
+    speech_free(sp);
+    luna_set_test_hooks(NULL);
+    loop_free(loop);
+}
+
 int main(void)
 {
     test_speech_opt_in_and_validation();
+    test_speech_turned_off_meanwhile();
     test_speech_audio_guidance_sync_and_retry();
     printf(failures ? "speech_test: %d failed\n" : "speech_test: all passed\n", failures);
     return failures ? 1 : 0;

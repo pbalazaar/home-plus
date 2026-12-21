@@ -1,5 +1,5 @@
-/* Home+ native service: keyless HD backdrop fallback (TVmaze + Cinemeta/MetaHub).
- * 100% parity with service/artwork-fallback.js. */
+/* Home+ native service: keyless HD backdrop fallback (TVmaze + Cinemeta/MetaHub), as
+ * service/artwork-fallback.js. */
 #ifndef HOMEPLUS_SVC_ARTWORK_FALLBACK_H
 #define HOMEPLUS_SVC_ARTWORK_FALLBACK_H
 

@@ -1,5 +1,5 @@
 /* Home+ native service: Ambient light controls — HyperHDR LEDs & PicCap capture
- * (service/ambient.js parity). Exposes two ControlExtra entries for Control Center
+ * (service/ambient.js). Exposes two ControlExtra entries for Control Center
  * plus PicCap pause/resume for Blur Over Video in the overlay. */
 #ifndef HOMEPLUS_SVC_AMBIENT_H
 #define HOMEPLUS_SVC_AMBIENT_H

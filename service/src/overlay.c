@@ -1,5 +1,5 @@
 /* Home+ native service: Control Center QML overlay over other apps
- * (service/overlay.js parity). */
+ * (service/overlay.js). */
 #include "overlay.h"
 
 #include <ctype.h>
@@ -12,8 +12,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "control.h"
+#include "js.h"
 #include "lang.h"
 #include "luna_bus.h"
+#include "luna_util.h"
 #include "png.h"
 #include "service.h"
 #include "util.h"
@@ -225,27 +228,6 @@ static int luna_not_false(const cJSON *r)
     return r && cJSON_IsObject(r) && !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "returnValue"));
 }
 
-static const char *luna_err(const cJSON *r, const char *fallback)
-{
-    if (r) {
-        const char *et = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "errorText"));
-        if (et && et[0]) return et;
-    }
-    return fallback;
-}
-
-static void call_luna_obj(const char *uri, const cJSON *params, LunaCallCb cb, void *ctx)
-{
-    LunaCallId id = luna_call_obj(uri, params, 0, cb, ctx);
-    if (id == 0 && cb) {
-        cJSON *err = cJSON_CreateObject();
-        cJSON_AddFalseToObject(err, "returnValue");
-        cJSON_AddStringToObject(err, "errorText", "no answer");
-        cb(err, ctx);
-        cJSON_Delete(err);
-    }
-}
-
 static void call_close_sysui(void)
 {
     cJSON *p = cJSON_CreateObject();
@@ -261,10 +243,7 @@ static int is_uninstalling_now(const Overlay *ov)
 
 static int default_wants_frames(const cJSON *prefs)
 {
-    if (!prefs || !cJSON_IsObject(prefs)) return 1;
-    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(prefs, "reduceTransparency"))) return 0;
-    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(prefs, "highContrast"))) return 0;
-    return 1;
+    return !(js_yes(js_get(prefs, "reduceTransparency")) || js_yes(js_get(prefs, "highContrast")));
 }
 
 static int check_wants_frames(const Overlay *ov, const cJSON *prefs)
@@ -281,9 +260,9 @@ static cJSON *build_state_for_prefs(const Overlay *ov, const cJSON *prefs)
         cJSON_Delete(o);
     }
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddBoolToObject(o, "clock24", prefs && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(prefs, "clock24")));
-    cJSON_AddBoolToObject(o, "reduceMotion", prefs && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(prefs, "reduceMotion")));
-    cJSON_AddBoolToObject(o, "reduceTransparency", prefs && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(prefs, "reduceTransparency")));
+    cJSON_AddBoolToObject(o, "clock24", js_yes(js_get(prefs, "clock24")));
+    cJSON_AddBoolToObject(o, "reduceMotion", js_yes(js_get(prefs, "reduceMotion")));
+    cJSON_AddBoolToObject(o, "reduceTransparency", js_yes(js_get(prefs, "reduceTransparency")));
     cJSON_AddBoolToObject(o, "sounds", !(prefs && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(prefs, "sounds"))));
     return o;
 }
@@ -556,14 +535,14 @@ static void frame_changed(Overlay *ov, int picture)
 {
     ov->frame_n++;
     ov->frame_picture = picture ? 1 : 0;
-    while (ov->waiters) {
-        waiter_answer(ov->waiters);
-    }
+    /* those waiting now, in the order they asked: one added while they're answered waits for the next */
+    uint64_t last = ov->next_wait_id;
+    while (ov->waiters && ov->waiters->id <= last) waiter_answer(ov->waiters);
 }
 
-static uint64_t next_frame_wait(Overlay *ov, uint64_t after, OverlayJsonCb cb, void *ctx)
+static uint64_t next_frame_wait(Overlay *ov, double after, OverlayJsonCb cb, void *ctx)
 {
-    if (ov->frame_n > after) {
+    if ((double)ov->frame_n > after) {
         if (cb) cb(make_frame_reply(ov), NULL, ctx);
         return 0;
     }
@@ -578,8 +557,9 @@ static uint64_t next_frame_wait(Overlay *ov, uint64_t after, OverlayJsonCb cb, v
     w->ov = ov;
     w->cb = cb;
     w->ctx = ctx;
-    w->next = ov->waiters;
-    ov->waiters = w;
+    FrameWaiter **tail = &ov->waiters;
+    while (*tail) tail = &(*tail)->next;
+    *tail = w;
     w->timer = loop_timer_add(ov->opts.loop, FRAME_POLL_TIMEOUT_MS, 0, on_waiter_timeout, w);
     return id;
 }
@@ -674,7 +654,7 @@ static void cap_pump(Overlay *ov)
         cJSON_AddStringToObject(p, "format", "PNG");
         cJSON_AddNumberToObject(p, "width", 96);
         cJSON_AddNumberToObject(p, "height", 54);
-        call_luna_obj(LUNA_CAPTURE, p, on_cap_luna_reply, item);
+        luna_ask(LUNA_CAPTURE, p, on_cap_luna_reply, item);
         cJSON_Delete(p);
     }
 }
@@ -726,18 +706,18 @@ static void on_grab_cap_done(const char *file, const cJSON *r, int timed_out, vo
     int keep_file = 0;
 
     if (timed_out) {
+        /* what it has written so far goes now, and whatever it writes later once it answers */
         snprintf(status, sizeof status, "no answer");
-        /* Do NOT unlink here; on_cap_luna_reply will unlink once the late call arrives. */
-        keep_file = 1;
     } else if (!r || !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue"))) {
-        snprintf(status, sizeof status, "%s", luna_err(r, "no answer"));
+        snprintf(status, sizeof status, "%s", luna_error(r, "no answer"));
     } else if (g->live && !g->live(g->ctx)) {
         snprintf(status, sizeof status, "too late");
     } else {
         size_t len = 0;
         char *raw = read_file_all(file, 4 * 1024 * 1024, &len);
         if (!raw) {
-            snprintf(status, sizeof status, "read failed");
+            if (errno == ENOENT) snprintf(status, sizeof status, "ENOENT: no such file or directory, open '%s'", file);
+            else snprintf(status, sizeof status, "%s", strerror(errno));
         } else if (ov->shown_bytes && strcmp(ov->shown_dir, g->dir) == 0 &&
                    ov->shown_len == len && memcmp(ov->shown_bytes, raw, len) == 0) {
             free(raw);
@@ -824,6 +804,8 @@ static int session_live(const FramesSession *s)
 }
 
 static void fs_advance(FramesSession *s);
+static void fs_wait(FramesSession *s);
+static void fs_try(FramesSession *s);
 static void fs_pump_queue(Overlay *ov);
 
 static void fs_finally(FramesSession *s)
@@ -861,15 +843,14 @@ static void on_fs_nap(Loop *loop, void *ctx)
     (void)loop;
     FramesSession *s = ctx;
     s->nap_timer = 0;
-    fs_advance(s);
+    fs_try(s);
 }
 
 static void on_fs_paused(int ok, void *ctx)
 {
     FramesSession *s = ctx;
     s->paused = ok ? 1 : 0;
-    s->state = FS_NAP;
-    fs_advance(s);
+    fs_wait(s);
 }
 
 static int fs_grab_live(void *ctx)
@@ -898,7 +879,6 @@ static void on_fs_grab_done(const char *got, void *ctx)
         s->none = 0;
         s->slow = 0;
         s->n++;
-        s->state = FS_NAP;
         fs_advance(s);
         return;
     }
@@ -920,55 +900,60 @@ static void on_fs_grab_done(const char *got, void *ctx)
         s->wait_ms = ov->retry_ms[idx];
     }
     s->n++;
-    s->state = FS_NAP;
     fs_advance(s);
 }
 
+/* the wait is over (or cut short: closed, or something else to do): a frame of the video */
+static void fs_try(FramesSession *s)
+{
+    Overlay *ov = s->ov;
+    if (!session_live(s) || monotonic_ms() > s->until_ms) {
+        fs_finally(s);
+        return;
+    }
+    s->state = FS_WAIT_GRAB;
+    start_grab(ov, s->dir, "VIDEO", fs_grab_live, fs_grab_live, on_fs_grab_done, s);
+}
+
+/* until the next try is due: the TV's pace, or longer after tries with no picture */
+static void fs_wait(FramesSession *s)
+{
+    Overlay *ov = s->ov;
+    int64_t rate = ov->capture_at + ov->capture_ms - monotonic_ms();
+    int64_t delay = s->wait_ms > rate ? s->wait_ms : rate;
+    if (delay > 0 && session_live(s) && s->blur == ov->frame_blur) {
+        s->state = FS_NAP;
+        s->nap_timer = loop_timer_add(ov->opts.loop, delay, 0, on_fs_nap, s);
+        return;
+    }
+    fs_try(s);
+}
+
+/* the top of a turn: Blur Over Video as it is now (it can change in the panel's Settings), then the wait */
 static void fs_advance(FramesSession *s)
 {
     Overlay *ov = s->ov;
-    for (;;) {
-        if (!session_live(s) || monotonic_ms() > s->until_ms) {
-            fs_finally(s);
-            return;
-        }
-        /* Handle Blur Over Video toggle on start or live change in Settings. */
-        if (s->blur != ov->frame_blur) {
-            s->blur = ov->frame_blur;
-            s->paused_at = s->n;
-            s->wait_ms = 0;
-            if (s->blur && ov->opts.pic_pause) {
-                s->state = FS_WAIT_PAUSE;
-                ov->opts.pic_pause(ov->opts.pic_ctx, on_fs_paused, s);
-                return;
-            }
-            if (!s->blur && s->paused && ov->opts.pic_resume) {
-                ov->opts.pic_resume(ov->opts.pic_ctx);
-                s->paused = 0;
-            }
-        }
-
-        int64_t now = monotonic_ms();
-        int64_t rate_wait = (ov->capture_at + ov->capture_ms) - now;
-        int64_t delay = s->wait_ms > rate_wait ? s->wait_ms : rate_wait;
-        if (delay > 0) {
-            s->wait_ms = 0; /* consumed once this nap elapses */
-            s->state = FS_NAP;
-            s->nap_timer = loop_timer_add(ov->opts.loop, delay, 0, on_fs_nap, s);
-            return;
-        }
+    if (s->blur != ov->frame_blur && session_live(s)) {
+        s->blur = ov->frame_blur;
+        s->paused_at = s->n;
         s->wait_ms = 0;
-
-        /* Take next VIDEO frame. */
-        s->state = FS_WAIT_GRAB;
-        start_grab(ov, s->dir, "VIDEO", fs_grab_live, fs_grab_live, on_fs_grab_done, s);
-        return;
+        if (s->blur && ov->opts.pic_pause) {
+            s->state = FS_WAIT_PAUSE;
+            ov->opts.pic_pause(ov->opts.pic_ctx, on_fs_paused, s);
+            return;
+        }
+        if (s->paused && ov->opts.pic_resume) {
+            ov->opts.pic_resume(ov->opts.pic_ctx);
+            s->paused = 0;
+        }
     }
+    fs_wait(s);
 }
 
 static void fs_start_session(FramesSession *s)
 {
     s->ov->fs_active = s;
+    s->until_ms = monotonic_ms() + FRAMES_MAX_MS; /* in case it's never said to have closed */
     if (s->snap && !s->snap->done) {
         s->state = FS_WAIT_SNAP;
         s->snap->waiting = s;
@@ -1001,7 +986,6 @@ static void fs_enqueue(Overlay *ov, uint64_t gen, const char *dir, SnapshotTrack
     s->gen = gen;
     snprintf(s->dir, sizeof s->dir, "%s", dir);
     s->snap = snap; /* takes caller's ref */
-    s->until_ms = monotonic_ms() + FRAMES_MAX_MS;
     if (ov->fs_queue_tail) ov->fs_queue_tail->next = s;
     else ov->fs_queue_head = s;
     ov->fs_queue_tail = s;
@@ -1015,7 +999,7 @@ static void fs_wakeup(Overlay *ov)
     if (s->state == FS_NAP && s->nap_timer) {
         loop_timer_cancel(ov->opts.loop, s->nap_timer);
         s->nap_timer = 0;
-        fs_advance(s);
+        fs_try(s);
     }
 }
 
@@ -1134,7 +1118,7 @@ static void on_open_launch_reply(const cJSON *r, void *ctx)
     void *cb_ctx = j->cb_ctx;
 
     if (!luna_not_false(r)) {
-        const char *et = luna_err(r, "the TV didn't open it");
+        const char *et = luna_error(r, "the TV didn't open it");
         open_finish_cleanup(j);
         open_job_unref(j);
         if (cb) cb(0, et, cb_ctx);
@@ -1259,7 +1243,7 @@ static void on_open_control_state(cJSON *state, const char *err, void *ctx)
     if (words) cJSON_AddItemToObject(params, "words", words);
     cJSON_AddItemToObject(launch, "params", params);
 
-    call_luna_obj(LUNA_SYSUI "/launch", launch, on_open_launch_reply, j);
+    luna_ask(LUNA_SYSUI "/launch", launch, on_open_launch_reply, j);
     cJSON_Delete(launch);
 }
 
@@ -1313,7 +1297,7 @@ void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx)
         }
     }
     ov->frame_picture = 0;
-    ov->frame_blur = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j->prefs, "ccBlurVideo")) ? 1 : 0;
+    ov->frame_blur = js_yes(js_get(j->prefs, "ccBlurVideo"));
 
     if (j->frames[0]) {
         j->snap = calloc(1, sizeof *j->snap);
@@ -1375,8 +1359,14 @@ void overlay_again_input(Overlay *ov, OverlayDoneCb cb, void *ctx)
     cJSON_AddItemToObject(launch, "params", params);
 
     SimpleDoneCtx *c = calloc(1, sizeof *c);
-    if (c) { c->cb = cb; c->ctx = ctx; }
-    call_luna_obj(LUNA_SYSUI "/launch", launch, c ? on_simple_luna_done : NULL, c);
+    if (!c) {
+        cJSON_Delete(launch);
+        if (cb) cb("out of memory", ctx);
+        return;
+    }
+    c->cb = cb;
+    c->ctx = ctx;
+    luna_ask(LUNA_SYSUI "/launch", launch, on_simple_luna_done, c);
     cJSON_Delete(launch);
 }
 
@@ -1384,7 +1374,7 @@ static void on_preload_reply(const cJSON *r, void *ctx)
 {
     (void)ctx;
     const char *et = (r && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "returnValue")))
-                     ? luna_err(r, "") : "";
+                     ? luna_error(r, "") : "";
     log_msg("control center overlay: preloaded%s%s", et[0] ? " " : "", et);
 }
 
@@ -1409,7 +1399,7 @@ static void on_preload_timer(Loop *loop, void *ctx)
     cJSON *params = cJSON_CreateObject();
     cJSON_AddTrueToObject(params, "preload");
     cJSON_AddItemToObject(launch, "params", params);
-    call_luna_obj(LUNA_SYSUI "/launch", launch, on_preload_reply, NULL);
+    luna_ask(LUNA_SYSUI "/launch", launch, on_preload_reply, NULL);
     cJSON_Delete(launch);
 }
 
@@ -1449,12 +1439,6 @@ void overlay_stop(Overlay *ov)
     ov->overlay_shown = 0;
     ov->overlay_frames[0] = '\0';
     fs_wakeup(ov);
-    while (ov->waiters) {
-        FrameWaiter *w = ov->waiters;
-        ov->waiters = w->next;
-        if (w->timer) loop_timer_cancel(ov->opts.loop, w->timer);
-        free(w);
-    }
 }
 
 void overlay_start_frames(Overlay *ov)
@@ -1572,7 +1556,7 @@ static void on_recents_running(cJSON *running, const char *err, void *ctx)
 
 typedef struct {
     Overlay *ov;
-    char app[256];
+    char *app;
     OverlayJsonCb cb;
     void *cb_ctx;
 } OpenAppJob;
@@ -1600,51 +1584,47 @@ static void on_event_launch_done(const cJSON *r, void *ctx)
     reply_ok_json(cb, cb_ctx);
 }
 
-static void launch_app_for_event(Overlay *ov, const char *app_id, const cJSON *extra_params,
-                                 OverlayJsonCb cb, void *ctx)
+/* launches p ({"id"...}, which it takes) */
+static void launch_for_event(Overlay *ov, cJSON *p, OverlayJsonCb cb, void *ctx)
 {
     char uri[256];
     snprintf(uri, sizeof uri, "%s/launch", ov->app_mgr);
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "id", app_id);
-    if (extra_params) cJSON_AddItemToObject(p, "params", cJSON_Duplicate(extra_params, 1));
     EventLaunchCtx *c = calloc(1, sizeof *c);
     if (c) { c->cb = cb; c->ctx = ctx; }
-    call_luna_obj(uri, p, c ? on_event_launch_done : NULL, c);
+    luna_ask(uri, p, c ? on_event_launch_done : NULL, c);
     cJSON_Delete(p);
 }
 
 static void on_offers_running(cJSON *running, const char *err, void *ctx)
 {
     OpenAppJob *j = ctx;
-    int allowed = 0;
-    if (!err && running) {
-        const cJSON *apps = cJSON_GetObjectItemCaseSensitive(running, "apps");
-        const cJSON *a = NULL;
-        cJSON_ArrayForEach(a, apps) {
-            const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(a, "id"));
-            if (id && strcmp(id, j->app) == 0) { allowed = 1; break; }
-        }
-    }
-    cJSON_Delete(running);
-    if (!allowed) {
-        char emsg[320];
-        snprintf(emsg, sizeof emsg, "not an app it offered: %s", j->app);
-        OverlayJsonCb cb = j->cb;
-        void *cb_ctx = j->cb_ctx;
-        ov_unref(j->ov);
-        free(j);
-        if (cb) cb(NULL, emsg, cb_ctx);
-        return;
-    }
-    if (j->ov->opts.clear_wake) j->ov->opts.clear_wake(j->ov->opts.ctx);
     Overlay *ov = j->ov;
     OverlayJsonCb cb = j->cb;
     void *cb_ctx = j->cb_ctx;
-    char app[256];
-    snprintf(app, sizeof app, "%s", j->app);
+    char *app = j->app;
     free(j);
-    launch_app_for_event(ov, app, NULL, cb, cb_ctx);
+    int allowed = 0;
+    const cJSON *a = NULL;
+    cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(running, "apps")) {
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(a, "id"));
+        if (id && strcmp(id, app) == 0) { allowed = 1; break; }
+    }
+    int failed = err || !running;
+    cJSON_Delete(running);
+    if (failed) {
+        if (cb) cb(NULL, err ? err : "running failed", cb_ctx);
+    } else if (!allowed) {
+        StrBuf sb;
+        sb_init(&sb);
+        sb_printf(&sb, "not an app it offered: %s", app);
+        char *emsg = sb_take(&sb);
+        if (cb) cb(NULL, emsg ? emsg : "not an app it offered", cb_ctx);
+        free(emsg);
+    } else {
+        if (ov->opts.clear_wake) ov->opts.clear_wake(ov->opts.ctx);
+        launch_for_event(ov, control_input_launch(app), cb, cb_ctx);
+    }
+    free(app);
     ov_unref(ov);
 }
 
@@ -1664,12 +1644,39 @@ typedef struct {
 
 static void on_failed_fallback_done(const char *err, void *ctx)
 {
-    (void)err;
     FailedFallbackCtx *c = ctx;
     OverlayJsonCb cb = c->cb;
     void *cb_ctx = c->ctx;
     free(c);
+    if (err) {
+        if (cb) cb(NULL, err, cb_ctx);
+        return;
+    }
     reply_ok_json(cb, cb_ctx);
+}
+
+/* The panel's error, on one line, the first 300 characters (counted as the page counts them), none cut. */
+static void clean_error(const char *s, char *out, size_t cap)
+{
+    size_t pos = 0;
+    int units = 0, in_sp = 0;
+    while (*s && units < 300 && pos + 5 < cap) {
+        if (isspace((unsigned char)*s)) {
+            if (!in_sp) { out[pos++] = ' '; units++; }
+            in_sp = 1;
+            s++;
+            continue;
+        }
+        in_sp = 0;
+        size_t n = 1;
+        while (((unsigned char)s[n] & 0xC0) == 0x80) n++;
+        units += (unsigned char)*s >= 0xF0 ? 2 : 1;
+        if (units > 300 || pos + n >= cap) break;
+        memcpy(out + pos, s, n);
+        pos += n;
+        s += n;
+    }
+    out[pos] = '\0';
 }
 
 uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
@@ -1683,9 +1690,11 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
 
     if (strcmp(ev, "frame") == 0) {
         const cJSON *af = cJSON_GetObjectItemCaseSensitive(p, "after");
-        uint64_t after = 0;
-        if (cJSON_IsNumber(af) && af->valuedouble > 0) after = (uint64_t)af->valuedouble;
-        else if (cJSON_IsString(af) && af->valuestring) after = strtoull(af->valuestring, NULL, 10);
+        double after = 0;
+        if (cJSON_IsNumber(af)) after = af->valuedouble;
+        else if (cJSON_IsString(af) && af->valuestring) after = strtod(af->valuestring, NULL);
+        else if (cJSON_IsTrue(af)) after = 1;
+        if (after != after) after = 0;
         return next_frame_wait(ov, after, cb, ctx);
     }
 
@@ -1747,18 +1756,8 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
         fs_wakeup(ov);
 
         const char *raw_err = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "error"));
-        char clean[304];
-        size_t pos = 0;
-        int in_sp = 0;
-        for (const char *s = raw_err ? raw_err : ""; *s && pos < 300; s++) {
-            if (isspace((unsigned char)*s)) {
-                if (!in_sp) { clean[pos++] = ' '; in_sp = 1; }
-            } else {
-                clean[pos++] = *s;
-                in_sp = 0;
-            }
-        }
-        clean[pos] = '\0';
+        char clean[1024];
+        clean_error(raw_err ? raw_err : "", clean, sizeof clean);
         log_msg("control center overlay failed: %s", clean);
 
         if (!ov->overlay_fallback_sent) {
@@ -1787,35 +1786,38 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
             if (str_in_list(ov->overlay_inputs, ov->overlay_inputs_count, app) ||
                 str_in_list(ov->settings_apps, ov->settings_apps_count, app)) {
                 if (ov->opts.clear_wake) ov->opts.clear_wake(ov->opts.ctx);
-                launch_app_for_event(ov, app, NULL, cb, ctx);
+                launch_for_event(ov, control_input_launch(app), cb, ctx);
                 return 0;
             }
             if (ov->opts.api_running) {
                 OpenAppJob *j = calloc(1, sizeof *j);
                 if (!j) { if (cb) cb(NULL, "out of memory", ctx); return 0; }
+                j->app = strdup(app);
+                if (!j->app) { free(j); if (cb) cb(NULL, "out of memory", ctx); return 0; }
                 ov_ref(ov);
                 j->ov = ov;
-                snprintf(j->app, sizeof j->app, "%s", app);
                 j->cb = cb;
                 j->cb_ctx = ctx;
                 ov->opts.api_running(ov->opts.ctx, on_offers_running, j);
                 return 0;
             }
-            char emsg[320];
-            snprintf(emsg, sizeof emsg, "not an app it offered: %s", app);
-            if (cb) cb(NULL, emsg, ctx);
+            StrBuf sb;
+            sb_init(&sb);
+            sb_printf(&sb, "not an app it offered: %s", app);
+            char *emsg = sb_take(&sb);
+            if (cb) cb(NULL, emsg ? emsg : "not an app it offered", ctx);
+            free(emsg);
             return 0;
         }
         if (target && strcmp(target, "network") == 0) {
-            cJSON *tp = cJSON_CreateObject();
-            cJSON_AddStringToObject(tp, "target", "network");
-            launch_app_for_event(ov, "com.webos.app.firstuse-overlay", tp, cb, ctx);
-            cJSON_Delete(tp);
+            cJSON *p = control_input_launch("com.webos.app.firstuse-overlay");
+            cJSON_AddStringToObject(cJSON_AddObjectToObject(p, "params"), "target", "network");
+            launch_for_event(ov, p, cb, ctx);
             return 0;
         }
         if (target && str_in_list(ov->home_targets, ov->home_targets_count, target)) {
             if (ov->opts.emit) ov->opts.emit(target, ov->opts.ctx);
-            launch_app_for_event(ov, ov->native_id, NULL, cb, ctx);
+            launch_for_event(ov, control_input_launch(ov->native_id), cb, ctx);
             return 0;
         }
     }
@@ -1875,6 +1877,7 @@ Overlay *overlay_new(const OverlayOpts *opts)
     ov->opts = *opts;
 
     snprintf(ov->app_dir, sizeof ov->app_dir, "%s", opts->app_dir ? opts->app_dir : "");
+    strip_slashes(ov->app_dir);
     snprintf(ov->overlay_qml, sizeof ov->overlay_qml, "%s/qml/ControlCenter.qml", ov->app_dir);
     snprintf(ov->native_id, sizeof ov->native_id, "%s",
              (opts->native_id && opts->native_id[0]) ? opts->native_id : NATIVE_ID);
@@ -1886,6 +1889,7 @@ Overlay *overlay_new(const OverlayOpts *opts)
                      ? opts->frames_in
                      : env_str("HOMEPLUS_FRAMES_DIR", "/tmp");
     snprintf(ov->frames_in, sizeof ov->frames_in, "%s", fr);
+    strip_slashes(ov->frames_in);
 
     int ot = opts->opened_timeout_ms > 0 ? opts->opened_timeout_ms : env_int("HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS", 3000);
     ov->opened_timeout_ms = ot > 0 ? ot : 3000;
@@ -1893,7 +1897,7 @@ Overlay *overlay_new(const OverlayOpts *opts)
     int hc = opts->home_chooser_close_ms > 0 ? opts->home_chooser_close_ms : env_int("HOMEPLUS_HOME_CHOOSER_CLOSE_MS", 1200);
     ov->home_chooser_close_ms = hc > 0 ? hc : 1200;
 
-    if (opts->home_chooser_exit_delay_ms >= 0) {
+    if (opts->home_chooser_exit_delay_ms > 0) {
         ov->home_chooser_exit_delay_ms = opts->home_chooser_exit_delay_ms;
     } else {
         const char *env_d = getenv("HOMEPLUS_HOME_CHOOSER_EXIT_DELAY_MS");
@@ -1950,6 +1954,8 @@ void overlay_free(Overlay *ov)
     if (!ov) return;
     ov->alive = 0;
     overlay_stop(ov);
+    /* every request is answered once: those still waiting for a frame now */
+    while (ov->waiters) waiter_answer(ov->waiters);
     /* Drain any queued dir drops synchronously if no capture is in flight. */
     cap_pump(ov);
     ov_unref(ov);

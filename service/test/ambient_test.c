@@ -43,6 +43,7 @@ static int failures;
 
 typedef struct {
     int leds;
+    int odd; /* 1: components that aren't a list; 2: LEDs that can't be switched */
 } FakeHyperhdr;
 
 static void hyperhdr_handler(HttpReq *req, void *ctx)
@@ -75,12 +76,17 @@ static void hyperhdr_handler(HttpReq *req, void *ctx)
         cJSON_AddStringToObject(c3, "name", "VIDEOGRABBER");
         cJSON_AddTrueToObject(c3, "enabled");
         cJSON_AddItemToArray(comps, c3);
-        cJSON_AddItemToObject(info, "components", comps);
+        if (fh->odd == 1) {
+            cJSON_AddStringToObject(info, "components", "none");
+            cJSON_Delete(comps);
+        } else {
+            cJSON_AddItemToObject(info, "components", comps);
+        }
         cJSON_AddItemToObject(resp, "info", info);
     } else if (name && strcmp(name, "componentstate") == 0) {
         const cJSON *cs = cJSON_GetObjectItemCaseSensitive(cmd, "componentstate");
         const char *comp = cs ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cs, "component")) : NULL;
-        if (comp && strcmp(comp, "LEDDEVICE") == 0) {
+        if (comp && strcmp(comp, "LEDDEVICE") == 0 && fh->odd != 2) {
             fh->leds = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cs, "state")) ? 1 : 0;
             cJSON_AddStringToObject(resp, "command", "componentstate");
             cJSON_AddTrueToObject(resp, "success");
@@ -106,6 +112,7 @@ typedef struct {
     int start_calls;
     int stop_calls;
     int loader_calls;
+    int numbers; /* flags as 1 and 0 */
 } FakePicCap;
 
 static LunaCallId fake_luna(const char *uri, const char *params, int timeout_ms,
@@ -116,7 +123,8 @@ static LunaCallId fake_luna(const char *uri, const char *params, int timeout_ms,
     cJSON *r = cJSON_CreateObject();
     if (strcmp(uri, "luna://org.webosbrew.piccap.service/status") == 0) {
         cJSON_AddTrueToObject(r, "returnValue");
-        cJSON_AddBoolToObject(r, "isRunning", p->running);
+        if (p->numbers) cJSON_AddNumberToObject(r, "isRunning", p->running);
+        else cJSON_AddBoolToObject(r, "isRunning", p->running);
         cJSON_AddBoolToObject(r, "videoRunning", p->running);
     } else if (strcmp(uri, "luna://org.webosbrew.piccap.service/start") == 0) {
         p->start_calls++;
@@ -475,6 +483,39 @@ static void test_10_stale_mark_recovery_on_startup(Loop *loop, WorkPool *work)
     ambient_free(a);
 }
 
+static void test_11_other_shapes(Loop *loop, WorkPool *work)
+{
+    FakeHyperhdr fh = { .leds = 1, .odd = 1 };
+    HttpServer *srv = http_server_start(loop, "127.0.0.1", 0, hyperhdr_handler, &fh);
+    char url[128];
+    snprintf(url, sizeof url, "http://127.0.0.1:%d/json-rpc", http_server_port(srv));
+
+    FakePicCap pic;
+    Ambient *a = make_ambient(loop, work, &pic, url, 1, 1, 1);
+    const ControlExtra *c = ambient_controls(a, NULL);
+    pic.numbers = 1;
+
+    WaitRes w = { 0 };
+    c[1].read(c[1].ctx, on_read_cb, &w);
+    pump_until(loop, &w.done, 3000);
+    CHECK(w.done && !w.has_err && w.on == 1, "t11 isRunning 1 is On");
+
+    w = (WaitRes){ 0 };
+    c[0].run(c[0].ctx, on_done_cb, &w);
+    pump_until(loop, &w.done, 3000);
+    CHECK(w.done && !w.has_err && pic.loader_calls == 1, "t11 nothing to read the LEDs from: not running");
+
+    fh.odd = 2;
+    w = (WaitRes){ 0 };
+    c[0].run(c[0].ctx, on_done_cb, &w);
+    pump_until(loop, &w.done, 3000);
+    CHECK(w.done && w.has_err, "t11 refused");
+    CHECK_STR(w.err, "HyperHDR: unknown component", "t11 HyperHDR's words");
+
+    ambient_free(a);
+    http_server_stop(srv);
+}
+
 int main(void)
 {
     snprintf(g_dir, sizeof g_dir, "/tmp/homeplus-ambient-test-XXXXXX");
@@ -501,6 +542,7 @@ int main(void)
     test_08_switch_off_while_paused_stays_off(loop, work);
     test_09_symlink_attack_on_paused_mark(loop, work);
     test_10_stale_mark_recovery_on_startup(loop, work);
+    test_11_other_shapes(loop, work);
 
     luna_set_test_hooks(NULL);
     luna_shutdown();
@@ -513,6 +555,6 @@ int main(void)
         printf("ambient_test: %d failure(s)\n", failures);
         return 1;
     }
-    printf("ambient_test: ok (10 cases)\n");
+    printf("ambient_test: ok (11 cases)\n");
     return 0;
 }

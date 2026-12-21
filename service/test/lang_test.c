@@ -1,4 +1,4 @@
-/* Unit tests for service/src/lang.c (100% parity with test/lang.test.js + placeholders.json) */
+/* Unit tests for service/src/lang.c: the cases of test/lang.test.js, and placeholders.json */
 #include "lang.h"
 #include "util.h"
 
@@ -233,7 +233,7 @@ static void test_list_and_texts(void)
     }
     free(list);
 
-    /* JS/QML textsIn parity with test/lang.test.js */
+    /* JS and QML sources read as test/lang.test.js reads them */
     const char *src =
         "const a = tr('Home Button');\n"
         "row(tr(\"Clock\"), tr(on ? 'On' : \"Off\"), tr(e.title));\n"
@@ -265,12 +265,186 @@ static void test_list_and_texts(void)
     rm_rf(dir);
 }
 
+static void test_read_as_json_parse_does(void)
+{
+    char dir[] = "/tmp/homeplus-lang-read-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+
+    write_f(dir, "sv.json", "{\"strings\":{\"On\":\"P\\u00e5\"}}");
+    char p[512];
+    snprintf(p, sizeof p, "%s/sv.json", dir);
+    LangInfo info;
+    CHECK(lang_read_meta(p, &info) == 0, "sv read");
+    SAME(info.name, "sv", "a file that doesn't say is under its tag");
+    SAME(info.status, "draft", "and a draft");
+
+    /* a key written twice: the last one, as JSON.parse keeps it */
+    write_f(dir, "de.json", "{\"strings\":{\"On\":\"Ein\",\"Off\":\"Aus\",\"On\":\"An\",\"Off\":\"\"}}");
+    CHECK(lang_use("de", dir) == 1, "use de");
+    SAME(tr("On"), "An", "the last of two");
+    SAME(tr("Off"), "Off", "the last one is empty: English");
+    const char *none[] = { "Home Button" };
+    cJSON *w = lang_words_json(none, 1);
+    CHECK(w && cJSON_GetArraySize(w) == 0, "a language with none of the texts still gives words, empty");
+    cJSON_Delete(w);
+
+    /* what JSON.parse refuses */
+    write_f(dir, "fr.json", "\xEF\xBB\xBF{\"strings\":{\"On\":\"Oui\"}}");
+    write_f(dir, "es.json", "{\"strings\":{\"On\":\"Si\"}} and more");
+    CHECK(lang_use("fr", dir) == 0, "a byte order mark");
+    CHECK(lang_use("es", dir) == 0, "text after the value");
+    write_f(dir, "it.json", "{\"strings\":{\"On\":\"Si\"}}\n \t");
+    CHECK(lang_use("it", dir) == 1, "space after the value is fine");
+    CHECK(lang_use("inner/pl", dir) == 0, "a path is no tag");
+
+    /* a name too long to keep: the tag, not a part of the name */
+    char longname[400], file[500];
+    memset(longname, 'x', 300);
+    longname[300] = '\0';
+    snprintf(file, sizeof file, "{\"name\":\"%s\",\"strings\":{}}", longname);
+    write_f(dir, "nl.json", file);
+    snprintf(p, sizeof p, "%s/nl.json", dir);
+    CHECK(lang_read_meta(p, &info) == 0, "nl read");
+    SAME(info.name, "nl", "a name of 300 bytes");
+
+    lang_clear();
+    rm_rf(dir);
+}
+
+static void listed_as(const char *dir, char *out, size_t cap)
+{
+    LangInfo *list = NULL;
+    int n = 0;
+    CHECK(lang_list(dir, &list, &n) == 0, "list");
+    out[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        snprintf(out + strlen(out), cap - strlen(out), "%s%s %s %s", i ? "; " : "", list[i].tag, list[i].name, list[i].status);
+    }
+    free(list);
+}
+
+static void test_list_follows_the_files(void)
+{
+    char dir[] = "/tmp/homeplus-lang-change-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+    lang_reset_list_cache();
+    write_f(dir, "de.json", "{\"name\":\"Deutsch\",\"status\":\"draft\",\"strings\":{}}");
+    write_f(dir, "cs.json", "{\"name\":\"\\u010ce\\u0161tina\",\"strings\":{}}");
+    write_f(dir, "fr.json", "{\"name\":\"Fran\\u00e7ais\",\"strings\":[");
+    char got[512];
+    listed_as(dir, got, sizeof got);
+    SAME(got, "cs \xC4\x8C" "e\xC5\xA1tina draft; de Deutsch draft; en English checked", "as they are");
+
+    write_f(dir, "de.json", "{\"name\":\"Deutsch (neu)\",\"status\":\"checked\",\"strings\":{}}");
+    char p[512];
+    snprintf(p, sizeof p, "%s/cs.json", dir);
+    unlink(p);
+    write_f(dir, "fr.json", "{\"name\":\"Fran\\u00e7ais\",\"strings\":{}}");
+    listed_as(dir, got, sizeof got);
+    SAME(got, "de Deutsch (neu) checked; en English checked; fr Fran\xC3\xA7" "ais draft", "read again once changed");
+    listed_as("/nonexistent/homeplus", got, sizeof got);
+    SAME(got, "en English checked", "no folder: English alone");
+    lang_reset_list_cache();
+    rm_rf(dir);
+}
+
+/* the shipped languages, in the order the JS lists them by their own names */
+static void test_shipped_order(void)
+{
+    const char *dirs[] = { "../native/assets/locales", "native/assets/locales" };
+    const char *dir = access(dirs[0], R_OK) == 0 ? dirs[0] : dirs[1];
+    lang_reset_list_cache();
+    LangInfo *list = NULL;
+    int n = 0;
+    CHECK(lang_list(dir, &list, &n) == 0, "list shipped");
+    char got[256] = "";
+    for (int i = 0; i < n; i++) snprintf(got + strlen(got), sizeof got - strlen(got), "%s%s", i ? " " : "", list[i].tag);
+    SAME(got, "ca cs de en es fr it hu nl pl pt-BR sv vi ru zh-Hans zh-Hant", "shipped order");
+    free(list);
+    lang_reset_list_cache();
+}
+
+static void test_tv_languages_and_offers(void)
+{
+    const LangInfo has[] = {
+        { "de", "Deutsch", "checked", "de-DE" },
+        { "it", "Italiano", "draft", "it-IT" },
+        { "pt-BR", "Portugu\xC3\xAAs (Brasil)", "checked", "pt-BR" },
+        { "pt-PT", "Portugu\xC3\xAAs (Portugal)", "checked", "pt-PT" },
+    };
+    SAME(lang_choose("auto", "pt-PT", has, 4), "pt-PT", "the region's of two");
+    SAME(lang_choose("auto", "pt-AO", has, 4), "pt-BR", "else the first");
+    const char *odd[] = { "", "-", "dex", "d" };
+    for (size_t i = 0; i < sizeof odd / sizeof odd[0]; i++) SAME(lang_choose("auto", odd[i], has, 4), "en", odd[i]);
+    SAME(lang_choose("auto", NULL, has, 4), "en", "no TV language");
+    SAME(lang_choose(NULL, "de-DE", has, 4), "de", "nothing picked is Automatic");
+    SAME(lang_choose("auto", "de-DE", has, 0), "en", "no languages");
+    const char *picked[] = { "", "../de", "DE" };
+    for (size_t i = 0; i < sizeof picked / sizeof picked[0]; i++) SAME(lang_choose(picked[i], "de-DE", has, 4), "de", "no choice");
+    SAME(lang_choose("fr", "it-IT", has, 4), "en", "a pick whose file is gone, and a draft");
+    const LangInfo *f = lang_for_tv("it-CH", has, 4);
+    CHECK(f && !strcmp(f->tag, "it"), "a draft too, for offering it");
+    CHECK(lang_for_tv("nb-NO", has, 4) == NULL, "not one Home+ has");
+    f = lang_offer(NULL, "it-IT", has, 4, 0);
+    CHECK(f && !strcmp(f->tag, "it"), "nothing picked is Automatic: offered");
+    CHECK(lang_offer("it", "it-IT", has, 4, 0) == NULL, "picked already");
+    CHECK(lang_offer("auto", "nb-NO", has, 4, 0) == NULL, "nothing to offer");
+}
+
+static void test_texts_a_source_asks_for(void)
+{
+    const char *src =
+        "// as in tr('A comment\\'s example')\n"
+        "const a = tr('Kept'); // tr(\"After the code\")\n"
+        "/* tr(\"In a block\")\n"
+        " * tn('...') */ const b = tr(\"After a block\");\n"
+        "const c = get('http://tv/') + tr('After a link');\n"
+        "const d = `${base}//x` + tr('After a template');\n"
+        "const e = s.replace(/https?:\\/\\//, '') + tr('After an expression');\n"
+        "const f = s.replace(/['\"/]/g, '').split(/\\s*\\/\\/\\s*/) + tr('After quotes in one');\n"
+        "const g = total / 2 / parts + tr('After a division'); // it's tr('Not this')\n"
+        "const h = it's + tr('After a stray apostrophe');\n";
+    const char *funcs[] = { "tr", "tn" };
+    char **texts = NULL;
+    int n = 0;
+    CHECK(lang_texts_in(src, funcs, 2, &texts, &n) == 0, "texts_in");
+    char got[1024] = "";
+    for (int i = 0; i < n; i++) snprintf(got + strlen(got), sizeof got - strlen(got), "%s%s", i ? "|" : "", texts[i]);
+    SAME(got, "Kept|After a block|After a link|After a template|After an expression|After quotes in one|After a division|"
+              "After a stray apostrophe", "comments");
+    lang_free_texts(texts, n);
+
+    CHECK(lang_texts_in("tr(\"Open\") /* tr(\"never closed\")", funcs, 1, &texts, &n) == 0 && n == 1, "unclosed comment");
+    lang_free_texts(texts, n);
+    CHECK(lang_texts_in("tr(\"\\ud83d\\ude00 ok\")", funcs, 1, &texts, &n) == 0 && n == 1, "surrogates");
+    if (n == 1) SAME(texts[0], "\xF0\x9F\x98\x80 ok", "one character");
+    lang_free_texts(texts, n);
+
+    char dir[] = "/tmp/homeplus-lang-qml-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+    write_f(dir, "Panel.qml", "Item {\n  function tr(s) { return s }\n  Text { text: view.tr(\"Settings\") }\n"
+                              "  Text { text: tr(edit ? \"Done\" : \"Edit\") }\n}\n");
+    write_f(dir, "Other.qml", "Text { text: view.tr(\"Settings\") + view.tr(\"Close All\") }\n");
+    write_f(dir, "notes.txt", "tr(\"Not QML\")");
+    CHECK(lang_qml_texts(dir, &texts, &n) == 0, "qml texts");
+    got[0] = '\0';
+    for (int i = 0; i < n; i++) snprintf(got + strlen(got), sizeof got - strlen(got), "%s%s", i ? "|" : "", texts[i]);
+    SAME(got, "Settings|Close All|Done|Edit", "by file name, each once");
+    lang_free_texts(texts, n);
+    rm_rf(dir);
+}
+
 int main(void)
 {
     test_placeholders_fixture();
     test_use_tr_problem();
     test_choose_and_offer();
     test_list_and_texts();
+    test_read_as_json_parse_does();
+    test_list_follows_the_files();
+    test_shipped_order();
+    test_tv_languages_and_offers();
+    test_texts_a_source_asks_for();
     if (failures) {
         printf("lang_test: %d failure(s)\n", failures);
         return 1;

@@ -8,9 +8,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include "http_client.h"
+#include "js.h"
+#include "titles.h"
 #include "util.h"
 
 #define TMDB_LIST_MS        (12LL * 3600LL * 1000LL)
@@ -21,68 +24,6 @@
 
 /* ------------------------------------------------------------------ generic helpers */
 
-/* The length of the space that starts at s, or 0: the spaces of JavaScript's \s and trim(), which
- * TMDB's texts have more of than ASCII's (a no-break one in French, an ideographic one in Chinese). */
-static size_t space_at(const char *s)
-{
-    const unsigned char *p = (const unsigned char *)s;
-    if (p[0] == ' ' || (p[0] >= '\t' && p[0] <= '\r')) return 1;
-    if (p[0] == 0xC2 && p[1] == 0xA0) return 2; /* U+00A0 */
-    if (p[0] == 0xE1 && p[1] == 0x9A && p[2] == 0x80) return 3; /* U+1680 */
-    if (p[0] == 0xE2 && p[1] == 0x80 &&
-        ((p[2] >= 0x80 && p[2] <= 0x8A) || p[2] == 0xA8 || p[2] == 0xA9 || p[2] == 0xAF)) return 3; /* U+2000.. */
-    if (p[0] == 0xE2 && p[1] == 0x81 && p[2] == 0x9F) return 3; /* U+205F */
-    if (p[0] == 0xE3 && p[1] == 0x80 && p[2] == 0x80) return 3; /* U+3000 */
-    if (p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) return 3; /* U+FEFF */
-    return 0;
-}
-
-/* Where s[0..end) ends without its trailing spaces. */
-static size_t before_spaces(const char *s, size_t end)
-{
-    for (;;) {
-        size_t n = 1;
-        while (n <= 3 && n <= end && space_at(s + end - n) != n) n++;
-        if (n > 3 || n > end) return end;
-        end -= n;
-    }
-}
-
-static void trim_inplace(char *s)
-{
-    if (!s) return;
-    size_t len = strlen(s);
-    size_t start = 0, n;
-    while (start < len && (n = space_at(s + start)) > 0) start += n;
-    len = before_spaces(s, len);
-    if (len < start) len = start;
-    if (start > 0) memmove(s, s + start, len - start);
-    s[len - start] = '\0';
-}
-
-static char *norm_str(const char *s)
-{
-    StrBuf sb;
-    sb_init(&sb);
-    if (!s) return sb_take(&sb);
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        unsigned char c = *p;
-        if (c == '+') sb_puts(&sb, "plus");
-        else if (c >= 'A' && c <= 'Z') sb_putc(&sb, (char)(c + ('a' - 'A')));
-        else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) sb_putc(&sb, (char)c);
-        else if (c == 0xC4 && p[1] == 0xB0) sb_putc(&sb, 'i'), p++; /* a Turkish capital I with a dot, */
-        else if (c == 0xE2 && p[1] == 0x84 && p[2] == 0xAA) sb_putc(&sb, 'k'), p += 2; /* and the kelvin sign: */
-        /* the only letters outside ASCII that have a lower case inside it */
-    }
-    return sb_take(&sb);
-}
-
-static int ends_with(const char *s, const char *suf)
-{
-    size_t sl = strlen(s), sufl = strlen(suf);
-    return sufl <= sl && memcmp(s + sl - sufl, suf, sufl) == 0;
-}
-
 static char *collapse_ws_trim(const char *s)
 {
     StrBuf sb;
@@ -90,7 +31,7 @@ static char *collapse_ws_trim(const char *s)
     if (!s) return sb_take(&sb);
     int in_ws = 0;
     for (const char *p = s; *p;) {
-        size_t n = space_at(p);
+        size_t n = js_space(p);
         if (n) {
             if (sb.len > 0) in_ws = 1;
             p += n;
@@ -103,171 +44,6 @@ static char *collapse_ws_trim(const char *s)
         }
     }
     return sb_take(&sb);
-}
-
-static int utf8_ieq_n(const char *a, const char *b, size_t n)
-{
-    for (size_t i = 0; i < n; ) {
-        unsigned char ca = (unsigned char)a[i];
-        unsigned char cb = (unsigned char)b[i];
-        if (ca < 0x80 && cb < 0x80) {
-            if (tolower(ca) != tolower(cb)) return 0;
-            i++;
-        } else if (ca == 0xC3 && cb == 0xC3 && i + 1 < n) {
-            unsigned char la = (unsigned char)a[i + 1];
-            unsigned char lb = (unsigned char)b[i + 1];
-            if (la >= 0x80 && la <= 0x9E && la != 0x97) la = (unsigned char)(la + 0x20);
-            if (lb >= 0x80 && lb <= 0x9E && lb != 0x97) lb = (unsigned char)(lb + 0x20);
-            if (la != lb) return 0;
-            i += 2;
-        } else {
-            if (ca != cb) return 0;
-            i++;
-        }
-    }
-    return 1;
-}
-
-static ssize_t match_season_word_before(const char *s, size_t end)
-{
-    static const char *const WORDS[] = {
-        "Season", "Stagione", "Staffel", "Saison", "Temporada",
-        "Seizoen", "Sezon", "S\xC3\xA4song", "\xC3\x89vad"
-    };
-    for (size_t i = 0; i < sizeof WORDS / sizeof WORDS[0]; i++) {
-        size_t wl = strlen(WORDS[i]);
-        if (end >= wl && utf8_ieq_n(s + end - wl, WORDS[i], wl)) {
-            return (ssize_t)(end - wl);
-        }
-    }
-    return -1;
-}
-
-static void strip_paren_season(char *s)
-{
-    size_t len = strlen(s);
-    if (len < 4 || s[len - 1] != ')') return;
-    size_t i = len - 1;
-    size_t d_end = i;
-    while (i > 0 && isdigit((unsigned char)s[i - 1])) i--;
-    if (i == d_end) return;
-    size_t ws_end = i;
-    i = before_spaces(s, i);
-    if (i == ws_end) return;
-    ssize_t ws = match_season_word_before(s, i);
-    if (ws <= 0 || s[ws - 1] != '(') return;
-    s[before_spaces(s, (size_t)(ws - 1))] = '\0';
-}
-
-static void strip_sep_season(char *s)
-{
-    size_t len = strlen(s);
-    size_t i = len;
-    while (i > 0 && isdigit((unsigned char)s[i - 1])) i--;
-    if (i == len) return;
-    size_t ws_end = i;
-    i = before_spaces(s, i);
-    if (i == ws_end) return;
-    ssize_t ws = match_season_word_before(s, i);
-    if (ws < 0) return;
-    size_t j = before_spaces(s, (size_t)ws);
-    if (j == 0) return;
-    char sep = s[j - 1];
-    if (sep != '-' && sep != ':' && sep != '|') return;
-    s[before_spaces(s, j - 1)] = '\0';
-}
-
-static void strip_sep_edition(char *s)
-{
-    size_t len = strlen(s);
-    ssize_t word_start = -1;
-
-    static const char *const FIXED[] = { "Limited Series", "Miniseries", "Miniserie" };
-    for (size_t k = 0; k < sizeof FIXED / sizeof FIXED[0]; k++) {
-        size_t wl = strlen(FIXED[k]);
-        if (len >= wl && utf8_ieq_n(s + len - wl, FIXED[k], wl)) {
-            word_start = (ssize_t)(len - wl);
-            break;
-        }
-    }
-    if (word_start < 0) {
-        size_t i = len;
-        while (i > 0 && isdigit((unsigned char)s[i - 1])) i--;
-        if (i < len) {
-            size_t ws_end = i;
-            i = before_spaces(s, i);
-            if (i < ws_end) {
-                static const char *const PARTS[] = { "Partie", "Parte", "Part", "Teil" };
-                for (size_t k = 0; k < sizeof PARTS / sizeof PARTS[0]; k++) {
-                    size_t wl = strlen(PARTS[k]);
-                    if (i >= wl && utf8_ieq_n(s + i - wl, PARTS[k], wl)) {
-                        word_start = (ssize_t)(i - wl);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if (word_start < 0) return;
-    size_t j = before_spaces(s, (size_t)word_start);
-    if (j == 0) return;
-    char sep = s[j - 1];
-    if (sep != '-' && sep != ':' && sep != '|') return;
-    s[before_spaces(s, j - 1)] = '\0';
-}
-
-static char *clean_title(const char *input, int *out_dated_year)
-{
-    *out_dated_year = 0;
-    char *title = strdup(input ? input : "");
-    if (!title) return NULL;
-    trim_inplace(title);
-
-    size_t len = strlen(title);
-    if (len >= 7 && title[len - 1] == ')' && title[len - 6] == '(') {
-        const char *y = title + len - 5;
-        if (((y[0] == '1' && y[1] == '9') || (y[0] == '2' && y[1] == '0')) &&
-            isdigit((unsigned char)y[2]) && isdigit((unsigned char)y[3])) {
-            size_t ws_end = len - 6;
-            size_t p = before_spaces(title, ws_end);
-            if (p < ws_end) {
-                *out_dated_year = (y[0] - '0') * 1000 + (y[1] - '0') * 100 +
-                                  (y[2] - '0') * 10 + (y[3] - '0');
-                title[p] = '\0';
-                trim_inplace(title);
-            }
-        }
-    }
-
-    strip_paren_season(title);
-    strip_sep_season(title);
-    strip_sep_edition(title);
-    trim_inplace(title);
-    return title;
-}
-
-static int is_imdb_id(const char *s)
-{
-    if (!s || s[0] != 't' || s[1] != 't' || !isdigit((unsigned char)s[2])) return 0;
-    for (const char *p = s + 3; *p; p++) {
-        if (!isdigit((unsigned char)*p)) return 0;
-    }
-    return 1;
-}
-
-static double json_to_num(const cJSON *item)
-{
-    if (!item) return 0.0;
-    if (cJSON_IsNumber(item)) {
-        double v = item->valuedouble;
-        return isnan(v) ? 0.0 : v;
-    }
-    if (cJSON_IsString(item) && item->valuestring) {
-        char *end = NULL;
-        double v = strtod(item->valuestring, &end);
-        if (end && end != item->valuestring && !isnan(v)) return v;
-    }
-    return 0.0;
 }
 
 static int year_of_media(const cJSON *m)
@@ -287,7 +63,7 @@ static int year_of_media(const cJSON *m)
 
 static double rating_of_media(const cJSON *m)
 {
-    double v = json_to_num(cJSON_GetObjectItemCaseSensitive(m, "vote_average"));
+    double v = js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "vote_average"));
     if (v > 0.0 && v <= 10.0) return floor(v * 10.0 + 0.5) / 10.0;
     return 0.0;
 }
@@ -963,10 +739,10 @@ static void prov_build_finish(ProvBuild *pb)
                     const char *pname = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "provider_name"));
                     const cJSON *dp = cJSON_GetObjectItemCaseSensitive(p, "display_priorities");
                     const cJSON *pr = cJSON_IsObject(dp) ? cJSON_GetObjectItemCaseSensitive(dp, pb->region) : NULL;
-                    double prio = (pr && !cJSON_IsNull(pr)) ? json_to_num(pr) : 999.0;
+                    double prio = (pr && !cJSON_IsNull(pr)) ? js_number_or_0(pr) : 999.0;
                     list[cnt].id = pid;
                     list[cnt].name = strdup(pname ? pname : "");
-                    list[cnt].key = norm_str(pname ? pname : "");
+                    list[cnt].key = title_letters(pname ? pname : "");
                     list[cnt].priority = prio;
                     cnt++;
                 }
@@ -1143,7 +919,7 @@ static int cmp_provider_prio(const void *pa, const void *pb)
 
 static size_t find_candidates(Tmdb *t, const char *title, ProviderRef out[3])
 {
-    char *tk = norm_str(title);
+    char *tk = title_letters(title);
     if (!tk || strlen(tk) < 3 || t->providers_count == 0) {
         free(tk);
         return 0;
@@ -1243,7 +1019,7 @@ static void on_logo_done(Loop *loop, HttpJsonResp *resp, void *ctx)
                         }
                         cands[cnt].file_path = fp ? fp : "";
                         cands[cnt].rank = rank;
-                        cands[cnt].vote = json_to_num(cJSON_GetObjectItemCaseSensitive(l, "vote_average"));
+                        cands[cnt].vote = js_number_or_0(cJSON_GetObjectItemCaseSensitive(l, "vote_average"));
                         cnt++;
                     }
                     if (cnt > 0) {
@@ -1604,7 +1380,7 @@ static void list_build_push_found(ListBuild *lb, int is_tv, const cJSON *m)
         lb->found_cap = nc;
     }
     lb->found[lb->found_count].is_tv = is_tv;
-    lb->found[lb->found_count].popularity = json_to_num(cJSON_GetObjectItemCaseSensitive(m, "popularity"));
+    lb->found[lb->found_count].popularity = js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "popularity"));
     lb->found[lb->found_count].media = cJSON_Duplicate(m, 1);
     lb->found_count++;
 }
@@ -1727,7 +1503,7 @@ static void on_list_logo_done(const char *url, void *ctx)
         const FoundItem *fi = &lb->found[i];
         const cJSON *m = fi->media;
         const char *kind = fi->is_tv ? "tv" : "movie";
-        long long mid = (long long)json_to_num(cJSON_GetObjectItemCaseSensitive(m, "id"));
+        long long mid = (long long)js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "id"));
         const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "name"));
         if (!name || !name[0]) name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "title"));
         const char *ov_raw = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "overview"));
@@ -1776,7 +1552,7 @@ static void on_list_genres_done(const GenreMap *tv, const GenreMap *movie, void 
         lc->lb = lb;
         lc->idx = i;
         const FoundItem *fi = &lb->found[i];
-        long long mid = (long long)json_to_num(cJSON_GetObjectItemCaseSensitive(fi->media, "id"));
+        long long mid = (long long)js_number_or_0(cJSON_GetObjectItemCaseSensitive(fi->media, "id"));
         fetch_logo(lb->t, fi->is_tv ? "tv" : "movie", mid, lb->asks, 10000, on_list_logo_done, lc);
     }
 }
@@ -2328,12 +2104,12 @@ static size_t names_for_media(const cJSON *m, char *out[2])
     const char *n2 = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "original_name"));
     if (!n2 || !n2[0]) n2 = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "original_title"));
     if (n1 && n1[0]) {
-        char *k = norm_str(n1);
+        char *k = title_letters(n1);
         if (k && k[0]) out[n++] = k;
         else free(k);
     }
     if (n2 && n2[0]) {
-        char *k = norm_str(n2);
+        char *k = title_letters(n2);
         if (k && k[0]) out[n++] = k;
         else free(k);
     }
@@ -2355,7 +2131,7 @@ static int media_has_name_key(const cJSON *m, const char *key)
 static size_t title_variants(const char *title, char *out[3])
 {
     size_t n = 0;
-    char *v0 = norm_str(title);
+    char *v0 = title_letters(title);
     if (v0 && v0[0]) out[n++] = v0;
     else free(v0);
 
@@ -2371,9 +2147,9 @@ static size_t title_variants(const char *title, char *out[3])
         if (prefix_len >= 2 && prefix_len <= 25) {
             const char *rest = colon + 1;
             size_t sp;
-            while ((sp = space_at(rest)) > 0) rest += sp;
+            while ((sp = js_space(rest)) > 0) rest += sp;
             if (strcmp(rest, title) != 0) {
-                char *v1 = norm_str(rest);
+                char *v1 = title_letters(rest);
                 if (v1 && v1[0]) out[n++] = v1;
                 else free(v1);
             }
@@ -2383,15 +2159,15 @@ static size_t title_variants(const char *title, char *out[3])
     /* withoutRegion: title.replace(/\s+(?:USA|US)$/i, '') */
     size_t len = strlen(title);
     size_t cut = 0;
-    if (len >= 4 && utf8_ieq_n(title + len - 3, "USA", 3)) cut = len - 3;
-    else if (len >= 3 && utf8_ieq_n(title + len - 2, "US", 2)) cut = len - 2;
-    if (cut > 0 && before_spaces(title, cut) < cut) {
-        cut = before_spaces(title, cut);
+    if (len >= 4 && !strncasecmp(title + len - 3, "USA", 3)) cut = len - 3;
+    else if (len >= 3 && !strncasecmp(title + len - 2, "US", 2)) cut = len - 2;
+    if (cut > 0 && js_trim_end(title, cut) < cut) {
+        cut = js_trim_end(title, cut);
         char *sub = malloc(cut + 1);
         if (sub) {
             memcpy(sub, title, cut);
             sub[cut] = '\0';
-            char *v2 = norm_str(sub);
+            char *v2 = title_letters(sub);
             free(sub);
             if (v2 && v2[0]) out[n++] = v2;
             else free(v2);
@@ -2601,7 +2377,7 @@ static void title_build_got_media(TitleBuild *tb, cJSON *chosen_owned)
     }
     tb->chosen = chosen_owned;
     const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(chosen_owned, "media_type"));
-    long long mid = (long long)json_to_num(cJSON_GetObjectItemCaseSensitive(chosen_owned, "id"));
+    long long mid = (long long)js_number_or_0(cJSON_GetObjectItemCaseSensitive(chosen_owned, "id"));
 
     /* Start both in parallel; fetch_genres may complete synchronously. */
     fetch_logo(tb->t, kind ? kind : "movie", mid, tb->asks, 1200, on_title_logo_done, tb);
@@ -2715,7 +2491,7 @@ static void on_pm_providers_done(int ok, const char *err, void *ctx)
     for (size_t i = 0; i < tb->pm_count; i++) {
         const cJSON *m = tb->pm_cands[i];
         const char *mt = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "media_type"));
-        long long mid = (long long)json_to_num(cJSON_GetObjectItemCaseSensitive(m, "id"));
+        long long mid = (long long)js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "id"));
         char path[128];
         snprintf(path, sizeof path, "/%s/%lld/watch/providers", mt ? mt : "movie", mid);
         AvailCtx *ac = calloc(1, sizeof *ac);
@@ -2754,8 +2530,8 @@ static int cmp_json_pop_desc(const void *pa, const void *pb)
 {
     const cJSON *a = *(const cJSON *const *)pa;
     const cJSON *b = *(const cJSON *const *)pb;
-    double va = json_to_num(cJSON_GetObjectItemCaseSensitive(a, "popularity"));
-    double vb = json_to_num(cJSON_GetObjectItemCaseSensitive(b, "popularity"));
+    double va = js_number_or_0(cJSON_GetObjectItemCaseSensitive(a, "popularity"));
+    double vb = js_number_or_0(cJSON_GetObjectItemCaseSensitive(b, "popularity"));
     if (vb != va) return vb > va ? 1 : -1;
     return 0;
 }
@@ -2820,8 +2596,8 @@ static void on_search_multi_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     if (nmatches > 0 && tb->provider_title[0]) {
         start_provider_match(tb, matches, nmatches);
     } else if (nmatches > 0) {
-        double p0 = json_to_num(cJSON_GetObjectItemCaseSensitive(matches[0], "popularity"));
-        double p1 = nmatches > 1 ? json_to_num(cJSON_GetObjectItemCaseSensitive(matches[1], "popularity")) : 0.0;
+        double p0 = js_number_or_0(cJSON_GetObjectItemCaseSensitive(matches[0], "popularity"));
+        double p1 = nmatches > 1 ? js_number_or_0(cJSON_GetObjectItemCaseSensitive(matches[1], "popularity")) : 0.0;
         cJSON *picked = (nmatches == 1 || (p0 >= 20.0 && p0 >= 10.0 * p1))
             ? cJSON_Duplicate(matches[0], 1) : NULL;
         title_build_got_media(tb, picked);
@@ -2880,7 +2656,7 @@ static void on_title_region(const char *reg, void *ctx)
     }
 
     const char *asks = lang_tmdb();
-    char *pnorm = norm_str(sc->provider_title);
+    char *pnorm = title_letters(sc->provider_title);
     char dstr[16] = "", hstr[16] = "";
     if (sc->dated_year) snprintf(dstr, sizeof dstr, "%d", sc->dated_year);
     if (sc->year_hint) snprintf(hstr, sizeof hstr, "%d", sc->year_hint);
@@ -2992,8 +2768,8 @@ TmdbReqId tmdb_details_by_title(Tmdb *t, const char *input,
 {
     if (!t || t->destroyed || !cb) return 0;
     int dated_year = 0;
-    char *title = clean_title(input, &dated_year);
-    char *title_key = norm_str(title);
+    char *title = title_clean(input, &dated_year);
+    char *title_key = title_letters(title);
     char *k = tmdb_get_key(t);
     int has_key = k && k[0];
     free(k);
@@ -3080,7 +2856,7 @@ cJSON *tmdb_set_region(Tmdb *t, const char *region, char *err_buf, size_t err_ca
     if (!t) return NULL;
     char *r = strdup(region ? region : "");
     if (!r) return NULL;
-    trim_inplace(r);
+    js_trim(r);
     for (char *p = r; *p; p++) *p = (char)toupper((unsigned char)*p);
 
     if (r[0]) {
@@ -3164,7 +2940,7 @@ TmdbReqId tmdb_set_key(Tmdb *t, const char *key, TmdbSetKeyCb cb, void *ctx)
         cb(NULL, problem_raw("out of memory"), ctx);
         return 0;
     }
-    trim_inplace(k);
+    js_trim(k);
 
     if (!k[0]) {
         free(k);

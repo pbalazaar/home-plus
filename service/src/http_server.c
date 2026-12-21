@@ -167,31 +167,6 @@ static int parse_size_strict(const char *s, size_t *out)
     return 0;
 }
 
-static int has_token_ci(const char *value, const char *token)
-{
-    if (!value || !token) return 0;
-    size_t tlen = strlen(token);
-    const char *p = value;
-    while (*p) {
-        while (*p == ' ' || *p == '\t' || *p == ',') p++;
-        const char *start = p;
-        while (*p && *p != ',') p++;
-        const char *end = p;
-        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
-        if ((size_t)(end - start) == tlen && strncasecmp(start, token, tlen) == 0) return 1;
-    }
-    return 0;
-}
-
-static char *dup_range(const char *s, size_t len)
-{
-    char *p = malloc(len + 1);
-    if (!p) return NULL;
-    if (len) memcpy(p, s, len);
-    p[len] = '\0';
-    return p;
-}
-
 /* ------------------------------------------------------------------ connection lifecycle */
 
 static void conn_free(HttpReq *req)
@@ -388,13 +363,13 @@ static int parse_request_headers(HttpReq *req, size_t hdr_end)
     req->http_minor = ver[7] - '0';
     if (req->http_major != 1) return 400;
 
-    req->raw_path = dup_range(t_start, tlen);
+    req->raw_path = strndup(t_start, tlen);
     if (!req->raw_path) return 500;
 
     const char *q = memchr(t_start, '?', tlen);
     size_t plen = q ? (size_t)(q - t_start) : tlen;
-    req->raw_pathname = dup_range(t_start, plen);
-    req->query = q ? dup_range(q + 1, tlen - plen - 1) : dup_range("", 0);
+    req->raw_pathname = strndup(t_start, plen);
+    req->query = q ? strndup(q + 1, tlen - plen - 1) : strndup("", 0);
     if (!req->raw_pathname || !req->query) return 500;
 
     StrBuf dec;
@@ -404,7 +379,7 @@ static int parse_request_headers(HttpReq *req, size_t hdr_end)
         req->path_valid = 1;
     } else {
         sb_free(&dec);
-        req->path = dup_range(t_start, plen);
+        req->path = strndup(t_start, plen);
         req->path_valid = 0;
     }
     if (!req->path) return 500;
@@ -430,8 +405,8 @@ static int parse_request_headers(HttpReq *req, size_t hdr_end)
         const char *ve = ce;
         while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
 
-        char *hname = dup_range(p, (size_t)(colon - p));
-        char *hval = dup_range(vs, (size_t)(ve - vs));
+        char *hname = strndup(p, (size_t)(colon - p));
+        char *hval = strndup(vs, (size_t)(ve - vs));
         if (!hname || !hval) {
             free(hname);
             free(hval);
@@ -968,7 +943,7 @@ char *http_req_query_param(const HttpReq *req, const char *name)
                 if (url_decode_buf(eq + 1, vlen, 1, &vb) != 0) {
                     sb_free(&vb);
                     /* fallback to raw slice if malformed %XX */
-                    return dup_range(eq + 1, vlen);
+                    return strndup(eq + 1, vlen);
                 }
             }
             return sb_take(&vb);

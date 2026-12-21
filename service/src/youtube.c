@@ -1,8 +1,9 @@
-/* YouTube: new videos from the channels you subscribe to, in YouTube's Top Shelf.
- * 100% behavioral parity with service/youtube.js. */
+/* YouTube: new videos from the channels you subscribe to, in YouTube's Top Shelf, as service/youtube.js. */
 #include "youtube.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -10,6 +11,7 @@
 #include <string.h>
 
 #include "http_client.h"
+#include "js.h"
 #include "util.h"
 
 #define YT_APP           "youtube.leanback.v4"
@@ -29,29 +31,6 @@
 #define YT_WARM_MS       (30 * 1000)
 
 /* ------------------------------------------------------------------ pure helpers */
-
-static int is_ascii_ws(unsigned char c)
-{
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
-}
-
-static char *strdup_trimmed(const char *s)
-{
-    if (!s) return strdup("");
-    while (*s && is_ascii_ws((unsigned char)*s)) s++;
-    size_t len = strlen(s);
-    while (len > 0 && is_ascii_ws((unsigned char)s[len - 1])) len--;
-    char *out = malloc(len + 1);
-    if (!out) return NULL;
-    memcpy(out, s, len);
-    out[len] = '\0';
-    return out;
-}
-
-static int is_word_or_dash(char c)
-{
-    return isalnum((unsigned char)c) || c == '_' || c == '-';
-}
 
 static int is_valid_client_id(const char *id)
 {
@@ -83,19 +62,25 @@ static int is_valid_video_id(const char *v)
     return 1;
 }
 
-static double json_to_num(const cJSON *item)
+/* String(v || ''), for what should be a string: the caller frees it. */
+static char *js_text(const cJSON *v)
 {
-    if (!item) return 0.0;
-    if (cJSON_IsNumber(item)) {
-        double v = item->valuedouble;
-        return isnan(v) ? 0.0 : v;
+    if (!js_yes(v)) return strdup("");
+    if (cJSON_IsString(v)) return strdup(v->valuestring);
+    if (cJSON_IsTrue(v)) return strdup("true");
+    if (cJSON_IsNumber(v)) {
+        char buf[32];
+        double d = v->valuedouble;
+        if (d == floor(d) && fabs(d) < 1e21) {
+            snprintf(buf, sizeof buf, "%.0f", d);
+        } else {
+            int digits = 1;
+            do snprintf(buf, sizeof buf, "%.*g", digits, d);
+            while (++digits <= 17 && strtod(buf, NULL) != d);
+        }
+        return strdup(buf);
     }
-    if (cJSON_IsString(item) && item->valuestring) {
-        char *end = NULL;
-        double v = strtod(item->valuestring, &end);
-        if (end && end != item->valuestring && !isnan(v)) return v;
-    }
-    return 0.0;
+    return strdup(cJSON_IsObject(v) ? "[object Object]" : "");
 }
 
 /* Howard Hinnant days-from-civil (1970-01-01 = 0), 64-bit safe on 32-bit ARM. */
@@ -153,6 +138,16 @@ static int64_t parse_iso8601_ms(const char *s)
 }
 
 /* "PT1H2M3S" in seconds; live and upcoming videos have "P0D". */
+static int64_t iso_digits(const char **p)
+{
+    int64_t v = 0;
+    while (isdigit((unsigned char)**p)) {
+        if (v < 100000000000LL) v = v * 10 + (**p - '0'); /* (far past any video, and no overflow) */
+        (*p)++;
+    }
+    return v;
+}
+
 int yt_duration(const char *iso)
 {
     if (!iso || iso[0] != 'P') return 0;
@@ -160,37 +155,24 @@ int yt_duration(const char *iso)
     int64_t days = 0, hours = 0, mins = 0, secs = 0;
 
     if (isdigit((unsigned char)*p)) {
-        const char *q = p;
-        int64_t v = 0;
-        while (isdigit((unsigned char)*q)) { v = v * 10 + (*q - '0'); q++; }
-        if (*q != 'D') return 0;
-        days = v;
-        p = q + 1;
+        days = iso_digits(&p);
+        if (*p++ != 'D') return 0;
     }
     if (*p == 'T') {
         p++;
-        if (isdigit((unsigned char)*p)) {
+        int64_t *const part[3] = { &hours, &mins, &secs };
+        for (int i = 0; i < 3; i++) {
             const char *q = p;
-            int64_t v = 0;
-            while (isdigit((unsigned char)*q)) { v = v * 10 + (*q - '0'); q++; }
-            if (*q == 'H') { hours = v; p = q + 1; }
-        }
-        if (isdigit((unsigned char)*p)) {
-            const char *q = p;
-            int64_t v = 0;
-            while (isdigit((unsigned char)*q)) { v = v * 10 + (*q - '0'); q++; }
-            if (*q == 'M') { mins = v; p = q + 1; }
-        }
-        if (isdigit((unsigned char)*p)) {
-            const char *q = p;
-            int64_t v = 0;
-            while (isdigit((unsigned char)*q)) { v = v * 10 + (*q - '0'); q++; }
-            if (*q == 'S') { secs = v; p = q + 1; }
+            if (!isdigit((unsigned char)*q)) break;
+            int64_t v = iso_digits(&q);
+            if (*q != "HMS"[i]) continue;
+            *part[i] = v;
+            p = q + 1;
         }
     }
     if (*p != '\0') return 0;
     int64_t total = ((days * 24 + hours) * 60 + mins) * 60 + secs;
-    return total > 0 ? (int)total : 0;
+    return total > INT_MAX ? INT_MAX : (int)total;
 }
 
 static size_t utf8_char_len(const unsigned char *p, size_t rem)
@@ -205,21 +187,16 @@ static size_t utf8_char_len(const unsigned char *p, size_t rem)
     return n <= rem ? n : rem;
 }
 
-/* At most max_bytes of UTF-8, cut between characters, ending with UTF-8 ellipsis "…" (3 bytes). */
+/* At most max_bytes of UTF-8, cut between characters, ending with "…" (the launcher's buffers are bytes). */
 char *yt_fit(const char *text, size_t max_bytes)
 {
-    char *s = strdup_trimmed(text);
+    char *s = js_trimmed(text);
     if (!s) return strdup("");
     size_t len = strlen(s);
     if (len <= max_bytes) return s;
 
     const char *ell = "\xE2\x80\xA6"; /* U+2026 */
     size_t ell_len = 3;
-    if (max_bytes < ell_len) {
-        free(s);
-        return strdup(ell);
-    }
-
     size_t used = ell_len;
     size_t pos = 0;
     while (pos < len) {
@@ -228,29 +205,19 @@ char *yt_fit(const char *text, size_t max_bytes)
         used += cl;
         pos += cl;
     }
-    while (pos > 0 && is_ascii_ws((unsigned char)s[pos - 1])) pos--;
+    size_t keep = pos;
+    keep = js_trim_end(s, keep);
 
-    char *out = malloc(pos + ell_len + 1);
+    char *out = malloc(keep + ell_len + 1);
     if (!out) {
         free(s);
         return strdup("");
     }
-    memcpy(out, s, pos);
-    memcpy(out + pos, ell, ell_len);
-    out[pos + ell_len] = '\0';
+    memcpy(out, s, keep);
+    memcpy(out + keep, ell, ell_len);
+    out[keep + ell_len] = '\0';
     free(s);
     return out;
-}
-
-static int contains_ci(const char *hay, const char *needle)
-{
-    size_t nl = strlen(needle);
-    for (const char *p = hay; *p; p++) {
-        size_t i = 0;
-        while (i < nl && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
-        if (i == nl) return 1;
-    }
-    return 0;
 }
 
 static int is_hashtag_line(const char *line)
@@ -258,11 +225,12 @@ static int is_hashtag_line(const char *line)
     const char *p = line;
     int words = 0;
     while (*p) {
-        while (*p && is_ascii_ws((unsigned char)*p)) p++;
+        size_t w;
+        while ((w = js_space(p)) != 0) p += w;
         if (!*p) break;
-        if (p[0] != '#' || !p[1] || is_ascii_ws((unsigned char)p[1])) return 0;
+        if (p[0] != '#' || !p[1] || js_space(p + 1)) return 0;
         words++;
-        while (*p && !is_ascii_ws((unsigned char)*p)) p++;
+        while (*p && !js_space(p)) p++;
     }
     return words > 0;
 }
@@ -279,20 +247,6 @@ static int is_chapter_line(const char *line)
     return isdigit((unsigned char)p[0]) && isdigit((unsigned char)p[1]);
 }
 
-/* UTF-16 code unit length of a UTF-8 string (matching JS String.length). */
-static size_t utf16_len(const char *s)
-{
-    size_t units = 0;
-    size_t len = strlen(s);
-    size_t pos = 0;
-    while (pos < len) {
-        size_t cl = utf8_char_len((const unsigned char *)s + pos, len - pos);
-        units += (cl == 4) ? 2 : 1;
-        pos += cl;
-    }
-    return units;
-}
-
 char *yt_blurb(const char *description)
 {
     if (!description || !description[0]) return strdup("");
@@ -303,36 +257,24 @@ char *yt_blurb(const char *description)
     const char *p = description;
     while (*p) {
         const char *nl = strchr(p, '\n');
-        size_t raw_len = nl ? (size_t)(nl - p) : strlen(p);
-        const char *s = p;
-        size_t len = raw_len;
-        while (len > 0 && is_ascii_ws((unsigned char)*s)) { s++; len--; }
-        while (len > 0 && is_ascii_ws((unsigned char)s[len - 1])) len--;
-
-        if (len > 0) {
-            char *line = malloc(len + 1);
-            if (line) {
-                memcpy(line, s, len);
-                line[len] = '\0';
-                int drop = contains_ci(line, "http://") || contains_ci(line, "https://") ||
-                           contains_ci(line, "www.") || is_hashtag_line(line) ||
-                           is_chapter_line(line);
-                if (!drop) {
-                    size_t lu16 = utf16_len(line);
-                    if (out.len > 0 && out_u16 + lu16 > 300) {
-                        free(line);
-                        break;
-                    }
-                    if (out.len > 0) {
-                        sb_putc(&out, ' ');
-                        out_u16 += 1;
-                    }
-                    sb_append(&out, line, len);
-                    out_u16 += lu16;
-                }
+        char *line = strndup(p, nl ? (size_t)(nl - p) : strlen(p));
+        if (!line) break;
+        js_trim(line);
+        if (line[0] && !contains_ci(line, "http://") && !contains_ci(line, "https://") && !contains_ci(line, "www.") &&
+            !is_hashtag_line(line) && !is_chapter_line(line)) {
+            size_t units = js_length(line);
+            if (out.len > 0 && out_u16 + units > 300) {
                 free(line);
+                break;
             }
+            if (out.len > 0) {
+                sb_putc(&out, ' ');
+                out_u16 += 1;
+            }
+            sb_puts(&out, line);
+            out_u16 += units;
         }
+        free(line);
         if (!nl) break;
         p = nl + 1;
     }
@@ -413,28 +355,40 @@ typedef struct {
     const char *v;
 } KV;
 
+/* application/x-www-form-urlencoded, as URLSearchParams writes it: a space is "+", and only letters, digits
+ * and *-._ stay as they are. */
+static void form_put(StrBuf *sb, const char *s)
+{
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (isalnum(c) || strchr("*-._", c)) sb_putc(sb, (char)c);
+        else if (c == ' ') sb_putc(sb, '+');
+        else sb_printf(sb, "%%%02X", c);
+    }
+}
+
 static char *encode_form(const KV *pairs, size_t n)
 {
     StrBuf sb;
     sb_init(&sb);
     for (size_t i = 0; i < n; i++) {
         if (!pairs[i].k || !pairs[i].v) continue;
-        char *ek = url_encode(pairs[i].k);
-        char *ev = url_encode(pairs[i].v);
         if (sb.len > 0) sb_putc(&sb, '&');
-        sb_printf(&sb, "%s=%s", ek ? ek : "", ev ? ev : "");
-        free(ek);
-        free(ev);
+        form_put(&sb, pairs[i].k);
+        sb_putc(&sb, '=');
+        form_put(&sb, pairs[i].v);
     }
     return sb_take(&sb);
 }
 
 /* ------------------------------------------------------------------ YouTube struct & state */
 
+/* a code on show */
 typedef struct {
-    char code[64];
-    char url[256];
-    char device[512];
+    uint64_t gen; /* which one: a poll's answer counts only for the code it asked about */
+    char *code;
+    char *url;
+    char *device;
     int64_t expires_at;
     double interval_s;
     char *client_id;
@@ -462,20 +416,12 @@ typedef struct RenewWaiter {
     struct RenewWaiter *next;
 } RenewWaiter;
 
-typedef struct RefreshWaiter {
-    void (*cb)(int ok, void *ctx);
-    void *ctx;
-    int cancelled;
-    struct RefreshWaiter *next;
-} RefreshWaiter;
-
+/* a featured() waiting for the first list */
 typedef struct FeaturedWait {
     YouTube *yt;
     YouTubeJsonCb cb;
     void *ctx;
     LoopTimerId timer;
-    RefreshWaiter *rw;
-    int settled;
     struct FeaturedWait *next;
 } FeaturedWait;
 
@@ -494,9 +440,10 @@ struct YouTube {
     char api_base[512];
 
     PendingAuth *pending;
+    uint64_t codes; /* issued so far */
     LoopTimerId poll_timer;
     LoopTimerId warm_timer;
-    char error[512];
+    char *error; /* what the sign-in ran into, or NULL */
 
     int renewing;
     RenewWaiter *renew_waiters;
@@ -514,7 +461,6 @@ struct YouTube {
     int feed_cost;
 
     FeedJob *fetching;
-    RefreshWaiter *refresh_waiters;
     int64_t failed_at;
 
     FeaturedWait *featured_waits;
@@ -527,13 +473,18 @@ struct YouTube {
 static void yt_log(YouTube *yt, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void yt_log(YouTube *yt, const char *fmt, ...)
 {
-    char buf[1024];
-    va_list ap;
+    va_list ap, again;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_copy(again, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
-    if (yt && yt->log_cb) yt->log_cb(buf, yt->cb_ctx);
-    else log_msg("%s", buf);
+    char *line = n >= 0 ? malloc((size_t)n + 1) : NULL;
+    if (line) vsnprintf(line, (size_t)n + 1, fmt, again);
+    va_end(again);
+    if (!line) return;
+    if (yt && yt->log_cb) yt->log_cb(line, yt->cb_ctx);
+    else log_msg("%s", line);
+    free(line);
 }
 
 static void yt_emit(YouTube *yt, const char *ev)
@@ -552,9 +503,26 @@ static int yt_write_cfg(YouTube *yt, const cJSON *cfg)
     return yt->write_config ? yt->write_config(cfg, yt->cb_ctx) : config_write(cfg);
 }
 
+/* cfg[key] = item: in its place if it's there, else at the end. */
+static void cfg_set(cJSON *cfg, const char *key, cJSON *item)
+{
+    if (!item) return;
+    if (cJSON_GetObjectItemCaseSensitive(cfg, key)) cJSON_ReplaceItemInObjectCaseSensitive(cfg, key, item);
+    else cJSON_AddItemToObject(cfg, key, item);
+}
+
+static void yt_set_error(YouTube *yt, const char *text)
+{
+    free(yt->error);
+    yt->error = text && text[0] ? strdup(text) : NULL;
+}
+
 static void pending_free(PendingAuth *p)
 {
     if (!p) return;
+    free(p->code);
+    free(p->url);
+    free(p->device);
     free(p->client_id);
     free(p->secret);
     free(p);
@@ -634,6 +602,7 @@ static void yt_release(YouTube *yt)
     pending_free(yt->pending);
     subs_clear(yt);
     feed_clear(yt);
+    free(yt->error);
     while (yt->active_works) {
         ActiveWork *aw = yt->active_works;
         yt->active_works = aw->next;
@@ -749,20 +718,20 @@ static WorkId yt_api_http_get(YouTube *yt, const char *name, const KV *params, s
 
 static int yt_save_tokens(YouTube *yt, const cJSON *t)
 {
-    const char *at = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(t, "access_token"));
-    const char *rt = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(t, "refresh_token"));
-    double exp_s = json_to_num(cJSON_GetObjectItemCaseSensitive(t, "expires_in"));
-    if (exp_s <= 0.0) exp_s = 3600.0;
+    double exp_s = js_number(cJSON_GetObjectItemCaseSensitive(t, "expires_in"));
+    if (isnan(exp_s) || exp_s == 0) exp_s = 3600;
+    const cJSON *renewal = cJSON_GetObjectItemCaseSensitive(t, "refresh_token");
 
     cJSON *cfg = yt_read_cfg(yt);
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeAccess");
-    cJSON_AddStringToObject(cfg, "youtubeAccess", at ? at : "");
-    if (rt && rt[0]) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeRefresh");
-        cJSON_AddStringToObject(cfg, "youtubeRefresh", rt);
+    char *access = js_text(cJSON_GetObjectItemCaseSensitive(t, "access_token"));
+    cfg_set(cfg, "youtubeAccess", cJSON_CreateString(access ? access : ""));
+    free(access);
+    if (js_yes(renewal)) {
+        char *refresh = js_text(renewal);
+        cfg_set(cfg, "youtubeRefresh", cJSON_CreateString(refresh ? refresh : ""));
+        free(refresh);
     }
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeExpires");
-    cJSON_AddNumberToObject(cfg, "youtubeExpires", (double)(clock_now_ms() + (int64_t)(exp_s * 1000.0)));
+    cfg_set(cfg, "youtubeExpires", cJSON_CreateNumber((double)clock_now_ms() + exp_s * 1000.0));
     int rc = yt_write_cfg(yt, cfg);
     cJSON_Delete(cfg);
     return rc;
@@ -774,8 +743,7 @@ static void ended_by_google(YouTube *yt, const char *why)
     yt_forget(yt, cfg);
     yt_write_cfg(yt, cfg);
     cJSON_Delete(cfg);
-    snprintf(yt->error, sizeof yt->error, "%s",
-             tr("Google ended the YouTube sign-in. Sign in again in Settings \xE2\x86\x92 Accounts"));
+    yt_set_error(yt, tr("Google ended the YouTube sign-in. Sign in again in Settings \xE2\x86\x92 Accounts"));
     yt_log(yt, "youtube: signed out by Google: %s", why ? why : "");
     yt_emit(yt, "featured");
 }
@@ -814,29 +782,30 @@ static void on_renew_done(Loop *loop, HttpJsonResp *resp, void *ctx)
         yt_release(yt);
         return;
     }
-    if (yt->sign_in != was) {
-        renew_finish(yt, NULL, 401, "YouTube isn\xE2\x80\x99t signed in");
-        yt_release(yt);
-        return;
-    }
     if (resp->err != HTTP_OK) {
         renew_finish(yt, NULL, 0, resp->error[0] ? resp->error : "request failed");
         yt_release(yt);
         return;
     }
-
-    const cJSON *j = resp->json;
-    const char *at = j ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "access_token")) : NULL;
-    if (resp->status == 200 && at && at[0]) {
-        char *copy = strdup(at);
-        yt_save_tokens(yt, j);
-        renew_finish(yt, copy, 200, NULL);
-        free(copy);
+    if (yt->sign_in != was) { /* signed out, or another client set, while Google answered: not kept */
+        renew_finish(yt, NULL, 401, "YouTube isn\xE2\x80\x99t signed in");
         yt_release(yt);
         return;
     }
 
-    const char *jerr = j ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "error")) : NULL;
+    const cJSON *j = resp->json;
+    const cJSON *at = cJSON_GetObjectItemCaseSensitive(j, "access_token");
+    if (resp->status == 200 && js_yes(at)) {
+        char *tok = js_text(at);
+        if (yt_save_tokens(yt, j) < 0) renew_finish(yt, NULL, 0, strerror(errno));
+        else renew_finish(yt, tok, 200, NULL);
+        free(tok);
+        yt_release(yt);
+        return;
+    }
+
+    const cJSON *e = cJSON_GetObjectItemCaseSensitive(j, "error");
+    const char *jerr = cJSON_GetStringValue(e);
     if (jerr && (strcmp(jerr, "invalid_grant") == 0 ||
                  strcmp(jerr, "invalid_client") == 0 ||
                  strcmp(jerr, "unauthorized_client") == 0)) {
@@ -846,10 +815,12 @@ static void on_renew_done(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
 
-    char msg[256];
-    snprintf(msg, sizeof msg, "Google didn\xE2\x80\x99t renew the sign-in (%d %s)",
-             resp->status, jerr ? jerr : "");
-    renew_finish(yt, NULL, resp->status, msg);
+    /* No status: it isn't a list's 404, which would have the channel passed over. */
+    char *why = js_text(e);
+    char *msg = lang_fmt_dup("Google didn\xE2\x80\x99t renew the sign-in (%d %s)", resp->status, why ? why : "");
+    renew_finish(yt, NULL, 0, msg ? msg : "renewal failed");
+    free(msg);
+    free(why);
     yt_release(yt);
 }
 
@@ -860,14 +831,15 @@ static void get_token(YouTube *yt, void (*cb)(const char *tok, int status, const
     const char *ref = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeRefresh"));
     const char *cid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeClientId"));
     const char *sec = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeClientSecret"));
-    int64_t exp = (int64_t)json_to_num(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeExpires"));
+    double exp = js_number(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeExpires"));
+    if (isnan(exp)) exp = 0;
 
     if (!acc || !acc[0]) {
         cJSON_Delete(cfg);
         cb(NULL, 401, "YouTube isn\xE2\x80\x99t signed in", ctx);
         return;
     }
-    if (clock_now_ms() < exp - 5LL * 60LL * 1000LL) {
+    if ((double)clock_now_ms() < exp - 5.0 * 60 * 1000) {
         char *copy = strdup(acc);
         cJSON_Delete(cfg);
         cb(copy, 200, NULL, ctx);
@@ -963,21 +935,19 @@ static void on_api_http(Loop *loop, HttpJsonResp *resp, void *ctx)
     (void)loop;
     ApiReq *ar = ctx;
     YouTube *yt = ar->yt;
+    void (*cb)(cJSON *, int, const char *, const char *, void *) = ar->cb;
+    void *uctx = ar->ctx;
 
     if (yt->destroyed) {
-        void (*cb)(cJSON *, int, const char *, const char *, void *) = ar->cb;
-        void *uctx = ar->ctx;
         api_req_free(ar);
         if (cb) cb(NULL, 0, "", "destroyed", uctx);
         yt_release(yt);
         return;
     }
 
-    if (resp->err == HTTP_OK && resp->status == 200 && resp->json) {
+    if (resp->err == HTTP_OK && resp->status == 200 && js_yes(resp->json)) {
         cJSON *json = resp->json;
         resp->json = NULL;
-        void (*cb)(cJSON *, int, const char *, const char *, void *) = ar->cb;
-        void *uctx = ar->ctx;
         api_req_free(ar);
         if (cb) cb(json, 200, "", NULL, uctx);
         else cJSON_Delete(json);
@@ -989,8 +959,7 @@ static void on_api_http(Loop *loop, HttpJsonResp *resp, void *ctx)
         cJSON *cfg = yt_read_cfg(yt);
         const char *cur = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
         if (cur && ar->used_token && strcmp(cur, ar->used_token) == 0) {
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeExpires");
-            cJSON_AddNumberToObject(cfg, "youtubeExpires", 0);
+            cfg_set(cfg, "youtubeExpires", cJSON_CreateNumber(0));
             yt_write_cfg(yt, cfg);
         }
         cJSON_Delete(cfg);
@@ -1001,27 +970,24 @@ static void on_api_http(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
 
-    char reason[128] = "";
-    char msg[256] = "";
-    int status = resp->status;
+    char *reason = NULL, *msg = NULL;
+    int status = 0;
     if (resp->err != HTTP_OK) {
-        snprintf(msg, sizeof msg, "%s", resp->error[0] ? resp->error : "request failed");
+        msg = strdup(resp->error[0] ? resp->error : "request failed");
     } else {
-        const cJSON *e = resp->json ? cJSON_GetObjectItemCaseSensitive(resp->json, "error") : NULL;
-        const cJSON *errs = cJSON_IsObject(e) ? cJSON_GetObjectItemCaseSensitive(e, "errors") : NULL;
-        const cJSON *e0 = (cJSON_IsArray(errs) && cJSON_GetArraySize(errs) > 0)
-            ? cJSON_GetArrayItem(errs, 0) : NULL;
-        const char *r = cJSON_IsObject(e0)
-            ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e0, "reason")) : NULL;
-        if (r) snprintf(reason, sizeof reason, "%s", r);
-        if (reason[0]) snprintf(msg, sizeof msg, "YouTube %s: %d %s", ar->name, status, reason);
-        else snprintf(msg, sizeof msg, "YouTube %s: %d", ar->name, status);
+        status = resp->status;
+        const cJSON *e = cJSON_GetObjectItemCaseSensitive(resp->json, "error");
+        const cJSON *errs = cJSON_GetObjectItemCaseSensitive(e, "errors");
+        const cJSON *e0 = cJSON_IsArray(errs) ? cJSON_GetArrayItem(errs, 0) : NULL;
+        reason = js_text(cJSON_GetObjectItemCaseSensitive(e0, "reason"));
+        msg = lang_fmt_dup("YouTube %s: %d%s%s", ar->name, status, reason && reason[0] ? " " : "",
+                           reason ? reason : "");
     }
 
-    void (*cb)(cJSON *, int, const char *, const char *, void *) = ar->cb;
-    void *uctx = ar->ctx;
     api_req_free(ar);
-    if (cb) cb(NULL, status, reason, msg, uctx);
+    if (cb) cb(NULL, status, reason ? reason : "", msg ? msg : "failed", uctx);
+    free(reason);
+    free(msg);
     yt_release(yt);
 }
 
@@ -1087,6 +1053,7 @@ typedef struct {
     char id[16];
     int64_t at;
     int is_long;
+    size_t chan; /* which subscription it came from */
 } CandVideo;
 
 struct FeedJob {
@@ -1098,13 +1065,14 @@ struct FeedJob {
     char **chan_ids;
     size_t chan_count;
     size_t chan_cap;
-    char next_page[256];
+    char *next_page;
 
     /* channelVideos stage (up to YT_PARALLEL concurrent workers) */
     size_t next_chan;
     size_t active_chans;
+    int pumping;
     int failed;
-    char err_msg[256];
+    char *err_msg;
 
     /* collected candidate videos */
     CandVideo *cands;
@@ -1112,13 +1080,24 @@ struct FeedJob {
     size_t cand_cap;
 };
 
+static void featured_waits_answer(YouTube *yt);
+
 static void feed_job_free(FeedJob *fj)
 {
     if (!fj) return;
     for (size_t i = 0; i < fj->chan_count; i++) free(fj->chan_ids[i]);
     free(fj->chan_ids);
+    free(fj->next_page);
+    free(fj->err_msg);
     free(fj->cands);
     free(fj);
+}
+
+static void feed_job_fail(FeedJob *fj, const char *why)
+{
+    if (fj->failed) return;
+    fj->failed = 1;
+    fj->err_msg = strdup(why);
 }
 
 static char *join_video_ids(const YtVideo *v, size_t n)
@@ -1132,58 +1111,46 @@ static char *join_video_ids(const YtVideo *v, size_t n)
     return sb_take(&sb);
 }
 
+/* The end of a fetch: the list is kept (the job owns videos until then), or the old one stays. err_msg may
+ * be the job's own, so the job goes last. */
 static void refresh_complete(FeedJob *fj, YtVideo *videos, size_t nvideos, int ok, const char *err_msg)
 {
     YouTube *yt = fj->yt;
-    size_t nchans = fj->chan_count;
-    int cost = fj->cost;
-    uint64_t was = fj->was_sign_in;
 
     if (yt->fetching == fj) yt->fetching = NULL;
-    feed_job_free(fj);
+    if (yt->destroyed) {
+        videos_free(videos, nvideos);
+        feed_job_free(fj);
+        yt_release(yt);
+        return;
+    }
 
-    int success = 0;
-    if (!yt->destroyed) {
-        if (ok && yt->sign_in == was) {
-            char *before = join_video_ids(yt->feed_videos, yt->feed_count);
-            char *after = join_video_ids(videos, nvideos);
-            int changed = strcmp(before ? before : "", after ? after : "") != 0;
-            free(before);
-            free(after);
+    if (ok && yt->sign_in == fj->was_sign_in) {
+        char *before = join_video_ids(yt->feed_videos, yt->feed_count);
+        char *after = join_video_ids(videos, nvideos);
+        int changed = strcmp(before ? before : "", after ? after : "") != 0;
+        free(before);
+        free(after);
 
-            videos_free(yt->feed_videos, yt->feed_count);
-            yt->feed_videos = videos;
-            yt->feed_count = nvideos;
-            yt->feed_valid = 1;
-            yt->feed_at = clock_now_ms();
-            yt->feed_cost = cost;
-            yt->failed_at = 0;
-            yt_log(yt, "youtube: %zu videos from %zu channels (%d units)", nvideos, nchans, cost);
-            if (changed) yt_emit(yt, "featured");
-            success = 1;
-        } else {
-            videos_free(videos, nvideos);
-            yt->failed_at = clock_now_ms();
-            const char *why = (ok && yt->sign_in != was)
-                ? "YouTube isn\xE2\x80\x99t signed in"
-                : (err_msg && err_msg[0] ? err_msg : "failed");
-            yt_log(yt, "youtube: list not updated: %s", why);
-        }
+        videos_free(yt->feed_videos, yt->feed_count);
+        yt->feed_videos = videos;
+        yt->feed_count = nvideos;
+        yt->feed_valid = 1;
+        yt->feed_at = clock_now_ms();
+        yt->feed_cost = fj->cost;
+        yt->failed_at = 0;
+        yt_log(yt, "youtube: %zu videos from %zu channels (%d units)", nvideos, fj->chan_count, fj->cost);
+        if (changed) yt_emit(yt, "featured");
     } else {
         videos_free(videos, nvideos);
+        yt->failed_at = clock_now_ms();
+        yt_log(yt, "youtube: list not updated: %s",
+               ok ? "YouTube isn\xE2\x80\x99t signed in" : err_msg && err_msg[0] ? err_msg : "failed");
     }
 
-    RefreshWaiter *waiters = yt->refresh_waiters;
-    yt->refresh_waiters = NULL;
-    yt->refs++;
-    while (waiters) {
-        RefreshWaiter *next = waiters->next;
-        if (!waiters->cancelled && waiters->cb) waiters->cb(success, waiters->ctx);
-        free(waiters);
-        waiters = next;
-    }
-    yt_release(yt);
-    yt_release(yt); /* balances fj's ref */
+    feed_job_free(fj);
+    featured_waits_answer(yt);
+    yt_release(yt); /* balances the job's ref */
 }
 
 static void on_videos_done(cJSON *json, int status, const char *reason, const char *err, void *ctx)
@@ -1198,48 +1165,54 @@ static void on_videos_done(cJSON *json, int status, const char *reason, const ch
     }
 
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(json, "items");
-    int nitems = cJSON_IsArray(items) ? cJSON_GetArraySize(items) : 0;
+    if (js_yes(items) && !cJSON_IsArray(items)) {
+        cJSON_Delete(json);
+        refresh_complete(fj, NULL, 0, 0, "(j.items || []).filter is not a function");
+        return;
+    }
 
     YtVideo *out = calloc(YT_MAX_ITEMS, sizeof *out);
+    if (!out) {
+        cJSON_Delete(json);
+        refresh_complete(fj, NULL, 0, 0, "out of memory");
+        return;
+    }
     size_t nout = 0;
     size_t top = fj->cand_count < 50 ? fj->cand_count : 50;
 
     for (size_t i = 0; i < top && nout < YT_MAX_ITEMS; i++) {
         const CandVideo *c = &fj->cands[i];
         const cJSON *found = NULL;
-        for (int j = 0; j < nitems; j++) {
-            const cJSON *v = cJSON_GetArrayItem(items, j);
-            const char *vid = cJSON_IsObject(v)
-                ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(v, "id")) : NULL;
-            if (vid && strcmp(vid, c->id) == 0) { found = v; break; }
+        for (const cJSON *v = items ? items->child : NULL; v; v = v->next) {
+            const char *vid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(v, "id"));
+            if (vid && strcmp(vid, c->id) == 0) found = v; /* (listed twice: the last one) */
         }
-        if (!found) continue;
         const cJSON *sn = cJSON_GetObjectItemCaseSensitive(found, "snippet");
         const cJSON *cd = cJSON_GetObjectItemCaseSensitive(found, "contentDetails");
-        if (!cJSON_IsObject(sn) || !cJSON_IsObject(cd)) continue;
         const char *lbc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(sn, "liveBroadcastContent"));
-        if (!lbc || strcmp(lbc, "none") != 0) continue;
+        if (!js_yes(cd) || !lbc || strcmp(lbc, "none") != 0) continue; /* (gone, live or upcoming) */
 
         int seconds = yt_duration(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cd, "duration")));
         if (seconds <= (c->is_long ? YT_SHORT_S : YT_MAYBE_SHORT_S)) continue;
 
-        const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(sn, "title"));
-        const char *chan = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(sn, "channelTitle"));
-        const char *desc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(sn, "description"));
-        const char *pic = best_https_thumbnail(cJSON_GetObjectItemCaseSensitive(sn, "thumbnails"));
-
         snprintf(out[nout].id, sizeof out[nout].id, "%s", c->id);
-        out[nout].title = strdup(title ? title : "");
-        out[nout].channel = strdup(chan ? chan : "");
-        out[nout].description = strdup(desc ? desc : "");
+        out[nout].title = js_text(cJSON_GetObjectItemCaseSensitive(sn, "title"));
+        out[nout].channel = js_text(cJSON_GetObjectItemCaseSensitive(sn, "channelTitle"));
+        out[nout].description = js_text(cJSON_GetObjectItemCaseSensitive(sn, "description"));
         out[nout].seconds = seconds;
         out[nout].at = c->at;
-        out[nout].picture = strdup(pic ? pic : "");
+        out[nout].picture = strdup(best_https_thumbnail(cJSON_GetObjectItemCaseSensitive(sn, "thumbnails")));
         nout++;
     }
 
     cJSON_Delete(json);
     refresh_complete(fj, out, nout, 1, NULL);
+}
+
+static int cmp_cand_chan(const void *pa, const void *pb)
+{
+    const CandVideo *a = pa, *b = pb;
+    return a->chan < b->chan ? -1 : a->chan > b->chan ? 1 : 0;
 }
 
 static int cmp_cand_at_desc(const void *pa, const void *pb)
@@ -1251,6 +1224,16 @@ static int cmp_cand_at_desc(const void *pa, const void *pb)
 
 static void start_videos_stage(FeedJob *fj)
 {
+    /* The channels' lists arrived in any order: they're taken in the subscriptions', so a video listed twice
+     * counts where it's listed first, and videos of the same moment stay in that order. */
+    if (fj->cand_count > 1) stable_sort(fj->cands, fj->cand_count, sizeof *fj->cands, cmp_cand_chan);
+    size_t kept = 0;
+    for (size_t i = 0; i < fj->cand_count; i++) {
+        size_t j = 0;
+        while (j < kept && strcmp(fj->cands[j].id, fj->cands[i].id) != 0) j++;
+        if (j == kept) fj->cands[kept++] = fj->cands[i];
+    }
+    fj->cand_count = kept;
     if (fj->cand_count == 0) {
         refresh_complete(fj, NULL, 0, 1, NULL);
         return;
@@ -1275,11 +1258,8 @@ static void start_videos_stage(FeedJob *fj)
     sb_free(&ids);
 }
 
-static void add_candidate(FeedJob *fj, const char *vid, int64_t at, int is_long)
+static void add_candidate(FeedJob *fj, const char *vid, int64_t at, int is_long, size_t chan)
 {
-    for (size_t i = 0; i < fj->cand_count; i++) {
-        if (strcmp(fj->cands[i].id, vid) == 0) return;
-    }
     if (fj->cand_count == fj->cand_cap) {
         size_t nc = fj->cand_cap ? fj->cand_cap * 2 : 64;
         CandVideo *arr = realloc(fj->cands, nc * sizeof *arr);
@@ -1287,19 +1267,44 @@ static void add_candidate(FeedJob *fj, const char *vid, int64_t at, int is_long)
         fj->cands = arr;
         fj->cand_cap = nc;
     }
-    snprintf(fj->cands[fj->cand_count].id, sizeof fj->cands[0].id, "%s", vid);
-    fj->cands[fj->cand_count].at = at;
-    fj->cands[fj->cand_count].is_long = is_long;
-    fj->cand_count++;
+    CandVideo *c = &fj->cands[fj->cand_count++];
+    snprintf(c->id, sizeof c->id, "%s", vid);
+    c->at = at;
+    c->is_long = is_long;
+    c->chan = chan;
 }
 
 typedef struct {
     FeedJob *fj;
-    char chan_suffix[24]; /* 22 chars after "UC" */
-    int attempt;          /* 0 = UULF (long), 1 = UU (all uploads) */
+    size_t chan; /* in fj->chan_ids */
+    int attempt; /* 0 = UULF (long), 1 = UU (all uploads) */
 } ChanReq;
 
 static void pump_channels(FeedJob *fj);
+static void on_chan_playlist_done(cJSON *json, int status, const char *reason, const char *err, void *ctx);
+
+/* The channel's long-form list (UULF...), or all its uploads (UU...). May answer at once. */
+static void ask_playlist(ChanReq *cr)
+{
+    FeedJob *fj = cr->fj;
+    char pl[32];
+    snprintf(pl, sizeof pl, "%s%s", cr->attempt ? "UU" : "UULF", fj->chan_ids[cr->chan] + 2);
+    fj->cost++;
+    KV params[3] = {
+        { "part", "contentDetails" },
+        { "playlistId", pl },
+        { "maxResults", "3" }
+    };
+    yt_api_call(fj->yt, "playlistItems", params, 3, on_chan_playlist_done, cr);
+}
+
+static void chan_done(ChanReq *cr)
+{
+    FeedJob *fj = cr->fj;
+    free(cr);
+    fj->active_chans--;
+    pump_channels(fj);
+}
 
 static void on_chan_playlist_done(cJSON *json, int status, const char *reason, const char *err, void *ctx)
 {
@@ -1307,34 +1312,26 @@ static void on_chan_playlist_done(cJSON *json, int status, const char *reason, c
     FeedJob *fj = cr->fj;
 
     if (fj->yt->destroyed) {
-        free(cr);
-        fj->active_chans--;
-        fj->failed = 1;
-        if (fj->active_chans == 0) refresh_complete(fj, NULL, 0, 0, "destroyed");
+        if (json) cJSON_Delete(json);
+        chan_done(cr);
         return;
     }
 
     if (json) {
         const cJSON *items = cJSON_GetObjectItemCaseSensitive(json, "items");
-        if (cJSON_IsArray(items)) {
-            int n = cJSON_GetArraySize(items);
-            for (int i = 0; i < n; i++) {
-                const cJSON *it = cJSON_GetArrayItem(items, i);
-                const cJSON *cd = cJSON_IsObject(it)
-                    ? cJSON_GetObjectItemCaseSensitive(it, "contentDetails") : NULL;
-                if (!cJSON_IsObject(cd)) continue;
+        if (js_yes(items) && !cJSON_IsArray(items)) {
+            feed_job_fail(fj, "(j.items || []).map is not a function");
+        } else {
+            for (const cJSON *it = items ? items->child : NULL; it; it = it->next) {
+                const cJSON *cd = cJSON_GetObjectItemCaseSensitive(it, "contentDetails");
                 const char *vid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cd, "videoId"));
                 const char *pub = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cd, "videoPublishedAt"));
                 int64_t at = parse_iso8601_ms(pub);
-                if (is_valid_video_id(vid) && at > 0) {
-                    add_candidate(fj, vid, at, cr->attempt == 0);
-                }
+                if (is_valid_video_id(vid) && at > 0) add_candidate(fj, vid, at, cr->attempt == 0, cr->chan);
             }
         }
         cJSON_Delete(json);
-        free(cr);
-        fj->active_chans--;
-        pump_channels(fj);
+        chan_done(cr);
         return;
     }
 
@@ -1343,63 +1340,34 @@ static void on_chan_playlist_done(cJSON *json, int status, const char *reason, c
                                 strcmp(reason, "playlistOperationUnsupported") == 0));
     if (skippable && cr->attempt == 0) {
         cr->attempt = 1;
-        char pl[32];
-        snprintf(pl, sizeof pl, "UU%s", cr->chan_suffix);
-        fj->cost++;
-        KV params[3] = {
-            { "part", "contentDetails" },
-            { "playlistId", pl },
-            { "maxResults", "3" }
-        };
-        yt_api_call(fj->yt, "playlistItems", params, 3, on_chan_playlist_done, cr);
+        ask_playlist(cr);
         return;
     }
-
-    if (!skippable && !fj->failed) {
-        fj->failed = 1;
-        snprintf(fj->err_msg, sizeof fj->err_msg, "%s", err ? err : "playlistItems failed");
-    }
-
-    free(cr);
-    fj->active_chans--;
-    pump_channels(fj);
+    if (!skippable) feed_job_fail(fj, err ? err : "playlistItems failed");
+    chan_done(cr);
 }
 
 static void pump_channels(FeedJob *fj)
 {
+    if (fj->pumping) return; /* a list answered at once: the loop below goes on */
+    fj->pumping = 1;
     while (!fj->failed && !fj->yt->destroyed &&
            fj->active_chans < YT_PARALLEL && fj->next_chan < fj->chan_count) {
-        const char *ch = fj->chan_ids[fj->next_chan++];
         ChanReq *cr = calloc(1, sizeof *cr);
         if (!cr) {
-            fj->failed = 1;
-            snprintf(fj->err_msg, sizeof fj->err_msg, "out of memory");
+            feed_job_fail(fj, "out of memory");
             break;
         }
         cr->fj = fj;
-        snprintf(cr->chan_suffix, sizeof cr->chan_suffix, "%s", ch + 2);
-        cr->attempt = 0;
-
-        char pl[32];
-        snprintf(pl, sizeof pl, "UULF%s", cr->chan_suffix);
-        fj->cost++;
+        cr->chan = fj->next_chan++;
         fj->active_chans++;
-
-        KV params[3] = {
-            { "part", "contentDetails" },
-            { "playlistId", pl },
-            { "maxResults", "3" }
-        };
-        yt_api_call(fj->yt, "playlistItems", params, 3, on_chan_playlist_done, cr);
+        ask_playlist(cr);
     }
+    fj->pumping = 0;
 
-    if (fj->active_chans == 0) {
-        if (fj->failed || fj->yt->destroyed) {
-            refresh_complete(fj, NULL, 0, 0, fj->err_msg);
-        } else {
-            start_videos_stage(fj);
-        }
-    }
+    if (fj->active_chans > 0) return;
+    if (fj->failed || fj->yt->destroyed) refresh_complete(fj, NULL, 0, 0, fj->err_msg);
+    else start_videos_stage(fj);
 }
 
 static void start_subs_page(FeedJob *fj);
@@ -1418,36 +1386,46 @@ static void on_subs_page_done(cJSON *json, int status, const char *reason, const
     }
 
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(json, "items");
-    if (cJSON_IsArray(items)) {
-        int n = cJSON_GetArraySize(items);
-        for (int i = 0; i < n; i++) {
-            const cJSON *s = cJSON_GetArrayItem(items, i);
-            const cJSON *sn = cJSON_IsObject(s) ? cJSON_GetObjectItemCaseSensitive(s, "snippet") : NULL;
-            const cJSON *rid = cJSON_IsObject(sn) ? cJSON_GetObjectItemCaseSensitive(sn, "resourceId") : NULL;
-            const char *cid = cJSON_IsObject(rid)
-                ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(rid, "channelId")) : NULL;
-            if (!is_valid_channel_id(cid)) continue;
-            int dup = 0;
-            for (size_t j = 0; j < fj->chan_count; j++) {
-                if (strcmp(fj->chan_ids[j], cid) == 0) { dup = 1; break; }
-            }
-            if (dup) continue;
-            if (fj->chan_count == fj->chan_cap) {
-                size_t nc = fj->chan_cap ? fj->chan_cap * 2 : 64;
-                char **arr = realloc(fj->chan_ids, nc * sizeof *arr);
-                if (!arr) break;
-                fj->chan_ids = arr;
-                fj->chan_cap = nc;
-            }
-            fj->chan_ids[fj->chan_count++] = strdup(cid);
+    if (js_yes(items) && !cJSON_IsArray(items) && !cJSON_IsString(items)) {
+        /* (as Node says it for a list that isn't one) */
+        char why[128];
+        if (cJSON_IsNumber(items)) {
+            snprintf(why, sizeof why, "number %.15g is not iterable (cannot read property Symbol(Symbol.iterator))",
+                     items->valuedouble);
+        } else {
+            snprintf(why, sizeof why, "%s is not iterable (cannot read property Symbol(Symbol.iterator))",
+                     cJSON_IsTrue(items) ? "boolean true" : "object");
         }
+        cJSON_Delete(json);
+        refresh_complete(fj, NULL, 0, 0, why);
+        return;
+    }
+    for (const cJSON *s = items ? items->child : NULL; s; s = s->next) {
+        const cJSON *sn = cJSON_GetObjectItemCaseSensitive(s, "snippet");
+        const cJSON *rid = cJSON_GetObjectItemCaseSensitive(sn, "resourceId");
+        const char *cid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(rid, "channelId"));
+        if (!is_valid_channel_id(cid)) continue;
+        int dup = 0;
+        for (size_t j = 0; j < fj->chan_count; j++) {
+            if (strcmp(fj->chan_ids[j], cid) == 0) { dup = 1; break; }
+        }
+        if (dup) continue;
+        if (fj->chan_count == fj->chan_cap) {
+            size_t nc = fj->chan_cap ? fj->chan_cap * 2 : 64;
+            char **arr = realloc(fj->chan_ids, nc * sizeof *arr);
+            if (!arr) break;
+            fj->chan_ids = arr;
+            fj->chan_cap = nc;
+        }
+        fj->chan_ids[fj->chan_count++] = strdup(cid);
     }
 
     const char *np = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "nextPageToken"));
-    snprintf(fj->next_page, sizeof fj->next_page, "%s", np ? np : "");
+    free(fj->next_page);
+    fj->next_page = np && np[0] ? strdup(np) : NULL;
     cJSON_Delete(json);
 
-    if (fj->next_page[0] && fj->chan_count < YT_MAX_CHANNELS) {
+    if (fj->next_page && fj->chan_count < YT_MAX_CHANNELS) {
         start_subs_page(fj);
         return;
     }
@@ -1482,31 +1460,17 @@ static void start_subs_page(FeedJob *fj)
     params[n++] = (KV){ "mine", "true" };
     params[n++] = (KV){ "maxResults", "50" };
     params[n++] = (KV){ "order", "relevance" };
-    if (fj->next_page[0]) params[n++] = (KV){ "pageToken", fj->next_page };
+    if (fj->next_page) params[n++] = (KV){ "pageToken", fj->next_page };
     yt_api_call(fj->yt, "subscriptions", params, n, on_subs_page_done, fj);
 }
 
-static RefreshWaiter *start_refresh(YouTube *yt, void (*cb)(int ok, void *ctx), void *ctx)
+/* The list again (once at a time); a fetch that can't even be asked for ends before this returns. */
+static void start_refresh(YouTube *yt)
 {
-    RefreshWaiter *w = NULL;
-    if (cb) {
-        w = calloc(1, sizeof *w);
-        if (w) {
-            w->cb = cb;
-            w->ctx = ctx;
-            RefreshWaiter **pp = &yt->refresh_waiters;
-            while (*pp) pp = &(*pp)->next;
-            *pp = w;
-        }
-    }
-
-    if (yt->fetching) return w;
+    if (yt->fetching) return;
 
     FeedJob *fj = calloc(1, sizeof *fj);
-    if (!fj) {
-        if (w) w->cancelled = 1;
-        return NULL;
-    }
+    if (!fj) return;
     fj->yt = yt;
     fj->was_sign_in = yt->sign_in;
     yt->fetching = fj;
@@ -1523,16 +1487,15 @@ static RefreshWaiter *start_refresh(YouTube *yt, void (*cb)(int ok, void *ctx), 
     } else {
         start_subs_page(fj);
     }
-    return w;
 }
 
 /* ------------------------------------------------------------------ Device OAuth polling */
 
-static void schedule_poll(YouTube *yt, PendingAuth *p);
+static void schedule_poll(YouTube *yt);
 
 typedef struct {
     YouTube *yt;
-    PendingAuth *p;
+    uint64_t gen; /* the code asked about */
 } PollCtx;
 
 static void on_poll_http(Loop *loop, HttpJsonResp *resp, void *ctx)
@@ -1540,66 +1503,65 @@ static void on_poll_http(Loop *loop, HttpJsonResp *resp, void *ctx)
     (void)loop;
     PollCtx *pc = ctx;
     YouTube *yt = pc->yt;
-    PendingAuth *p = pc->p;
+    uint64_t gen = pc->gen;
     free(pc);
 
-    if (yt->destroyed || yt->pending != p) {
+    PendingAuth *p = yt->pending;
+    if (yt->destroyed || !p || p->gen != gen) { /* (another sign-in since) */
         yt_release(yt);
         return;
     }
 
     if (resp->err != HTTP_OK) {
         yt_log(yt, "youtube: poll error %s", resp->error[0] ? resp->error : "request failed");
-        schedule_poll(yt, p);
+        schedule_poll(yt);
         yt_release(yt);
         return;
     }
 
     const cJSON *j = resp->json;
-    const char *at = j ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "access_token")) : NULL;
-    if (resp->status == 200 && at && at[0]) {
-        if (yt_save_tokens(yt, j) < 0) {
-            yt_log(yt, "youtube: save tokens error");
-            pending_free(yt->pending);
-            yt->pending = NULL;
-            yt_release(yt);
-            return;
-        }
+    if (resp->status == 200 && js_yes(cJSON_GetObjectItemCaseSensitive(j, "access_token"))) {
+        int saved = yt_save_tokens(yt, j);
+        if (saved < 0) yt_log(yt, "youtube: save tokens error %s", strerror(errno));
         pending_free(yt->pending);
         yt->pending = NULL;
-        yt_log(yt, "youtube: connected");
-        start_refresh(yt, NULL, NULL);
+        if (saved >= 0) {
+            yt_log(yt, "youtube: connected");
+            start_refresh(yt); /* its Top Shelf, now */
+        }
         yt_release(yt);
         return;
     }
 
-    const char *jerr = j ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "error")) : NULL;
+    const cJSON *e = cJSON_GetObjectItemCaseSensitive(j, "error");
+    const char *jerr = cJSON_GetStringValue(e);
     if (jerr && strcmp(jerr, "slow_down") == 0) {
         p->interval_s += 5.0;
     } else if (!jerr || strcmp(jerr, "authorization_pending") != 0) {
+        /* turned down, expired, or the secret is wrong */
         pending_free(yt->pending);
         yt->pending = NULL;
+        char *why = js_text(e);
         if (jerr && strcmp(jerr, "access_denied") == 0) {
-            snprintf(yt->error, sizeof yt->error, "%s",
-                     tr("You said no on your phone, so YouTube isn\xE2\x80\x99t connected"));
+            yt_set_error(yt, tr("You said no on your phone, so YouTube isn\xE2\x80\x99t connected"));
         } else if (jerr && strcmp(jerr, "invalid_client") == 0) {
-            snprintf(yt->error, sizeof yt->error, "%s",
-                     tr("Google didn\xE2\x80\x99t take the client\xE2\x80\x99s secret. Paste it again on the keys page"));
+            yt_set_error(yt, tr("Google didn\xE2\x80\x99t take the client\xE2\x80\x99s secret. Paste it again on the keys page"));
         } else if (jerr && (strcmp(jerr, "expired_token") == 0 || strcmp(jerr, "invalid_grant") == 0)) {
-            yt->error[0] = '\0';
+            yt_set_error(yt, NULL);
         } else {
             char stbuf[16];
             snprintf(stbuf, sizeof stbuf, "%d", resp->status);
-            char *msg = lang_fmt_dup(tr("Google stopped the sign-in (%s)"), (jerr && jerr[0]) ? jerr : stbuf);
-            snprintf(yt->error, sizeof yt->error, "%s", msg ? msg : "");
+            char *msg = lang_fmt_dup(tr("Google stopped the sign-in (%s)"), why && why[0] ? why : stbuf);
+            yt_set_error(yt, msg);
             free(msg);
         }
-        yt_log(yt, "youtube: sign-in ended: %d %s", resp->status, jerr ? jerr : "");
+        yt_log(yt, "youtube: sign-in ended: %d %s", resp->status, why ? why : "");
+        free(why);
         yt_release(yt);
         return;
     }
 
-    schedule_poll(yt, p);
+    schedule_poll(yt);
     yt_release(yt);
 }
 
@@ -1608,9 +1570,9 @@ static void on_poll_timer(Loop *loop, void *ctx)
     (void)loop;
     YouTube *yt = ctx;
     yt->poll_timer = 0;
-    if (yt->destroyed || !yt->pending) return;
-
     PendingAuth *p = yt->pending;
+    if (yt->destroyed || !p) return;
+
     if (clock_now_ms() > p->expires_at) {
         pending_free(yt->pending);
         yt->pending = NULL;
@@ -1618,29 +1580,30 @@ static void on_poll_timer(Loop *loop, void *ctx)
     }
 
     PollCtx *pc = calloc(1, sizeof *pc);
-    if (!pc) return;
-    pc->yt = yt;
-    pc->p = p;
-    yt->refs++;
-
-    KV fields[4] = {
-        { "client_id", p->client_id },
-        { "client_secret", p->secret },
-        { "device_code", p->device },
-        { "grant_type", "urn:ietf:params:oauth:grant-type:device_code" }
-    };
-    if (!yt_oauth_post(yt, "/token", fields, 4, on_poll_http, pc)) {
+    if (pc) {
+        pc->yt = yt;
+        pc->gen = p->gen;
+        yt->refs++;
+        KV fields[4] = {
+            { "client_id", p->client_id },
+            { "client_secret", p->secret },
+            { "device_code", p->device },
+            { "grant_type", "urn:ietf:params:oauth:grant-type:device_code" }
+        };
+        if (yt_oauth_post(yt, "/token", fields, 4, on_poll_http, pc)) return;
         free(pc);
         yt_release(yt);
     }
+    yt_log(yt, "youtube: poll error %s", "request failed");
+    schedule_poll(yt);
 }
 
-static void schedule_poll(YouTube *yt, PendingAuth *p)
+static void schedule_poll(YouTube *yt)
 {
     if (yt->poll_timer) loop_timer_cancel(yt->loop, yt->poll_timer);
-    int64_t ms = (int64_t)ceil(p->interval_s * 1000.0);
-    if (ms < 1) ms = 1;
-    yt->poll_timer = loop_timer_add(yt->loop, ms, 0, on_poll_timer, yt);
+    double ms = ceil(yt->pending->interval_s * 1000.0);
+    if (!(ms >= 1 && ms <= INT_MAX)) ms = 1; /* as setTimeout has it */
+    yt->poll_timer = loop_timer_add(yt->loop, (int)ms, 0, on_poll_timer, yt);
 }
 
 /* ------------------------------------------------------------------ public methods */
@@ -1679,7 +1642,7 @@ cJSON *youtube_status(YouTube *yt)
     } else {
         cJSON_AddNullToObject(o, "pending");
     }
-    cJSON_AddStringToObject(o, "error", yt->error);
+    cJSON_AddStringToObject(o, "error", yt->error ? yt->error : "");
     cJSON_Delete(cfg);
     return o;
 }
@@ -1689,8 +1652,8 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
 {
     if (out_err) *out_err = NULL;
     if (!yt) return NULL;
-    char *id = strdup_trimmed(client_id);
-    char *sec = strdup_trimmed(secret);
+    char *id = js_trimmed(client_id);
+    char *sec = js_trimmed(secret);
     if (!is_valid_client_id(id)) {
         free(id);
         free(sec);
@@ -1712,12 +1675,10 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
     const char *old_acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
     int was = old_acc && old_acc[0];
     const char *old_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeClientId"));
-    if (!old_id || strcmp(old_id, id) != 0) yt_forget(yt, cfg);
+    if (!old_id || strcmp(old_id, id) != 0) yt_forget(yt, cfg); /* another client's sign-in is no good with this one */
 
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeClientId");
-    cJSON_AddStringToObject(cfg, "youtubeClientId", id);
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeClientSecret");
-    cJSON_AddStringToObject(cfg, "youtubeClientSecret", sec);
+    cfg_set(cfg, "youtubeClientId", cJSON_CreateString(id));
+    cfg_set(cfg, "youtubeClientSecret", cJSON_CreateString(sec));
     yt_write_cfg(yt, cfg);
 
     const char *now_acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
@@ -1726,36 +1687,34 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
     free(id);
     free(sec);
 
-    yt->error[0] = '\0';
+    yt_set_error(yt, NULL);
     if (was && !now) yt_emit(yt, "featured");
     return youtube_status(yt);
 }
 
-static void format_refusal(const HttpJsonResp *resp, char *out, size_t cap)
+/* why Google wouldn't start a sign-in, in words for the TV (the caller frees them) */
+static char *refusal(const HttpJsonResp *resp)
 {
-    const cJSON *j = resp->json;
-    const char *why = j ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "error")) : NULL;
-    if (!why || !why[0]) {
-        why = j ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "error_code")) : NULL;
-    }
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(resp->json, "error");
+    if (!js_yes(item)) item = cJSON_GetObjectItemCaseSensitive(resp->json, "error_code");
+    const char *why = cJSON_GetStringValue(item);
     if (!why) why = "";
 
     if (strcmp(why, "invalid_client") == 0) {
-        snprintf(out, cap, "%s",
-                 tr("Google doesn\xE2\x80\x99t know that client. It must be a \xE2\x80\x9CTVs and Limited Input devices\xE2\x80\x9D client"));
-    } else if (strcmp(why, "rate_limit_exceeded") == 0) {
-        snprintf(out, cap, "%s",
-                 tr("Google has had too many sign-ins from this client. Try again later"));
-    } else if (strcmp(why, "invalid_scope") == 0 || strcmp(why, "unauthorized_client") == 0) {
-        snprintf(out, cap, "%s",
-                 tr("That client can\xE2\x80\x99t sign in on a TV. Make it a \xE2\x80\x9CTVs and Limited Input devices\xE2\x80\x9D client"));
-    } else {
-        char stbuf[16];
-        snprintf(stbuf, sizeof stbuf, "%d", resp->status);
-        char *msg = lang_fmt_dup(tr("Google didn\xE2\x80\x99t start the sign-in (%s)"), why[0] ? why : stbuf);
-        snprintf(out, cap, "%s", msg ? msg : "");
-        free(msg);
+        return strdup(tr("Google doesn\xE2\x80\x99t know that client. It must be a \xE2\x80\x9CTVs and Limited Input devices\xE2\x80\x9D client"));
     }
+    if (strcmp(why, "rate_limit_exceeded") == 0) {
+        return strdup(tr("Google has had too many sign-ins from this client. Try again later"));
+    }
+    if (strcmp(why, "invalid_scope") == 0 || strcmp(why, "unauthorized_client") == 0) {
+        return strdup(tr("That client can\xE2\x80\x99t sign in on a TV. Make it a \xE2\x80\x9CTVs and Limited Input devices\xE2\x80\x9D client"));
+    }
+    char *text = js_text(item);
+    char stbuf[16];
+    snprintf(stbuf, sizeof stbuf, "%d", resp->status);
+    char *msg = lang_fmt_dup(tr("Google didn\xE2\x80\x99t start the sign-in (%s)"), text && text[0] ? text : stbuf);
+    free(text);
+    return msg;
 }
 
 typedef struct {
@@ -1766,6 +1725,21 @@ typedef struct {
     void *ctx;
 } StartDeviceCtx;
 
+static void start_device_free(StartDeviceCtx *sd)
+{
+    free(sd->client_id);
+    free(sd->secret);
+    free(sd);
+}
+
+static void unreachable(YouTube *yt, const char *why)
+{
+    char *msg = lang_fmt_dup(tr("Couldn\xE2\x80\x99t reach Google: %s"), why);
+    yt_set_error(yt, msg);
+    free(msg);
+    yt_log(yt, "youtube: Couldn\xE2\x80\x99t reach Google: %s", why);
+}
+
 static void on_device_code_done(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
@@ -1775,64 +1749,64 @@ static void on_device_code_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     void *uctx = sd->ctx;
 
     if (yt->destroyed) {
-        free(sd->client_id);
-        free(sd->secret);
-        free(sd);
+        start_device_free(sd);
         yt_release(yt);
         return;
     }
 
     if (resp->err != HTTP_OK) {
-        char *msg = lang_fmt_dup(tr("Couldn\xE2\x80\x99t reach Google: %s"),
-                                 resp->error[0] ? resp->error : "request failed");
-        snprintf(yt->error, sizeof yt->error, "%s", msg ? msg : "");
-        free(msg);
-        yt_log(yt, "youtube: Couldn\xE2\x80\x99t reach Google: %s", resp->error);
-        free(sd->client_id);
-        free(sd->secret);
-        free(sd);
+        unreachable(yt, resp->error[0] ? resp->error : "request failed");
+        start_device_free(sd);
         if (cb) cb(youtube_status(yt), uctx);
         yt_release(yt);
         return;
     }
 
     const cJSON *d = resp->json;
-    const char *dc = d ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "device_code")) : NULL;
-    const char *uc = d ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "user_code")) : NULL;
+    const cJSON *dc = cJSON_GetObjectItemCaseSensitive(d, "device_code");
+    const cJSON *uc = cJSON_GetObjectItemCaseSensitive(d, "user_code");
 
-    if (resp->status != 200 || !dc || !dc[0] || !uc || !uc[0]) {
-        format_refusal(resp, yt->error, sizeof yt->error);
-        const char *why = d ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "error")) : NULL;
-        if (!why) why = d ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "error_code")) : NULL;
+    if (resp->status != 200 || !js_yes(dc) || !js_yes(uc)) {
+        char *msg = refusal(resp);
+        yt_set_error(yt, msg);
+        free(msg);
+        const cJSON *item = cJSON_GetObjectItemCaseSensitive(d, "error");
+        if (!js_yes(item)) item = cJSON_GetObjectItemCaseSensitive(d, "error_code");
+        char *why = js_text(item);
         yt_log(yt, "youtube: no code: %d %s", resp->status, why ? why : "");
-        free(sd->client_id);
-        free(sd->secret);
-        free(sd);
+        free(why);
+        start_device_free(sd);
         if (cb) cb(youtube_status(yt), uctx);
         yt_release(yt);
         return;
     }
 
-    const char *vurl = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "verification_url"));
-    if (!vurl || !vurl[0]) vurl = "https://www.google.com/device";
-    if (strncmp(vurl, "https://", 8) == 0) vurl += 8;
-    else if (strncmp(vurl, "http://", 7) == 0) vurl += 7;
-    if (strncmp(vurl, "www.", 4) == 0) vurl += 4;
+    char *given = js_text(cJSON_GetObjectItemCaseSensitive(d, "verification_url"));
+    const char *url = given && given[0] ? given : "https://www.google.com/device";
+    if (strncmp(url, "https://", 8) == 0 || strncmp(url, "http://", 7) == 0) { /* /^https?:\/\/(www\.)?/ */
+        url += url[4] == 's' ? 8 : 7;
+        if (strncmp(url, "www.", 4) == 0) url += 4;
+    }
 
-    double exp_s = json_to_num(cJSON_GetObjectItemCaseSensitive(d, "expires_in"));
-    if (exp_s <= 0.0) exp_s = 1800.0;
-    double interval_s = json_to_num(cJSON_GetObjectItemCaseSensitive(d, "interval"));
-    if (interval_s <= 0.0) interval_s = 5.0;
+    double exp_s = js_number(cJSON_GetObjectItemCaseSensitive(d, "expires_in"));
+    if (isnan(exp_s) || exp_s == 0) exp_s = 1800;
+    double interval_s = js_number(cJSON_GetObjectItemCaseSensitive(d, "interval"));
+    if (!(interval_s > 0)) interval_s = 5;
 
     PendingAuth *p = calloc(1, sizeof *p);
-    snprintf(p->code, sizeof p->code, "%s", uc);
-    snprintf(p->url, sizeof p->url, "%s", vurl);
-    snprintf(p->device, sizeof p->device, "%s", dc);
-    p->expires_at = clock_now_ms() + (int64_t)(exp_s * 1000.0);
-    p->interval_s = interval_s;
-    p->client_id = sd->client_id;
-    p->secret = sd->secret;
-    free(sd);
+    if (p) {
+        p->gen = ++yt->codes;
+        p->code = js_text(uc);
+        p->url = strdup(url);
+        p->device = js_text(dc);
+        p->expires_at = clock_now_ms() + (int64_t)fmax(-1e15, fmin(exp_s * 1000.0, 1e15));
+        p->interval_s = interval_s;
+        p->client_id = sd->client_id;
+        p->secret = sd->secret;
+        sd->client_id = sd->secret = NULL;
+    }
+    free(given);
+    start_device_free(sd);
 
     if (yt->poll_timer) {
         loop_timer_cancel(yt->loop, yt->poll_timer);
@@ -1840,8 +1814,10 @@ static void on_device_code_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
     pending_free(yt->pending);
     yt->pending = p;
-    yt_log(yt, "youtube: sign-in code issued");
-    schedule_poll(yt, p);
+    if (p) {
+        yt_log(yt, "youtube: sign-in code issued");
+        schedule_poll(yt);
+    }
 
     if (cb) cb(youtube_status(yt), uctx);
     yt_release(yt);
@@ -1857,15 +1833,14 @@ void youtube_start_device(YouTube *yt, YouTubeJsonCb cb, void *ctx)
     }
     pending_free(yt->pending);
     yt->pending = NULL;
-    yt->error[0] = '\0';
+    yt_set_error(yt, NULL);
 
     cJSON *cfg = yt_read_cfg(yt);
     const char *cid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeClientId"));
     const char *sec = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeClientSecret"));
     if (!cid || !cid[0] || !sec || !sec[0]) {
         cJSON_Delete(cfg);
-        snprintf(yt->error, sizeof yt->error, "%s",
-                 tr("YouTube isn\xE2\x80\x99t set up: add its client on the keys page first"));
+        yt_set_error(yt, tr("YouTube isn\xE2\x80\x99t set up: add its client on the keys page first"));
         cb(youtube_status(yt), ctx);
         return;
     }
@@ -1889,11 +1864,10 @@ void youtube_start_device(YouTube *yt, YouTubeJsonCb cb, void *ctx)
         { "scope", YT_SCOPE }
     };
     if (!yt_oauth_post(yt, "/device/code", fields, 2, on_device_code_done, sd)) {
-        free(sd->client_id);
-        free(sd->secret);
-        free(sd);
-        yt_release(yt);
+        start_device_free(sd);
+        unreachable(yt, "request failed");
         cb(youtube_status(yt), ctx);
+        yt_release(yt);
     }
 }
 
@@ -1970,32 +1944,26 @@ static void featured_wait_unlink(YouTube *yt, FeaturedWait *fw)
 
 static void featured_wait_finish(FeaturedWait *fw)
 {
-    if (fw->settled) return;
-    fw->settled = 1;
     YouTube *yt = fw->yt;
     featured_wait_unlink(yt, fw);
-    if (fw->timer) {
-        loop_timer_cancel(yt->loop, fw->timer);
-        fw->timer = 0;
-    }
-    if (fw->rw) {
-        fw->rw->cancelled = 1;
-        fw->rw = NULL;
-    }
+    if (fw->timer) loop_timer_cancel(yt->loop, fw->timer);
     YouTubeJsonCb cb = fw->cb;
     void *ctx = fw->ctx;
     free(fw);
-    if (!yt->destroyed && cb) {
-        cb(build_featured_shelf(yt), ctx);
-    }
+    if (!yt->destroyed && cb) cb(build_featured_shelf(yt), ctx);
 }
 
-static void on_featured_refresh_done(int ok, void *ctx)
+/* A list is in, or couldn't be fetched: everyone waiting gets what there is. */
+static void featured_waits_answer(YouTube *yt)
 {
-    (void)ok;
-    FeaturedWait *fw = ctx;
-    fw->rw = NULL;
-    featured_wait_finish(fw);
+    FeaturedWait *w = yt->featured_waits;
+    yt->featured_waits = NULL; /* (a callback may ask again, and wait for the next one) */
+    while (w) {
+        FeaturedWait *next = w->next;
+        w->next = NULL;
+        featured_wait_finish(w);
+        w = next;
+    }
 }
 
 static void on_featured_first_timeout(Loop *loop, void *ctx)
@@ -2025,9 +1993,8 @@ void youtube_featured(YouTube *yt, const char *app_id, YouTubeJsonCb cb, void *c
 
     int resting = yt->failed_at && (clock_now_ms() - yt->failed_at < YT_RETRY_MS);
     if (!resting && yt->feed_valid && clock_now_ms() - yt->feed_at > yt_good_for_ms(yt)) {
-        start_refresh(yt, NULL, NULL);
-    }
-    if (!resting && !yt->feed_valid) {
+        start_refresh(yt); /* this one now, the new one next */
+    } else if (!resting && !yt->feed_valid) {
         FeaturedWait *fw = calloc(1, sizeof *fw);
         if (!fw) {
             cb(NULL, ctx);
@@ -2039,15 +2006,7 @@ void youtube_featured(YouTube *yt, const char *app_id, YouTubeJsonCb cb, void *c
         fw->next = yt->featured_waits;
         yt->featured_waits = fw;
         fw->timer = loop_timer_add(yt->loop, YT_FIRST_WAIT_MS, 0, on_featured_first_timeout, fw);
-        RefreshWaiter *rw = start_refresh(yt, on_featured_refresh_done, fw);
-        /* Check if fw is still alive (refresh didn't complete synchronously). */
-        for (FeaturedWait *cur = yt->featured_waits; cur; cur = cur->next) {
-            if (cur == fw) {
-                if (rw) fw->rw = rw;
-                else featured_wait_finish(fw);
-                return;
-            }
-        }
+        start_refresh(yt); /* answers fw when the list is in: at once, if it can't be asked for */
         return;
     }
 
@@ -2088,7 +2047,7 @@ cJSON *youtube_disconnect(YouTube *yt)
     }
     pending_free(yt->pending);
     yt->pending = NULL;
-    yt->error[0] = '\0';
+    yt_set_error(yt, NULL);
 
     if (grant && grant[0]) {
         yt_emit(yt, "featured");
@@ -2107,7 +2066,7 @@ static void on_warm_timer(Loop *loop, void *ctx)
     (void)loop;
     YouTube *yt = ctx;
     yt->warm_timer = 0;
-    if (!yt->destroyed) start_refresh(yt, NULL, NULL);
+    if (!yt->destroyed) start_refresh(yt);
 }
 
 void youtube_start(YouTube *yt)

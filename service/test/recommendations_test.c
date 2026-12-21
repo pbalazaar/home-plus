@@ -1,4 +1,4 @@
-/* Unit tests for service/src/recommendations.c (all 16 cases from test/recommendations.test.js) */
+/* service/src/recommendations.c: test/recommendations.test.js, and what JavaScript did by itself */
 #include "recommendations.h"
 #include "loop.h"
 #include "luna_bus.h"
@@ -85,11 +85,33 @@ typedef struct {
     const char *deeplink_params;
     int unsupported_contents;
     int silent_luna;
+    Loop *loop;
+    int later_ms; /* answers come that much later (needs loop) */
 
     LunaCallLog calls[64];
     size_t ncalls;
     int launch_count;
 } MockLuna;
+
+typedef struct {
+    LunaCallCb cb;
+    void *ctx;
+    cJSON *resp;
+    Loop *loop;
+    LoopTimerId timer;
+} LaterReply;
+
+static LaterReply laters[8];
+
+static void on_later_reply(Loop *loop, void *ctx)
+{
+    LaterReply *l = ctx;
+    l->timer = 0;
+    cJSON *resp = l->resp;
+    l->resp = NULL;
+    l->cb(resp, l->ctx);
+    cJSON_Delete(resp);
+}
 
 static void mock_luna_reset(MockLuna *ml)
 {
@@ -133,6 +155,14 @@ static LunaCallId mock_luna_call(const char *uri, const char *params_json, int t
         ml->launch_count++;
         cJSON_AddBoolToObject(resp, "returnValue", 1);
     }
+    if (ml->later_ms) {
+        for (size_t i = 0; i < 8; i++) {
+            if (laters[i].timer) continue;
+            laters[i] = (LaterReply){ .cb = cb, .ctx = ctx, .resp = resp, .loop = ml->loop };
+            laters[i].timer = loop_timer_add(ml->loop, ml->later_ms, 0, on_later_reply, &laters[i]);
+            return (LunaCallId)(100 + i);
+        }
+    }
     cb(resp, ctx);
     cJSON_Delete(resp);
     return 1;
@@ -140,8 +170,13 @@ static LunaCallId mock_luna_call(const char *uri, const char *params_json, int t
 
 static void mock_luna_cancel(uint64_t handle, void *hook_ctx)
 {
-    (void)handle;
     (void)hook_ctx;
+    if (handle < 100 || handle >= 108 || !laters[handle - 100].timer) return;
+    LaterReply *l = &laters[handle - 100];
+    loop_timer_cancel(l->loop, l->timer);
+    l->timer = 0;
+    cJSON_Delete(l->resp);
+    l->resp = NULL;
 }
 
 static void install_mock_luna(MockLuna *ml)
@@ -179,7 +214,23 @@ typedef struct {
     char af_provs[16][64];
     size_t naf;
     const char *af_return;
+
+    Loop *later; /* TMDB answers (nothing) a little later */
 } MockMeta;
+
+typedef struct {
+    TmdbJsonCb cb;
+    void *ctx;
+} LaterTmdb;
+
+static LaterTmdb later_tmdb[16];
+static size_t nlater_tmdb;
+
+static void on_later_tmdb(Loop *loop, void *ctx)
+{
+    LaterTmdb *l = ctx;
+    l->cb(NULL, l->ctx);
+}
 
 static TmdbReqId mock_tmdb_lookup(const char *title, const char *provider, int hint_year,
                                   TmdbJsonCb cb, void *cb_ctx, void *hook_ctx)
@@ -192,6 +243,11 @@ static TmdbReqId mock_tmdb_lookup(const char *title, const char *provider, int h
         mm->ntmdb++;
     }
     if (mm->tmdb_hang) return 42;
+    if (mm->later && nlater_tmdb < 16) {
+        later_tmdb[nlater_tmdb] = (LaterTmdb){ cb, cb_ctx };
+        loop_timer_add(mm->later, 20, 0, on_later_tmdb, &later_tmdb[nlater_tmdb++]);
+        return 7;
+    }
 
     cJSON *res = NULL;
     if (mm->return_full_crystal) {
@@ -263,7 +319,7 @@ static void check_artwork_cases(Loop *loop, const char *app_id, const char *app_
     mock_luna_reset(&ml);
     ml.rows = cJSON_CreateArray();
     cJSON *row = cJSON_CreateObject();
-    char lp[128];
+    char lp[800];
     snprintf(lp, sizeof lp, "%s_default", app_id);
     cJSON_AddStringToObject(row, "launchPointId", lp);
     cJSON *contents = cJSON_CreateArray();
@@ -776,6 +832,148 @@ int main(void)
         mock_luna_reset(&ml);
     }
 
+    /* addresses are read as new URL() reads them */
+    {
+        const char *pics[] = {
+            "HTTPS://EIC.IMAGESVC.LGTVCOMMON.COM:443/homeprv/netflix/IT/1/a b.jpg?h=540&x=%68#f g",
+            " http://eic.imagesvc.lgtvcommon.com:80/homeprv/netflix//IT/./x/%2e%2E/a.jpg?h=540 ",
+            "https:\\\\eic.imagesvc.lgtvcommon.com\\homeprv\\netflix\\\xc3\xa9.jpg?a=1&h=54",
+            "http://eic.imagesvc.lgtvcommon.com:8080/homeprv/netflix/a.jpg?h=540",
+            "http://user@eic.imagesvc.lgtvcommon.com/homeprv/netflix/a.jpg?h=540",
+            "http://eic.imagesvc.lgtvcommon.com/homeprv/netflix/a.jpg?%68=540",
+            "http://eic.imagesvc.lgtvcommon.com/homeprv/netflix/a.jpg?h=540&h=2"
+        };
+        const char *trimmed = "http://eic.imagesvc.lgtvcommon.com:80/homeprv/netflix//IT/./x/%2e%2E/a.jpg?h=540";
+        const char *want_bg[] = {
+            "https://eic.imagesvc.lgtvcommon.com/homeprv/netflix/IT/1/a%20b.jpg?h=1080&x=%68",
+            "http://eic.imagesvc.lgtvcommon.com/homeprv/netflix//IT/a.jpg?h=1080",
+            "https://eic.imagesvc.lgtvcommon.com/homeprv/netflix/%C3%A9.jpg?a=1&h=1080",
+            pics[3], pics[4], pics[5], pics[6]
+        };
+        const char *want_fb[] = { pics[0], trimmed, pics[2], "", "", "", "" };
+        check_artwork_cases(loop, "netflix", "Netflix", pics, NULL, 7, want_bg, want_fb, "URL parsing");
+    }
+
+    /* JavaScript's trim() and Number(), and the order of an item's fields */
+    {
+        MockLuna ml = { 0 };
+        mock_luna_reset(&ml);
+        ml.rows = cJSON_Parse(
+            "[{\"launchPointId\":\"netflix_default\",\"contents\":["
+            "{\"type\":\"content\",\"titleText\":\"\xc2\xa0\xe3\x80\x80\","
+            "\"onClick\":{\"targetAppId\":\"netflix\",\"contentId\":\"0\"}},"
+            "{\"type\":\"content\",\"titleText\":\"Shelf name\","
+            "\"catalog\":{\"title\":\"\xc2\xa0 Clean \xe2\x80\x83\",\"season_number\":\"4\",\"release_year\":2022},"
+            "\"image\":{\"url\":\"\xc2\xa0https://example.com/a.jpg\xef\xbb\xbf\",\"width\":\"1280\",\"height\":\"720\"},"
+            "\"image_4k\":{\"url\":\"https://example.com/4k.jpg\",\"width\":\"12px\",\"height\":270},"
+            "\"onClick\":{\"targetAppId\":\"netflix\",\"contentId\":\"1\"}},"
+            "{\"type\":\"content\",\"titleText\":\"String year\","
+            "\"catalog\":{\"release_year\":\"2022\"},"
+            "\"onClick\":{\"targetAppId\":\"netflix\",\"contentId\":\"2\"}}"
+            "]}]");
+        install_mock_luna(&ml);
+
+        MockMeta mm = { 0 };
+        RecommendationsOpts opts = { .loop = loop, .tmdb_lookup = mock_tmdb_lookup, .hook_ctx = &mm };
+        Recommendations *rec = recommendations_new(&opts);
+        cJSON *shelf = featured_sync(loop, rec, "netflix", "Netflix", 1);
+        cJSON *items = cJSON_GetObjectItemCaseSensitive(shelf, "items");
+        CHECK(cJSON_GetArraySize(items) == 2, "a title of spaces alone is no card");
+        SAME(mm.tmdb_titles[0], "Clean", "catalog title trimmed");
+        CHECK(mm.tmdb_years[0] == 0, "season \"4\" is above 1");
+        CHECK(mm.tmdb_years[1] == 0, "a year written as a string is no year");
+        cJSON *first = cJSON_GetArrayItem(items, 0);
+        SAME(jstr(first, "name"), "Shelf name", "name");
+        /* (its 4K picture has no size JavaScript reads, so it stays the choice) */
+        SAME(jstr(first, "background"), "https://example.com/4k.jpg", "4k kept over a sized one");
+        const char *order[] = { "id", "name", "type", "genre", "year", "rating", "overview", "background", "logo" };
+        int k = 0;
+        for (const cJSON *f = first ? first->child : NULL; f; f = f->next, k++) {
+            CHECK(k < 9 && strcmp(f->string, order[k]) == 0, "field %d is %s", k, f->string);
+        }
+        CHECK(k == 9, "%d fields", k);
+        cJSON_Delete(shelf);
+        recommendations_free(rec);
+        mock_luna_reset(&ml);
+    }
+
+    /* a link template with something after it, an app id of any length */
+    {
+        MockLuna ml = { 0 };
+        mock_luna_reset(&ml);
+        ml.rows = cJSON_Parse(
+            "[{\"launchPointId\":\"netflix_default\",\"contents\":["
+            "{\"type\":\"content\",\"titleText\":\"A title\","
+            "\"onClick\":{\"targetAppId\":\"netflix\",\"contentId\":\"1\"}}]}]");
+        ml.deeplink_params = "{\"contentTarget\":\"$CONTENTID\"} x";
+        install_mock_luna(&ml);
+        RecommendationsOpts opts = { .loop = loop };
+        Recommendations *rec = recommendations_new(&opts);
+        CHECK(featured_sync(loop, rec, "netflix", "Netflix", 0) == NULL, "not JSON: no title link");
+        recommendations_free(rec);
+        mock_luna_reset(&ml);
+
+        char app[700], pic[900], want[900];
+        memset(app, 'a', sizeof app - 1);
+        app[sizeof app - 1] = '\0';
+        snprintf(pic, sizeof pic, "http://eic.imagesvc.lgtvcommon.com/homeprv/%s/t.jpg?h=540", app);
+        snprintf(want, sizeof want, "http://eic.imagesvc.lgtvcommon.com/homeprv/%s/t.jpg?h=1080", app);
+        const char *pics[] = { pic };
+        const char *want_bg[] = { want };
+        const char *want_fb[] = { pic };
+        check_artwork_cases(loop, app, "Long", pics, NULL, 1, want_bg, want_fb, "long app id");
+    }
+
+    /* TMDB answers later, and the artwork fallback then at once */
+    {
+        MockLuna ml = { 0 };
+        mock_luna_reset(&ml);
+        ml.rows = cJSON_Parse(
+            "[{\"launchPointId\":\"netflix_default\",\"contents\":["
+            "{\"type\":\"content\",\"titleText\":\"One\",\"onClick\":{\"targetAppId\":\"netflix\",\"contentId\":\"1\"},"
+            "\"image\":{\"url\":\"https://example.com/1.jpg\",\"width\":380,\"height\":215}},"
+            "{\"type\":\"content\",\"titleText\":\"Two\",\"onClick\":{\"targetAppId\":\"netflix\",\"contentId\":\"2\"},"
+            "\"image\":{\"url\":\"https://example.com/2.jpg\",\"width\":380,\"height\":215}}]}]");
+        install_mock_luna(&ml);
+        MockMeta mm = { .later = loop, .af_return = "https://example.com/hd.jpg" };
+        RecommendationsOpts opts = { .loop = loop, .tmdb_lookup = mock_tmdb_lookup,
+                                     .tmdb_cancel = mock_tmdb_cancel, .artwork_lookup = mock_af_lookup,
+                                     .hook_ctx = &mm };
+        Recommendations *rec = recommendations_new(&opts);
+        cJSON *shelf = featured_sync(loop, rec, "netflix", "Netflix", 1);
+        cJSON *items = cJSON_GetObjectItemCaseSensitive(shelf, "items");
+        SAME(jstr(cJSON_GetArrayItem(items, 0), "background"), "https://example.com/hd.jpg", "first");
+        SAME(jstr(cJSON_GetArrayItem(items, 1), "background"), "https://example.com/hd.jpg", "second");
+        cJSON_Delete(shelf);
+        recommendations_free(rec);
+        mock_luna_reset(&ml);
+    }
+
+    /* a Luna method that answers after the wait: nothing to show, and its answer is taken quietly */
+    {
+        MockLuna ml = { 0 };
+        mock_luna_reset(&ml);
+        ml.loop = loop;
+        ml.later_ms = 2800;
+        install_mock_luna(&ml);
+        RecommendationsOpts opts = { .loop = loop };
+        Recommendations *rec = recommendations_new(&opts);
+        CHECK(featured_sync(loop, rec, "netflix", "Netflix", 1) == NULL, "gave up waiting");
+        int64_t end = monotonic_ms() + 600;
+        while (monotonic_ms() < end) loop_step(loop, 50);
+        CHECK(!laters[0].timer && !laters[0].resp, "the late answer came");
+        recommendations_free(rec);
+
+        /* ...and freed while one is still out: it's called off */
+        rec = recommendations_new(&opts);
+        RecRes r = { 0 };
+        recommendations_featured(rec, "netflix", "Netflix", 1, on_rec, &r);
+        recommendations_free(rec);
+        CHECK(!laters[0].timer, "the call was cancelled");
+        cJSON_Delete(r.json);
+        mock_luna_reset(&ml);
+    }
+
     luna_set_test_hooks(NULL);
     luna_shutdown();
     loop_free(loop);
@@ -784,6 +982,6 @@ int main(void)
         printf("recommendations_test: %d FAILED\n", failures);
         return 1;
     }
-    printf("recommendations_test: ALL 16 CASES PASSED\n");
+    printf("recommendations_test: ALL CASES PASSED\n");
     return 0;
 }

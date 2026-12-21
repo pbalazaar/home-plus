@@ -1,6 +1,7 @@
 /* Home+ native service: Plex PIN sign-in, server ranking, Continue Watching. See plex.h. */
 #include "plex.h"
 #include "http_client.h"
+#include "js.h"
 #include "lang.h"
 #include "service.h"
 #include "util.h"
@@ -146,37 +147,6 @@ static void plex_log(Plex *p, const char *fmt, ...)
     else log_msg("%s", buf);
 }
 
-static const char *json_str(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return "";
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return (cJSON_IsString(it) && it->valuestring) ? it->valuestring : "";
-}
-
-static int64_t json_i64(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return 0;
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return cJSON_IsNumber(it) ? (int64_t)it->valuedouble : 0;
-}
-
-static int json_truthy(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return 0;
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    if (!it) return 0;
-    if (cJSON_IsTrue(it)) return 1;
-    if (cJSON_IsNumber(it)) return it->valuedouble != 0.0;
-    if (cJSON_IsString(it) && it->valuestring) return it->valuestring[0] != '\0';
-    return 0;
-}
-
-static void strip_trailing_slashes(char *s)
-{
-    size_t len = strlen(s);
-    while (len > 0 && s[len - 1] == '/') s[--len] = '\0';
-}
-
 /* ------------------------------------------------------------------ lifecycle */
 
 Plex *plex_new(Loop *loop, WorkPool *work, const MediaHooks *hooks)
@@ -226,9 +196,7 @@ int plex_valid_server_uri(const Plex *p, const char *uri)
 {
     if (!p || !uri || !uri[0]) return 0;
     ParsedUrl u;
-    if (url_parse(uri, &u) != 0) return 0;
-    if (strcmp(u.scheme, "http") != 0 && strcmp(u.scheme, "https") != 0) return 0;
-    return p->allow_loopback || !on_this_tv(u.host);
+    return url_parse(uri, &u) == 0 && (p->allow_loopback || !on_this_tv(u.host));
 }
 
 /* ------------------------------------------------------------------ account / headers / status */
@@ -240,11 +208,11 @@ static int plex_account(Plex *p, PlexAccount *out)
     const cJSON *a = cJSON_GetObjectItemCaseSensitive(cfg, "plex");
     if (cJSON_IsObject(a)) {
         out->valid = 1;
-        snprintf(out->token, sizeof out->token, "%s", json_str(a, "token"));
-        snprintf(out->url, sizeof out->url, "%s", json_str(a, "url"));
-        snprintf(out->server, sizeof out->server, "%s", json_str(a, "server"));
-        snprintf(out->server_token, sizeof out->server_token, "%s", json_str(a, "serverToken"));
-        snprintf(out->user, sizeof out->user, "%s", json_str(a, "user"));
+        snprintf(out->token, sizeof out->token, "%s", js_str(a, "token"));
+        snprintf(out->url, sizeof out->url, "%s", js_str(a, "url"));
+        snprintf(out->server, sizeof out->server, "%s", js_str(a, "server"));
+        snprintf(out->server_token, sizeof out->server_token, "%s", js_str(a, "serverToken"));
+        snprintf(out->user, sizeof out->user, "%s", js_str(a, "user"));
     }
     cJSON_Delete(cfg);
     return out->valid;
@@ -468,8 +436,8 @@ static void on_user_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 
     char user[256] = "";
     if (resp->err == HTTP_OK && resp->json && cJSON_IsObject(resp->json)) {
-        const char *u = json_str(resp->json, "username");
-        const char *t = json_str(resp->json, "title");
+        const char *u = js_str(resp->json, "username");
+        const char *t = js_str(resp->json, "title");
         snprintf(user, sizeof user, "%s", u[0] ? u : t);
     }
 
@@ -515,7 +483,7 @@ static void on_identity_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
             return;
         }
         fc->chosen = fc->cands[fc->idx];
-        strip_trailing_slashes(fc->chosen.uri);
+        strip_slashes(fc->chosen.uri);
 
         char user_url[1024];
         snprintf(user_url, sizeof user_url, "%s/api/v2/user", p->plex_tv);
@@ -589,9 +557,9 @@ static void on_resources_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         const cJSON *d = NULL;
         cJSON_ArrayForEach(d, resp->json) {
             if (!cJSON_IsObject(d)) continue;
-            if (!provides_server(json_str(d, "provides"))) continue;
+            if (!provides_server(js_str(d, "provides"))) continue;
             srvs[nsrvs].obj = d;
-            srvs[nsrvs].owned = json_truthy(d, "owned");
+            srvs[nsrvs].owned = js_yes(js_get(d, "owned"));
             nsrvs++;
         }
         stable_sort(srvs, (size_t)nsrvs, sizeof *srvs, cmp_plex_srv);
@@ -611,17 +579,17 @@ static void on_resources_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         const cJSON *c = NULL;
         cJSON_ArrayForEach(c, conns_json) {
             if (!cJSON_IsObject(c)) continue;
-            const char *uri = json_str(c, "uri");
+            const char *uri = js_str(c, "uri");
             if (!uri[0] || strlen(uri) >= sizeof conns[k].uri) continue;
             snprintf(conns[k].uri, sizeof conns[k].uri, "%s", uri);
-            conns[k].local = json_truthy(c, "local");
-            conns[k].relay = json_truthy(c, "relay");
+            conns[k].local = js_yes(js_get(c, "local"));
+            conns[k].relay = js_yes(js_get(c, "relay"));
             k++;
         }
         stable_sort(conns, (size_t)k, sizeof *conns, cmp_plex_conn);
 
-        const char *sname = json_str(s, "name");
-        const char *stok = json_str(s, "accessToken");
+        const char *sname = js_str(s, "name");
+        const char *stok = js_str(s, "accessToken");
         const char *use_tok = stok[0] ? stok : fc->auth_token;
         if (strlen(use_tok) >= sizeof(((PlexAccount *)0)->server_token)) continue;
 
@@ -698,7 +666,7 @@ static void on_pin_poll_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         plex_unref(p);
         return;
     }
-    const char *tok = json_str(resp->json, "authToken");
+    const char *tok = js_str(resp->json, "authToken");
     if (resp->status == 200 && resp->json && tok[0] && strlen(tok) < sizeof(((PlexAccount *)0)->token)) {
         /* The code stays on show until the sign-in is finished (or has failed), so a look at the status
          * meanwhile doesn't find neither a code nor an account. */
@@ -779,9 +747,9 @@ static void on_create_pin_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         free(sc);
         return;
     }
-    const char *code = json_str(resp->json, "code");
+    const char *code = js_str(resp->json, "code");
     if ((resp->status != 200 && resp->status != 201) || !resp->json || !code[0] ||
-        strlen(code) >= sizeof p->pending.code || strlen(json_str(resp->json, "id")) >= sizeof p->pending.id) {
+        strlen(code) >= sizeof p->pending.code || strlen(js_str(resp->json, "id")) >= sizeof p->pending.id) {
         char *msg = lang_fmt_dup(tr("Plex didn't give a code (%d)."), resp->status);
         snprintf(p->error, sizeof p->error, "%s", msg ? msg : "");
         free(msg);
@@ -801,8 +769,8 @@ static void on_create_pin_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         snprintf(p->pending.id, sizeof p->pending.id, "%lld", (long long)id_it->valuedouble);
     }
     snprintf(p->pending.code, sizeof p->pending.code, "%s", code);
-    snprintf(p->pending.qr, sizeof p->pending.qr, "%s", json_str(resp->json, "qr"));
-    int64_t exp_s = json_i64(resp->json, "expiresIn");
+    snprintf(p->pending.qr, sizeof p->pending.qr, "%s", js_str(resp->json, "qr"));
+    int64_t exp_s = js_int(resp->json, "expiresIn");
     if (exp_s <= 0) exp_s = 900;
     p->pending.expires_at = clock_now_ms() + exp_s * 1000LL;
     plex_log(p, "plex: link code issued");
@@ -850,7 +818,7 @@ static void build_photo_url(const PlexAccount *a, const char *path,
 {
     out[0] = '\0';
     if (!path || !path[0]) return;
-    char *enc = media_uri_component(path);
+    char *enc = url_encode(path);
     if (!enc) return;
     snprintf(out, cap,
              "%s/photo/:/transcode?width=%d&height=%d&minSize=1&upscale=1&url=%s&X-Plex-Token=%s",
@@ -876,21 +844,21 @@ static cJSON *plex_to_item(const PlexAccount *a, const cJSON *m)
 {
     if (!a || !m || !cJSON_IsObject(m)) return NULL;
 
-    int ep = (strcmp(json_str(m, "type"), "episode") == 0);
-    const char *art = json_str(m, "art");
-    if (!art[0]) art = json_str(m, "grandparentArt");
-    const char *thumb = json_str(m, "thumb");
+    int ep = (strcmp(js_str(m, "type"), "episode") == 0);
+    const char *art = js_str(m, "art");
+    if (!art[0]) art = js_str(m, "grandparentArt");
+    const char *thumb = js_str(m, "thumb");
 
-    int64_t duration = json_i64(m, "duration");
-    int64_t offset = json_i64(m, "viewOffset");
+    int64_t duration = js_int(m, "duration");
+    int64_t offset = js_int(m, "viewOffset");
 
     const char *clear_url = "";
     const cJSON *images = cJSON_GetObjectItemCaseSensitive(m, "Image");
     if (cJSON_IsArray(images)) {
         const cJSON *im = NULL;
         cJSON_ArrayForEach(im, images) {
-            if (cJSON_IsObject(im) && strcmp(json_str(im, "type"), "clearLogo") == 0) {
-                clear_url = json_str(im, "url");
+            if (cJSON_IsObject(im) && strcmp(js_str(im, "type"), "clearLogo") == 0) {
+                clear_url = js_str(im, "url");
                 break;
             }
         }
@@ -904,8 +872,8 @@ static cJSON *plex_to_item(const PlexAccount *a, const cJSON *m)
         snprintf(id_buf, sizeof id_buf, "%lld", (long long)rk->valuedouble);
     }
 
-    const char *gp_title = json_str(m, "grandparentTitle");
-    const char *title = json_str(m, "title");
+    const char *gp_title = js_str(m, "grandparentTitle");
+    const char *title = js_str(m, "title");
     const char *name = (ep && gp_title[0]) ? gp_title : title;
 
     char background[MEDIA_TOKEN_MAX + 2048] = "";
@@ -937,7 +905,7 @@ static cJSON *plex_to_item(const PlexAccount *a, const cJSON *m)
     }
 
     char last_watched[64] = "";
-    format_iso_epoch_sec(json_i64(m, "lastViewedAt"), last_watched, sizeof last_watched);
+    format_iso_epoch_sec(js_int(m, "lastViewedAt"), last_watched, sizeof last_watched);
 
     cJSON *out = cJSON_CreateObject();
     if (!out) return NULL;
@@ -949,8 +917,8 @@ static cJSON *plex_to_item(const PlexAccount *a, const cJSON *m)
     cJSON_AddStringToObject(out, "thumbnail", thumbnail);
     cJSON_AddStringToObject(out, "logo", logo);
     cJSON_AddStringToObject(out, "poster", "");
-    cJSON_AddNumberToObject(out, "season", ep ? (double)json_i64(m, "parentIndex") : 0);
-    cJSON_AddNumberToObject(out, "episode", ep ? (double)json_i64(m, "index") : 0);
+    cJSON_AddNumberToObject(out, "season", ep ? (double)js_int(m, "parentIndex") : 0);
+    cJSON_AddNumberToObject(out, "episode", ep ? (double)js_int(m, "index") : 0);
     cJSON_AddNumberToObject(out, "progress", progress);
     cJSON_AddNumberToObject(out, "remainingMin", remaining_min);
     cJSON_AddStringToObject(out, "lastWatched", last_watched);

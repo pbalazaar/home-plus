@@ -1,4 +1,4 @@
-/* Home+ native service: Control Center quick controls (service/control.js parity).
+/* Home+ native service: Control Center quick controls (service/control.js).
  * Catalogue, 4-column tile layout (MAX_UNITS=28, pinned settings), TV power,
  * settingsservice, sleep timer, inputs, network, and extra controls (e.g. ambient). */
 #ifndef HOMEPLUS_SVC_CONTROL_H
@@ -45,6 +45,12 @@ typedef struct {
 Control *control_new(const ControlOpts *opts);
 void control_free(Control *ctrl);
 
+/* What applicationManager/launch takes to open an app by its id, or an input as the state's inputs name it:
+ * {"id": id}, or for a device behind another on a port ("<app>#<CEC uniqueId>#<physical address in hex, or
+ * nothing>") {"id": app, "params": {"id": "uniqueId", "value": "<uniqueId>"}}, with "PhysicalAddress" in
+ * params if it has one. {} for a NULL id. Caller owns. */
+cJSON *control_input_launch(const char *id);
+
 /* Validates and normalizes a saved layout array (max 28 units, pinned settings,
  * deduplicated, valid sizes; falls back to default 11-tile layout if empty/invalid).
  * Returns newly allocated cJSON array (caller owns). */
@@ -64,7 +70,7 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx);
 void control_act(Control *ctrl, const char *action, const char *value,
                  const cJSON *body, ControlJsonCb cb, void *ctx);
 
-/* Convenience wrapper extracting action and value (string/number) from a JSON request body. */
+/* The same, with the action and the value (of any type) taken from a JSON request body. */
 void control_act_body(Control *ctrl, const cJSON *body, ControlJsonCb cb, void *ctx);
 
 #endif /* HOMEPLUS_SVC_CONTROL_H */

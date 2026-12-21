@@ -1,4 +1,4 @@
-/* Home+ native service: fixed-allowlist About QR codes (service/about.js parity).
+/* Home+ native service: fixed-allowlist About QR codes (service/about.js).
  * Only three fixed URLs exist: "project", "report", and "translation". Nothing caller-supplied
  * is ever encoded. */
 #ifndef HOMEPLUS_SVC_ABOUT_H

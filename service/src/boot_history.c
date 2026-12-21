@@ -1,4 +1,4 @@
-/* Home+ native service: persistent start-up history. See boot_history.h. */
+/* Home+'s service: its start-ups' history. See boot_history.h. */
 #include "boot_history.h"
 #include "util.h"
 
@@ -180,7 +180,11 @@ void boot_history_note(BootHistory *bh, const char *what)
         sb_free(&line);
         return;
     }
-    ssize_t wr = write(fd, line.data, line.len);
+    ssize_t wr = 0;
+    for (size_t done = 0; done < line.len && wr >= 0; done += (size_t)(wr > 0 ? wr : 0)) {
+        wr = write(fd, line.data + done, line.len - done);
+        if (wr < 0 && errno == EINTR) wr = 0;
+    }
     int saved_err = errno;
     close(fd);
     sb_free(&line);
@@ -191,7 +195,7 @@ void boot_history_note(BootHistory *bh, const char *what)
         return;
     }
 
-    char *raw = read_file_all(bh->file, 1024 * 1024, NULL);
+    char *raw = read_file_all(bh->file, 0, NULL);
     if (!raw) return;
     char **lines = NULL;
     int n = 0;
@@ -213,12 +217,6 @@ void boot_history_note(BootHistory *bh, const char *what)
     free(raw);
 }
 
-static int ends_with(const char *s, const char *suffix)
-{
-    size_t sl = strlen(s), su = strlen(suffix);
-    return sl >= su && strcmp(s + sl - su, suffix) == 0;
-}
-
 int boot_history_script_ran(const BootHistory *bh)
 {
     if (!bh) return -1;
@@ -226,7 +224,7 @@ int boot_history_script_ran(const BootHistory *bh)
     bh_boot_id(bh, bid);
     snprintf(needle, sizeof needle, " boot %s ", bid);
 
-    char *raw = read_file_all(bh->file, 1024 * 1024, NULL);
+    char *raw = read_file_all(bh->file, 0, NULL);
     char **lines = NULL;
     int n = 0;
     if (raw) (void)split_nonempty_lines(raw, &lines, &n);

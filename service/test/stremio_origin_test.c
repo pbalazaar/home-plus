@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cJSON.h"
@@ -72,15 +73,26 @@ typedef struct {
     int phones;
     int saw_unmasked;
     int close_echoes;
+    size_t close_echo_len;
+
+    /* what it does wrong, for one of the tests */
+    const char *hang_up_on;  /* drops the client when it says this ("hello", "pair", "code", "playbest") */
+    const char *glued_id;    /* "ready" and a "playing" state of this title, in one write */
+    int long_frame;          /* answers hello with a frame that says it's longer than 65535 */
+    int close_frame;         /* answers playbest with a close frame */
+    int mute;                /* takes connections and says nothing */
 
     cJSON *got; /* JSON array of all received messages */
 } MockRx;
+
+static int g_dribble; /* the mock's bytes go one at a time */
 
 static void rx_send_raw(int fd, const void *data, size_t len)
 {
     const uint8_t *p = data;
     while (len > 0) {
-        ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
+        if (g_dribble) usleep(1000);
+        ssize_t n = send(fd, p, g_dribble ? 1 : len, MSG_NOSIGNAL);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         p += n;
@@ -141,6 +153,20 @@ static int rx_handle_msg(MockRx *rx, int idx, cJSON *m)
     const char *t = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "t"));
     if (!t) return 0;
 
+    const char *step = t;
+    if (strcmp(t, "pair") == 0 && cJSON_GetObjectItemCaseSensitive(m, "code")) step = "code";
+    if (rx->hang_up_on && strcmp(step, rx->hang_up_on) == 0) return -1;
+
+    if (rx->long_frame && strcmp(t, "hello") == 0) {
+        const uint8_t head[10] = { 0x81, 127, 0, 0, 0, 0, 0, 1, 0, 0 };
+        rx_send_raw(c->fd, head, sizeof head);
+        return 0;
+    }
+    if (rx->close_frame && strcmp(t, "playbest") == 0) {
+        rx_send_frame(c->fd, 8, "\x03\xe8gone", 6);
+        return 0;
+    }
+
     if (strcmp(t, "pair") == 0) {
         if (clock_now_ms() < rx->locked_until) {
             rx_say(c, "{\"t\":\"error\",\"msg\":\"locked\"}");
@@ -187,6 +213,15 @@ static int rx_handle_msg(MockRx *rx, int idx, cJSON *m)
         }
         c->auth = 1;
         rx->phones++;
+        if (rx->glued_id) {
+            char ready[] = "{\"t\":\"ready\"}", state[128], both[256];
+            snprintf(state, sizeof state, "{\"t\":\"state\",\"s\":\"playing\",\"id\":\"%s\"}", rx->glued_id);
+            size_t a = strlen(ready), b = strlen(state);
+            both[0] = (char)0x81; both[1] = (char)a; memcpy(both + 2, ready, a);
+            both[2 + a] = (char)0x81; both[3 + a] = (char)b; memcpy(both + 4 + a, state, b);
+            rx_send_raw(c->fd, both, 4 + a + b);
+            return 0;
+        }
         rx_say(c, "{\"t\":\"ready\",\"name\":\"LG C3\",\"caps\":[\"best\"]}");
         rx_say(c, "{\"t\":\"state\",\"s\":\"idle\",\"pos\":0,\"dur\":0,\"title\":\"\"}");
         return 0;
@@ -233,7 +268,7 @@ static int rx_process_client(MockRx *rx, int idx)
                 break;
             }
         }
-        if (!sep) return 0;
+        if (!sep || rx->mute) return 0;
         size_t hlen = (size_t)(sep - c->inbuf.data);
         char *head = malloc(hlen + 1);
         memcpy(head, c->inbuf.data, hlen);
@@ -308,6 +343,7 @@ static int rx_process_client(MockRx *rx, int idx)
             rx->pongs++;
         } else if (op == 8) {
             rx->close_echoes++;
+            rx->close_echo_len = n;
             rx_send_frame(c->fd, 8, "", 0);
             free(data);
             return -1;
@@ -506,6 +542,17 @@ static int rx_count_sent(MockRx *rx, const char *type)
 /* ------------------------------------------------------------------ test helpers */
 
 static char g_cfg_dir[256];
+static char g_log[264];
+
+/* a line of the log: what follows its time */
+static int logged(const char *line)
+{
+    size_t len = 0;
+    char *all = read_file_all(g_log, 1024 * 1024, &len);
+    int found = all && strstr(all, line) != NULL;
+    free(all);
+    return found;
+}
 
 static void reset_config(const char *token)
 {
@@ -1081,6 +1128,27 @@ static void test_10_title_links(void)
     CHECK(stremio_origin_link("movie", id375, NULL, buf, sizeof buf) == 0 &&
           strlen(buf) == 399, "length 399 accepted");
     CHECK(stremio_origin_link("movie", id376, NULL, buf, sizeof buf) < 0, "length 400 rejected");
+
+    /* the length is JavaScript's, in UTF-16 units, not bytes */
+    static char wide[1600], id[800];
+    id[0] = '\0';
+    for (int i = 0; i < 375; i++) strcat(id, "\xc3\xa9");
+    CHECK(stremio_origin_link("movie", id, NULL, wide, sizeof wide) == 0 && strlen(wide) == 24 + 750,
+          "375 two-byte characters accepted");
+    strcat(id, "\xc3\xa9");
+    CHECK(stremio_origin_link("movie", id, NULL, wide, sizeof wide) < 0, "376 rejected");
+    id[0] = '\0';
+    for (int i = 0; i < 187; i++) strcat(id, "\xf0\x9d\x95\x8f");
+    CHECK(stremio_origin_link("movie", id, NULL, wide, sizeof wide) == 0, "398 units accepted");
+    strcat(id, "\xf0\x9d\x95\x8f");
+    CHECK(stremio_origin_link("movie", id, NULL, wide, sizeof wide) < 0, "400 units rejected");
+}
+
+static LunaCallId refused_call(const char *uri, const char *params, int timeout_ms,
+                               LunaCallCb cb, void *ctx, void *hook_ctx)
+{
+    (void)uri; (void)params; (void)timeout_ms; (void)cb; (void)ctx; (void)hook_ctx;
+    return 0;
 }
 
 /* 11. takesLinks version check via getAppInfo */
@@ -1140,6 +1208,16 @@ static void test_11_takes_links_versions(void)
     BoolRes brf = {0};
     stremio_origin_takes_links(so, on_bool_cb, &brf);
     CHECK(brf.done && brf.ok == 1, "failed getAppInfo defaults to takesLinks=1");
+
+    /* a call that can't be made is a failed answer */
+    LunaTestHooks hr = { .call = refused_call };
+    luna_set_test_hooks(&hr);
+    BoolRes brr = {0};
+    stremio_origin_takes_links(so, on_bool_cb, &brr);
+    CHECK(brr.done && brr.ok == 1, "getAppInfo that can't be asked: takesLinks=1");
+    BoolRes brc = {0};
+    stremio_origin_closed(so, NULL, NULL, on_bool_cb, &brc);
+    CHECK(brc.done && brc.ok == 1, "running that can't be asked: as if not running");
 
     luna_set_test_hooks(NULL);
     stremio_origin_free(so);
@@ -1293,6 +1371,8 @@ static void test_13_closed_closes_and_polls(void)
     stremio_origin_closed(so, NULL, NULL, on_bool_cb, &br3);
     spin_until(loop, &br3.done, 2000);
     CHECK(br3.done && br3.ok == 1, "closed returns true once stopped");
+    CHECK(logged(" stremio origin: closing it, to open it with the title (it reads one only as it starts)\n"),
+          "said it closes it");
     CHECK(strcmp(am.closed_id, STREMIO_ORIGIN_APP) == 0, "closed tv.stremioorigin.app");
     CHECK(am.nmethods == 4 &&
           strcmp(am.methods[0], "running") == 0 &&
@@ -1325,6 +1405,7 @@ static void test_14_closed_timeout_and_cancel(void)
     int64_t el = monotonic_ms() - t0;
     CHECK(br1.done && br1.ok == 1, "stuck app still proceeds after timeout");
     CHECK(el >= 300, "waited >= CLOSE_MS (%lld ms)", (long long)el);
+    CHECK(logged(" stremio origin: still running 350 ms after it was closed\n"), "said it's still running");
 
     /* Another OK flips wanted=0 -> stops polling and returns 0 */
     AppMgrMock other = { .has_origin = 1, .polls_before_quit = -1 };
@@ -1346,6 +1427,240 @@ static void test_14_closed_timeout_and_cancel(void)
     loop_free(loop);
 }
 
+/* 15. pairing again over the connection already paired: the hello after the code answers at once */
+static void test_15_pair_again_on_live_link(void)
+{
+    tests_run++;
+    reset_config(NULL);
+    MockRx rx;
+    rx_init(&rx, NULL, 0);
+    int port = rx_listen(&rx, 0);
+    set_origin_env(port, 1500);
+
+    Loop *loop = loop_new();
+    StremioOrigin *so = stremio_origin_new(loop);
+
+    for (int round = 0; round < 2; round++) {
+        PairRes pr = {0};
+        stremio_origin_pair(so, on_pair_cb, &pr);
+        spin_until(loop, &pr.done, 3000);
+        CHECK(pr.done && pr.error[0] == '\0', "pair %d (err='%s')", round, pr.error);
+        CodeRes cr = {0};
+        stremio_origin_code(so, RX_CODE, on_code_cb, &cr);
+        spin_until(loop, &cr.done, 3000);
+        CHECK(cr.done && cr.paired == 1, "code %d", round);
+    }
+    CHECK(rx_count_sent(&rx, "hello") == 1, "one hello for the connection");
+
+    /* and a play not wanted by the time it has the connection is answered once, with nothing sent */
+    int wanted = 0;
+    PlayRes r = {0};
+    stremio_origin_play(so, &MOVIE, 0, flag_wanted, &wanted, on_play_cb, &r);
+    CHECK(r.done && !r.played && !r.unpaired, "not wanted");
+    spin_ms(loop, 50);
+    CHECK(rx_count_sent(&rx, "playbest") == 0, "nothing sent");
+
+    stremio_origin_free(so);
+    loop_free(loop);
+    rx_destroy(&rx);
+}
+
+/* 16. a message that came with "ready" isn't the answer to the playbest sent because of it */
+static void test_16_messages_in_one_read(void)
+{
+    tests_run++;
+    const char *tok = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    reset_config(tok);
+    MockRx rx;
+    rx_init(&rx, tok, 0);
+    rx.glued_id = "tt0133093";
+    int port = rx_listen(&rx, 0);
+    set_origin_env(port, 1500);
+
+    Loop *loop = loop_new();
+    StremioOrigin *so = stremio_origin_new(loop);
+
+    PlayRes r = {0};
+    stremio_origin_play(so, &MOVIE, 0, NULL, NULL, on_play_cb, &r);
+    spin_until(loop, &r.done, 3000);
+    CHECK(r.done && r.played, "played");
+    CHECK(logged(" stremio origin: play tt0133093 choosing\n"), "answered by what came after it");
+
+    stremio_origin_free(so);
+    loop_free(loop);
+    rx_destroy(&rx);
+}
+
+/* 17. the app hanging up at each step */
+static void test_17_hang_ups(void)
+{
+    tests_run++;
+    const char *tok = "ffffffffffffffffffffffffffffffff";
+    const char *steps[] = { "hello", "playbest" };
+    for (int i = 0; i < 2; i++) {
+        reset_config(tok);
+        MockRx rx;
+        rx_init(&rx, tok, 0);
+        rx.hang_up_on = steps[i];
+        int port = rx_listen(&rx, 0);
+        set_origin_env(port, 1500);
+        Loop *loop = loop_new();
+        StremioOrigin *so = stremio_origin_new(loop);
+
+        PlayRes r = {0};
+        stremio_origin_play(so, &MOVIE, 0, NULL, NULL, on_play_cb, &r);
+        spin_until(loop, &r.done, 3000);
+        CHECK(r.done && !r.played && !r.unpaired, "hung up on %s: not played", steps[i]);
+        StremioOriginStatus st;
+        stremio_origin_status(so, &st);
+        CHECK(st.paired, "still paired");
+
+        stremio_origin_free(so);
+        loop_free(loop);
+        rx_destroy(&rx);
+    }
+    CHECK(logged(" stremio origin: play tt0133093 no answer\n"), "no answer to the playbest");
+
+    reset_config(NULL);
+    const struct { const char *step; const char *pair_error; const char *code_error; } cases[] = {
+        { "pair", "cancelled", "expired" }, { "code", "", "expired" }
+    };
+    for (int i = 0; i < 2; i++) {
+        MockRx rx;
+        rx_init(&rx, NULL, 0);
+        rx.hang_up_on = cases[i].step;
+        int port = rx_listen(&rx, 0);
+        set_origin_env(port, 1500);
+        Loop *loop = loop_new();
+        StremioOrigin *so = stremio_origin_new(loop);
+
+        PairRes pr = {0};
+        stremio_origin_pair(so, on_pair_cb, &pr);
+        spin_until(loop, &pr.done, 3000);
+        CHECK(pr.done && strcmp(pr.error, cases[i].pair_error) == 0, "hung up on %s: pair '%s'",
+              cases[i].step, pr.error);
+        CodeRes cr = {0};
+        stremio_origin_code(so, RX_CODE, on_code_cb, &cr);
+        spin_until(loop, &cr.done, 3000);
+        CHECK(cr.done && !cr.paired && strcmp(cr.error, cases[i].code_error) == 0, "code '%s'", cr.error);
+
+        stremio_origin_free(so);
+        loop_free(loop);
+        rx_destroy(&rx);
+    }
+}
+
+/* 18. frames: one too long ends the connection, a close frame is echoed with its status, bytes one at a
+ * time are waited for */
+static void test_18_frames(void)
+{
+    tests_run++;
+    const char *tok = "abababababababababababababababab";
+    for (int i = 0; i < 2; i++) {
+        reset_config(tok);
+        MockRx rx;
+        rx_init(&rx, tok, 0);
+        rx.long_frame = i == 0;
+        rx.close_frame = i == 1;
+        int port = rx_listen(&rx, 0);
+        set_origin_env(port, 1500);
+        Loop *loop = loop_new();
+        StremioOrigin *so = stremio_origin_new(loop);
+
+        int64_t t0 = monotonic_ms();
+        PlayRes r = {0};
+        stremio_origin_play(so, &MOVIE, 0, NULL, NULL, on_play_cb, &r);
+        spin_until(loop, &r.done, 3000);
+        CHECK(r.done && !r.played, "not played");
+        CHECK(monotonic_ms() - t0 < 2000, "at once, not after its wait");
+        spin_ms(loop, 100);
+        pthread_mutex_lock(&rx.mu);
+        CHECK(rx.nclients == 0, "connection closed");
+        if (i == 1) CHECK(rx.close_echoes == 1 && rx.close_echo_len == 2, "close echoed with the status");
+        pthread_mutex_unlock(&rx.mu);
+
+        stremio_origin_free(so);
+        loop_free(loop);
+        rx_destroy(&rx);
+    }
+
+    reset_config(NULL);
+    MockRx rx;
+    rx_init(&rx, NULL, 0);
+    int port = rx_listen(&rx, 0);
+    set_origin_env(port, 1500);
+    Loop *loop = loop_new();
+    StremioOrigin *so = stremio_origin_new(loop);
+    g_dribble = 1;
+    PairRes pr = {0};
+    stremio_origin_pair(so, on_pair_cb, &pr);
+    spin_until(loop, &pr.done, 4000);
+    CHECK(pr.done && pr.error[0] == '\0', "paired up, a byte at a time (err='%s')", pr.error);
+    CodeRes cr = {0};
+    stremio_origin_code(so, RX_CODE, on_code_cb, &cr);
+    spin_until(loop, &cr.done, 4000);
+    CHECK(cr.done && cr.paired, "code, a byte at a time");
+    g_dribble = 0;
+    stremio_origin_free(so);
+    loop_free(loop);
+    rx_destroy(&rx);
+}
+
+static int64_t g_skew;
+static int64_t skewed_clock(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 + g_skew;
+}
+
+/* 19. the time limits: an upgrade that never comes is left after 3 s, a code is good for two minutes */
+static void test_19_time_limits(void)
+{
+    tests_run++;
+    reset_config(NULL);
+    MockRx rx;
+    rx_init(&rx, NULL, 0);
+    rx.mute = 1;
+    int port = rx_listen(&rx, 0);
+    set_origin_env(port, 500);
+    Loop *loop = loop_new();
+    StremioOrigin *so = stremio_origin_new(loop);
+
+    int64_t t0 = monotonic_ms();
+    PairRes pr = {0};
+    stremio_origin_pair(so, on_pair_cb, &pr);
+    spin_until(loop, &pr.done, 6000);
+    int64_t el = monotonic_ms() - t0;
+    CHECK(pr.done && strcmp(pr.error, "unreachable") == 0, "unreachable (got '%s')", pr.error);
+    CHECK(el >= 2900 && el < 4500, "after the upgrade's 3 s (%lld ms)", (long long)el);
+
+    pthread_mutex_lock(&rx.mu);
+    rx.mute = 0;
+    pthread_mutex_unlock(&rx.mu);
+    PairRes pr2 = {0};
+    stremio_origin_pair(so, on_pair_cb, &pr2);
+    spin_until(loop, &pr2.done, 3000);
+    CHECK(pr2.done && pr2.error[0] == '\0', "pair ok");
+
+    g_skew = 121000;
+    util_set_clock_fn(skewed_clock);
+    StremioOriginStatus st;
+    stremio_origin_status(so, &st);
+    CHECK(!st.pairing, "no code after two minutes");
+    CodeRes cr = {0};
+    stremio_origin_code(so, RX_CODE, on_code_cb, &cr);
+    CHECK(cr.done && strcmp(cr.error, "expired") == 0, "expired (got '%s')", cr.error);
+    spin_ms(loop, 50);
+    CHECK(rx_count_sent(&rx, "pair") == 1, "the code isn't sent");
+    util_set_clock_fn(NULL);
+    g_skew = 0;
+
+    stremio_origin_free(so);
+    loop_free(loop);
+    rx_destroy(&rx);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/homeplus-so-cfg-XXXXXX";
@@ -1355,6 +1670,8 @@ int main(void)
         return 1;
     }
     snprintf(g_cfg_dir, sizeof g_cfg_dir, "%s", dir);
+    snprintf(g_log, sizeof g_log, "%s.log", dir);
+    log_init(g_log);
 
     test_01_pair_and_token();
     test_02_wrong_code_and_lock();
@@ -1370,8 +1687,17 @@ int main(void)
     test_12_takes_links_disk_version();
     test_13_closed_closes_and_polls();
     test_14_closed_timeout_and_cancel();
+    test_15_pair_again_on_live_link();
+    test_16_messages_in_one_read();
+    test_17_hang_ups();
+    test_18_frames();
+    test_19_time_limits();
 
     rm_rf(g_cfg_dir);
+    unlink(g_log);
+    char before[300];
+    snprintf(before, sizeof before, "%s.1", g_log);
+    unlink(before);
 
     printf("stremio_origin_test: %d tests, %d failures\n", tests_run, failures);
     return failures ? 1 : 0;

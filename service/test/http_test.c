@@ -767,9 +767,6 @@ static void *raw_mock_client(void *arg)
     } else if (strcmp(path, "/space-after") == 0) {
         const char *r = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"a\":1}  \r\n";
         send_all_raw(fd, r, strlen(r));
-    } else if (strcmp(path, "/redir-bad") == 0) {
-        const char *r = "HTTP/1.1 302 Found\r\nLocation: http://[broken/\r\nContent-Length: 0\r\n\r\n";
-        send_all_raw(fd, r, strlen(r));
     } else if (strcmp(path, "/hang") == 0) {
         char c;
         while (atomic_load(&m->running) && recv(fd, &c, 1, 0) > 0) {}
@@ -783,22 +780,6 @@ static void *raw_mock_client(void *arg)
     } else if (strcmp(path, "/redir1") == 0) {
         const char *r = "HTTP/1.1 303 See Other\r\nLocation: /redir2\r\nContent-Length: 0\r\n\r\n";
         send_all_raw(fd, r, strlen(r));
-    } else if (strcmp(path, "/redir2") == 0) {
-        char r[256];
-        snprintf(r, sizeof r, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d/post-echo\r\nContent-Length: 0\r\n\r\n",
-                 m->port);
-        send_all_raw(fd, r, strlen(r));
-    } else if (strcmp(path, "/redir-loop") == 0) {
-        const char *r = "HTTP/1.1 302 Found\r\nLocation: /redir-loop\r\nContent-Length: 0\r\n\r\n";
-        send_all_raw(fd, r, strlen(r));
-    } else if (strcmp(path, "/redir-ftp") == 0) {
-        const char *r = "HTTP/1.1 302 Found\r\nLocation: ftp://example.com/file\r\nContent-Length: 0\r\n\r\n";
-        send_all_raw(fd, r, strlen(r));
-    } else if (strcmp(path, "/redir-local") == 0) {
-        char r[256];
-        snprintf(r, sizeof r, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d/secret\r\nContent-Length: 0\r\n\r\n",
-                 m->port);
-        send_all_raw(fd, r, strlen(r));
     } else if (strcmp(path, "/secret") == 0) {
         atomic_fetch_add(&m->secret_hits, 1);
         const char *r = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecret";
@@ -806,11 +787,6 @@ static void *raw_mock_client(void *arg)
     } else if (strcmp(path, "/api/datastoreGet?x=1") == 0 || strcmp(path, "/images/poster.jpg") == 0) {
         atomic_fetch_add(&m->preview_hits, 1);
         const char *r = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16\r\n\r\n{\"preview\":true}";
-        send_all_raw(fd, r, strlen(r));
-    } else if (strcmp(path, "/preview-redir-local") == 0) {
-        char r[256];
-        snprintf(r, sizeof r, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d/secret\r\nContent-Length: 0\r\n\r\n",
-                 m->port);
         send_all_raw(fd, r, strlen(r));
     } else {
         const char *r = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
@@ -936,7 +912,7 @@ static void async_cancel_timer_cb(Loop *l, void *ctx)
 
 static void test_http_client(void)
 {
-    puts("http_client: GET/POST/JSON/chunked/addresses/truncation/timeout/redirects/SSRF/streaming/PREVIEW_HTTPS");
+    puts("http_client: GET/POST/JSON/chunked/addresses/truncation/timeout/SSRF/streaming/PREVIEW_HTTPS");
 
     RawMock m;
     CHECK(raw_mock_start(&m) == 0, "raw_mock_start");
@@ -958,10 +934,8 @@ static void test_http_client(void)
     {
         char url[128];
         snprintf(url, sizeof url, "%s/post-echo", base);
-        cJSON *body = cJSON_CreateObject();
-        cJSON_AddStringToObject(body, "hi", "there");
         HttpJsonResp jr;
-        CHECK(http_request_json_obj("POST", url, NULL, 0, body, 2000, NULL, &jr) == 0 &&
+        CHECK(http_request_json("POST", url, NULL, 0, "{\"hi\":\"there\"}", 14, 2000, NULL, &jr) == 0 &&
               jr.status == 200 && jr.json != NULL,
               "POST JSON status=%d err=%s", jr.status, jr.error);
         if (jr.json) {
@@ -970,7 +944,6 @@ static void test_http_client(void)
             CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(jr.json, "body")), "{\"hi\":\"there\"}") == 0, "body");
         }
         http_json_resp_free(&jr);
-        cJSON_Delete(body);
     }
 
     /* Non-JSON reply -> json == NULL, rc == 0 */
@@ -984,7 +957,7 @@ static void test_http_client(void)
         http_json_resp_free(&jr);
     }
 
-    /* HTTP 500 succeeds; connection refused fails; bad/unsupported URLs fail */
+    /* HTTP 500 succeeds; what's no http or https address fails */
     {
         char url[128];
         snprintf(url, sizeof url, "%s/err500", base);
@@ -994,8 +967,8 @@ static void test_http_client(void)
         http_json_resp_free(&jr);
 
         CHECK(http_request_json("GET", "ftp://example.com/x", NULL, 0, NULL, 0, 2000, NULL, &jr) < 0 &&
-              jr.err == HTTP_ERR_UNSUPPORTED_URL && strstr(jr.error, "unsupported URL") != NULL,
-              "ftp unsupported URL: %s", jr.error);
+              jr.err == HTTP_ERR_BAD_URL && strstr(jr.error, "bad URL: ftp://example.com/x") != NULL,
+              "ftp: %s", jr.error);
         http_json_resp_free(&jr);
 
         CHECK(http_request_json("GET", "not a url", NULL, 0, NULL, 0, 2000, NULL, &jr) < 0 &&
@@ -1093,16 +1066,6 @@ static void test_http_client(void)
         http_json_resp_free(&jr);
     }
 
-    /* A redirect to an address that's none says which */
-    {
-        char url[128];
-        snprintf(url, sizeof url, "%s/redir-bad", base);
-        HttpClientReq req = { .url = url, .timeout_ms = 2000, .max_redirects = 3 };
-        HttpClientResp resp;
-        CHECK(http_fetch(&req, NULL, &resp) < 0 && strstr(resp.error, "http://[broken/"), "bad redirect: %s", resp.error);
-        http_client_resp_free(&resp);
-    }
-
     /* Idle timeout & total deadline */
     {
         char url[128];
@@ -1127,37 +1090,19 @@ static void test_http_client(void)
         http_client_resp_free(&resp);
     }
 
-    /* Redirects: off by default, on when configured, loop detection, unsupported scheme */
+    /* A redirect is a reply like any other: nobody is asked on */
     {
         char url[128];
         snprintf(url, sizeof url, "%s/redir1", base);
-        HttpClientReq req0 = { .method = "POST", .url = url, .body = "x", .body_len = 1, .timeout_ms = 2000, .max_redirects = 0 };
+        HttpClientReq req = { .method = "POST", .url = url, .body = "x", .body_len = 1, .timeout_ms = 2000 };
         HttpClientResp resp;
-        CHECK(http_fetch(&req0, NULL, &resp) == 0 && resp.status == 303 &&
+        CHECK(http_fetch(&req, NULL, &resp) == 0 && resp.status == 303 &&
               http_resp_header(&resp, "Location") && strcmp(http_resp_header(&resp, "Location"), "/redir2") == 0,
-              "max_redirects=0 returns 303 directly");
-        http_client_resp_free(&resp);
-
-        HttpClientReq req3 = { .method = "POST", .url = url, .body = "x", .body_len = 1, .timeout_ms = 2000, .max_redirects = 3 };
-        CHECK(http_fetch(&req3, NULL, &resp) == 0 && resp.status == 200 &&
-              strstr(resp.body, "\"method\":\"GET\"") != NULL,
-              "303->302 followed and converted POST->GET: status=%d body=%s", resp.status, resp.body ? resp.body : "");
-        http_client_resp_free(&resp);
-
-        snprintf(url, sizeof url, "%s/redir-loop", base);
-        HttpClientReq reql = { .url = url, .timeout_ms = 2000, .max_redirects = 2 };
-        CHECK(http_fetch(&reql, NULL, &resp) < 0 && resp.err == HTTP_ERR_TOO_MANY_REDIRECTS,
-              "redirect loop rejected: err=%d", resp.err);
-        http_client_resp_free(&resp);
-
-        snprintf(url, sizeof url, "%s/redir-ftp", base);
-        HttpClientReq reqf = { .url = url, .timeout_ms = 2000, .max_redirects = 2 };
-        CHECK(http_fetch(&reqf, NULL, &resp) < 0 && resp.err == HTTP_ERR_UNSUPPORTED_URL,
-              "redirect to ftp:// rejected: err=%d", resp.err);
+              "a 303 is given as it is");
         http_client_resp_free(&resp);
     }
 
-    /* SSRF block_local: direct local URLs + redirect to local URL */
+    /* SSRF block_local: this TV, by each of its names */
     {
         const char *locals[4];
         char u1[128], u2[128], u3[128], u4[128];
@@ -1174,17 +1119,6 @@ static void test_http_client(void)
             http_client_resp_free(&resp);
         }
 
-        /* allow_initial_local=1 permits hop 0, still blocks redirect hop 1 */
-        char redir[128];
-        snprintf(redir, sizeof redir, "%s/redir-local", base);
-        HttpClientReq req = {
-            .url = redir, .timeout_ms = 2000, .max_redirects = 4,
-            .block_local = 1, .allow_initial_local = 1
-        };
-        HttpClientResp resp;
-        CHECK(http_fetch(&req, NULL, &resp) < 0 && resp.err == HTTP_ERR_BLOCKED_LOCAL,
-              "redirect to 127.0.0.1 blocked even when allow_initial_local=1 (err=%d)", resp.err);
-        http_client_resp_free(&resp);
         CHECK(atomic_load(&m.secret_hits) == 0, "/secret was never hit (%d)", atomic_load(&m.secret_hits));
     }
 
@@ -1220,7 +1154,7 @@ static void test_http_client(void)
     /* HOMEPLUS_PREVIEW_HTTPS rewrite seam */
     {
         char preview_env[128];
-        snprintf(preview_env, sizeof preview_env, "%s/", base); /* trailing slash handled cleanly */
+        snprintf(preview_env, sizeof preview_env, "%s/", base); /* (its path doesn't count) */
         setenv("HOMEPLUS_PREVIEW_HTTPS", preview_env, 1);
 
         HttpJsonResp jr;
@@ -1243,14 +1177,6 @@ static void test_http_client(void)
               "HOMEPLUS_PREVIEW_HTTPS still blocks https://127.0.0.1 before rewrite (err=%d)", resp.err);
         http_client_resp_free(&resp);
 
-        /* Redirect from rewritten https:// to http://127.0.0.1 is STILL blocked */
-        HttpClientReq req_rd = {
-            .url = "https://cdn.example.com/preview-redir-local",
-            .timeout_ms = 2000, .max_redirects = 3, .block_local = 1
-        };
-        CHECK(http_fetch(&req_rd, NULL, &resp) < 0 && resp.err == HTTP_ERR_BLOCKED_LOCAL,
-              "redirect from rewritten https to http://127.0.0.1 blocked (err=%d)", resp.err);
-        http_client_resp_free(&resp);
         CHECK(atomic_load(&m.secret_hits) == 0, "/secret still never hit (%d)", atomic_load(&m.secret_hits));
 
         unsetenv("HOMEPLUS_PREVIEW_HTTPS");
@@ -1451,13 +1377,13 @@ static void test_addresses(void)
 {
     puts("http_client: IPv4 before IPv6, an address too long refused whole");
 
-    char *url = malloc(5001);
-    memset(url, 'a', 5000);
+    char *url = malloc(URL_MAX + 64);
+    memset(url, 'a', URL_MAX + 63);
     memcpy(url, "http://127.0.0.1/", 17);
-    url[5000] = '\0';
+    url[URL_MAX + 63] = '\0';
     HttpJsonResp jr;
     CHECK(http_request_json("GET", url, NULL, 0, NULL, 0, 2000, NULL, &jr) < 0 && jr.err == HTTP_ERR_BAD_URL,
-          "5000 bytes: %s", jr.error);
+          "too long: %s", jr.error);
     http_json_resp_free(&jr);
     free(url);
 

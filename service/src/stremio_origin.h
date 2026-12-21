@@ -1,5 +1,5 @@
 /* Home+ native service: Stremio Origin (tv.stremioorigin.app) launcher links & WebSocket
- * receiver client (service/stremio-origin.js parity). */
+ * receiver client (service/stremio-origin.js). */
 #ifndef HOMEPLUS_SVC_STREMIO_ORIGIN_H
 #define HOMEPLUS_SVC_STREMIO_ORIGIN_H
 
@@ -45,7 +45,7 @@ void stremio_origin_status(StremioOrigin *so, StremioOriginStatus *out);
 /* Returns newly allocated cJSON {"paired":bool,"pairing":bool,"asking":bool}. Caller frees. */
 cJSON *stremio_origin_status_json(StremioOrigin *so);
 
-/* Builds launch link "stremio:///detail/<type>/<id>[/<videoId>]" (<400 chars, no %-escapes,
+/* Builds launch link "stremio:///detail/<type>/<id>[/<videoId>]" (<400 UTF-16 units, no %-escapes,
  * no '/' inside parts, film without redundant videoId). Returns 0 on success, -1 if invalid. */
 int stremio_origin_link(const char *type, const char *id, const char *video_id,
                         char *out, size_t cap);
@@ -82,7 +82,7 @@ void stremio_origin_takes_links(StremioOrigin *so, StremioOriginBoolCb cb, void 
 void stremio_origin_closed(StremioOrigin *so, StremioOriginWantedFn wanted, void *wanted_ctx,
                            StremioOriginBoolCb cb, void *ctx);
 
-/* Localized user-facing toast strings (verbatim service/service.js parity). */
+/* Localized user-facing toast strings, as service/service.js has them. */
 const char *stremio_origin_unpaired_toast(void);
 const char *stremio_origin_pair_hint(void);
 const char *stremio_origin_pair_failed_toast(const char *error);

@@ -1,9 +1,10 @@
 /* Home+ native service: Spoken guidance & webOS Audio Guidance sync. */
 #include "speech.h"
+#include "js.h"
 #include "luna_bus.h"
 #include "util.h"
 
-#include <ctype.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -43,6 +44,7 @@ struct SetOp {
     int enabled;
     int flipped_tv;
     int tries;
+    unsigned step; /* one per call made: a later one's id isn't overwritten by an earlier's */
     int in_call;
     int done;
     LunaCallId call_id;
@@ -77,24 +79,14 @@ static int min_timeout(int cap_ms)
 
 static int reply_ok(const cJSON *r)
 {
-    return r && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue"));
-}
-
-static int contains_ci(const char *hay, const char *needle)
-{
-    if (!hay || !needle || !*needle) return 0;
-    size_t nlen = strlen(needle);
-    for (const char *p = hay; *p; p++) {
-        if (strncasecmp(p, needle, nlen) == 0) return 1;
-    }
-    return 0;
+    return js_yes(js_get(r, "returnValue"));
 }
 
 static int is_audio_guidance_off(const cJSON *r)
 {
     if (!r) return 0;
     const cJSON *code = cJSON_GetObjectItemCaseSensitive(r, "errorCode");
-    if (cJSON_IsNumber(code) && code->valueint == 8101) return 1;
+    if (cJSON_IsNumber(code) && code->valuedouble == 8101) return 1;
     if (cJSON_IsString(code) && code->valuestring && strcmp(code->valuestring, "8101") == 0) return 1;
     const cJSON *text = cJSON_GetObjectItemCaseSensitive(r, "errorText");
     if (cJSON_IsString(text) && contains_ci(text->valuestring, "audio guidance is off")) return 1;
@@ -292,8 +284,7 @@ int speech_tv_audio_guidance(const Speech *sp)
 int speech_enabled_for_prefs(const Speech *sp, const cJSON *prefs)
 {
     if (sp && sp->tv_audio_guidance >= 0) return sp->tv_audio_guidance;
-    if (!cJSON_IsObject(prefs)) return 0;
-    return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(prefs, "spoken")) ? 1 : 0;
+    return js_yes(js_get(prefs, "spoken"));
 }
 
 int speech_enabled(const Speech *sp, const cJSON *cfg)
@@ -307,10 +298,7 @@ cJSON *speech_effective_prefs(const Speech *sp, const cJSON *cfg)
     const cJSON *src = cJSON_IsObject(cfg) ? cJSON_GetObjectItemCaseSensitive(cfg, "prefs") : NULL;
     cJSON *out = cJSON_IsObject(src) ? cJSON_Duplicate(src, 1) : cJSON_CreateObject();
     if (!out) return NULL;
-    if (sp && sp->tv_audio_guidance >= 0) {
-        cJSON_DeleteItemFromObjectCaseSensitive(out, "spoken");
-        cJSON_AddBoolToObject(out, "spoken", sp->tv_audio_guidance);
-    }
+    if (sp && sp->tv_audio_guidance >= 0) js_set(out, "spoken", cJSON_CreateBool(sp->tv_audio_guidance));
     return out;
 }
 
@@ -335,10 +323,8 @@ static LunaCallId call_speak_once(const char *text, LunaCallCb cb, void *ctx)
     return id;
 }
 
-static void set_op_begin_tv(SetOp *op, int on, LunaCallCb cb)
+static void set_op_called(SetOp *op, unsigned step, LunaCallId id, LunaCallCb cb)
 {
-    op->in_call++;
-    LunaCallId id = call_set_tv_audio_guidance(on, cb, op);
     op->in_call--;
     if (op->done) {
         if (op->in_call == 0) free(op);
@@ -348,23 +334,21 @@ static void set_op_begin_tv(SetOp *op, int on, LunaCallCb cb)
         cb(NULL, op);
         return;
     }
-    op->call_id = id;
+    if (op->step == step) op->call_id = id; /* (an answer that came at once may have made the next call) */
+}
+
+static void set_op_begin_tv(SetOp *op, int on, LunaCallCb cb)
+{
+    unsigned step = ++op->step;
+    op->in_call++;
+    set_op_called(op, step, call_set_tv_audio_guidance(on, cb, op), cb);
 }
 
 static void set_op_begin_speak(SetOp *op, const char *text, LunaCallCb cb)
 {
+    unsigned step = ++op->step;
     op->in_call++;
-    LunaCallId id = call_speak_once(text, cb, op);
-    op->in_call--;
-    if (op->done) {
-        if (op->in_call == 0) free(op);
-        return;
-    }
-    if (!id) {
-        cb(NULL, op);
-        return;
-    }
-    op->call_id = id;
+    set_op_called(op, step, call_speak_once(text, cb, op), cb);
 }
 
 static void on_revert_fail_done(const cJSON *payload, void *ctx)
@@ -395,6 +379,16 @@ static void on_probe_timer(Loop *loop, void *ctx)
     probe_step(op);
 }
 
+/* no sample: the TV's switch goes back if it was flipped for it, and it's refused */
+static void probe_failed(SetOp *op)
+{
+    if (op->flipped_tv) {
+        set_op_begin_tv(op, 0, on_revert_fail_done);
+        return;
+    }
+    set_op_finish(op, -1, problem("Spoken guidance is unavailable."), 0);
+}
+
 static void on_probe_reply(const cJSON *payload, void *ctx)
 {
     SetOp *op = ctx;
@@ -415,37 +409,19 @@ static void on_probe_reply(const cJSON *payload, void *ctx)
         return;
     }
 
-    /* Probe failed */
-    if (op->change == sp->speech_change && is_audio_guidance_off(payload) && op->tries < SPEECH_MAX_TRIES) {
+    if (is_audio_guidance_off(payload)) { /* the TV's speech hasn't seen the switch yet */
         int delay = sp->opts.retry_delay_ms > 0 ? sp->opts.retry_delay_ms : DEFAULT_RETRY_MS;
         op->timer_id = loop_timer_add(sp->loop, delay, 0, on_probe_timer, op);
         if (op->timer_id) return;
     }
-
-    if (op->flipped_tv) {
-        set_op_begin_tv(op, 0, on_revert_fail_done);
-        return;
-    }
-    set_op_finish(op, -1, problem("Spoken guidance is unavailable."), 0);
+    probe_failed(op);
 }
 
 static void probe_step(SetOp *op)
 {
-    Speech *sp = op->sp;
-    if (op->change != sp->speech_change) {
-        if (op->flipped_tv) {
-            set_op_begin_tv(op, 0, on_revert_superseded_done);
-            return;
-        }
-        set_op_finish(op, 0, NULL, 1);
-        return;
-    }
-    if (op->tries >= SPEECH_MAX_TRIES) {
-        if (op->flipped_tv) {
-            set_op_begin_tv(op, 0, on_revert_fail_done);
-            return;
-        }
-        set_op_finish(op, -1, problem("Spoken guidance is unavailable."), 0);
+    /* turned off meanwhile, or tried often enough: no sample came, as far as this switch-on goes */
+    if (op->change != op->sp->speech_change || op->tries >= SPEECH_MAX_TRIES) {
+        probe_failed(op);
         return;
     }
     op->tries++;
@@ -557,10 +533,21 @@ void speech_set_spoken(Speech *sp, int enabled, const cJSON *cfg,
 
 /* ------------------------------------------------------------------ speech_speak */
 
+/* anything but the white space and line ends String.prototype.trim() takes off */
 static int has_non_space(const char *s)
 {
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (!isspace(*p)) return 1;
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        uint32_t c = *p;
+        int n = 0;
+        if (c >= 0xF0) { c &= 0x07; n = 3; }
+        else if (c >= 0xE0) { c &= 0x0F; n = 2; }
+        else if (c >= 0xC0) { c &= 0x1F; n = 1; }
+        p++;
+        for (; n && (*p & 0xC0) == 0x80; n--, p++) c = c << 6 | (*p & 0x3F);
+        int space = (c >= 9 && c <= 13) || c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+                    c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+        if (!space) return 1;
     }
     return 0;
 }
@@ -589,7 +576,7 @@ void speech_speak(Speech *sp, const char *text, const cJSON *cfg,
                   SpeechCb cb, void *ctx)
 {
     if (!sp || sp->stopped || !speech_enabled(sp, cfg) ||
-        !text || strlen(text) > SPEECH_MAX_TEXT || !has_non_space(text)) {
+        !text || js_length(text) > SPEECH_MAX_TEXT || !has_non_space(text)) {
         LangProblem *p = problem("Spoken guidance is unavailable.");
         if (cb) cb(-1, p, ctx);
         problem_free(p);

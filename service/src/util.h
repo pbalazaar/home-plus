@@ -29,28 +29,43 @@ int sb_printf(StrBuf *sb, const char *fmt, ...) __attribute__((format(printf, 2,
 /* Returns a malloc'd NUL-terminated buffer (never NULL unless OOM) and resets sb. */
 char *sb_take(StrBuf *sb);
 
+/* ------------------------------------------------------------------ text */
+
+int contains_ci(const char *s, const char *part);       /* part is in s, in any case (ASCII); an empty or missing one isn't */
+int ends_with(const char *s, const char *end);
+int has_token_ci(const char *list, const char *token);  /* token is one of a header's comma-separated values, in any case */
+int is_word_or_dash(char c);                            /* [A-Za-z0-9_-] */
+int hex_digit(char c);                                  /* 0 to 15, or -1 */
+void strip_slashes(char *s);                            /* those at its end */
+
 /* ------------------------------------------------------------------ URL */
 
+#define URL_MAX       8192 /* the longest address read; a longer one isn't cut, it's refused */
+#define URL_HOST_MAX  300  /* "host:port" */
+
+/* An http or https address in its parts, ready to be asked for or checked */
 typedef struct {
-    char scheme[16];     /* lowercase, e.g. "http", "https" */
-    char userinfo[256];  /* raw user:pass if present */
-    char host[256];      /* lowercase, IPv6 brackets stripped, e.g. "::1" */
-    int port;            /* explicit port, or 0 if omitted */
-    char path[2048];     /* path starting with '/' (defaults to "/") */
-    char query[2048];    /* query without leading '?', or "" */
-    char raw_path[4096]; /* path + optional "?query" */
+    const char *scheme;  /* "http" or "https" */
+    char userinfo[256];  /* "user:password" as it was written, or "" */
+    char host[256];      /* lower case, an IPv6 address without its brackets */
+    int port;            /* 0: the scheme's own */
+    char path[URL_MAX];  /* from its first "/" */
+    char query[URL_MAX]; /* without its "?", or "" */
 } ParsedUrl;
 
-/* Parses an absolute http/https/ws/etc. URL. Returns 0 on success, -1 if invalid. */
+/* Reads an address as a browser does (and Node's URL did): spaces around it and line breaks in it don't count, "\"
+ * is a "/", "." and ".." are taken as they come, what an address can't hold as it is (a space, a quote, a letter
+ * outside ASCII) is percent-encoded, and the fragment is dropped. So what's checked is what's asked for. Returns -1 if
+ * it's no http or https address. */
 int url_parse(const char *url, ParsedUrl *out);
-/* Default port for scheme (80 for http/ws, 443 for https/wss) when port == 0. */
 int url_effective_port(const ParsedUrl *u);
-/* Resolves ref (absolute, scheme-relative, root-relative, or relative) against base.
- * Returns 0 on success, -1 on invalid URL or overflow. */
+/* "host", or "host:port" where the port isn't the scheme's own; an IPv6 address in brackets */
+void url_host_port(const ParsedUrl *u, char out[URL_HOST_MAX]);
+/* ref as it's meant on base's page (a redirect's Location, say), read as above. Returns -1 if it's no address. */
 int url_resolve(const char *base, const char *ref, char *out, size_t cap);
-/* Percent-encoding (RFC 3986 unreserved). Caller frees returned string. */
+/* As JavaScript's encodeURIComponent: letters, digits and -_.!~*'() stay as they are. The caller frees it. */
 char *url_encode(const char *s);
-/* Percent-encoding keeping ':' unescaped (for Stremio deep links). Caller frees. */
+/* The same, but ":" stays too (Stremio's ids in its links). The caller frees it. */
 char *url_encode_keep_colon(const char *s);
 /* Percent-decoding into StrBuf. Returns 0 on success, -1 on malformed %XX. */
 int url_decode_buf(const char *src, size_t len, int plus_as_space, StrBuf *out);
@@ -128,6 +143,7 @@ const char *log_path_get(void);
 
 /* Returns fallback if env var is unset or empty. */
 const char *env_str(const char *name, const char *fallback);
+void env_base(const char *name, const char *fallback, char *out, size_t cap); /* an address, without slashes at its end */
 /* Returns fallback only if env var is unset (empty string "" is returned as ""). */
 const char *env_str_raw(const char *name, const char *fallback);
 int env_int(const char *name, int fallback);

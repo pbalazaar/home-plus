@@ -11,8 +11,10 @@
 #include <string.h>
 
 #include "http_client.h"
+#include "js.h"
 #include "lang.h"
 #include "media_server.h"
+#include "titles.h"
 #include "util.h"
 
 #define DEFAULT_STREMIO_API  "https://api.strem.io"
@@ -101,53 +103,17 @@ struct Stremio {
 
 /* ------------------------------------------------------------------ URL & helpers */
 
-static void strip_trailing_slash(const char *src, char *out, size_t cap)
-{
-    if (!out || cap == 0) return;
-    snprintf(out, cap, "%s", src ? src : "");
-    size_t n = strlen(out);
-    while (n > 0 && out[n - 1] == '/') out[--n] = '\0';
-}
-
 /* Accepts either "https://api.strem.io" or "http://127.0.0.1:PORT/api/" (harness.js). */
 static void stremio_api_url(const char *method, char *out, size_t cap)
 {
     char base[512];
-    strip_trailing_slash(env_str("HOMEPLUS_STREMIO_API", DEFAULT_STREMIO_API), base, sizeof base);
+    env_base("HOMEPLUS_STREMIO_API", DEFAULT_STREMIO_API, base, sizeof base);
     size_t n = strlen(base);
     if (n >= 4 && strcmp(base + n - 4, "/api") == 0) {
         snprintf(out, cap, "%s/%s", base, method ? method : "");
     } else {
         snprintf(out, cap, "%s/api/%s", base, method ? method : "");
     }
-}
-
-static void stremio_link_base(char *out, size_t cap)
-{
-    strip_trailing_slash(env_str("HOMEPLUS_STREMIO_LINK", DEFAULT_STREMIO_LINK), out, cap);
-}
-
-static void metahub_base(char *out, size_t cap)
-{
-    strip_trailing_slash(env_str("HOMEPLUS_METAHUB", DEFAULT_METAHUB), out, cap);
-}
-
-static int json_truthy(const cJSON *v)
-{
-    if (!v || cJSON_IsNull(v) || cJSON_IsFalse(v)) return 0;
-    if (cJSON_IsTrue(v)) return 1;
-    if (cJSON_IsNumber(v)) return v->valuedouble != 0.0;
-    if (cJSON_IsString(v)) return v->valuestring && v->valuestring[0] != '\0';
-    return 1;
-}
-
-static int is_imdb_id(const char *id)
-{
-    if (!id || id[0] != 't' || id[1] != 't' || !isdigit((unsigned char)id[2])) return 0;
-    for (const char *p = id + 2; *p; p++) {
-        if (!isdigit((unsigned char)*p)) return 0;
-    }
-    return 1;
 }
 
 static void job_link(Stremio *st, StremioJob *j)
@@ -225,7 +191,7 @@ static int extract_stremio_result(const HttpJsonResp *resp, const char *url,
     }
     if (!cJSON_IsObject(resp->json)) return 0; /* a list or a bare value says neither */
     const cJSON *err = cJSON_GetObjectItemCaseSensitive(resp->json, "error");
-    if (json_truthy(err)) {
+    if (js_yes(err)) {
         const char *msg = cJSON_IsObject(err)
             ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(err, "message"))
             : NULL;
@@ -331,24 +297,6 @@ static char *large_meta_url(const char *u, const char *meta)
     return text_of("%s", u);
 }
 
-/* encodeURIComponent(), but for the colons, which Stremio's ids keep in deep links (tt0903747:2:5). */
-static char *encode_id(const char *s)
-{
-    char *e = media_uri_component(s);
-    if (!e) return NULL;
-    char *w = e;
-    for (const char *r = e; *r;) {
-        if (strncmp(r, "%3A", 3) == 0) {
-            *w++ = ':';
-            r += 3;
-        } else {
-            *w++ = *r++;
-        }
-    }
-    *w = '\0';
-    return e;
-}
-
 cJSON *stremio_to_item(const cJSON *li)
 {
     if (!li || !cJSON_IsObject(li)) return NULL;
@@ -382,7 +330,7 @@ cJSON *stremio_to_item(const cJSON *li)
     }
 
     char meta[512];
-    metahub_base(meta, sizeof meta);
+    env_base("HOMEPLUS_METAHUB", DEFAULT_METAHUB, meta, sizeof meta);
 
     char *lbg = large_meta_url(raw_bg, meta);
     char *lposter = large_meta_url(poster, meta);
@@ -410,9 +358,9 @@ cJSON *stremio_to_item(const cJSON *li)
     if (!lw || !lw[0]) lw = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(li, "_mtime"));
     if (!lw) lw = "";
 
-    char *enc_type = encode_id(type);
-    char *enc_id = encode_id(id);
-    char *enc_vid = vid[0] ? encode_id(vid) : NULL;
+    char *enc_type = url_encode_keep_colon(type);
+    char *enc_id = url_encode_keep_colon(id);
+    char *enc_vid = vid[0] ? url_encode_keep_colon(vid) : NULL;
     StrBuf dl;
     sb_init(&dl);
     sb_printf(&dl, "stremio:///detail/%s/%s", enc_type ? enc_type : "", enc_id ? enc_id : "");
@@ -478,8 +426,8 @@ cJSON *stremio_continue_from_lib(const cJSON *lib)
     const cJSON *li = NULL;
     cJSON_ArrayForEach(li, lib) {
         if (!cJSON_IsObject(li)) continue;
-        int removed = json_truthy(cJSON_GetObjectItemCaseSensitive(li, "removed"));
-        int temp = json_truthy(cJSON_GetObjectItemCaseSensitive(li, "temp"));
+        int removed = js_yes(cJSON_GetObjectItemCaseSensitive(li, "removed"));
+        int temp = js_yes(cJSON_GetObjectItemCaseSensitive(li, "temp"));
         if (removed && !temp) continue;
         const cJSON *st = cJSON_GetObjectItemCaseSensitive(li, "state");
         if (!cJSON_IsObject(st)) continue;
@@ -709,10 +657,10 @@ static void on_link_poll_timer(Loop *loop, void *ctx)
     if (!st->has_pending) return;
 
     char base[512];
-    stremio_link_base(base, sizeof base);
+    env_base("HOMEPLUS_STREMIO_LINK", DEFAULT_STREMIO_LINK, base, sizeof base);
     char *code = cJSON_IsString(st->pending_code) ? strdup(st->pending_code->valuestring)
                                                   : cJSON_PrintUnformatted(st->pending_code);
-    char *enc = code ? media_uri_component(code) : NULL;
+    char *enc = code ? url_encode(code) : NULL;
     char *url = enc ? text_of("%s/api/v2/read?type=Read&code=%s", base, enc) : NULL;
     free(code);
     free(enc);
@@ -759,7 +707,7 @@ static void on_link_create_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 
     const cJSON *res = resp->json ? cJSON_GetObjectItemCaseSensitive(resp->json, "result") : NULL;
     const cJSON *code = cJSON_IsObject(res) ? cJSON_GetObjectItemCaseSensitive(res, "code") : NULL;
-    if (resp->status != 200 || !json_truthy(code)) {
+    if (resp->status != 200 || !js_yes(code)) {
         free(st->link_error);
         st->link_error = strdup(tr("Stremio didn\xE2\x80\x99t give a sign-in code. Try again."));
         report_status(st, cb, uctx);
@@ -796,7 +744,7 @@ void stremio_start_link(Stremio *st, StremioStatusCb cb, void *ctx)
     j->user_ctx = ctx;
 
     char base[512];
-    stremio_link_base(base, sizeof base);
+    env_base("HOMEPLUS_STREMIO_LINK", DEFAULT_STREMIO_LINK, base, sizeof base);
     snprintf(j->url, sizeof j->url, "%s/api/v2/create?type=Create", base);
 
     job_link(st, j);
@@ -989,7 +937,7 @@ static void on_datastore_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     const cJSON *res = NULL;
     char err[1200];
     int failed = extract_stremio_result(resp, j->url, &res, err, sizeof err) != 0;
-    if (!failed && json_truthy(res) && !cJSON_IsArray(res)) {
+    if (!failed && js_yes(res) && !cJSON_IsArray(res)) {
         snprintf(err, sizeof err, "Stremio's answer is no list");
         failed = 1;
     }

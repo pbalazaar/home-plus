@@ -1,8 +1,9 @@
 /* Home+ native service: blocking HTTP/HTTPS client (for worker threads) + async wrapper.
  * Supports OpenSSL 3 TLS 1.2+ (SNI, hostname verify, cacert.pem), chunked transfer,
- * strict Content-Length truncation checks, idle + total deadlines, optional redirect
- * following, SSRF block_local guard, streaming callbacks, and HOMEPLUS_PREVIEW_HTTPS test
- * rewrite. Compression isn't asked for, so a reply's body is as it came. */
+ * strict Content-Length truncation checks, idle + total deadlines, SSRF block_local guard,
+ * streaming callbacks, and HOMEPLUS_PREVIEW_HTTPS (a stand-in for every https server, for tests).
+ * Compression isn't asked for, so a reply's body is as it came. A redirect is a reply like
+ * any other: only the image proxy follows them, and checks where each leads first. */
 #ifndef HOMEPLUS_SVC_HTTP_CLIENT_H
 #define HOMEPLUS_SVC_HTTP_CLIENT_H
 
@@ -26,7 +27,6 @@ typedef struct {
 typedef enum {
     HTTP_OK = 0,
     HTTP_ERR_BAD_URL,
-    HTTP_ERR_UNSUPPORTED_URL,
     HTTP_ERR_BLOCKED_LOCAL,
     HTTP_ERR_CONNECT,
     HTTP_ERR_TLS,
@@ -34,7 +34,6 @@ typedef enum {
     HTTP_ERR_TRUNCATED,
     HTTP_ERR_TOO_LARGE,
     HTTP_ERR_BAD_RESPONSE,
-    HTTP_ERR_TOO_MANY_REDIRECTS,
     HTTP_ERR_CANCELLED,
     HTTP_ERR_ABORTED,
     HTTP_ERR_IO
@@ -55,11 +54,9 @@ typedef struct {
     size_t body_len;
     const char *content_type;      /* optional shorthand if Content-Type not in headers */
     int timeout_ms;                /* idle socket timeout; <=0 -> default 10000 ms */
-    int deadline_ms;               /* total deadline across all hops; <=0 -> no separate total cap */
+    int deadline_ms;               /* total deadline; <=0 -> no separate total cap */
     size_t max_body_bytes;         /* 0 -> default 4 MiB (4 * 1024 * 1024) */
-    int max_redirects;             /* 0 -> do not follow redirects */
-    int block_local;               /* 1 -> SSRF guard: reject on_this_tv() host & resolved IPs on every hop */
-    int allow_initial_local;       /* 1 -> permit hop 0 loopback (e.g. HOMEPLUS_PREVIEW_ART) while still blocking redirects */
+    int block_local;               /* 1 -> refuse this TV itself (on_this_tv()), by name and by each address it resolves to */
     /* Optional streaming mode: when on_chunk != NULL, body bytes are passed to on_chunk
      * and HttpClientResp.body stays NULL. */
     HttpOnHeadersCb on_headers;
@@ -99,16 +96,13 @@ void http_client_resp_free(HttpClientResp *resp);
 const char *http_resp_header(const HttpClientResp *resp, const char *name);
 const char *http_headers_get(const HttpRespHeader *headers, size_t nheaders, const char *name);
 
-/* Convenience JSON request (4 MiB cap, 10s default timeout, no redirects, strict
- * Content-Length truncation rejection, non-JSON reply -> json=NULL). */
+/* Convenience JSON request (4 MiB cap, 10s default timeout, strict Content-Length truncation
+ * rejection, non-JSON reply -> json=NULL). At most HTTP_JSON_HEADERS headers. */
+#define HTTP_JSON_HEADERS 15
 int http_request_json(const char *method, const char *url,
                       const HttpClientHeader *headers, size_t nheaders,
                       const void *body, size_t body_len,
                       int timeout_ms, WorkTask *task, HttpJsonResp *out);
-int http_request_json_obj(const char *method, const char *url,
-                          const HttpClientHeader *headers, size_t nheaders,
-                          const cJSON *body_json, int timeout_ms,
-                          WorkTask *task, HttpJsonResp *out);
 void http_json_resp_free(HttpJsonResp *resp);
 
 /* Async wrappers running on WorkPool and invoking cb on the event-loop thread.

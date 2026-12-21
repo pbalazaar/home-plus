@@ -1,4 +1,4 @@
-/* Home+ native service: minimal 8-bit RGB/RGBA PNG brightness reader (service/png.js parity). */
+/* Home+ native service: minimal 8-bit RGB/RGBA PNG brightness reader (service/png.js). */
 #include "png.h"
 
 #include <math.h>
@@ -56,14 +56,14 @@ int png_brightness_roi(const uint8_t *png, size_t len,
                 (unsigned)depth, (unsigned)color, (unsigned)interlace);
         return -1;
     }
-    if (w == 0 || h == 0 || w > PNG_MAX_DIM || h > PNG_MAX_DIM) {
+    if (w > PNG_MAX_DIM || h > PNG_MAX_DIM) {
         set_err(err, err_cap, "a PNG with invalid dimensions (%ux%u)", (unsigned)w, (unsigned)h);
         return -1;
     }
 
     size_t stride = (size_t)w * bpp;
     size_t raw_need = (size_t)h * (stride + 1);
-    uint8_t *raw = malloc(raw_need);
+    uint8_t *raw = malloc(raw_need ? raw_need : 1);
     if (!raw) {
         set_err(err, err_cap, "out of memory");
         return -1;
@@ -79,22 +79,17 @@ int png_brightness_roi(const uint8_t *png, size_t len,
     zs.next_out = raw;
     zs.avail_out = (uInt)raw_need;
 
-    int saw_idat = 0, ended = 0, zrc = Z_OK;
+    int zrc = Z_OK;
     uint8_t sink[64];
-    for (size_t at = 8; at + 12 <= len;) {
+    for (size_t at = 8; at + 8 <= len;) {
         uint32_t clen = read_be32(png + at);
-        if (clen > len - at - 12) {
-            inflateEnd(&zs);
-            free(raw);
-            set_err(err, err_cap, "a PNG cut short");
-            return -1;
-        }
         const uint8_t *kind = png + at + 4;
         const uint8_t *cdata = png + at + 8;
+        size_t have = len - at - 8; /* a chunk that runs past the end gives what's there */
+        if (clen < have) have = clen;
         if (memcmp(kind, "IDAT", 4) == 0) {
-            saw_idat = 1;
             zs.next_in = (Bytef *)cdata;
-            zs.avail_in = (uInt)clen;
+            zs.avail_in = (uInt)have;
             while (zrc != Z_STREAM_END) {
                 if (zs.avail_out == 0) {
                     zs.next_out = sink;
@@ -108,26 +103,28 @@ int png_brightness_roi(const uint8_t *png, size_t len,
                     break;
                 }
                 if (zrc != Z_OK && zrc != Z_STREAM_END) {
+                    /* as Node's inflateSync says it */
+                    set_err(err, err_cap, "%s", zrc == Z_NEED_DICT ? "Missing dictionary"
+                            : zs.msg ? zs.msg : "unexpected end of file");
                     inflateEnd(&zs);
                     free(raw);
-                    set_err(err, err_cap, "corrupt PNG deflate stream");
                     return -1;
                 }
                 if (zs.avail_in == 0 && zs.avail_out > 0) break;
                 if (zs.avail_in == before_in && zs.avail_out == before_out) break;
             }
         } else if (memcmp(kind, "IEND", 4) == 0) {
-            ended = 1;
             break;
         }
+        if (clen > len - at - 8) break;
         at += 12 + (size_t)clen;
     }
 
     size_t inflated = (size_t)zs.total_out;
     inflateEnd(&zs);
-    if (!saw_idat || !ended || zrc != Z_STREAM_END || inflated < raw_need) {
+    if (zrc != Z_STREAM_END || inflated < raw_need) {
         free(raw);
-        set_err(err, err_cap, "a PNG cut short");
+        set_err(err, err_cap, zrc != Z_STREAM_END ? "unexpected end of file" : "a PNG cut short");
         return -1;
     }
 

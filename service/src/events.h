@@ -1,4 +1,4 @@
-/* Home+ native service: /api/events long-poll JSON event queue (service.js parity).
+/* Home+ native service: /api/events long-poll JSON event queue (service/service.js).
  * Holds GET /api/events requests open for up to 15 s, or replies immediately when an
  * event fires or arrived within the last 3 s while no request was open. */
 #ifndef HOMEPLUS_SVC_EVENTS_H

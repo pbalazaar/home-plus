@@ -72,6 +72,9 @@ struct ImgJob {
     int part_failed;
     size_t written_bytes;
     int upstream_status;
+    int depth;      /* redirects followed */
+    char *location; /* where the answer under way redirects to */
+    int bad_reply;  /* a header no HTTP answer may carry */
     int sent_headers_worker;
     int cached_ok;
     int ok;
@@ -91,7 +94,7 @@ struct ImgJob {
 
 typedef struct {
     ImgJob *job;
-    char content_type[128];
+    char *content_type;
 } BeginMsg;
 
 typedef struct {
@@ -155,6 +158,13 @@ static int ensure_cache_dir(Images *im, char *out, size_t cap)
     if (strlen(im->cache_dir) >= cap) return 0;
     memcpy(out, im->cache_dir, strlen(im->cache_dir) + 1);
     return 1;
+}
+
+/* http or https, and not on this TV (servers on the network are fine: Jellyfin's and Plex's are) */
+static int may_fetch(const char *url, int ours)
+{
+    ParsedUrl u;
+    return url_parse(url, &u) == 0 && (ours || !on_this_tv(u.host));
 }
 
 static int is_preview_art_url(const char *url)
@@ -226,16 +236,17 @@ void images_trim_now(Images *im)
     if (!ensure_cache_dir(im, dir, sizeof dir)) return;
 
     DIR *d = opendir(dir);
-    if (!d) return;
+    if (!d) {
+        log_msg("image cache: %s", strerror(errno));
+        return;
+    }
 
     CacheFile *files = NULL;
     size_t n = 0, cap = 0;
     size_t total = 0;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
-        if (de->d_name[0] == '.') continue;
-        size_t nlen = strlen(de->d_name);
-        if (nlen > 5 && strcmp(de->d_name + nlen - 5, ".part") == 0) continue;
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
 
         char full[1280];
         snprintf(full, sizeof full, "%s/%s", dir, de->d_name);
@@ -268,9 +279,11 @@ void images_trim_now(Images *im)
         for (size_t i = 0; i < n && total > target; i++) {
             char full[1280];
             snprintf(full, sizeof full, "%s/%s", dir, files[i].name);
-            if (unlink(full) == 0) {
-                total = total >= files[i].size ? total - files[i].size : 0;
+            if (unlink(full) != 0 && errno != ENOENT) {
+                log_msg("image cache: %s", strerror(errno));
+                break;
             }
+            total = total >= files[i].size ? total - files[i].size : 0;
         }
     }
 
@@ -308,6 +321,7 @@ static void job_unref(ImgJob *j)
         }
         free(j->url);
         free(j->fallback);
+        free(j->location);
         free(j);
     }
 }
@@ -336,6 +350,7 @@ static void on_loop_begin(Loop *loop, void *ctx)
             atomic_store(&j->client_gone, 1);
         }
     }
+    free(m->content_type);
     free(m);
     job_unref(j);
 }
@@ -383,16 +398,37 @@ static void drop_part(ImgJob *j)
     j->part_failed = 1;
 }
 
+/* what a header value may hold, as Node's HTTP parser holds it to */
+static int header_ok(const char *v)
+{
+    for (; *v; v++) {
+        unsigned char c = (unsigned char)*v;
+        if ((c < 0x20 && c != '\t') || c == 0x7F) return 0;
+    }
+    return 1;
+}
+
 static int worker_on_headers(int status, const HttpRespHeader *headers, size_t nheaders,
                              int64_t content_length, void *ctx)
 {
     (void)content_length;
     ImgJob *j = ctx;
     j->upstream_status = status;
+    const char *ct = http_headers_get(headers, nheaders, "Content-Type");
+    const char *location = http_headers_get(headers, nheaders, "Location");
+    if ((ct && !header_ok(ct)) || (location && !header_ok(location))) {
+        j->bad_reply = 1;
+        return 1;
+    }
+    if (status >= 300 && status < 400 && location && location[0] && j->depth < IMAGES_MAX_REDIRECTS) {
+        j->location = strdup(location);
+        return 1;
+    }
     if (status != 200) return 1; /* abort before streaming so fallback can run */
 
     if (j->has_cache && j->part_file[0]) {
-        int fd = open(j->part_file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        /* (a part a power cut left under the same name is written over) */
+        int fd = open(j->part_file, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (fd >= 0) {
             j->part_fd = fd;
         } else {
@@ -405,12 +441,11 @@ static int worker_on_headers(int status, const HttpRespHeader *headers, size_t n
     if (!atomic_load(&j->client_gone)) {
         BeginMsg *m = calloc(1, sizeof *m);
         if (m) {
-            const char *ct = http_headers_get(headers, nheaders, "Content-Type");
-            snprintf(m->content_type, sizeof m->content_type, "%s",
-                     (ct && ct[0]) ? ct : "image/jpeg");
+            m->content_type = strdup((ct && ct[0]) ? ct : "image/jpeg");
             m->job = j;
             job_ref(j);
-            if (loop_post(j->loop, on_loop_begin, m) != 0) {
+            if (!m->content_type || loop_post(j->loop, on_loop_begin, m) != 0) {
+                free(m->content_type);
                 free(m);
                 job_unref(j);
             }
@@ -453,53 +488,71 @@ static int worker_on_chunk(const void *data, size_t len, void *ctx)
 static void img_work_fn(WorkTask *task, void *ctx)
 {
     ImgJob *j = ctx;
-    int64_t elapsed = monotonic_ms() - j->started_ms;
-    int rem_deadline = j->deadline_ms - (int)elapsed;
-    if (rem_deadline <= 0) {
-        j->fail_status = 502;
-        drop_part(j);
-        return;
-    }
-
-    HttpClientReq hreq;
-    memset(&hreq, 0, sizeof hreq);
-    hreq.method = "GET";
-    hreq.url = j->url;
-    hreq.timeout_ms = j->idle_ms;
-    hreq.deadline_ms = rem_deadline;
-    hreq.max_body_bytes = j->max_bytes;
-    hreq.max_redirects = IMAGES_MAX_REDIRECTS;
-    hreq.block_local = 1;
-    hreq.allow_initial_local = j->allow_initial_local;
-    hreq.on_headers = worker_on_headers;
-    hreq.on_chunk = worker_on_chunk;
-    hreq.stream_ctx = j;
-
-    HttpClientResp resp;
-    int rc = http_fetch(&hreq, task, &resp);
-    if (rc == 0 && resp.status == 200) {
-        j->ok = 1;
-        if (j->part_fd >= 0) {
-            int ok_close = (close(j->part_fd) == 0);
-            j->part_fd = -1;
-            if (ok_close && j->written_bytes > 0 && rename(j->part_file, j->cache_file) == 0) {
-                j->cached_ok = 1;
-                j->part_file[0] = '\0';
-            } else {
-                drop_part(j);
-            }
-        }
-    } else {
-        drop_part(j);
-        if (resp.err == HTTP_ERR_ABORTED && j->upstream_status > 0 && j->upstream_status != 200) {
-            j->fail_status = 404;
-        } else if (resp.err == HTTP_ERR_BAD_URL || resp.err == HTTP_ERR_UNSUPPORTED_URL) {
+    char *url = strdup(j->url);
+    if (!url) j->fail_status = 502;
+    while (url) {
+        int64_t elapsed = monotonic_ms() - j->started_ms;
+        int rem_deadline = j->deadline_ms - (int)elapsed;
+        if (rem_deadline <= 0) {
             j->fail_status = 502;
+            break;
+        }
+
+        HttpClientReq hreq;
+        memset(&hreq, 0, sizeof hreq);
+        hreq.method = "GET";
+        hreq.url = url;
+        hreq.timeout_ms = j->idle_ms;
+        hreq.deadline_ms = rem_deadline;
+        hreq.max_body_bytes = j->max_bytes;
+        hreq.block_local = j->depth > 0 || !j->allow_initial_local; /* (by name and by each address it resolves to) */
+        hreq.on_headers = worker_on_headers;
+        hreq.on_chunk = worker_on_chunk;
+        hreq.stream_ctx = j;
+
+        j->upstream_status = 0;
+        HttpClientResp resp;
+        int rc = http_fetch(&hreq, task, &resp);
+        if (j->location) {
+            char next[URL_MAX];
+            int ok = url_resolve(url, j->location, next, sizeof next) == 0 && may_fetch(next, 0);
+            free(j->location);
+            j->location = NULL;
+            http_client_resp_free(&resp);
+            if (ok) {
+                free(url);
+                url = strdup(next);
+                j->depth++;
+                if (url) continue;
+            }
+            log_msg("image: a redirect to the TV itself, or not to a web server, refused");
+            j->fail_status = 502;
+            break;
+        }
+
+        if (rc == 0 && resp.status == 200) {
+            j->ok = 1;
+            if (j->part_fd >= 0) {
+                int ok_close = (close(j->part_fd) == 0);
+                j->part_fd = -1;
+                if (ok_close && j->written_bytes > 0 && rename(j->part_file, j->cache_file) == 0) {
+                    j->cached_ok = 1;
+                    j->part_file[0] = '\0';
+                } else {
+                    drop_part(j);
+                }
+            }
+        } else if (resp.err == HTTP_ERR_ABORTED && !j->bad_reply && j->upstream_status > 0 &&
+                   j->upstream_status != 200) {
+            j->fail_status = 404;
         } else {
             j->fail_status = 502;
         }
+        http_client_resp_free(&resp);
+        break;
     }
-    http_client_resp_free(&resp);
+    free(url);
+    if (!j->ok) drop_part(j);
 }
 
 static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
@@ -528,6 +581,7 @@ static void img_work_done(Loop *loop, void *ctx, int cancelled)
     HttpReq *req = j->req;
     j->req = NULL;
     if (req) http_req_set_on_close(req, NULL, NULL);
+    if (req && !http_req_is_open(req)) req = NULL;
 
     if (im) job_unlink(j);
 
@@ -535,26 +589,25 @@ static void img_work_done(Loop *loop, void *ctx, int cancelled)
         schedule_trim(im);
     }
 
-    if (!cancelled && req && http_req_is_open(req)) {
-        if (j->ok && j->sent_headers_loop) {
-            http_reply_end(req);
-        } else if (j->sent_headers_loop) {
-            http_reply_abort(req);
-        } else if (im && !im->stopping && j->fallback && j->fallback[0] &&
-                   monotonic_ms() - j->started_ms < im->deadline_ms) {
-            char fb_key[17];
-            images_key(j->fallback, NULL, fb_key);
-            start_fetch_or_cached(im, req, fb_key, j->fallback, NULL, j->started_ms);
-        } else {
-            http_reply_empty(req, j->fail_status ? j->fail_status : 502);
-        }
-    } else if (req && http_req_is_open(req)) {
+    /* (a server that answered 200 had its say: a failure after that is no reason for the fallback) */
+    int fall_back = !cancelled && im && !im->stopping && !j->ok && !j->sent_headers_worker && j->fallback &&
+                    (req || j->has_cache) && monotonic_ms() - j->started_ms < im->deadline_ms;
+    if (fall_back) {
+        char fb_key[17];
+        images_key(j->fallback, NULL, fb_key);
+        start_fetch_or_cached(im, req, fb_key, j->fallback, NULL, j->started_ms);
+    } else if (req && cancelled) {
         http_reply_abort(req);
+    } else if (req) {
+        if (j->ok && j->sent_headers_loop) http_reply_end(req);
+        else if (j->sent_headers_loop) http_reply_abort(req); /* cut short: so is the launcher's */
+        else http_reply_empty(req, j->fail_status ? j->fail_status : 502);
     }
 
     job_unref(j);
 }
 
+/* req NULL: only into the cache, for the next time it's on show */
 static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
                                   const char *url, const char *fallback, int64_t started_ms)
 {
@@ -576,20 +629,19 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
         if (buf && len > 0) {
             utimes(cache_file, NULL); /* recently shown */
             const char *ct = ((unsigned char)buf[0] == 0x89) ? "image/png" : "image/jpeg";
-            http_reply(req, 200, ct, "Cache-Control: max-age=86400\r\n", buf, len);
+            if (req) http_reply(req, 200, ct, "Cache-Control: max-age=86400\r\n", buf, len);
             free(buf);
             return;
         }
         free(buf);
     }
+    if (!req && !has_cache) return;
 
-    /* 2. Pre-validate hop 0 URL (matches service.js:1352-1380 -> 404 for local/bad initial URL) */
-    ParsedUrl u;
-    int allow_local = is_preview_art_url(url);
-    int url_ok = (url && url_parse(url, &u) == 0 &&
-                  (strcmp(u.scheme, "http") == 0 || strcmp(u.scheme, "https") == 0) &&
-                  (allow_local || !on_this_tv(u.host)));
-    if (!url_ok) {
+    /* 2. The first address: refused unless it's another web server's */
+    char first[URL_MAX];
+    if (url_resolve(NULL, url, first, sizeof first) != 0) first[0] = '\0';
+    int allow_local = is_preview_art_url(first);
+    if (!may_fetch(first, allow_local)) {
         log_msg("image: a picture from the TV itself, or not from a web server, refused");
         if (fallback && fallback[0] && monotonic_ms() - started_ms < im->deadline_ms) {
             char fb_key[17];
@@ -597,21 +649,21 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
             start_fetch_or_cached(im, req, fb_key, fallback, NULL, started_ms);
             return;
         }
-        http_reply_empty(req, 404);
+        if (req) http_reply_empty(req, 404);
         return;
     }
 
     /* 3. Spawn streaming fetch on WorkPool */
     ImgJob *j = calloc(1, sizeof *j);
     if (!j) {
-        http_reply_empty(req, 500);
+        if (req) http_reply_empty(req, 500);
         return;
     }
     j->im = im;
     j->loop = im->loop;
     j->req = req;
     memcpy(j->key, key, 17);
-    j->url = strdup(url);
+    j->url = strdup(first);
     j->fallback = (fallback && fallback[0]) ? strdup(fallback) : NULL;
     j->has_cache = has_cache;
     j->allow_initial_local = allow_local;
@@ -621,6 +673,7 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
     j->max_bytes = im->max_image_bytes;
     j->part_fd = -1;
     atomic_store(&j->refcount, 1);
+    atomic_store(&j->client_gone, !req);
 
     if (has_cache) {
         snprintf(j->cache_file, sizeof j->cache_file, "%s", cache_file);
@@ -630,11 +683,11 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
 
     if (!j->url || (fallback && fallback[0] && !j->fallback)) {
         job_unref(j);
-        http_reply_empty(req, 500);
+        if (req) http_reply_empty(req, 500);
         return;
     }
 
-    http_req_hold(req, on_client_disconnect, j);
+    if (req) http_req_hold(req, on_client_disconnect, j);
 
     j->next = im->jobs;
     if (im->jobs) im->jobs->prev = j;
@@ -642,11 +695,10 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
 
     j->work_id = work_submit(im->work, img_work_fn, img_work_done, j);
     if (j->work_id == 0) {
-        http_req_set_on_close(req, NULL, NULL);
+        if (req) http_req_set_on_close(req, NULL, NULL);
         job_unlink(j);
         job_unref(j);
-        http_reply_empty(req, 502);
-        return;
+        if (req) http_reply_empty(req, 502);
     }
 }
 
@@ -666,6 +718,7 @@ Images *images_new(Loop *loop, WorkPool *work, const ImagesOpts *opts)
     }
 
     int env_max = env_int("HOMEPLUS_REMOTE_IMAGES_MAX", IMAGES_DEFAULT_MAX_ENTRIES);
+    if (env_max == 0) env_max = IMAGES_DEFAULT_MAX_ENTRIES;
     if (env_max < 1) env_max = 1;
     im->max_entries = (opts && opts->max_entries > 0) ? opts->max_entries : (size_t)env_max;
     im->max_image_bytes = (opts && opts->max_image_bytes > 0) ? opts->max_image_bytes : IMAGES_DEFAULT_MAX_BYTES;
@@ -760,13 +813,10 @@ char *images_register_dup(Images *im, const char *url, const char *fallback_url)
 
 void images_serve(Images *im, HttpReq *req, const char *key)
 {
-    if (!im || !req || im->stopping || !is_valid_key(key)) {
-        if (req) http_reply_empty(req, 404);
-        return;
-    }
-    LruEntry *e = lru_find(im, key);
+    if (!req) return;
+    LruEntry *e = im && !im->stopping && is_valid_key(key) ? lru_find(im, key) : NULL;
     if (!e) {
-        http_reply_empty(req, 404);
+        http_reply_json_str(req, 404, "{\"returnValue\":false,\"errorText\":\"not found\"}");
         return;
     }
     /* Promote to MRU */

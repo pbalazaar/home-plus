@@ -43,8 +43,8 @@ int updates_parse_version(const char *value, int out[3]);
  * Returns 0 on success, -1 if either version string is invalid. */
 int updates_compare_versions(const char *a, const char *b, int *out_cmp);
 
-/* Strips ASCII control chars (0x00-0x08, 0x0b-0x1f, 0x7f) and truncates to `limit`
- * (0 -> 4000). Always NUL-terminates `out`. */
+/* Strips ASCII control chars (0x00-0x08, 0x0b-0x1f, 0x7f) and truncates to `limit` UTF-16 units
+ * (0 -> 4000), never inside a character. Always NUL-terminates `out`. */
 void updates_plain(const char *src, char *out, size_t cap, size_t limit);
 
 /* Blocking Homebrew Channel release fetch (for worker threads and unit tests).

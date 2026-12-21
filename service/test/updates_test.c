@@ -1,5 +1,5 @@
 /* Home+ native service: unit tests for updates.{c,h}
- * (test/updates-release.test.js + test/updates.test.js + HOMEPLUS_PREVIEW_UPDATE_LOG parity). */
+ * (test/updates-release.test.js, test/updates.test.js and HOMEPLUS_PREVIEW_UPDATE_LOG). */
 #include "updates.h"
 
 #include <pthread.h>
@@ -59,6 +59,16 @@ static void on_release_req(HttpReq *req, void *ctx)
     snprintf(rc->last_accept, sizeof rc->last_accept, "%s", acc ? acc : "");
     snprintf(rc->last_ua, sizeof rc->last_ua, "%s", ua ? ua : "");
 
+    if (strcmp(rc->mode, "redirect") == 0 && strcmp(path, "/elsewhere") != 0) {
+        http_reply(req, 302, "application/json", "Location: /elsewhere\r\n", "{}", 2);
+        return;
+    }
+    if (strcmp(rc->mode, "garbage") == 0) {
+        static const char text[] = "{\"id\":\"com.github.pbalazaar.homeplus\",\"manifest\":"
+                                   "{\"id\":\"com.github.pbalazaar.homeplus\",\"version\":\"1.2.3\"}} and more";
+        http_reply(req, 200, "application/json", NULL, text, sizeof text - 1);
+        return;
+    }
     if (strcmp(rc->mode, "http403") == 0) {
         http_reply_json_str(req, 403, "{}");
         return;
@@ -109,6 +119,14 @@ static void test_versions_and_plain(void)
     CHECK(strcmp(out, "a\tb\ncd") == 0, "updates_plain strips control chars keeping tab/newline");
     updates_plain("abcdefghij", out, sizeof out, 4);
     CHECK(strcmp(out, "abcd") == 0, "updates_plain enforces limit");
+    /* the limit is in UTF-16 units, and no character is cut */
+    updates_plain("\xc3\xa9\xc3\xa9\xc3\xa9", out, sizeof out, 2);
+    CHECK(strcmp(out, "\xc3\xa9\xc3\xa9") == 0, "two units of two-byte characters");
+    updates_plain("a\xf0\x9d\x95\x8f" "b", out, sizeof out, 2);
+    CHECK(strcmp(out, "a") == 0, "half a surrogate pair isn't kept");
+    char tiny[4];
+    updates_plain("a\xc3\xa9\xc3\xa9", tiny, sizeof tiny, 0);
+    CHECK(strcmp(tiny, "a\xc3\xa9") == 0, "a small buffer takes whole characters");
 }
 
 static void test_fetch_release_sync(void)
@@ -159,6 +177,22 @@ static void test_fetch_release_sync(void)
     CHECK(updates_fetch_release_sync(NULL, NULL, id, sizeof id, ver, sizeof ver, &err) == -1,
           "HTTP 403 rejected");
     CHECK(err && strstr(problem_message(err), "HTTP 403") != NULL, "HTTP 403 error text");
+    problem_free(err);
+
+    /* A redirect isn't followed */
+    rc.mode = "redirect";
+    int before = rc.hits;
+    CHECK(updates_fetch_release_sync(NULL, NULL, id, sizeof id, ver, sizeof ver, &err) == -1,
+          "302 rejected");
+    CHECK(err && strstr(problem_message(err), "HTTP 302") != NULL, "HTTP 302 error text");
+    CHECK(rc.hits == before + 1, "one request");
+    problem_free(err);
+
+    /* Something after the JSON isn't a release */
+    rc.mode = "garbage";
+    CHECK(updates_fetch_release_sync(NULL, NULL, id, sizeof id, ver, sizeof ver, &err) == -1,
+          "trailing text rejected");
+    CHECK(err && strstr(problem_message(err), "No Home+ release") != NULL, "trailing text error");
     problem_free(err);
 
     /* Oversized (> 1 MiB) */
@@ -503,6 +537,35 @@ static void test_moving_clock_errors_legacy_actions_and_disk_full(Loop *loop)
     st = do_check(u, loop);
     CHECK(cJSON_IsTrue(cJSON_GetObjectItem(st, "prompt")), "check replaces legacy cache");
     cJSON_Delete(st);
+    updates_free(u);
+    fixture_free(&f);
+
+    /* A release that can't be written down is a failed check; so is an action that can't be saved */
+    fixture_init(&f, loop);
+    f.fail_write = 1;
+    o = make_upd_opts(&f);
+    u = updates_new(&o);
+    st = do_check(u, loop);
+    CHECK(strcmp(cJSON_GetObjectItem(st, "phase")->valuestring, "error") == 0 &&
+          cJSON_GetObjectItem(st, "message")->valuestring[0] != '\0' &&
+          cJSON_IsFalse(cJSON_GetObjectItem(st, "prompt")), "save failure after a fetch -> error");
+    cJSON_Delete(st);
+    cJSON *on = cJSON_Parse("{\"action\":\"automatic\",\"enabled\":true}");
+    CHECK(updates_act(u, on, &err) == NULL && err, "automatic that can't be saved fails");
+    problem_free(err);
+    cJSON_Delete(on);
+
+    /* An array is an object in JavaScript: its action is just unknown */
+    cJSON *arr = cJSON_Parse("[]");
+    CHECK(updates_act(u, arr, &err) == NULL && err &&
+          strcmp(problem_message(err), "Unknown update action") == 0, "array body");
+    problem_free(err);
+    cJSON_Delete(arr);
+    cJSON *num = cJSON_Parse("5");
+    CHECK(updates_act(u, num, &err) == NULL && err &&
+          strcmp(problem_message(err), "Invalid update action") == 0, "number body");
+    problem_free(err);
+    cJSON_Delete(num);
     updates_free(u);
     fixture_free(&f);
 

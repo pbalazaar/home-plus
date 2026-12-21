@@ -2,6 +2,7 @@
 #include "about.h"
 #include "qr.h"
 #include "service.h"
+#include "util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +74,36 @@ int main(void)
         CHECK(qr_png_str(ABOUT_PROJECT_URL "/issues/new?template=compatibility.yml&version=1.0%26title%3Dx%20%23y", 10, &b, &bl) == 0, "expected encoded");
         CHECK(al == bl && memcmp(a, b, al) == 0, "version special chars percent-encoded");
         free(a); free(b);
+    }
+
+    /* as encodeURIComponent: ! * ' ( ) stay as they are */
+    {
+        uint8_t *a = NULL, *b = NULL;
+        size_t al = 0, bl = 0;
+        CHECK(about_qr_png("report", "1.0!*'()", NULL, &a, &al) == 0, "punctuation version");
+        CHECK(qr_png_str(ABOUT_PROJECT_URL "/issues/new?template=compatibility.yml&version=1.0!*'()", 10, &b, &bl) == 0, "expected punctuation");
+        CHECK(al == bl && memcmp(a, b, al) == 0, "! * ' ( ) not escaped");
+        free(a); free(b);
+    }
+
+    /* 5. The forms the links name have the fields the links fill (.github/ISSUE_TEMPLATE) */
+    {
+        const struct { const char *file; const char *field; } want[] = {
+            { "../.github/ISSUE_TEMPLATE/compatibility.yml", "  - type: input\n    id: version\n" },
+            { "../.github/ISSUE_TEMPLATE/translation.yml", "  - type: input\n    id: language\n" },
+            { "../.github/ISSUE_TEMPLATE/translation.yml", "  - type: input\n    id: version\n" },
+        };
+        for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+            size_t len = 0;
+            char *form = read_file_all(want[i].file, 65536, &len);
+            if (!form) {
+                char up[256];
+                snprintf(up, sizeof up, "../%s", want[i].file);
+                form = read_file_all(up, 65536, &len);
+            }
+            CHECK(form && strstr(form, want[i].field), want[i].file);
+            free(form);
+        }
     }
 
     /* 4. No other name gets a code */

@@ -1,4 +1,4 @@
-/* Home+ native service: Spoken guidance & webOS Audio Guidance sync (service.js parity).
+/* Home+ native service: Spoken guidance & webOS Audio Guidance sync (service/service.js).
  * Mirrors LG's settingsservice option.audioGuidance setting and drives com.webos.service.tts. */
 #ifndef HOMEPLUS_SVC_SPEECH_H
 #define HOMEPLUS_SVC_SPEECH_H
@@ -50,7 +50,8 @@ cJSON *speech_effective_prefs(const Speech *sp, const cJSON *cfg);
 void speech_set_spoken(Speech *sp, int enabled, const cJSON *cfg,
                        SpeechSetCb cb, void *ctx);
 
-/* Validates spoken_enabled && non-blank text (<= 512 bytes) and calls tts/speak {text, clear:true}. */
+/* Validates spoken_enabled && non-blank text (<= 512 UTF-16 units, as the screen counts) and calls
+ * tts/speak {text, clear:true}. */
 void speech_speak(Speech *sp, const char *text, const cJSON *cfg,
                   SpeechCb cb, void *ctx);
 

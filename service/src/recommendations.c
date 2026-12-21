@@ -1,6 +1,6 @@
 /* Titles published by installed streaming apps for LG Home. Their content IDs
- * belong to those apps, unlike TMDB IDs, and can open a title directly.
- * 100% behavioral parity with service/recommendations.js. */
+ * belong to those apps, unlike TMDB IDs, and can open a title directly
+ * (service/recommendations.js). */
 #include "recommendations.h"
 
 #include <ctype.h>
@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
+#include "js.h"
 #include "luna_bus.h"
 #include "util.h"
 
@@ -22,46 +24,13 @@
 
 /* ------------------------------------------------------------------ pure helpers */
 
-static int is_ascii_ws(unsigned char c)
-{
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
-}
-
-static char *strdup_trimmed(const char *s)
-{
-    if (!s) return strdup("");
-    while (*s && is_ascii_ws((unsigned char)*s)) s++;
-    size_t len = strlen(s);
-    while (len > 0 && is_ascii_ws((unsigned char)s[len - 1])) len--;
-    char *out = malloc(len + 1);
-    if (!out) return NULL;
-    memcpy(out, s, len);
-    out[len] = '\0';
-    return out;
-}
-
-static double json_to_num(const cJSON *item)
-{
-    if (!item) return 0.0;
-    if (cJSON_IsNumber(item)) {
-        double v = item->valuedouble;
-        return isnan(v) ? 0.0 : v;
-    }
-    if (cJSON_IsString(item) && item->valuestring) {
-        char *end = NULL;
-        double v = strtod(item->valuestring, &end);
-        if (end && end != item->valuestring && !isnan(v)) return v;
-    }
-    return 0.0;
-}
-
 static char *image_url(const cJSON *img)
 {
     if (!img) return strdup("");
-    if (cJSON_IsString(img)) return strdup_trimmed(img->valuestring);
+    if (cJSON_IsString(img)) return js_trimmed(img->valuestring);
     if (cJSON_IsObject(img)) {
         const char *u = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(img, "url"));
-        if (u) return strdup_trimmed(u);
+        if (u) return js_trimmed(u);
     }
     return strdup("");
 }
@@ -76,8 +45,8 @@ static ImgDims image_dims(const cJSON *img)
 {
     ImgDims d = { 0.0, 0.0, 0.0 };
     if (!cJSON_IsObject(img)) return d;
-    double w = json_to_num(cJSON_GetObjectItemCaseSensitive(img, "width"));
-    double h = json_to_num(cJSON_GetObjectItemCaseSensitive(img, "height"));
+    double w = js_number(cJSON_GetObjectItemCaseSensitive(img, "width"));
+    double h = js_number(cJSON_GetObjectItemCaseSensitive(img, "height"));
     if (w > 0.0 && h > 0.0) {
         d.w = w;
         d.h = h;
@@ -145,11 +114,6 @@ static int parse_dim_1to4(const char *s, size_t len)
     return v;
 }
 
-static int is_word_or_dash(char c)
-{
-    return isalnum((unsigned char)c) || c == '_' || c == '-';
-}
-
 /* Prime Video: ._UR<w>,<h>_.(png|jpg) on m.media-amazon.com or images(-xx)?.ssl-images-amazon.com */
 static char *prime_backdrop(const char *url)
 {
@@ -209,129 +173,39 @@ static char *prime_backdrop(const char *url)
     return sb_take(&sb);
 }
 
-static void normalize_path_dots(const char *in, char *out, size_t cap)
-{
-    const char *segs[128];
-    size_t slens[128];
-    int nseg = 0, trailing = 0;
-    const char *p = in;
-    if (*p == '/') p++;
-    while (*p) {
-        const char *s = p;
-        while (*p && *p != '/') p++;
-        size_t len = (size_t)(p - s);
-        trailing = (*p == '/');
-        if (*p == '/') p++;
-        if (len == 0 || (len == 1 && s[0] == '.')) {
-            if (!*p) trailing = 1;
-            continue;
-        }
-        if (len == 2 && s[0] == '.' && s[1] == '.') {
-            if (nseg > 0) nseg--;
-            if (!*p) trailing = 1;
-            continue;
-        }
-        if (nseg < 128) {
-            segs[nseg] = s;
-            slens[nseg] = len;
-            nseg++;
-        }
-    }
-    size_t pos = 0;
-    if (nseg == 0) {
-        snprintf(out, cap, "/");
-        return;
-    }
-    for (int i = 0; i < nseg; i++) {
-        if (pos + 1 + slens[i] >= cap) break;
-        out[pos++] = '/';
-        memcpy(out + pos, segs[i], slens[i]);
-        pos += slens[i];
-    }
-    if (trailing && pos + 1 < cap) out[pos++] = '/';
-    out[pos] = '\0';
-}
-
 typedef int (*PathCheckFn)(const char *path, const void *arg);
 
+/* The same picture with its size parameter raised to `size`, or "" if the address isn't the CDN's own. The other
+ * parameters stay as they are. */
 static char *resized_backdrop(const char *url, int allow_http, const char *expected_host,
                               PathCheckFn check_path, const void *path_arg,
                               const char *dimension, int size)
 {
-    if (!url || !url[0]) return strdup("");
     ParsedUrl u;
-    if (url_parse(url, &u) < 0) return strdup("");
-    if (u.userinfo[0] != '\0') return strdup("");
+    if (url_parse(url, &u) != 0 || (!allow_http && strcmp(u.scheme, "https") != 0) || u.port || u.userinfo[0] ||
+        strcmp(u.host, expected_host) != 0 || !check_path(u.path, path_arg)) return strdup("");
 
-    int is_https = strcmp(u.scheme, "https") == 0;
-    int is_http = strcmp(u.scheme, "http") == 0;
-    if (!is_https && !(allow_http && is_http)) return strdup("");
-    if (strcmp(u.host, expected_host) != 0) return strdup("");
-    /* Reject non-default explicit ports (origin check). */
-    int def_port = is_https ? 443 : 80;
-    if (url_effective_port(&u) != def_port) return strdup("");
-
-    char norm_path[2048];
-    normalize_path_dots(u.path, norm_path, sizeof norm_path);
-    if (!check_path(norm_path, path_arg)) return strdup("");
-    if (!u.query[0]) return strdup("");
-
-    /* Count decoded query parameters matching dimension (matching URLSearchParams.getAll). */
+    size_t dlen = strlen(dimension), len;
+    const char *digits = NULL; /* its value, where the parameter is written plainly */
     int count = 0;
-    char single_val[64] = "";
-    const char *p = u.query;
-    while (*p) {
-        const char *amp = strchr(p, '&');
-        size_t len = amp ? (size_t)(amp - p) : strlen(p);
-        const char *eq = memchr(p, '=', len);
-        size_t klen = eq ? (size_t)(eq - p) : len;
-        StrBuf kb, vb;
-        sb_init(&kb);
-        sb_init(&vb);
-        url_decode_buf(p, klen, 1, &kb);
-        if (eq) url_decode_buf(eq + 1, len - klen - 1, 1, &vb);
-        if (kb.data && strcmp(kb.data, dimension) == 0) {
+    for (const char *p = u.query; *p; p += len + (p[len] == '&')) {
+        len = strcspn(p, "&");
+        size_t klen = strcspn(p, "=&");
+        StrBuf key;
+        sb_init(&key);
+        if (url_decode_buf(p, klen, 1, &key) == 0 && key.len == dlen && !memcmp(key.data, dimension, dlen)) {
             count++;
-            if (count == 1 && vb.data) snprintf(single_val, sizeof single_val, "%s", vb.data);
+            if (klen == dlen && p[klen] == '=') digits = p + klen + 1;
         }
-        sb_free(&kb);
-        sb_free(&vb);
-        if (!amp) break;
-        p = amp + 1;
+        sb_free(&key);
     }
+    size_t n = digits ? strcspn(digits, "&") : 0;
+    int value = digits ? parse_dim_1to4(digits, n) : 0;
+    if (count != 1 || !value || value >= size) return strdup("");
 
-    if (count != 1) return strdup("");
-    int cur = parse_dim_1to4(single_val, strlen(single_val));
-    if (cur <= 0 || cur >= size) return strdup("");
-
-    /* Verbatim replacement in raw query: ([?&]<dim>=)<val>(?=&|$) */
-    size_t dlen = strlen(dimension);
-    size_t vlen = strlen(single_val);
-    const char *match_val = NULL;
-    p = u.query;
-    while (*p) {
-        const char *amp = strchr(p, '&');
-        size_t len = amp ? (size_t)(amp - p) : strlen(p);
-        if (len == dlen + 1 + vlen &&
-            memcmp(p, dimension, dlen) == 0 &&
-            p[dlen] == '=' &&
-            memcmp(p + dlen + 1, single_val, vlen) == 0) {
-            match_val = p + dlen + 1;
-            break;
-        }
-        if (!amp) break;
-        p = amp + 1;
-    }
-    if (!match_val) return strdup("");
-
-    const char *hash = strchr(url, '#');
     StrBuf out;
     sb_init(&out);
-    sb_printf(&out, "%s://%s%s?", u.scheme, u.host, norm_path);
-    sb_append(&out, u.query, (size_t)(match_val - u.query));
-    sb_printf(&out, "%d", size);
-    sb_puts(&out, match_val + vlen);
-    if (hash) sb_puts(&out, hash);
+    sb_printf(&out, "%s://%s%s?%.*s%d%s", u.scheme, u.host, u.path, (int)(digits - u.query), u.query, size, digits + n);
     return sb_take(&out);
 }
 
@@ -347,10 +221,14 @@ static char *lg_proxy_backdrop(const char *app_id, const char *url)
     for (const char *p = app_id; *p; p++) {
         if (!isalnum((unsigned char)*p) && *p != '.' && *p != '_' && *p != '-') return strdup("");
     }
-    char prefix[512];
-    snprintf(prefix, sizeof prefix, "/homeprv/%s/", app_id);
-    return resized_backdrop(url, 1, "eic.imagesvc.lgtvcommon.com",
-                            check_lg_proxy_path, prefix, "h", 1080);
+    StrBuf prefix;
+    sb_init(&prefix);
+    sb_printf(&prefix, "/homeprv/%s/", app_id);
+    char *out = prefix.data ? resized_backdrop(url, 1, "eic.imagesvc.lgtvcommon.com",
+                                               check_lg_proxy_path, prefix.data, "h", 1080)
+                            : strdup("");
+    sb_free(&prefix);
+    return out;
 }
 
 static char *joyn_backdrop(const char *url, const char *thumbnail)
@@ -526,7 +404,7 @@ static void lookup_title(const cJSON *c, char **out_title, int *out_year)
     const cJSON *cat = cJSON_GetObjectItemCaseSensitive(c, "catalog");
     const char *cat_title = cJSON_IsObject(cat)
         ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cat, "title")) : NULL;
-    char *trimmed = cat_title ? strdup_trimmed(cat_title) : NULL;
+    char *trimmed = cat_title ? js_trimmed(cat_title) : NULL;
     if (trimmed && trimmed[0]) {
         *out_title = trimmed;
     } else {
@@ -541,8 +419,7 @@ static void lookup_title(const cJSON *c, char **out_title, int *out_year)
         const cJSON *sn = cJSON_GetObjectItemCaseSensitive(cat, "season_number");
         if (cJSON_IsNumber(ry)) {
             double v = ry->valuedouble;
-            double sv = json_to_num(sn);
-            if (!isnan(v) && floor(v) == v && v >= 1900.0 && v <= 2100.0 && !(sv > 1.0)) {
+            if (!isnan(v) && floor(v) == v && v >= 1900.0 && v <= 2100.0 && !(js_number(sn) > 1.0)) {
                 *out_year = (int)v;
             }
         }
@@ -554,16 +431,12 @@ static const cJSON **filter_cards(const cJSON *all, const char *app_id, size_t *
 {
     *out_count = 0;
     if (!cJSON_IsArray(all) || !app_id || !app_id[0]) return NULL;
-    char want_lp[512];
-    snprintf(want_lp, sizeof want_lp, "%s_default", app_id);
+    size_t idlen = strlen(app_id);
 
     const cJSON *row = NULL;
-    int nrows = cJSON_GetArraySize(all);
-    for (int i = 0; i < nrows; i++) {
-        const cJSON *r = cJSON_GetArrayItem(all, i);
-        const char *lp = cJSON_IsObject(r)
-            ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "launchPointId")) : NULL;
-        if (lp && strcmp(lp, want_lp) == 0) {
+    for (const cJSON *r = all->child; r; r = r->next) {
+        const char *lp = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "launchPointId"));
+        if (lp && strncmp(lp, app_id, idlen) == 0 && strcmp(lp + idlen, "_default") == 0) {
             row = r;
             break;
         }
@@ -584,7 +457,7 @@ static const cJSON **filter_cards(const cJSON *all, const char *app_id, size_t *
         if (!type || strcmp(type, "content") != 0) continue;
         const char *tt = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(c, "titleText"));
         if (!tt) continue;
-        char *trm = strdup_trimmed(tt);
+        char *trm = js_trimmed(tt);
         int non_empty = trm && trm[0];
         free(trm);
         if (!non_empty) continue;
@@ -614,11 +487,13 @@ typedef struct RowsWaiter {
     struct RowsWaiter *next;
 } RowsWaiter;
 
+/* A Luna call, and the answer its caller gets within a time: the call itself goes on until it's answered. */
 typedef struct LunaGuard {
     Recommendations *rec;
+    uint64_t serial;
     LunaCallId call_id;
     LoopTimerId timer_id;
-    int settled;
+    int answered; /* the caller has had its answer */
     void (*cb)(const cJSON *payload, void *ctx);
     void *ctx;
     struct LunaGuard *next;
@@ -650,6 +525,7 @@ struct Recommendations {
     RowsBuild *rows_building;
 
     LunaGuard *luna_guards;
+    uint64_t luna_serial;
     FeaturedReq *featured_reqs;
 
     int destroyed;
@@ -668,37 +544,23 @@ static void luna_guard_unlink(Recommendations *rec, LunaGuard *g)
     }
 }
 
-static void luna_guard_fire(LunaGuard *g, const cJSON *payload)
+/* The guard goes, and its caller gets payload unless it has had its answer. */
+static void luna_guard_end(LunaGuard *g, const cJSON *payload)
 {
-    if (g->settled) return;
-    g->settled = 1;
     Recommendations *rec = g->rec;
     luna_guard_unlink(rec, g);
-    if (g->timer_id) {
-        loop_timer_cancel(rec->loop, g->timer_id);
-        g->timer_id = 0;
-    }
-    if (g->call_id) {
-        /* If timed out, cancel the pending Luna call so its callback never fires late. */
-        if (!payload) luna_cancel(g->call_id);
-        g->call_id = 0;
-    }
-    void (*cb)(const cJSON *, void *) = g->cb;
+    if (g->timer_id) loop_timer_cancel(rec->loop, g->timer_id);
+    void (*cb)(const cJSON *, void *) = g->answered ? NULL : g->cb;
     void *ctx = g->ctx;
     free(g);
-    if (!rec->destroyed && cb) {
-        cb(payload, ctx);
-    } else if (cb) {
-        /* Let internal callbacks clean up their context structs without invoking user callbacks. */
-        cb(NULL, ctx);
-    }
+    if (cb) cb(payload, ctx);
 }
 
 static void on_luna_guard_reply(const cJSON *payload, void *ctx)
 {
     LunaGuard *g = ctx;
     g->call_id = 0;
-    luna_guard_fire(g, payload);
+    luna_guard_end(g, payload);
 }
 
 static void on_luna_guard_timeout(Loop *loop, void *ctx)
@@ -706,13 +568,14 @@ static void on_luna_guard_timeout(Loop *loop, void *ctx)
     (void)loop;
     LunaGuard *g = ctx;
     g->timer_id = 0;
-    luna_guard_fire(g, NULL);
+    g->answered = 1;
+    if (g->cb) g->cb(NULL, g->ctx); /* (g stays for the call's reply: not touched after) */
 }
 
-/* Calls Luna with an independent loop timer guard (matches JS within()).
- * Handles synchronous hook resolution cleanly. */
+/* A Luna call with its own answer, or NULL after wait_ms (0: whenever the call gives up). The callback may
+ * run before this returns. */
 static void rec_luna_call(Recommendations *rec, const char *uri, const cJSON *params,
-                          int timeout_ms, void (*cb)(const cJSON *payload, void *ctx), void *ctx)
+                          int wait_ms, void (*cb)(const cJSON *payload, void *ctx), void *ctx)
 {
     LunaGuard *g = calloc(1, sizeof *g);
     if (!g) {
@@ -720,26 +583,20 @@ static void rec_luna_call(Recommendations *rec, const char *uri, const cJSON *pa
         return;
     }
     g->rec = rec;
+    g->serial = ++rec->luna_serial;
     g->cb = cb;
     g->ctx = ctx;
     g->next = rec->luna_guards;
     rec->luna_guards = g;
+    if (wait_ms > 0) g->timer_id = loop_timer_add(rec->loop, wait_ms, 0, on_luna_guard_timeout, g);
 
-    if (timeout_ms > 0) {
-        g->timer_id = loop_timer_add(rec->loop, timeout_ms, 0, on_luna_guard_timeout, g);
-    }
-    /* Set sentinel so if luna_call_obj resolves synchronously inside the call, g is freed safely. */
-    LunaCallId cid = luna_call_obj(uri, params, timeout_ms, on_luna_guard_reply, g);
-    /* Check if g is still in rec->luna_guards (i.e. did NOT resolve synchronously). */
+    uint64_t serial = g->serial;
+    LunaCallId cid = luna_call_obj(uri, params, 0, on_luna_guard_reply, g);
     for (LunaGuard *cur = rec->luna_guards; cur; cur = cur->next) {
-        if (cur == g) {
-            if (cid == 0) {
-                luna_guard_fire(g, NULL);
-            } else {
-                g->call_id = cid;
-            }
-            return;
-        }
+        if (cur->serial != serial) continue; /* (gone if it answered at once) */
+        if (cid) cur->call_id = cid;
+        else luna_guard_end(cur, NULL); /* it couldn't be made */
+        return;
     }
 }
 
@@ -881,7 +738,7 @@ static void on_get_app_info(const cJSON *payload, void *ctx)
         const char *dp_str = cJSON_IsObject(ai)
             ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ai, "deeplinkingParams")) : NULL;
         if (dp_str) {
-            cJSON *dp = cJSON_Parse(dp_str);
+            cJSON *dp = cJSON_ParseWithOpts(dp_str, NULL, 1); /* as JSON.parse: nothing after it */
             if (cJSON_IsObject(dp)) {
                 const char *ct = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(dp, "contentTarget"));
                 if (ct && strcmp(ct, "$CONTENTID") == 0) value = 1;
@@ -1045,13 +902,19 @@ static void featured_req_deliver(FeaturedReq *fr, cJSON *res)
     else if (res) cJSON_Delete(res);
 }
 
+/* dst[key] = value, keeping the key's place, as an assignment in JavaScript */
+static void set_field(cJSON *dst, const char *key, cJSON *value)
+{
+    if (!value) return;
+    if (cJSON_GetObjectItemCaseSensitive(dst, key)) cJSON_ReplaceItemInObjectCaseSensitive(dst, key, value);
+    else cJSON_AddItemToObject(dst, key, value);
+}
+
 static void overlay_json_fields(cJSON *dst, const cJSON *src)
 {
     if (!cJSON_IsObject(dst) || !cJSON_IsObject(src)) return;
     for (const cJSON *it = src->child; it; it = it->next) {
-        if (!it->string) continue;
-        cJSON_DeleteItemFromObjectCaseSensitive(dst, it->string);
-        cJSON_AddItemToObject(dst, it->string, cJSON_Duplicate(it, 1));
+        if (it->string) set_field(dst, it->string, cJSON_Duplicate(it, 1));
     }
 }
 
@@ -1103,12 +966,8 @@ static void finalize_card(CardJob *cj)
 
     if (cj->tmdb_info) overlay_json_fields(item, cj->tmdb_info);
 
-    cJSON_DeleteItemFromObjectCaseSensitive(item, "background");
-    cJSON_AddStringToObject(item, "background", best ? best : picture);
-    if (!tmdb_art && best) {
-        cJSON_DeleteItemFromObjectCaseSensitive(item, "backgroundFallback");
-        cJSON_AddStringToObject(item, "backgroundFallback", picture);
-    }
+    set_field(item, "background", cJSON_CreateString(best ? best : picture));
+    if (!tmdb_art && best) set_field(item, "backgroundFallback", cJSON_CreateString(picture));
 
     fr->results[cj->idx] = item;
     fr->done_count++;
@@ -1173,12 +1032,14 @@ static void after_card_tmdb(CardJob *cj)
 
     if (!has_tmdb_art && !has_larger && fr->details_enabled && cj->small_img && has_af) {
         cj->af_timer = loop_timer_add(rec->loop, REC_DETAIL_WAIT_MS, 0, on_card_af_timeout, cj);
+        fr->starting++; /* an answer at once mustn't finish, and free, the request yet */
         ArtworkFallbackReqId rid = rec->artwork_lookup
             ? rec->artwork_lookup(cj->query_title, fr->app_title, cj->query_year,
                                   on_card_af_done, cj, rec->hook_ctx)
             : artwork_fallback_find(rec->artwork_fallback, cj->query_title, fr->app_title,
                                     cj->query_year, on_card_af_done, cj);
         if (!cj->af_done) cj->af_req = rid;
+        if (--fr->starting == 0 && fr->done_count == fr->njobs) featured_req_complete(fr);
         return;
     }
 
@@ -1314,7 +1175,7 @@ static void on_featured_can_open(int ok, void *ctx)
 
     /* Start enrichment for each card. fr->starting defers freeing fr until loop finishes. */
     int has_tmdb = rec->tmdb_lookup != NULL || rec->tmdb != NULL;
-    fr->starting = 1;
+    fr->starting++;
     for (size_t i = 0; i < npicked; i++) {
         CardJob *cj = &fr->jobs[i];
         if (fr->details_enabled && has_tmdb) {
@@ -1330,8 +1191,7 @@ static void on_featured_can_open(int ok, void *ctx)
             after_card_tmdb(cj);
         }
     }
-    fr->starting = 0;
-    if (fr->done_count == fr->njobs) {
+    if (--fr->starting == 0 && fr->done_count == fr->njobs) {
         featured_req_complete(fr);
     }
 }
@@ -1560,7 +1420,8 @@ void recommendations_free(Recommendations *rec)
 
     while (rec->luna_guards) {
         LunaGuard *g = rec->luna_guards;
-        luna_guard_fire(g, NULL);
+        if (g->call_id) luna_cancel(g->call_id);
+        luna_guard_end(g, NULL); /* (destroyed: the steps waiting free their own) */
     }
 
     while (rec->featured_reqs) {

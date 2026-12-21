@@ -1,5 +1,5 @@
 /* Home+ native service: Control Center QML overlay over other apps
- * (service/overlay.js parity). Handles systemUIManager launch lifecycle,
+ * (service/overlay.js). Handles systemUIManager launch lifecycle,
  * cache-busting qml-<mtime36> symlink, QML words, serialized 96x54 PNG
  * backdrop capture with Rec.601 dark-frame filtering & PicCap live pause,
  * event:"frame" long-poll waiters, 20s preload, 3s open-timeout fallback,
@@ -64,8 +64,7 @@ typedef struct {
     void (*quick_settings)(void *ctx, OverlayDoneCb cb, void *cb_ctx);
     void (*input_picker)(void *ctx, OverlayDoneCb cb, void *cb_ctx);
 
-    /* Optional test / tuning overrides (0 or NULL => env var or default;
-     * for home_chooser_exit_delay_ms, <0 => env var or default 60ms). */
+    /* Optional test / tuning overrides (0 or NULL => env var or default). */
     int opened_timeout_ms;
     int home_chooser_close_ms;
     int home_chooser_exit_delay_ms;

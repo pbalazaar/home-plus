@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "lang.h"
 #include "service.h"
@@ -97,29 +98,6 @@ static void st_unref(Settings *st)
     if (--st->refcount > 0) return;
     cJSON_Delete(st->cache_tv);
     free(st);
-}
-
-static int str_eq_ci(const char *a, const char *b)
-{
-    if (!a || !b) return 0;
-    while (*a && *b) {
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
-        a++;
-        b++;
-    }
-    return *a == '\0' && *b == '\0';
-}
-
-static int contains_ci(const char *hay, const char *needle)
-{
-    if (!hay || !needle || !needle[0]) return 0;
-    size_t nlen = strlen(needle);
-    for (const char *p = hay; *p; p++) {
-        size_t i = 0;
-        while (i < nlen && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
-        if (i == nlen) return 1;
-    }
-    return 0;
 }
 
 static unsigned int app_source_bit(const char *id, const char *title)
@@ -295,7 +273,7 @@ static int find_tint_index(const char *icon_tint)
 {
     if (icon_tint && icon_tint[0]) {
         for (int i = 0; i < NTINTS; i++) {
-            if (str_eq_ci(TINTS[i].name, icon_tint)) return i;
+            if (!strcasecmp(TINTS[i].name, icon_tint)) return i;
         }
     }
     for (int i = 0; i < NTINTS; i++) {

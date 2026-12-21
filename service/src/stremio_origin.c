@@ -71,6 +71,7 @@ struct WsWaiter {
     WsWaitCb cb;
     void *ctx;
     LoopTimerId timer;
+    uint64_t born; /* the read being handled when it began to wait */
     struct WsWaiter *next;
 };
 
@@ -90,6 +91,7 @@ struct WsConn {
     void *open_ctx;
     WsWaiter *waits;
     uint64_t next_waiter_id;
+    uint64_t reads; /* how many times the socket has been read */
 };
 
 struct StremioOrigin {
@@ -229,16 +231,15 @@ static void ws_close(WsConn *c)
     c->open_ctx = NULL;
     if (open_cb) open_cb(c, 0, open_ctx);
 
-    WsWaiter *w = c->waits;
-    c->waits = NULL;
-    while (w) {
-        WsWaiter *next = w->next;
+    /* One at a time off the list, so a callback can still call off another's wait; none can be added now. */
+    while (c->waits) {
+        WsWaiter *w = c->waits;
+        c->waits = w->next;
         if (w->timer) loop_timer_cancel(c->loop, w->timer);
         WsWaitCb cb = w->cb;
         void *wctx = w->ctx;
         free(w);
         if (cb) cb(NULL, wctx);
-        w = next;
     }
 
     if (drop_link_ref) ws_unref(c);
@@ -265,7 +266,7 @@ static int ws_flush_out(WsConn *c)
     }
     if (c->outbuf.len == 0 && c->close_after_write) {
         ws_close(c);
-        return 0;
+        return -1; /* (gone: the caller mustn't look at it again) */
     }
     ws_update_events(c);
     return 0;
@@ -326,6 +327,14 @@ static void ws_waiter_unlink(WsConn *c, WsWaiter *target)
     }
 }
 
+/* (at the tail: they're answered in the order they began to wait) */
+static void ws_waiter_append(WsConn *c, WsWaiter *w)
+{
+    WsWaiter **pp = &c->waits;
+    while (*pp) pp = &(*pp)->next;
+    *pp = w;
+}
+
 static void ws_waiter_timeout(Loop *loop, void *ctx)
 {
     (void)loop;
@@ -347,6 +356,7 @@ static WsWaiter *ws_wait_add(WsConn *c, WsMatchFn match, int64_t timeout_ms, WsW
     WsWaiter *w = calloc(1, sizeof *w);
     if (!w) return NULL;
     w->id = ++c->next_waiter_id;
+    w->born = c->reads;
     w->conn = c;
     w->match = match;
     w->cb = cb;
@@ -356,8 +366,7 @@ static WsWaiter *ws_wait_add(WsConn *c, WsMatchFn match, int64_t timeout_ms, WsW
         free(w);
         return NULL;
     }
-    w->next = c->waits;
-    c->waits = w;
+    ws_waiter_append(c, w);
     return w;
 }
 
@@ -403,7 +412,8 @@ static void ws_dispatch_json(WsConn *c, const cJSON *msg)
     for (size_t i = 0; i < idx; i++) {
         if (c->state != WS_OPEN) break;
         WsWaiter *w = ws_find_waiter(c, ids[i]);
-        if (!w) continue;
+        /* one that began to wait while this read's frames were being handled gets the next read's */
+        if (!w || w->born == c->reads) continue;
         if (w->match && !w->match(msg, w->ctx)) continue;
         ws_waiter_unlink(c, w);
         if (w->timer) loop_timer_cancel(c->loop, w->timer);
@@ -421,13 +431,7 @@ static void ws_process_frames(WsConn *c)
     while (c->state == WS_OPEN && c->inbuf.len >= 2) {
         const uint8_t *b = (const uint8_t *)c->inbuf.data;
         uint8_t b0 = b[0];
-        uint8_t b1 = b[1];
-        if (b1 & 0x80) {
-            /* RFC 6455 §5.1: server frames must not be masked. */
-            ws_close(c);
-            return;
-        }
-        size_t n = b1 & 0x7f;
+        size_t n = b[1] & 0x7f;
         size_t at = 2;
         if (n == 126) {
             if (c->inbuf.len < 4) break;
@@ -469,7 +473,8 @@ static void ws_process_frames(WsConn *c)
                 ws_close(c);
             }
         } else if (op == 1 && c->waits && payload) {
-            cJSON *m = cJSON_ParseWithLength(payload, n);
+            /* as JSON.parse: nothing after the value */
+            cJSON *m = cJSON_ParseWithLengthOpts(payload, n + 1, NULL, 1);
             if (m && cJSON_IsObject(m)) {
                 ws_dispatch_json(c, m);
             }
@@ -538,6 +543,7 @@ static void ws_on_fd_event(Loop *loop, int fd, int events, void *ctx)
     }
 
     if (events & (LOOP_READ | LOOP_ERR)) {
+        c->reads++;
         char chunk[4096];
         for (;;) {
             ssize_t r = recv(c->fd, chunk, sizeof chunk, 0);
@@ -554,6 +560,9 @@ static void ws_on_fd_event(Loop *loop, int fd, int events, void *ctx)
                 return;
             }
             if (c->state == WS_UPGRADING) {
+                /* the upgrade's limit is on quiet, as a socket's timeout is */
+                loop_timer_cancel(c->loop, c->upgrade_timer);
+                c->upgrade_timer = loop_timer_add(c->loop, UPGRADE_TIMEOUT_MS, 0, ws_on_upgrade_timeout, c);
                 const char *sep = find_crlfcrlf(c->inbuf.data, c->inbuf.len);
                 if (!sep) {
                     if (c->inbuf.len > HEADER_MAX_BYTES) {
@@ -762,6 +771,7 @@ struct ReachOp {
     int64_t until_ms;
     WsConn *connecting;
     LoopTimerId retry_timer;
+    struct ReachOp **handle; /* the caller's, cleared before its callback */
     struct ReachOp *next;
 };
 
@@ -798,6 +808,7 @@ static void reach_finish(ReachOp *op, WsConn *c)
 {
     ReachCb cb = op->cb;
     void *ctx = op->ctx;
+    if (op->handle) *op->handle = NULL;
     reach_cleanup(op);
     free(op);
     if (cb) cb(c, ctx);
@@ -815,10 +826,6 @@ static void reach_on_retry_timer(Loop *loop, void *ctx)
     (void)loop;
     ReachOp *op = ctx;
     op->retry_timer = 0;
-    if (!reach_wanted(op)) {
-        reach_finish(op, NULL);
-        return;
-    }
     if (op->so->link && op->so->link->state == WS_OPEN) {
         reach_finish(op, op->so->link);
         return;
@@ -891,17 +898,19 @@ static void reach_attempt(ReachOp *op)
     op->connecting = c;
 }
 
-static ReachOp *reach_start(StremioOrigin *so, StremioOriginWantedFn wanted, void *wanted_ctx,
-                            ReachCb cb, void *ctx)
+/* The connection, opened if it isn't. cb may run before this returns, and may free its caller: *handle is
+ * written first, never after. */
+static void reach_start(StremioOrigin *so, StremioOriginWantedFn wanted, void *wanted_ctx,
+                        ReachCb cb, void *ctx, ReachOp **handle)
 {
     if (so->link && so->link->state == WS_OPEN) {
         if (cb) cb(so->link, ctx);
-        return NULL;
+        return;
     }
     ReachOp *op = calloc(1, sizeof *op);
     if (!op) {
         if (cb) cb(NULL, ctx);
-        return NULL;
+        return;
     }
     op->so = so;
     op->wanted = wanted;
@@ -909,14 +918,11 @@ static ReachOp *reach_start(StremioOrigin *so, StremioOriginWantedFn wanted, voi
     op->cb = cb;
     op->ctx = ctx;
     op->until_ms = clock_now_ms() + reach_timeout_ms();
+    op->handle = handle;
+    if (handle) *handle = op;
     op->next = so->reach_ops;
     so->reach_ops = op;
     reach_attempt(op);
-    /* Verify op wasn't already finished synchronously before returning handle */
-    for (ReachOp *p = so->reach_ops; p; p = p->next) {
-        if (p == op) return op;
-    }
-    return NULL;
 }
 
 /* ------------------------------------------------------------------ hello() helper */
@@ -927,6 +933,7 @@ struct HelloOp {
     StremioOrigin *so;
     WsConn *conn;
     WsWaiter *waiter;
+    /* (nobody else keeps a HelloOp: its answer may come before hello_start returns) */
     HelloCb cb;
     void *ctx;
     struct HelloOp *next;
@@ -977,20 +984,20 @@ static void hello_on_msg(const cJSON *msg, void *ctx)
     if (cb) cb(res, uctx);
 }
 
-static HelloOp *hello_start(StremioOrigin *so, WsConn *c, HelloCb cb, void *ctx)
+static void hello_start(StremioOrigin *so, WsConn *c, HelloCb cb, void *ctx)
 {
     if (!c || c->state != WS_OPEN) {
         if (cb) cb(HELLO_FAILED, ctx);
-        return NULL;
+        return;
     }
     if (c->authed) {
         if (cb) cb(HELLO_OK, ctx);
-        return NULL;
+        return;
     }
     char token[128];
     if (!read_saved_token(token, sizeof token)) {
         if (cb) cb(HELLO_DENIED, ctx);
-        return NULL;
+        return;
     }
 
     cJSON *msg = cJSON_CreateObject();
@@ -1000,13 +1007,13 @@ static HelloOp *hello_start(StremioOrigin *so, WsConn *c, HelloCb cb, void *ctx)
     cJSON_Delete(msg);
     if (rc < 0 || c->state != WS_OPEN) {
         if (cb) cb(HELLO_FAILED, ctx);
-        return NULL;
+        return;
     }
 
     HelloOp *op = calloc(1, sizeof *op);
     if (!op) {
         if (cb) cb(HELLO_FAILED, ctx);
-        return NULL;
+        return;
     }
     op->so = so;
     op->conn = c;
@@ -1018,11 +1025,10 @@ static HelloOp *hello_start(StremioOrigin *so, WsConn *c, HelloCb cb, void *ctx)
         ws_unref(c);
         free(op);
         if (cb) cb(HELLO_FAILED, ctx);
-        return NULL;
+        return;
     }
     op->next = so->hello_ops;
     so->hello_ops = op;
-    return op;
 }
 
 /* ------------------------------------------------------------------ pair() */
@@ -1155,7 +1161,7 @@ void stremio_origin_pair(StremioOrigin *so, StremioOriginPairCb cb, void *ctx)
     op->next = so->pair_ops;
     so->pair_ops = op;
 
-    op->reach = reach_start(so, pair_wanted, op, pair_on_reach, op);
+    reach_start(so, pair_wanted, op, pair_on_reach, op, &op->reach);
 }
 
 /* ------------------------------------------------------------------ code() */
@@ -1164,7 +1170,6 @@ struct CodeOp {
     StremioOrigin *so;
     WsConn *conn;
     WsWaiter *waiter;
-    HelloOp *hello;
     StremioOriginCodeCb cb;
     void *ctx;
     struct CodeOp *next;
@@ -1197,7 +1202,6 @@ static void code_on_hello(int result, void *ctx)
 {
     (void)result;
     CodeOp *op = ctx;
-    op->hello = NULL;
     code_finish(op, 1, NULL);
 }
 
@@ -1222,13 +1226,16 @@ static void code_on_msg(const cJSON *msg, void *ctx)
             so->pairing_gen++;
             cJSON *cfg = config_read();
             if (cfg) {
-                cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioOriginToken");
-                cJSON_AddStringToObject(cfg, "stremioOriginToken", tok);
+                cJSON *value = cJSON_CreateString(tok);
+                if (cJSON_GetObjectItemCaseSensitive(cfg, "stremioOriginToken"))
+                    cJSON_ReplaceItemInObjectCaseSensitive(cfg, "stremioOriginToken", value);
+                else
+                    cJSON_AddItemToObject(cfg, "stremioOriginToken", value);
                 config_write(cfg);
                 cJSON_Delete(cfg);
             }
             log_msg("stremio origin: paired");
-            op->hello = hello_start(so, op->conn, code_on_hello, op);
+            hello_start(so, op->conn, code_on_hello, op);
             return;
         }
         const char *emsg = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(msg, "msg"));
@@ -1296,6 +1303,8 @@ void stremio_origin_code(StremioOrigin *so, const char *digits,
 
 /* ------------------------------------------------------------------ cancel() & forget() */
 
+/* A pair() still reaching the app goes on, and says "cancelled" once it has it (or gives up): it asks for no
+ * code. */
 void stremio_origin_cancel(StremioOrigin *so)
 {
     if (!so) return;
@@ -1304,22 +1313,7 @@ void stremio_origin_cancel(StremioOrigin *so)
     so->asking = 0;
     so->pairing_conn = NULL;
     so->pairing_gen++;
-
-    /* Cancel any active pair() operations right away so they don't keep retrying or wait 800ms. */
-    while (so->pair_ops) {
-        PairOp *op = so->pair_ops;
-        if (op->reach) {
-            ReachOp *rop = op->reach;
-            op->reach = NULL;
-            reach_cleanup(rop);
-            free(rop);
-        }
-        pair_finish(op, "cancelled");
-    }
-
-    if (p && !p->authed) {
-        ws_close(p);
-    }
+    if (p && !p->authed) ws_close(p);
 }
 
 void stremio_origin_forget(StremioOrigin *so, const char *why)
@@ -1362,7 +1356,6 @@ struct PlayOp {
     void *ctx;
 
     ReachOp *reach;
-    HelloOp *hello;
     WsConn *conn;
     WsWaiter *waiter;
     struct PlayOp *next;
@@ -1434,11 +1427,11 @@ static void play_on_state_reply(const cJSON *msg, void *ctx)
         const char *t = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(msg, "t"));
         if (t && strcmp(t, "state") == 0) {
             const char *s = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(msg, "s"));
-            log_msg("stremio origin: play %s %s", vid, s ? s : "");
+            log_msg("stremio origin: play %s %s", vid, s ? s : "undefined");
             played = 1;
         } else {
             const char *em = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(msg, "msg"));
-            log_msg("stremio origin: play %s refused (%s)", vid, em ? em : "");
+            log_msg("stremio origin: play %s refused (%s)", vid, em ? em : "undefined");
         }
     } else {
         log_msg("stremio origin: play %s no answer", vid);
@@ -1449,7 +1442,6 @@ static void play_on_state_reply(const cJSON *msg, void *ctx)
 static void play_on_hello(int result, void *ctx)
 {
     PlayOp *op = ctx;
-    op->hello = NULL;
 
     if (result == HELLO_DENIED) {
         play_finish(op, 0, 1);
@@ -1501,7 +1493,7 @@ static void play_on_reach(WsConn *c, void *ctx)
     }
     op->conn = c;
     ws_ref(c);
-    op->hello = hello_start(op->so, c, play_on_hello, op);
+    hello_start(op->so, c, play_on_hello, op);
 }
 
 static char *dup_or_empty(const char *s)
@@ -1554,7 +1546,7 @@ void stremio_origin_play(StremioOrigin *so, const StremioOriginItem *item, int f
     op->next = so->play_ops;
     so->play_ops = op;
 
-    op->reach = reach_start(so, wanted, wanted_ctx, play_on_reach, op);
+    reach_start(so, wanted, wanted_ctx, play_on_reach, op, &op->reach);
 }
 
 /* ------------------------------------------------------------------ link() & takesLinks() */
@@ -1572,16 +1564,17 @@ int stremio_origin_link(const char *type, const char *id, const char *video_id,
 
     if (strchr(t, '/') || strchr(id, '/') || (vid && strchr(vid, '/'))) return -1;
 
-    char buf[LINK_MAX_LEN + 16];
-    int n;
-    if (vid) {
-        n = snprintf(buf, sizeof buf, "stremio:///detail/%s/%s/%s", t, id, vid);
-    } else {
-        n = snprintf(buf, sizeof buf, "stremio:///detail/%s/%s", t, id);
+    int n = vid ? snprintf(out, cap, "stremio:///detail/%s/%s/%s", t, id, vid)
+                : snprintf(out, cap, "stremio:///detail/%s/%s", t, id);
+    /* shorter than 400 as JavaScript counts a length: in UTF-16 units */
+    size_t units = 0;
+    for (const unsigned char *p = (const unsigned char *)out; *p; p++) {
+        if ((*p & 0xC0) != 0x80) units += *p >= 0xF0 ? 2 : 1;
     }
-    if (n < 0 || n >= LINK_MAX_LEN || (size_t)n >= cap) return -1;
-
-    memcpy(out, buf, (size_t)n + 1);
+    if (n < 0 || (size_t)n >= cap || units >= LINK_MAX_LEN) {
+        out[0] = '\0';
+        return -1;
+    }
     return 0;
 }
 
@@ -1615,7 +1608,7 @@ static int version_on_disk(const char *folder, char *out, size_t cap)
 
     char *raw = read_file_all(path, 65536, NULL);
     if (!raw) return 0;
-    cJSON *j = cJSON_Parse(raw);
+    cJSON *j = cJSON_ParseWithOpts(raw, NULL, 1); /* as JSON.parse: nothing after it */
     free(raw);
     if (!j || !cJSON_IsObject(j)) {
         cJSON_Delete(j);
@@ -1648,11 +1641,12 @@ static int version_takes_links(const char *ver)
     return (major > 1 || (major == 1 && minor >= 2)) ? 1 : 0;
 }
 
+/* A Luna reply can come before luna_call returns, and end the op: it's held till the call is back. */
 struct TakesLinksOp {
     StremioOrigin *so;
     LunaCallId luna_id;
-    int in_call;
-    int *alive_ptr;
+    int hold;
+    int done;
     StremioOriginBoolCb cb;
     void *ctx;
     struct TakesLinksOp *next;
@@ -1673,9 +1667,7 @@ static void takes_unlink(TakesLinksOp *op)
 static void takes_on_app_info(const cJSON *payload, void *ctx)
 {
     TakesLinksOp *op = ctx;
-    op->in_call = 0;
     op->luna_id = 0;
-    if (op->alive_ptr) *op->alive_ptr = 0;
     takes_unlink(op);
 
     int ok = 1;
@@ -1695,7 +1687,8 @@ static void takes_on_app_info(const cJSON *payload, void *ctx)
 
     StremioOriginBoolCb cb = op->cb;
     void *uctx = op->ctx;
-    free(op);
+    op->done = 1;
+    if (!op->hold) free(op);
     if (cb) cb(ok, uctx);
 }
 
@@ -1716,19 +1709,14 @@ void stremio_origin_takes_links(StremioOrigin *so, StremioOriginBoolCb cb, void 
     op->next = so->takes_ops;
     so->takes_ops = op;
 
-    int alive = 1;
-    op->alive_ptr = &alive;
-    op->in_call = 1;
+    op->hold = 1;
     LunaCallId id = luna_call(APPMGR "/getAppInfo",
                               "{\"id\":\"" STREMIO_ORIGIN_APP "\"}", 0,
                               takes_on_app_info, op);
-    if (alive) {
-        op->alive_ptr = NULL;
-        if (op->in_call) {
-            op->luna_id = id;
-            op->in_call = 0;
-        }
-    }
+    op->hold = 0;
+    if (op->done) free(op);
+    else if (!id) takes_on_app_info(NULL, op); /* (it couldn't be asked) */
+    else op->luna_id = id;
 }
 
 /* ------------------------------------------------------------------ closed() */
@@ -1739,13 +1727,14 @@ struct ClosedOp {
     void *wanted_ctx;
     StremioOriginBoolCb cb;
     void *ctx;
-    int phase; /* 0 = initial running, 1 = closeByAppId, 2 = poll running */
     int64_t until_ms;
     int64_t close_limit_ms;
     LunaCallId luna_id;
     LoopTimerId timer;
-    int in_call;
-    int *alive_ptr;
+    unsigned calls;  /* which Luna call is the latest */
+    int waiting;     /* for its reply */
+    int hold;        /* calls not back yet: the op stays till they are */
+    int done;
     struct ClosedOp *next;
 };
 
@@ -1768,7 +1757,6 @@ static int closed_is_wanted(const ClosedOp *op)
 
 static void closed_finish(ClosedOp *op, int ok)
 {
-    if (op->alive_ptr) *op->alive_ptr = 0;
     closed_unlink(op);
     if (op->timer) {
         loop_timer_cancel(op->so->loop, op->timer);
@@ -1780,7 +1768,8 @@ static void closed_finish(ClosedOp *op, int ok)
     }
     StremioOriginBoolCb cb = op->cb;
     void *uctx = op->ctx;
-    free(op);
+    op->done = 1;
+    if (!op->hold) free(op);
     if (cb) cb(ok, uctx);
 }
 
@@ -1801,17 +1790,15 @@ static int payload_has_origin_running(const cJSON *payload)
 
 static void closed_do_call(ClosedOp *op, const char *uri, const char *params, LunaCallCb cb)
 {
-    int alive = 1;
-    op->alive_ptr = &alive;
-    op->in_call = 1;
+    op->hold++;
+    unsigned call = ++op->calls;
+    op->waiting = 1;
     LunaCallId id = luna_call(uri, params, 0, cb, op);
-    if (alive) {
-        op->alive_ptr = NULL;
-        if (op->in_call) {
-            op->luna_id = id;
-            op->in_call = 0;
-        }
+    if (!op->done && op->calls == call && op->waiting) {
+        if (id) op->luna_id = id;
+        else cb(NULL, op); /* (it couldn't be made: as a failed answer) */
     }
+    if (--op->hold == 0 && op->done) free(op);
 }
 
 static void closed_on_poll_running(const cJSON *payload, void *ctx);
@@ -1831,7 +1818,7 @@ static void closed_on_poll_timer(Loop *loop, void *ctx)
 static void closed_on_poll_running(const cJSON *payload, void *ctx)
 {
     ClosedOp *op = ctx;
-    op->in_call = 0;
+    op->waiting = 0;
     op->luna_id = 0;
 
     if (!payload_has_origin_running(payload)) {
@@ -1856,10 +1843,9 @@ static void closed_on_close_reply(const cJSON *payload, void *ctx)
 {
     (void)payload;
     ClosedOp *op = ctx;
-    op->in_call = 0;
+    op->waiting = 0;
     op->luna_id = 0;
 
-    op->phase = 2;
     op->close_limit_ms = close_timeout_ms();
     op->until_ms = clock_now_ms() + op->close_limit_ms;
 
@@ -1873,7 +1859,7 @@ static void closed_on_close_reply(const cJSON *payload, void *ctx)
 static void closed_on_initial_running(const cJSON *payload, void *ctx)
 {
     ClosedOp *op = ctx;
-    op->in_call = 0;
+    op->waiting = 0;
     op->luna_id = 0;
 
     if (!payload_has_origin_running(payload)) {
@@ -1881,7 +1867,6 @@ static void closed_on_initial_running(const cJSON *payload, void *ctx)
         return;
     }
     log_msg("stremio origin: closing it, to open it with the title (it reads one only as it starts)");
-    op->phase = 1;
     closed_do_call(op, APPMGR "/closeByAppId",
                    "{\"id\":\"" STREMIO_ORIGIN_APP "\"}",
                    closed_on_close_reply);
@@ -1904,7 +1889,6 @@ void stremio_origin_closed(StremioOrigin *so, StremioOriginWantedFn wanted, void
     op->wanted_ctx = wanted_ctx;
     op->cb = cb;
     op->ctx = ctx;
-    op->phase = 0;
     op->next = so->closed_ops;
     so->closed_ops = op;
 

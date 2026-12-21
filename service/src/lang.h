@@ -1,4 +1,4 @@
-/* Home+ native service: localization (service/lang.js parity).
+/* Home+ native service: localization (service/lang.js).
  * Every user-facing text is looked up by its English key: tr("..."), tn("..."), problem("...", ...).
  * tools/locales.mjs extracts those three identifiers from service/src C sources. */
 #ifndef HOMEPLUS_SVC_LANG_H
@@ -14,7 +14,7 @@
 
 typedef struct {
     char tag[16];
-    char name[64];
+    char name[256]; /* (a longer one gives way to the tag: nothing is cut to fit) */
     char status[16]; /* "checked" or "draft" */
     char tmdb[16];   /* e.g. "de-DE" or "en-US" */
 } LangInfo;
@@ -60,7 +60,7 @@ int lang_read_meta(const char *path, LangInfo *out);
 int lang_list(const char *locales_dir, LangInfo **out_list, int *out_count);
 void lang_reset_list_cache(void);
 
-/* TV menu language matching & draft offering (service/lang.js parity). */
+/* TV menu language matching & draft offering (service/lang.js). */
 const LangInfo *lang_for_tv(const char *tv, const LangInfo *list, int count);
 /* Returns tag string inside list or "en". */
 const char *lang_choose(const char *picked, const char *tv, const LangInfo *list, int count);

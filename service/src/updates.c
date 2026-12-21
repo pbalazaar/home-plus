@@ -1,8 +1,9 @@
 /* Home+ native service: Homebrew Channel release checks & update notices
- * (service/update-release.js + service/updates.js parity). */
+ * (service/update-release.js and service/updates.js). */
 #include "updates.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,15 +58,22 @@ void updates_plain(const char *src, char *out, size_t cap, size_t limit)
 {
     if (!out || cap == 0) return;
     if (limit == 0) limit = 4000;
-    size_t max_w = cap - 1;
-    if (limit < max_w) max_w = limit;
-    size_t w = 0;
-    if (src) {
-        for (const unsigned char *p = (const unsigned char *)src; *p && w < max_w; p++) {
-            unsigned char c = *p;
-            if ((c <= 0x08) || (c >= 0x0b && c <= 0x1f) || c == 0x7f) continue;
-            out[w++] = (char)c;
+    size_t w = 0, units = 0;
+    /* the limit is JavaScript's, in UTF-16 units; a character is taken whole */
+    const unsigned char *p = (const unsigned char *)(src ? src : "");
+    while (*p) {
+        unsigned char c = *p;
+        if ((c <= 0x08) || (c >= 0x0b && c <= 0x1f) || c == 0x7f) {
+            p++;
+            continue;
         }
+        size_t len = 1;
+        while ((p[len] & 0xC0) == 0x80) len++;
+        units += c >= 0xF0 ? 2 : 1;
+        if (units > limit || w + len >= cap) break;
+        memcpy(out + w, p, len);
+        w += len;
+        p += len;
     }
     out[w] = '\0';
 }
@@ -93,7 +101,6 @@ int updates_fetch_release_sync(const char *url_override, WorkTask *task,
     req.timeout_ms = UPDATES_FETCH_TIMEOUT;
     req.deadline_ms = UPDATES_FETCH_TIMEOUT;
     req.max_body_bytes = UPDATES_MAX_BODY;
-    req.max_redirects = 0;
 
     HttpClientResp resp;
     memset(&resp, 0, sizeof resp);
@@ -114,7 +121,8 @@ int updates_fetch_release_sync(const char *url_override, WorkTask *task,
         return -1;
     }
 
-    cJSON *entry = resp.body ? cJSON_ParseWithLength(resp.body, resp.body_len) : NULL;
+    /* as JSON.parse: nothing after the value */
+    cJSON *entry = resp.body ? cJSON_ParseWithLengthOpts(resp.body, resp.body_len + 1, NULL, 1) : NULL;
     http_client_resp_free(&resp);
     if (!cJSON_IsObject(entry)) {
         cJSON_Delete(entry);
@@ -221,23 +229,35 @@ static int64_t prefs_next_check(const cJSON *cfg)
     return cJSON_IsNumber(n) ? (int64_t)n->valuedouble : 0;
 }
 
-static void merge_save_updates(Updates *u, const cJSON *patch)
+/* -1 when it couldn't be written (errno says why, if anything does) */
+static int merge_save_updates(Updates *u, const cJSON *patch)
 {
     cJSON *cfg = do_read_config(u);
-    if (!cfg) return;
+    if (!cfg) return -1;
     cJSON *cur = cJSON_GetObjectItemCaseSensitive(cfg, "updates");
     if (!cJSON_IsObject(cur)) {
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "updates");
         cur = cJSON_AddObjectToObject(cfg, "updates");
     }
+    int rc = -1;
     if (cur) {
         for (const cJSON *item = patch->child; item; item = item->next) {
-            cJSON_DeleteItemFromObjectCaseSensitive(cur, item->string);
-            cJSON_AddItemToObject(cur, item->string, cJSON_Duplicate(item, 1));
+            cJSON *value = cJSON_Duplicate(item, 1);
+            if (cJSON_GetObjectItemCaseSensitive(cur, item->string))
+                cJSON_ReplaceItemInObjectCaseSensitive(cur, item->string, value);
+            else
+                cJSON_AddItemToObject(cur, item->string, value);
         }
-        (void)do_write_config(u, cfg);
+        errno = 0;
+        rc = do_write_config(u, cfg);
     }
     cJSON_Delete(cfg);
+    return rc < 0 ? -1 : 0;
+}
+
+static LangProblem *write_problem(void)
+{
+    return problem_raw(errno ? strerror(errno) : "write failed");
 }
 
 static void show_candidate(Updates *u, const char *ver)
@@ -293,13 +313,19 @@ static void on_fetch_complete(int ok, const char *id, const char *version,
         err = norm_err;
     }
 
+    int cmp = 0;
+    if (ok && updates_compare_versions(version, u->current_version, &cmp) != 0) {
+        ok = 0;
+        problem_free(err);
+        err = problem_raw(tn("Invalid stable version"));
+    }
+
     if (ok) {
         problem_free(err);
+        err = NULL;
         problem_free(u->failed);
         u->failed = NULL;
 
-        int cmp = 0;
-        updates_compare_versions(version, u->current_version, &cmp);
         if (cmp <= 0) {
             u->has_candidate = 0;
             u->candidate_version[0] = '\0';
@@ -322,10 +348,14 @@ static void on_fetch_complete(int ok, const char *id, const char *version,
                 cJSON_AddStringToObject(cached, "id", NATIVE_ID);
                 cJSON_AddStringToObject(cached, "version", version);
             }
-            merge_save_updates(u, patch);
+            if (merge_save_updates(u, patch) != 0) {
+                ok = 0; /* (a check that can't be kept has failed) */
+                err = write_problem();
+            }
             cJSON_Delete(patch);
         }
-    } else {
+    }
+    if (!ok) {
         u->has_candidate = 0;
         u->candidate_version[0] = '\0';
         problem_free(u->failed);
@@ -536,7 +566,7 @@ cJSON *updates_state_json(Updates *u)
         ? lang_fmt_dup(tr("Home+ %s is in the Homebrew Channel."), u->upstream_version)
         : strdup("");
 
-    char msg_plain[4096];
+    char msg_plain[12004]; /* (4000 UTF-16 units) */
     if (u->failed) {
         char *shown = lang_shown(u->failed);
         updates_plain(shown ? shown : "", msg_plain, sizeof msg_plain, 4000);
@@ -584,7 +614,7 @@ cJSON *updates_act(Updates *u, const cJSON *body, LangProblem **out_err)
     if (!u) return NULL;
     maybe_log_preview_action(body);
 
-    if (!cJSON_IsObject(body)) {
+    if (!cJSON_IsObject(body) && !cJSON_IsArray(body)) { /* (an array has no action: unknown) */
         if (out_err) *out_err = problem_raw("Invalid update action");
         return NULL;
     }
@@ -601,17 +631,16 @@ cJSON *updates_act(Updates *u, const cJSON *body, LangProblem **out_err)
             return NULL;
         }
         int enabled = cJSON_IsTrue(en);
-        cJSON *cfg = do_read_config(u);
-        int64_t prev_next = prefs_next_check(cfg);
-        cJSON_Delete(cfg);
-
         cJSON *patch = cJSON_CreateObject();
         if (patch) {
             cJSON_AddBoolToObject(patch, "automatic", enabled);
             if (enabled) cJSON_AddNumberToObject(patch, "nextCheck", 0);
-            else if (prev_next > 0) cJSON_AddNumberToObject(patch, "nextCheck", (double)prev_next);
-            merge_save_updates(u, patch);
+            int saved = merge_save_updates(u, patch);
             cJSON_Delete(patch);
+            if (saved != 0) {
+                if (out_err) *out_err = write_problem();
+                return NULL;
+            }
         }
         return updates_state_json(u);
     }
@@ -639,8 +668,12 @@ cJSON *updates_act(Updates *u, const cJSON *body, LangProblem **out_err)
             cJSON *patch = cJSON_CreateObject();
             if (patch) {
                 cJSON_AddStringToObject(patch, "ignoredVersion", ver->valuestring);
-                merge_save_updates(u, patch);
+                int saved = merge_save_updates(u, patch);
                 cJSON_Delete(patch);
+                if (saved != 0) {
+                    if (out_err) *out_err = write_problem();
+                    return NULL;
+                }
             }
         }
         return updates_state_json(u);

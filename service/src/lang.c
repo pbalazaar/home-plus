@@ -1,4 +1,4 @@
-/* Home+ native service: localization (service/lang.js parity). See lang.h. */
+/* Home+ native service: localization (service/lang.js). See lang.h. */
 #include "lang.h"
 #include "util.h"
 
@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 #define SPEC_LEN 12
@@ -118,6 +119,8 @@ static int tmdb_ok(const char *s)
 typedef struct {
     const char *english;
     const char *text;
+    const cJSON *item;
+    int order; /* its place in the file: of a key written twice the last counts, as in JSON.parse */
 } Entry;
 
 static cJSON *active_tree;
@@ -129,6 +132,12 @@ static char active_tmdb[16] = "en-US";
 static int by_english(const void *a, const void *b)
 {
     return strcmp(((const Entry *)a)->english, ((const Entry *)b)->english);
+}
+
+static int by_english_then_order(const void *a, const void *b)
+{
+    int c = by_english(a, b);
+    return c ? c : ((const Entry *)a)->order - ((const Entry *)b)->order;
 }
 
 void lang_clear(void)
@@ -161,9 +170,11 @@ static cJSON *parse_locale_file(const char *path, LangInfo *meta)
     struct stat st;
     if (stat(path, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size > LANG_MAX_FILE) return NULL;
 
-    char *raw = read_file_all(path, LANG_MAX_FILE, NULL);
+    size_t len = 0;
+    char *raw = read_file_all(path, LANG_MAX_FILE, &len);
     if (!raw) return NULL;
-    cJSON *root = cJSON_Parse(raw);
+    /* a whole JSON value and nothing else: no byte order mark before it, nothing after it */
+    cJSON *root = strncmp(raw, "\xEF\xBB\xBF", 3) ? cJSON_ParseWithLengthOpts(raw, len + 1, NULL, 1) : NULL;
     free(raw);
     if (!root || !cJSON_IsObject(root)) {
         cJSON_Delete(root);
@@ -179,8 +190,8 @@ static cJSON *parse_locale_file(const char *path, LangInfo *meta)
         memset(meta, 0, sizeof *meta);
         snprintf(meta->tag, sizeof meta->tag, "%s", t);
         cJSON *name = cJSON_GetObjectItemCaseSensitive(root, "name");
-        snprintf(meta->name, sizeof meta->name, "%s",
-                 (cJSON_IsString(name) && name->valuestring[0]) ? name->valuestring : t);
+        int named = cJSON_IsString(name) && name->valuestring[0] && strlen(name->valuestring) < sizeof meta->name;
+        snprintf(meta->name, sizeof meta->name, "%s", named ? name->valuestring : t);
         cJSON *status = cJSON_GetObjectItemCaseSensitive(root, "status");
         snprintf(meta->status, sizeof meta->status, "%s",
                  (cJSON_IsString(status) && !strcmp(status->valuestring, "checked")) ? "checked" : "draft");
@@ -221,16 +232,26 @@ int lang_use(const char *wanted, const char *locales_dir)
         cJSON_Delete(root);
         return 0;
     }
+    int n_entries = 0;
+    for (cJSON *c = strings->child; c && n_entries < total; c = c->next) {
+        if (!c->string) continue;
+        tbl[n_entries].english = c->string;
+        tbl[n_entries].item = c;
+        tbl[n_entries].order = n_entries;
+        n_entries++;
+    }
+    qsort(tbl, (size_t)n_entries, sizeof *tbl, by_english_then_order);
     int kept = 0;
-    for (cJSON *c = strings->child; c; c = c->next) {
-        if (!c->string || !c->string[0] || !cJSON_IsString(c)) continue;
+    for (int i = 0; i < n_entries; i++) {
+        const cJSON *c = tbl[i].item;
+        if (i + 1 < n_entries && !strcmp(tbl[i].english, tbl[i + 1].english)) continue;
+        if (!c->string[0] || !cJSON_IsString(c)) continue;
         if (!c->valuestring[0] || strlen(c->valuestring) > LANG_MAX_TEXT) continue;
         if (!lang_same_format(c->string, c->valuestring)) continue;
         tbl[kept].english = c->string;
         tbl[kept].text = c->valuestring;
         kept++;
     }
-    qsort(tbl, (size_t)kept, sizeof *tbl, by_english);
 
     active_tree = root;
     active_table = tbl;
@@ -243,7 +264,7 @@ int lang_use(const char *wanted, const char *locales_dir)
 const char *tr(const char *english)
 {
     if (!english || !active_count) return english;
-    Entry key = { english, NULL };
+    Entry key = { .english = english };
     Entry *e = bsearch(&key, active_table, (size_t)active_count, sizeof *active_table, by_english);
     return e ? e->text : english;
 }
@@ -372,6 +393,14 @@ LangProblem *problem(const char *english, ...)
     } else {
         p->message = strdup(english);
     }
+    /* with nothing to fill in, the text shown is the message's: looked up as that, "%%" written as "%" */
+    if (p->nargs == 0 && p->message) {
+        char *unfilled = strdup(p->message);
+        if (unfilled) {
+            free(p->english);
+            p->english = unfilled;
+        }
+    }
     return p;
 }
 
@@ -432,11 +461,14 @@ void lang_reset_list_cache(void)
     list_cache_n = list_cache_cap = 0;
 }
 
-/* Fold Latin-1 Supplement (U+00C0..U+00FF) & Latin Extended-A (U+0100..U+017F) to base ASCII
- * lowercase (equivalent to JS NFD + strip combining marks + toLowerCase for European names). */
-static uint32_t fold_latin(uint32_t cp)
+/* A name's letters as they're compared: Latin ones without their marks, all in lower case (as the names of
+ * languages Home+ has would be after NFD, with the combining marks taken out, lowercased). */
+static uint32_t fold(uint32_t cp)
 {
     if (cp >= 'A' && cp <= 'Z') return cp + 32;
+    if (cp >= 0x391 && cp <= 0x3AB && cp != 0x3A2) return cp + 32; /* Greek capitals */
+    if (cp >= 0x410 && cp <= 0x42F) return cp + 32;                /* Cyrillic capitals */
+    if (cp >= 0x400 && cp <= 0x40F) return cp + 80;
     /* Latin-1 Supplement U+00C0..U+00FF */
     static const char L1[64] = {
         'a','a','a','a','a','a','a','c','e','e','e','e','i','i','i','i', /* C0..CF */
@@ -491,21 +523,26 @@ static uint32_t utf8_next(const unsigned char **pp)
     return c;
 }
 
+/* the next letter of a name as compared, 0 at its end */
+static uint32_t next_folded(const unsigned char **p)
+{
+    while (**p) {
+        uint32_t c = utf8_next(p);
+        if (c >= 0x0300 && c <= 0x036F) continue; /* a combining mark, for a name written decomposed */
+        return fold(c);
+    }
+    return 0;
+}
+
 static int cmp_folded(const char *a, const char *b)
 {
     const unsigned char *pa = (const unsigned char *)a;
     const unsigned char *pb = (const unsigned char *)b;
-    while (*pa && *pb) {
-        uint32_t ca = fold_latin(utf8_next(&pa));
-        uint32_t cb = fold_latin(utf8_next(&pb));
-        /* Skip combining diacritics U+0300..U+036F if already decomposed */
-        while (ca >= 0x0300 && ca <= 0x036F && *pa) ca = fold_latin(utf8_next(&pa));
-        while (cb >= 0x0300 && cb <= 0x036F && *pb) cb = fold_latin(utf8_next(&pb));
+    for (;;) {
+        uint32_t ca = next_folded(&pa), cb = next_folded(&pb);
         if (ca != cb) return ca < cb ? -1 : 1;
+        if (!ca) return 0;
     }
-    if (*pa) return 1;
-    if (*pb) return -1;
-    return 0;
 }
 
 static int cmp_lang_info(const void *a, const void *b)
@@ -630,15 +667,6 @@ int lang_list(const char *locales_dir, LangInfo **out_list, int *out_count)
 
 /* ------------------------------------------------------------------ TV language matching */
 
-static int str_eq_ci(const char *a, const char *b)
-{
-    while (*a && *b) {
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
-        a++; b++;
-    }
-    return *a == '\0' && *b == '\0';
-}
-
 const LangInfo *lang_for_tv(const char *tv, const LangInfo *list, int count)
 {
     if (!tv || !*tv || !list || count <= 0) return NULL;
@@ -667,7 +695,7 @@ const LangInfo *lang_for_tv(const char *tv, const LangInfo *list, int count)
     }
 
     for (int i = 0; i < count; i++) {
-        if (str_eq_ci(list[i].tag, joined)) return &list[i];
+        if (!strcasecmp(list[i].tag, joined)) return &list[i];
     }
 
     if (!strcmp(parts[0], "zh")) {
@@ -680,7 +708,7 @@ const LangInfo *lang_for_tv(const char *tv, const LangInfo *list, int count)
         }
         const char *want = (has_hant || (!has_hans && has_trad_reg)) ? "zh-hant" : "zh-hans";
         for (int i = 0; i < count; i++) {
-            if (str_eq_ci(list[i].tag, want)) return &list[i];
+            if (!strcasecmp(list[i].tag, want)) return &list[i];
         }
         return NULL;
     }
@@ -831,14 +859,6 @@ static char *first_argument(const char *src, size_t len, size_t from)
     return sb_take(&out);
 }
 
-static int hex_digit(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 static void sb_append_utf8(StrBuf *sb, uint32_t cp)
 {
     if (cp < 0x80) {
@@ -846,8 +866,13 @@ static void sb_append_utf8(StrBuf *sb, uint32_t cp)
     } else if (cp < 0x800) {
         sb_putc(sb, (char)(0xC0 | (cp >> 6)));
         sb_putc(sb, (char)(0x80 | (cp & 0x3F)));
-    } else {
+    } else if (cp < 0x10000) {
         sb_putc(sb, (char)(0xE0 | (cp >> 12)));
+        sb_putc(sb, (char)(0x80 | ((cp >> 6) & 0x3F)));
+        sb_putc(sb, (char)(0x80 | (cp & 0x3F)));
+    } else {
+        sb_putc(sb, (char)(0xF0 | (cp >> 18)));
+        sb_putc(sb, (char)(0x80 | ((cp >> 12) & 0x3F)));
         sb_putc(sb, (char)(0x80 | ((cp >> 6) & 0x3F)));
         sb_putc(sb, (char)(0x80 | (cp & 0x3F)));
     }
@@ -864,8 +889,18 @@ static void decode_js_literal(const char *s, size_t len, StrBuf *out)
                     h2 = hex_digit(s[i + 3]), h3 = hex_digit(s[i + 4]);
                 if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
                     uint32_t cp = (uint32_t)((h0 << 12) | (h1 << 8) | (h2 << 4) | h3);
-                    sb_append_utf8(out, cp);
                     i += 4;
+                    /* a pair of surrogates is one character */
+                    if (cp >= 0xD800 && cp < 0xDC00 && i + 6 < len && s[i + 1] == '\\' && s[i + 2] == 'u') {
+                        uint32_t low = 0;
+                        int k = 0;
+                        for (; k < 4 && hex_digit(s[i + 3 + k]) >= 0; k++) low = low << 4 | (uint32_t)hex_digit(s[i + 3 + k]);
+                        if (k == 4 && low >= 0xDC00 && low < 0xE000) {
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                            i += 6;
+                        }
+                    }
+                    sb_append_utf8(out, cp);
                     continue;
                 }
             } else if (e == 'x' && i + 2 < len) {
@@ -1083,12 +1118,12 @@ void lang_free_texts(char **texts, int count)
 
 cJSON *lang_words_json(const char *const *texts, int count)
 {
-    if (!active_count) return NULL;
+    if (!active_tree) return NULL; /* English: none; a language with none of these still gives an object */
     cJSON *obj = cJSON_CreateObject();
     if (!obj) return NULL;
     for (int i = 0; i < count; i++) {
         if (!texts[i]) continue;
-        Entry key = { texts[i], NULL };
+        Entry key = { .english = texts[i] };
         Entry *e = bsearch(&key, active_table, (size_t)active_count, sizeof *active_table, by_english);
         if (e) cJSON_AddStringToObject(obj, texts[i], e->text);
     }

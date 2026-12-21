@@ -77,24 +77,11 @@ struct Trakt {
 
 /* ------------------------------------------------------------------ helpers */
 
-static void strip_trailing_slash(const char *src, char *out, size_t cap)
-{
-    if (!out || cap == 0) return;
-    snprintf(out, cap, "%s", src ? src : "");
-    size_t n = strlen(out);
-    while (n > 0 && out[n - 1] == '/') out[--n] = '\0';
-}
-
 static void trakt_api_url(const char *path, char *out, size_t cap)
 {
     char base[512];
-    strip_trailing_slash(env_str("HOMEPLUS_TRAKT_API", DEFAULT_TRAKT_API), base, sizeof base);
+    env_base("HOMEPLUS_TRAKT_API", DEFAULT_TRAKT_API, base, sizeof base);
     snprintf(out, cap, "%s%s", base, path ? path : "");
-}
-
-static void metahub_base(char *out, size_t cap)
-{
-    strip_trailing_slash(env_str("HOMEPLUS_METAHUB", DEFAULT_METAHUB), out, cap);
 }
 
 static void trim_copy(const char *src, char *out, size_t cap)
@@ -560,7 +547,7 @@ cJSON *trakt_to_item(const cJSON *p)
     }
 
     char meta[512];
-    metahub_base(meta, sizeof meta);
+    env_base("HOMEPLUS_METAHUB", DEFAULT_METAHUB, meta, sizeof meta);
 
     char bg[640] = "", thumb[640] = "", logo[640] = "", deep[512] = "";
     if (imdb[0]) {

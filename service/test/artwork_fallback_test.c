@@ -1,4 +1,4 @@
-/* Unit tests for service/src/artwork_fallback.c (100% parity with test/artwork-fallback.test.js) */
+/* service/src/artwork_fallback.c: test/artwork-fallback.test.js, and what JavaScript did by itself */
 #include "artwork_fallback.h"
 #include "http_client.h"
 #include "http_server.h"
@@ -41,6 +41,7 @@ typedef struct {
     int cinemeta_down;
     int total_hits;
     int tvmaze_search_hits;
+    char last_search[256]; /* the query of the last TVmaze search, as sent */
 } MockState;
 
 static void mock_handler(HttpReq *req, void *ctx)
@@ -51,6 +52,7 @@ static void mock_handler(HttpReq *req, void *ctx)
 
     if (strcmp(path, "/tvmaze/search/shows") == 0) {
         st->tvmaze_search_hits++;
+        snprintf(st->last_search, sizeof st->last_search, "%s", http_req_query(req));
         if (st->tvmaze_down) {
             http_reply_json_str(req, 500, "{}");
             return;
@@ -84,10 +86,30 @@ static void mock_handler(HttpReq *req, void *ctx)
                 "\"premiered\":\"2020-01-01\",\"network\":{\"name\":\"A\"}}},"
                 "{\"show\":{\"id\":8,\"name\":\"Ambiguous\",\"weight\":80,"
                 "\"premiered\":\"2024-01-01\",\"network\":{\"name\":\"B\"}}}]");
+        } else if (q && strcmp(q, "Held Images") == 0) {
+            http_reply_json_str(req, 200,
+                "[{\"show\":{\"id\":9,\"name\":\"Held Images\",\"weight\":90,"
+                "\"externals\":{\"imdb\":\"tt1234567\"}}}]");
+        } else if (q && strcmp(q, "1923") == 0) {
+            http_reply_json_str(req, 200,
+                "[{\"show\":{\"id\":\"ten\",\"name\":1923,\"weight\":\"90\"}}]");
         } else {
             http_reply_json_str(req, 200, "[]");
         }
         free(q);
+        return;
+    }
+
+    if (strcmp(path, "/tvmaze/shows/9/images") == 0) {
+        http_req_hold(req, NULL, NULL); /* (never answered: the request times out) */
+        return;
+    }
+    if (strcmp(path, "/tvmaze/shows/ten/images") == 0) {
+        http_reply_json_str(req, 200,
+            "[{\"type\":\"background\",\"resolutions\":{\"original\":"
+            "{\"url\":\"https://static.tvmaze.com/wide.jpg\",\"width\":\"3840\",\"height\":\"2160\"}}},"
+            "{\"type\":\"background\",\"main\":{},\"resolutions\":{\"original\":"
+            "{\"url\":\"https://static.tvmaze.com/chosen.jpg\",\"width\":\"1920\",\"height\":\"1080\"}}}]");
         return;
     }
 
@@ -130,6 +152,11 @@ static void mock_handler(HttpReq *req, void *ctx)
                 if (n >= sizeof query) n = sizeof query - 1;
                 memcpy(query, q, n);
                 query[n] = '\0';
+                if (is_movie && strcmp(query, "Held Images") == 0) {
+                    http_reply_json_str(req, 200,
+                        "{\"metas\":[{\"id\":\"tt7654321\",\"name\":\"Held Images\",\"releaseInfo\":2021}]}");
+                    return;
+                }
                 if (is_movie && strcmp(query, "Glass Onion") == 0) {
                     http_reply_json_str(req, 200,
                         "{\"metas\":[{\"id\":\"tt11564570\",\"name\":\"Glass Onion\",\"releaseInfo\":\"2022\"}]}");
@@ -269,6 +296,31 @@ int main(void)
         CHECK(st.tvmaze_search_hits == before + 4, "LRU entry evicted and re-fetched");
         artwork_fallback_free(fb);
         unsetenv("HOMEPLUS_ARTWORK_CACHE_MAX");
+    }
+
+    /* Test 5: JavaScript's white space, lowercasing, encodeURIComponent() and numbers as text */
+    {
+        ArtworkFallback *fb = artwork_fallback_new(loop, work);
+        SAME(find_sync(loop, fb, "\xC2\xA0Stranger Things\xE3\x80\x80", "Netflix\xEF\xBB\xBF", 0, &r),
+             "https://static.tvmaze.com/bg-main.jpg", "no-break and wide spaces trimmed");
+        SAME(find_sync(loop, fb, "What's Up! (*)", "Netflix", 0, &r), "", "nothing found");
+        SAME(st.last_search, "q=What%27s%20Up!%20(*)", "as an address has it");
+        /* "İ" is an "i" once lowered: the same title as this one, which is cached */
+        SAME(find_sync(loop, fb, "\xC4\xB0" "ce", "Netflix", 0, &r), "", "nothing for it");
+        int hits = st.total_hits;
+        SAME(find_sync(loop, fb, "ice", "Netflix", 0, &r), "", "the same key");
+        CHECK(st.total_hits == hits, "asked once for both");
+        SAME(find_sync(loop, fb, "1923", "Netflix", 0, &r),
+             "https://static.tvmaze.com/chosen.jpg", "numbers as text, an object for main");
+        artwork_fallback_free(fb);
+    }
+
+    /* Test 6: the series' pictures can't be had: its films are looked for */
+    {
+        ArtworkFallback *fb = artwork_fallback_new(loop, work);
+        SAME(find_sync(loop, fb, "Held Images", "Netflix", 0, &r),
+             "https://images.metahub.space/background/large/tt7654321/img", "Cinemeta after all");
+        artwork_fallback_free(fb);
     }
 
     http_server_stop(srv);

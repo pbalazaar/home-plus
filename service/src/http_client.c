@@ -31,7 +31,6 @@
 #define DEFAULT_MAX_BODY      (4 * 1024 * 1024)
 #define MAX_RESP_HEADER_BYTES 65536
 #define MAX_RESP_HEADERS      128
-#define MAX_URL_LEN           4096
 
 /* ------------------------------------------------------------------ global TLS context */
 
@@ -142,33 +141,6 @@ static int is_ip_literal(const char *host)
     return inet_pton(AF_INET, host, &a4) == 1 || inet_pton(AF_INET6, host, &a6) == 1;
 }
 
-static void format_host_port(const ParsedUrl *u, char *out, size_t cap)
-{
-    int def = (strcmp(u->scheme, "https") == 0 || strcmp(u->scheme, "wss") == 0) ? 443 : 80;
-    int v6 = (strchr(u->host, ':') != NULL);
-    int show_port = (u->port > 0 && u->port != def);
-    if (v6 && show_port) snprintf(out, cap, "[%s]:%d", u->host, u->port);
-    else if (v6) snprintf(out, cap, "[%s]", u->host);
-    else if (show_port) snprintf(out, cap, "%s:%d", u->host, u->port);
-    else snprintf(out, cap, "%s", u->host);
-}
-
-static int has_token_ci(const char *value, const char *token)
-{
-    if (!value || !token) return 0;
-    size_t tlen = strlen(token);
-    const char *p = value;
-    while (*p) {
-        while (*p == ' ' || *p == '\t' || *p == ',') p++;
-        const char *start = p;
-        while (*p && *p != ',') p++;
-        const char *end = p;
-        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
-        if ((size_t)(end - start) == tlen && strncasecmp(start, token, tlen) == 0) return 1;
-    }
-    return 0;
-}
-
 static int parse_i64_strict(const char *s, int64_t *out)
 {
     if (!s || !*s) return -1;
@@ -181,15 +153,6 @@ static int parse_i64_strict(const char *s, int64_t *out)
     }
     *out = v;
     return 0;
-}
-
-static char *dup_range(const char *s, size_t len)
-{
-    char *p = malloc(len + 1);
-    if (!p) return NULL;
-    if (len) memcpy(p, s, len);
-    p[len] = '\0';
-    return p;
 }
 
 static int header_list_has(const HttpClientHeader *headers, size_t n, const char *name)
@@ -245,7 +208,6 @@ typedef struct {
     int64_t deadline_at;
     int timed_out;
     int cancelled;
-    int eof_unexpected;
     char tls_err[256];
 } ClientConn;
 
@@ -528,17 +490,11 @@ static ssize_t client_read_some(ClientConn *c, void *buf, size_t cap)
                 if (client_wait_io(c, 1, last_io) != 0) return -1;
                 continue;
             }
-            if (se == SSL_ERROR_ZERO_RETURN) return 0;
-            if (se == SSL_ERROR_SYSCALL && k == 0) {
-                c->eof_unexpected = 1;
-                return 0;
-            }
+            if (se == SSL_ERROR_ZERO_RETURN || (se == SSL_ERROR_SYSCALL && k == 0)) return 0;
 #ifdef SSL_R_UNEXPECTED_EOF_WHILE_READING
+            /* (closed without saying so, as many a server does) */
             if (se == SSL_ERROR_SSL &&
-                ERR_GET_REASON(ERR_peek_last_error()) == SSL_R_UNEXPECTED_EOF_WHILE_READING) {
-                c->eof_unexpected = 1;
-                return 0;
-            }
+                ERR_GET_REASON(ERR_peek_last_error()) == SSL_R_UNEXPECTED_EOF_WHILE_READING) return 0;
 #endif
             return -1;
         } else {
@@ -775,8 +731,8 @@ static int parse_resp_head(const char *buf, size_t hdr_end, ParsedRespHead *out)
                 hdrs = nh;
                 cap = ncap;
             }
-            hdrs[n].name = dup_range(p, (size_t)(colon - p));
-            hdrs[n].value = dup_range(vs, (size_t)(ve - vs));
+            hdrs[n].name = strndup(p, (size_t)(colon - p));
+            hdrs[n].value = strndup(vs, (size_t)(ve - vs));
             if (!hdrs[n].name || !hdrs[n].value) {
                 free(hdrs[n].name);
                 free(hdrs[n].value);
@@ -853,22 +809,6 @@ static int append_basic_auth(StrBuf *sb, const char *userinfo)
     return rc;
 }
 
-/* A path and its query as they're sent: what an address may not hold as it is (a space, a quote, a letter outside
- * ASCII) percent-encoded, and its line breaks left out, as Node's URL did. A server's folder may have a space in it, and
- * a picture's address is whatever an addon said. */
-static int append_target(StrBuf *sb, const char *raw_path)
-{
-    int query = 0;
-    for (const unsigned char *p = (const unsigned char *)raw_path; *p; p++) {
-        unsigned char c = *p;
-        if (c == '\t' || c == '\n' || c == '\r') continue;
-        if (c == '?') query = 1;
-        int odd = c <= 0x20 || c >= 0x7f || strchr(query ? "\"<>" : "\"<>`{}^", c) != NULL;
-        if ((odd ? sb_printf(sb, "%%%02X", c) : sb_putc(sb, c == '\\' && !query ? '/' : (char)c)) < 0) return -1;
-    }
-    return 0;
-}
-
 /* A header's value goes on one line: one with a line break in it would be two (Node refused it too) */
 static int header_fits(const char *value)
 {
@@ -878,545 +818,280 @@ static int header_fits(const char *value)
     return 1;
 }
 
+/* One request and its reply */
+typedef struct {
+    const HttpClientReq *req;
+    HttpClientResp *out;
+    ClientConn conn;
+    char at[URL_HOST_MAX]; /* the server, for what's said of it */
+    StrBuf raw;            /* read so far: the reply's head, then the start of its body */
+    StrBuf body;
+} Exchange;
+
+/* The connection gave no more: called off, timed out, or else what's given. Returns -1. */
+static int conn_failed(Exchange *x, HttpClientErr err, const char *what)
+{
+    if (x->conn.cancelled) set_err(x->out, HTTP_ERR_CANCELLED, "request cancelled");
+    else if (x->conn.timed_out) set_err(x->out, HTTP_ERR_TIMEOUT, "timed out: %s", x->at);
+    else set_err(x->out, err, "%s: %s", what, x->at);
+    return -1;
+}
+
+static int cut_short(Exchange *x)
+{
+    return conn_failed(x, HTTP_ERR_TRUNCATED, "connection closed before the reply was complete");
+}
+
+static int open_conn(Exchange *x, const ParsedUrl *to, int block_local)
+{
+    int blocked = 0;
+    if (client_connect_host(&x->conn, to, block_local, &blocked) != 0) {
+        if (!blocked) return conn_failed(x, HTTP_ERR_CONNECT, "connect failed");
+        set_err(x->out, HTTP_ERR_BLOCKED_LOCAL, "%s is the TV itself", x->at);
+        return -1;
+    }
+    if (strcmp(to->scheme, "https") == 0 && client_tls_handshake(&x->conn, to->host) != 0) {
+        return conn_failed(x, HTTP_ERR_TLS, x->conn.tls_err[0] ? x->conn.tls_err : "TLS handshake failed");
+    }
+    return 0;
+}
+
+/* A header of ours, unless the caller has its own */
+static void put_header(StrBuf *sb, const HttpClientReq *req, const char *name, const char *value)
+{
+    if (!header_list_has(req->headers, req->nheaders, name)) sb_printf(sb, "%s: %s\r\n", name, value);
+}
+
+static int send_request(Exchange *x, const ParsedUrl *u, const ParsedUrl *to)
+{
+    const HttpClientReq *req = x->req;
+    const char *method = req->method && req->method[0] ? req->method : "GET";
+    char host[URL_HOST_MAX], length[24];
+    url_host_port(to, host);
+    snprintf(length, sizeof length, "%zu", req->body_len);
+
+    StrBuf sb;
+    sb_init(&sb);
+    sb_printf(&sb, "%s %s%s%s HTTP/1.1\r\n", method, u->path, u->query[0] ? "?" : "", u->query);
+    put_header(&sb, req, "Host", host);
+    put_header(&sb, req, "User-Agent", "HomePlus (webOS)");
+    put_header(&sb, req, "Connection", "close");
+    if (u->userinfo[0] && !header_list_has(req->headers, req->nheaders, "Authorization")) append_basic_auth(&sb, u->userinfo);
+    if (req->content_type && req->content_type[0]) put_header(&sb, req, "Content-Type", req->content_type);
+    if (req->body_len > 0 || strcasecmp(method, "POST") == 0 || strcasecmp(method, "PUT") == 0) {
+        put_header(&sb, req, "Content-Length", length);
+    }
+    for (size_t i = 0; i < req->nheaders; i++) {
+        const HttpClientHeader *h = &req->headers[i];
+        if (h->name && h->name[0] && h->value) sb_printf(&sb, "%s: %s\r\n", h->name, h->value);
+    }
+    int rc = sb_puts(&sb, "\r\n");
+    if (rc == 0) rc = client_write_all(&x->conn, sb.data, sb.len);
+    if (rc == 0 && req->body) rc = client_write_all(&x->conn, req->body, req->body_len);
+    sb_free(&sb);
+    return rc == 0 ? 0 : conn_failed(x, HTTP_ERR_IO, "write failed");
+}
+
+/* The reply's head, past any interim one (1xx). raw is left with what has come of the body. */
+static int read_head(Exchange *x, ParsedRespHead *head)
+{
+    for (;;) {
+        const char *end = x->raw.len ? strstr(x->raw.data, "\r\n\r\n") : NULL;
+        if (!end) {
+            if (x->raw.len >= MAX_RESP_HEADER_BYTES) {
+                set_err(x->out, HTTP_ERR_BAD_RESPONSE, "response headers too large: %s", x->at);
+                return -1;
+            }
+            char buf[4096];
+            ssize_t n = client_read_some(&x->conn, buf, sizeof buf);
+            if (n <= 0) return cut_short(x);
+            if (sb_append(&x->raw, buf, (size_t)n) != 0) {
+                set_err(x->out, HTTP_ERR_IO, "out of memory");
+                return -1;
+            }
+            continue;
+        }
+
+        size_t len = (size_t)(end - x->raw.data);
+        if (parse_resp_head(x->raw.data, len, head) != 0) {
+            set_err(x->out, HTTP_ERR_BAD_RESPONSE, "malformed HTTP response: %s", x->at);
+            return -1;
+        }
+        x->raw.len -= len + 4;
+        memmove(x->raw.data, x->raw.data + len + 4, x->raw.len + 1); /* (and its NUL) */
+        if (head->status >= 200) return 0;
+        free_resp_headers(head->headers, head->nheaders);
+        memset(head, 0, sizeof *head);
+    }
+}
+
+static int read_body(Exchange *x, const ParsedRespHead *head)
+{
+    const HttpClientReq *req = x->req;
+    BodySink sink = { .max_bytes = req->max_body_bytes ? req->max_body_bytes : DEFAULT_MAX_BODY,
+                      .on_chunk = req->on_chunk, .stream_ctx = req->stream_ctx, .buf = &x->body };
+    HttpClientErr err = HTTP_OK;
+    RespChunkDec chunks;
+    memset(&chunks, 0, sizeof chunks);
+
+    /* what came with the head, then what's read: up to the length given, the last chunk or the connection's end */
+    unsigned char buf[16384];
+    const unsigned char *data = (const unsigned char *)x->raw.data;
+    size_t n = x->raw.len;
+    uint64_t left = head->has_content_length ? (uint64_t)head->content_length : UINT64_MAX;
+    int done = 0; /* -1: failed, as err or out says */
+    for (;;) {
+        if (head->is_chunked) {
+            done = chunk_dec_feed(&chunks, data, n, &sink, &err);
+        } else {
+            size_t take = n > left ? (size_t)left : n;
+            if (sink_feed(&sink, data, take) != 0) err = sink.err;
+            left -= take;
+            done = err != HTTP_OK ? -1 : left == 0;
+        }
+        if (done) break;
+        ssize_t got = client_read_some(&x->conn, buf, sizeof buf);
+        if (got <= 0) {
+            done = got == 0 && !head->is_chunked && !head->has_content_length ? 1 : cut_short(x);
+            break;
+        }
+        data = buf;
+        n = (size_t)got;
+    }
+    sb_free(&chunks.line);
+
+    if (err == HTTP_ERR_TOO_LARGE) set_err(x->out, err, "response exceeds size limit");
+    else if (err == HTTP_ERR_ABORTED) set_err(x->out, err, "aborted by caller");
+    else if (err == HTTP_ERR_BAD_RESPONSE) set_err(x->out, err, "malformed response body: %s", x->at);
+    else if (err != HTTP_OK) set_err(x->out, err, "out of memory");
+    return done == 1 ? 0 : -1;
+}
+
+static int read_reply(Exchange *x)
+{
+    const HttpClientReq *req = x->req;
+    size_t most = req->max_body_bytes ? req->max_body_bytes : DEFAULT_MAX_BODY;
+    ParsedRespHead head;
+    memset(&head, 0, sizeof head);
+    int rc = read_head(x, &head);
+    int empty = (req->method && strcasecmp(req->method, "HEAD") == 0) || head.status == 204 || head.status == 304;
+    if (rc == 0 && !empty && head.has_content_length && (uint64_t)head.content_length > most) {
+        set_err(x->out, HTTP_ERR_TOO_LARGE, "response exceeds size limit");
+        rc = -1;
+    }
+    if (rc == 0 && req->on_headers &&
+        req->on_headers(head.status, head.headers, head.nheaders, head.content_length, req->stream_ctx) != 0) {
+        set_err(x->out, HTTP_ERR_ABORTED, "aborted by caller");
+        rc = -1;
+    }
+    if (rc == 0 && !empty) rc = read_body(x, &head);
+    if (rc != 0) {
+        free_resp_headers(head.headers, head.nheaders);
+        return -1;
+    }
+    x->out->status = head.status;
+    x->out->headers = head.headers;
+    x->out->nheaders = head.nheaders;
+    x->out->content_length = head.content_length;
+    if (req->on_chunk) return 0;
+    x->out->body_len = x->body.len;
+    x->out->body = sb_take(&x->body);
+    if (x->out->body) return 0;
+    http_client_resp_free(x->out);
+    set_err(x->out, HTTP_ERR_IO, "out of memory");
+    return -1;
+}
+
 int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
 {
-    if (!out) return -1;
     memset(out, 0, sizeof *out);
     out->content_length = -1;
 
-    if (!req || !req->url || !req->url[0]) {
-        set_err(out, HTTP_ERR_BAD_URL, "bad URL: %s", (req && req->url) ? req->url : "");
+    ParsedUrl u, stand_in;
+    const ParsedUrl *to = &u;
+    if (url_parse(req->url, &u) != 0) {
+        set_err(out, HTTP_ERR_BAD_URL, "bad URL: %s", req->url ? req->url : "");
         return -1;
     }
-
     for (size_t i = 0; i < req->nheaders; i++) {
         const HttpClientHeader *h = &req->headers[i];
         if (!h->name || !h->value || header_fits(h->value)) continue;
         set_err(out, HTTP_ERR_BAD_URL, "Invalid character in header content [\"%s\"]", h->name);
         return -1;
     }
-
-    int idle_ms = req->timeout_ms > 0 ? req->timeout_ms : DEFAULT_TIMEOUT_MS;
-    int64_t deadline_at = req->deadline_ms > 0 ? monotonic_ms() + req->deadline_ms : 0;
-    size_t max_body = req->max_body_bytes > 0 ? req->max_body_bytes : DEFAULT_MAX_BODY;
-    int max_redirects = req->max_redirects > 0 ? req->max_redirects : 0;
-
-    char cur_url[MAX_URL_LEN];
-    if (strlen(req->url) >= sizeof cur_url) {
-        set_err(out, HTTP_ERR_BAD_URL, "bad URL: %.100s... (%zu bytes)", req->url, strlen(req->url));
+    if (req->block_local && on_this_tv(u.host)) {
+        set_err(out, HTTP_ERR_BLOCKED_LOCAL, "refused local host: %s", u.host);
         return -1;
     }
-    snprintf(cur_url, sizeof cur_url, "%s", req->url);
-
-    char cur_method[16];
-    snprintf(cur_method, sizeof cur_method, "%s", (req->method && req->method[0]) ? req->method : "GET");
-    const void *cur_body = req->body;
-    size_t cur_body_len = req->body_len;
-    int cross_origin = 0;
-
-    ParsedUrl init_u;
-    int have_init_u = 0;
-
-    const char *preview_https = env_str("HOMEPLUS_PREVIEW_HTTPS", NULL);
-
-    for (int hop = 0; hop <= max_redirects; hop++) {
-        if (task && work_is_cancelled(task)) {
-            set_err(out, HTTP_ERR_CANCELLED, "request cancelled");
+    const char *preview = env_str("HOMEPLUS_PREVIEW_HTTPS", NULL); /* (the tests' own: it may be this machine) */
+    if (preview && strcmp(u.scheme, "https") == 0) {
+        if (url_parse(preview, &stand_in) != 0) {
+            set_err(out, HTTP_ERR_BAD_URL, "bad HOMEPLUS_PREVIEW_HTTPS: %s", preview);
             return -1;
         }
-
-        ParsedUrl orig_u;
-        if (url_parse(cur_url, &orig_u) != 0) {
-            set_err(out, HTTP_ERR_BAD_URL, "bad URL: %s", cur_url);
-            return -1;
-        }
-        int is_http = (strcmp(orig_u.scheme, "http") == 0);
-        int is_https = (strcmp(orig_u.scheme, "https") == 0);
-        if (!is_http && !is_https) {
-            set_err(out, HTTP_ERR_UNSUPPORTED_URL, "unsupported URL: %s", cur_url);
-            return -1;
-        }
-        if (!have_init_u) {
-            init_u = orig_u;
-            have_init_u = 1;
-        }
-
-        char host_port[300];
-        format_host_port(&orig_u, host_port, sizeof host_port);
-
-        /* SSRF check on ORIGINAL URL host BEFORE HOMEPLUS_PREVIEW_HTTPS rewrite */
-        int enforce_local = req->block_local && !(hop == 0 && req->allow_initial_local);
-        if (enforce_local && on_this_tv(orig_u.host)) {
-            set_err(out, HTTP_ERR_BLOCKED_LOCAL, "refused local host: %s", orig_u.host);
-            return -1;
-        }
-
-        /* Optional HOMEPLUS_PREVIEW_HTTPS rewrite (https:// only; bypasses DNS local block ONLY for rewritten hop) */
-        ParsedUrl conn_u = orig_u;
-        int bypass_dns_local = 0;
-        if (is_https && preview_https) {
-            size_t plen = strlen(preview_https);
-            while (plen > 0 && preview_https[plen - 1] == '/') plen--;
-            char rw[MAX_URL_LEN];
-            int n = snprintf(rw, sizeof rw, "%.*s%s", (int)plen, preview_https, orig_u.raw_path);
-            if (n <= 0 || (size_t)n >= sizeof rw || url_parse(rw, &conn_u) != 0) {
-                set_err(out, HTTP_ERR_BAD_URL, "bad HOMEPLUS_PREVIEW_HTTPS rewrite: %s", preview_https);
-                return -1;
-            }
-            bypass_dns_local = 1;
-        }
-
-        int use_tls = (strcmp(conn_u.scheme, "https") == 0);
-
-        ClientConn conn;
-        memset(&conn, 0, sizeof conn);
-        conn.fd = -1;
-        conn.task = task;
-        conn.idle_timeout_ms = idle_ms;
-        conn.deadline_at = deadline_at;
-
-        int blocked_local = 0;
-        if (client_connect_host(&conn, &conn_u, enforce_local && !bypass_dns_local, &blocked_local) != 0) {
-            if (blocked_local) {
-                set_err(out, HTTP_ERR_BLOCKED_LOCAL, "%s is the TV itself", orig_u.host);
-            } else if (conn.cancelled) {
-                set_err(out, HTTP_ERR_CANCELLED, "request cancelled");
-            } else if (conn.timed_out) {
-                set_err(out, HTTP_ERR_TIMEOUT, "timed out: %s", host_port);
-            } else {
-                set_err(out, HTTP_ERR_CONNECT, "connect failed: %s", host_port);
-            }
-            client_conn_close(&conn);
-            return -1;
-        }
-
-        if (use_tls) {
-            if (client_tls_handshake(&conn, conn_u.host) != 0) {
-                if (conn.cancelled) {
-                    set_err(out, HTTP_ERR_CANCELLED, "request cancelled");
-                } else if (conn.timed_out) {
-                    set_err(out, HTTP_ERR_TIMEOUT, "timed out: %s", host_port);
-                } else {
-                    set_err(out, HTTP_ERR_TLS, "%s", conn.tls_err[0] ? conn.tls_err : "TLS handshake failed");
-                }
-                client_conn_close(&conn);
-                return -1;
-            }
-        }
-
-        /* Build HTTP/1.1 request */
-        StrBuf rbuf;
-        sb_init(&rbuf);
-        char conn_host_hdr[300];
-        format_host_port(&conn_u, conn_host_hdr, sizeof conn_host_hdr);
-
-        int dropped_body = (cur_body == NULL && req->body != NULL);
-        sb_printf(&rbuf, "%s ", cur_method);
-        append_target(&rbuf, conn_u.raw_path);
-        sb_puts(&rbuf, " HTTP/1.1\r\n");
-        if (!header_list_has(req->headers, req->nheaders, "Host")) {
-            sb_printf(&rbuf, "Host: %s\r\n", conn_host_hdr);
-        }
-        if (!header_list_has(req->headers, req->nheaders, "User-Agent")) {
-            sb_puts(&rbuf, "User-Agent: HomePlus (webOS)\r\n");
-        }
-        if (!header_list_has(req->headers, req->nheaders, "Connection")) {
-            sb_puts(&rbuf, "Connection: close\r\n");
-        }
-        if (!cross_origin && orig_u.userinfo[0] &&
-            !header_list_has(req->headers, req->nheaders, "Authorization")) {
-            append_basic_auth(&rbuf, orig_u.userinfo);
-        }
-        if (!dropped_body && req->content_type && req->content_type[0] &&
-            !header_list_has(req->headers, req->nheaders, "Content-Type")) {
-            sb_printf(&rbuf, "Content-Type: %s\r\n", req->content_type);
-        }
-        if ((cur_body_len > 0 || strcasecmp(cur_method, "POST") == 0 || strcasecmp(cur_method, "PUT") == 0) &&
-            !header_list_has(req->headers, req->nheaders, "Content-Length")) {
-            sb_printf(&rbuf, "Content-Length: %zu\r\n", cur_body_len);
-        }
-        for (size_t i = 0; i < req->nheaders; i++) {
-            const char *hn = req->headers[i].name;
-            const char *hv = req->headers[i].value;
-            if (!hn || !hn[0] || !hv) continue;
-            if (cross_origin && (strcasecmp(hn, "Authorization") == 0 || strcasecmp(hn, "Cookie") == 0)) continue;
-            if (dropped_body && (strcasecmp(hn, "Content-Length") == 0 || strcasecmp(hn, "Content-Type") == 0)) continue;
-            sb_printf(&rbuf, "%s: %s\r\n", hn, hv);
-        }
-        sb_puts(&rbuf, "\r\n");
-
-        int werr = client_write_all(&conn, rbuf.data, rbuf.len);
-        sb_free(&rbuf);
-        if (werr == 0 && cur_body && cur_body_len > 0) {
-            werr = client_write_all(&conn, cur_body, cur_body_len);
-        }
-        if (werr != 0) {
-            if (conn.cancelled) set_err(out, HTTP_ERR_CANCELLED, "request cancelled");
-            else if (conn.timed_out) set_err(out, HTTP_ERR_TIMEOUT, "timed out: %s", host_port);
-            else set_err(out, HTTP_ERR_IO, "write failed: %s", host_port);
-            client_conn_close(&conn);
-            return -1;
-        }
-
-        /* Read response headers (skipping any 1xx interim responses) */
-        StrBuf raw;
-        sb_init(&raw);
-        ParsedRespHead head;
-        memset(&head, 0, sizeof head);
-        size_t body_off = 0;
-
-        for (;;) {
-            const char *sep = NULL;
-            for (;;) {
-                if (raw.len >= 4) {
-                    for (size_t i = 0; i + 3 < raw.len; i++) {
-                        if (raw.data[i] == '\r' && raw.data[i + 1] == '\n' &&
-                            raw.data[i + 2] == '\r' && raw.data[i + 3] == '\n') {
-                            sep = raw.data + i;
-                            break;
-                        }
-                    }
-                }
-                if (sep) break;
-                if (raw.len >= MAX_RESP_HEADER_BYTES) {
-                    sb_free(&raw);
-                    client_conn_close(&conn);
-                    set_err(out, HTTP_ERR_BAD_RESPONSE, "response headers too large: %s", host_port);
-                    return -1;
-                }
-                char tmp[4096];
-                ssize_t k = client_read_some(&conn, tmp, sizeof tmp);
-                if (k > 0) {
-                    if (sb_append(&raw, tmp, (size_t)k) != 0) {
-                        sb_free(&raw);
-                        client_conn_close(&conn);
-                        set_err(out, HTTP_ERR_IO, "out of memory");
-                        return -1;
-                    }
-                    continue;
-                }
-                sb_free(&raw);
-                if (conn.cancelled) set_err(out, HTTP_ERR_CANCELLED, "request cancelled");
-                else if (conn.timed_out) set_err(out, HTTP_ERR_TIMEOUT, "timed out: %s", host_port);
-                else if (k == 0) set_err(out, HTTP_ERR_TRUNCATED, "connection closed before the reply was complete: %s", host_port);
-                else set_err(out, HTTP_ERR_IO, "read failed: %s", host_port);
-                client_conn_close(&conn);
-                return -1;
-            }
-
-            size_t hdr_end = (size_t)(sep - raw.data);
-            body_off = hdr_end + 4;
-            if (parse_resp_head(raw.data, hdr_end, &head) != 0) {
-                sb_free(&raw);
-                client_conn_close(&conn);
-                set_err(out, HTTP_ERR_BAD_RESPONSE, "malformed HTTP response: %s", host_port);
-                return -1;
-            }
-
-            if (head.status >= 100 && head.status < 200) {
-                free_resp_headers(head.headers, head.nheaders);
-                memset(&head, 0, sizeof head);
-                size_t rem = raw.len - body_off;
-                if (rem > 0) memmove(raw.data, raw.data + body_off, rem);
-                raw.len = rem;
-                if (raw.data) raw.data[rem] = '\0';
-                continue;
-            }
-            break;
-        }
-
-        /* Handle 3xx redirects when max_redirects > 0 */
-        const char *loc = http_headers_get(head.headers, head.nheaders, "Location");
-        if (loc && loc[0] &&
-            (head.status == 301 || head.status == 302 || head.status == 303 ||
-             head.status == 307 || head.status == 308)) {
-            if (hop < max_redirects) {
-                char next_url[MAX_URL_LEN];
-                int rrc = url_resolve(cur_url, loc, next_url, sizeof next_url);
-                int status = head.status;
-                if (rrc != 0) set_err(out, HTTP_ERR_BAD_URL, "bad redirect Location: %s", loc);
-                free_resp_headers(head.headers, head.nheaders);
-                sb_free(&raw);
-                client_conn_close(&conn);
-                if (rrc != 0) return -1;
-                ParsedUrl next_u;
-                if (url_parse(next_url, &next_u) != 0) {
-                    set_err(out, HTTP_ERR_BAD_URL, "bad redirect URL: %s", next_url);
-                    return -1;
-                }
-                if (strcmp(next_u.scheme, "http") != 0 && strcmp(next_u.scheme, "https") != 0) {
-                    set_err(out, HTTP_ERR_UNSUPPORTED_URL, "unsupported URL: %s", next_url);
-                    return -1;
-                }
-                if (strcmp(next_u.scheme, init_u.scheme) != 0 ||
-                    strcmp(next_u.host, init_u.host) != 0 ||
-                    url_effective_port(&next_u) != url_effective_port(&init_u)) {
-                    cross_origin = 1;
-                }
-                if (status == 303 || ((status == 301 || status == 302) && strcasecmp(cur_method, "POST") == 0)) {
-                    snprintf(cur_method, sizeof cur_method, "GET");
-                    cur_body = NULL;
-                    cur_body_len = 0;
-                }
-                snprintf(cur_url, sizeof cur_url, "%s", next_url);
-                continue;
-            }
-            /* Reached max_redirects: if caller enabled redirects and still got 3xx, report TOO_MANY_REDIRECTS */
-            if (max_redirects > 0) {
-                free_resp_headers(head.headers, head.nheaders);
-                sb_free(&raw);
-                client_conn_close(&conn);
-                set_err(out, HTTP_ERR_TOO_MANY_REDIRECTS, "too many redirects");
-                return -1;
-            }
-        }
-
-        /* Final response: check declared Content-Length against max_body up front */
-        int no_body = (strcasecmp(cur_method, "HEAD") == 0) ||
-                      head.status == 204 || head.status == 304;
-        if (!no_body && !head.is_chunked && head.has_content_length &&
-            max_body > 0 && (uint64_t)head.content_length > (uint64_t)max_body) {
-            free_resp_headers(head.headers, head.nheaders);
-            sb_free(&raw);
-            client_conn_close(&conn);
-            set_err(out, HTTP_ERR_TOO_LARGE, "response exceeds size limit");
-            return -1;
-        }
-
-        /* Notify streaming headers callback if supplied */
-        if (req->on_headers) {
-            int hr = req->on_headers(head.status, head.headers, head.nheaders,
-                                     head.is_chunked ? -1 : head.content_length,
-                                     req->stream_ctx);
-            if (hr != 0) {
-                free_resp_headers(head.headers, head.nheaders);
-                sb_free(&raw);
-                client_conn_close(&conn);
-                set_err(out, HTTP_ERR_ABORTED, "aborted by caller");
-                return -1;
-            }
-        }
-
-        /* Read and decode body */
-        StrBuf body_buf;
-        sb_init(&body_buf);
-        BodySink sink = { .max_bytes = max_body, .on_chunk = req->on_chunk, .stream_ctx = req->stream_ctx, .buf = &body_buf };
-
-        HttpClientErr berr = HTTP_OK;
-        if (!no_body) {
-            const unsigned char *leftover = (const unsigned char *)(raw.data + body_off);
-            size_t leftover_len = raw.len - body_off;
-
-            if (head.is_chunked) {
-                RespChunkDec cd;
-                memset(&cd, 0, sizeof cd);
-                sb_init(&cd.line);
-
-                int done = 0;
-                if (leftover_len > 0) {
-                    done = chunk_dec_feed(&cd, leftover, leftover_len, &sink, &berr);
-                }
-                while (done == 0) {
-                    unsigned char tmp[16384];
-                    ssize_t k = client_read_some(&conn, tmp, sizeof tmp);
-                    if (k > 0) {
-                        done = chunk_dec_feed(&cd, tmp, (size_t)k, &sink, &berr);
-                        continue;
-                    }
-                    if (conn.cancelled) berr = HTTP_ERR_CANCELLED;
-                    else if (conn.timed_out) berr = HTTP_ERR_TIMEOUT;
-                    else if (k == 0) berr = HTTP_ERR_TRUNCATED;
-                    else berr = HTTP_ERR_IO;
-                    break;
-                }
-                sb_free(&cd.line);
-            } else if (head.has_content_length) {
-                uint64_t expected = (uint64_t)head.content_length;
-                uint64_t got = 0;
-                if (leftover_len > 0 && expected > 0) {
-                    size_t take = (uint64_t)leftover_len > expected ? (size_t)expected : leftover_len;
-                    if (sink_feed(&sink, leftover, take) != 0) berr = sink.err;
-                    got += take;
-                }
-                while (berr == HTTP_OK && got < expected) {
-                    unsigned char tmp[16384];
-                    uint64_t rem = expected - got;
-                    size_t want = rem < sizeof tmp ? (size_t)rem : sizeof tmp;
-                    ssize_t k = client_read_some(&conn, tmp, want);
-                    if (k > 0) {
-                        if (sink_feed(&sink, tmp, (size_t)k) != 0) {
-                            berr = sink.err;
-                            break;
-                        }
-                        got += (uint64_t)k;
-                        continue;
-                    }
-                    if (conn.cancelled) berr = HTTP_ERR_CANCELLED;
-                    else if (conn.timed_out) berr = HTTP_ERR_TIMEOUT;
-                    else if (k == 0) berr = HTTP_ERR_TRUNCATED;
-                    else berr = HTTP_ERR_TRUNCATED;
-                    break;
-                }
-            } else {
-                /* Close-delimited body (HTTP/1.0 or Connection: close without Content-Length) */
-                if (leftover_len > 0) {
-                    if (sink_feed(&sink, leftover, leftover_len) != 0) berr = sink.err;
-                }
-                while (berr == HTTP_OK) {
-                    unsigned char tmp[16384];
-                    ssize_t k = client_read_some(&conn, tmp, sizeof tmp);
-                    if (k > 0) {
-                        if (sink_feed(&sink, tmp, (size_t)k) != 0) {
-                            berr = sink.err;
-                            break;
-                        }
-                        continue;
-                    }
-                    if (k == 0) break;
-                    if (conn.cancelled) berr = HTTP_ERR_CANCELLED;
-                    else if (conn.timed_out) berr = HTTP_ERR_TIMEOUT;
-                    else berr = HTTP_ERR_IO;
-                    break;
-                }
-            }
-        }
-
-        sb_free(&raw);
-        client_conn_close(&conn);
-
-        if (berr != HTTP_OK) {
-            sb_free(&body_buf);
-            free_resp_headers(head.headers, head.nheaders);
-            switch (berr) {
-            case HTTP_ERR_CANCELLED:
-                set_err(out, berr, "request cancelled");
-                break;
-            case HTTP_ERR_TIMEOUT:
-                set_err(out, berr, "timed out: %s", host_port);
-                break;
-            case HTTP_ERR_TRUNCATED:
-                set_err(out, berr, "connection closed before the reply was complete: %s", host_port);
-                break;
-            case HTTP_ERR_TOO_LARGE:
-                set_err(out, berr, "response exceeds size limit");
-                break;
-            case HTTP_ERR_ABORTED:
-                set_err(out, berr, "aborted by caller");
-                break;
-            case HTTP_ERR_BAD_RESPONSE:
-                set_err(out, berr, "malformed response body: %s", host_port);
-                break;
-            default:
-                set_err(out, berr, "read failed: %s", host_port);
-                break;
-            }
-            return -1;
-        }
-
-        out->err = HTTP_OK;
-        out->status = head.status;
-        out->headers = head.headers;
-        out->nheaders = head.nheaders;
-        out->content_length = head.content_length;
-        if (!req->on_chunk) {
-            out->body_len = body_buf.len;
-            out->body = sb_take(&body_buf);
-            if (!out->body) {
-                http_client_resp_free(out);
-                set_err(out, HTTP_ERR_IO, "out of memory");
-                return -1;
-            }
-        } else {
-            sb_free(&body_buf);
-            out->body = NULL;
-            out->body_len = 0;
-        }
-        return 0;
+        to = &stand_in;
     }
 
-    set_err(out, HTTP_ERR_TOO_MANY_REDIRECTS, "too many redirects");
-    return -1;
+    Exchange x = { .req = req, .out = out, .conn = {
+        .fd = -1, .task = task,
+        .idle_timeout_ms = req->timeout_ms > 0 ? req->timeout_ms : DEFAULT_TIMEOUT_MS,
+        .deadline_at = req->deadline_ms > 0 ? monotonic_ms() + req->deadline_ms : 0,
+    } };
+    url_host_port(&u, x.at);
+    int ok = open_conn(&x, to, req->block_local && to == &u) == 0 && send_request(&x, &u, to) == 0 &&
+             read_reply(&x) == 0;
+    client_conn_close(&x.conn);
+    sb_free(&x.raw);
+    sb_free(&x.body);
+    return ok ? 0 : -1;
 }
 
 /* ------------------------------------------------------------------ JSON convenience wrapper */
+
+/* req for JSON, with headers in all: the caller's, after "Accept" if it has none. -1 if they're too many. */
+static int json_request(HttpClientReq *req, HttpClientHeader all[HTTP_JSON_HEADERS + 1], const char *method,
+                        const char *url, const HttpClientHeader *headers, size_t nheaders,
+                        const void *body, size_t body_len, int timeout_ms)
+{
+    if (nheaders > HTTP_JSON_HEADERS) return -1;
+    size_t n = 0;
+    if (!header_list_has(headers, nheaders, "Accept")) all[n++] = (HttpClientHeader){ "Accept", "application/json" };
+    for (size_t i = 0; i < nheaders; i++) all[n++] = headers[i];
+    *req = (HttpClientReq){
+        .method = method, .url = url, .headers = all, .nheaders = n, .body = body, .body_len = body_len,
+        .content_type = body && body_len > 0 ? "application/json" : NULL, .timeout_ms = timeout_ms,
+    };
+    return 0;
+}
+
+static void json_response(const HttpClientResp *resp, HttpJsonResp *out)
+{
+    memset(out, 0, sizeof *out);
+    out->err = resp->err;
+    out->status = resp->status;
+    snprintf(out->error, sizeof out->error, "%s", resp->error);
+    /* All of the body, to the NUL after it: JSON with something behind it is no JSON. What isn't JSON is no error: json
+     * stays NULL, beside the status. */
+    if (resp->body && resp->body_len > 0) out->json = cJSON_ParseWithLengthOpts(resp->body, resp->body_len + 1, NULL, 1);
+}
 
 int http_request_json(const char *method, const char *url,
                       const HttpClientHeader *headers, size_t nheaders,
                       const void *body, size_t body_len,
                       int timeout_ms, WorkTask *task, HttpJsonResp *out)
 {
-    if (!out) return -1;
-    memset(out, 0, sizeof *out);
-
-    HttpClientHeader stack_hdrs[32];
-    HttpClientHeader *all_hdrs = stack_hdrs;
-    size_t extra = 0;
-    int need_accept = !header_list_has(headers, nheaders, "Accept");
-    if (need_accept) extra++;
-
-    size_t total = nheaders + extra;
-    if (total > sizeof stack_hdrs / sizeof stack_hdrs[0]) {
-        all_hdrs = malloc(total * sizeof *all_hdrs);
-        if (!all_hdrs) {
-            out->err = HTTP_ERR_IO;
-            snprintf(out->error, sizeof out->error, "out of memory");
-            return -1;
-        }
-    }
-    size_t idx = 0;
-    if (need_accept) {
-        all_hdrs[idx].name = "Accept";
-        all_hdrs[idx].value = "application/json";
-        idx++;
-    }
-    for (size_t i = 0; i < nheaders; i++) all_hdrs[idx++] = headers[i];
-
+    HttpClientHeader all[HTTP_JSON_HEADERS + 1];
     HttpClientReq req;
-    memset(&req, 0, sizeof req);
-    req.method = method ? method : "GET";
-    req.url = url;
-    req.headers = all_hdrs;
-    req.nheaders = total;
-    req.body = body;
-    req.body_len = body_len;
-    req.content_type = (body && body_len > 0) ? "application/json" : NULL;
-    req.timeout_ms = timeout_ms > 0 ? timeout_ms : DEFAULT_TIMEOUT_MS;
-    req.max_body_bytes = DEFAULT_MAX_BODY;
-    req.max_redirects = 0;
-
     HttpClientResp resp;
-    int rc = http_fetch(&req, task, &resp);
-    if (all_hdrs != stack_hdrs) free(all_hdrs);
-
-    out->err = resp.err;
-    out->status = resp.status;
-    snprintf(out->error, sizeof out->error, "%s", resp.error);
-    if (rc == 0 && resp.body && resp.body_len > 0) {
-        /* (all of it, to the NUL after it: JSON with something behind it is no JSON). What isn't JSON is no error: json
-         * stays NULL, beside the status. */
-        out->json = cJSON_ParseWithLengthOpts(resp.body, resp.body_len + 1, NULL, 1);
+    int rc = -1;
+    if (json_request(&req, all, method, url, headers, nheaders, body, body_len, timeout_ms) == 0) {
+        rc = http_fetch(&req, task, &resp);
+    } else {
+        memset(&resp, 0, sizeof resp);
+        set_err(&resp, HTTP_ERR_IO, "too many headers");
     }
+    json_response(&resp, out);
     http_client_resp_free(&resp);
-    return rc;
-}
-
-int http_request_json_obj(const char *method, const char *url,
-                          const HttpClientHeader *headers, size_t nheaders,
-                          const cJSON *body_json, int timeout_ms,
-                          WorkTask *task, HttpJsonResp *out)
-{
-    char *s = body_json ? cJSON_PrintUnformatted(body_json) : NULL;
-    if (body_json && !s) {
-        if (out) {
-            memset(out, 0, sizeof *out);
-            out->err = HTTP_ERR_IO;
-            snprintf(out->error, sizeof out->error, "out of memory");
-        }
-        return -1;
-    }
-    int rc = http_request_json(method, url, headers, nheaders, s, s ? strlen(s) : 0,
-                               timeout_ms, task, out);
-    free(s);
     return rc;
 }
 
@@ -1432,17 +1107,7 @@ void http_json_resp_free(HttpJsonResp *resp)
 /* ------------------------------------------------------------------ async wrappers */
 
 typedef struct {
-    char *method;
-    char *url;
-    char *content_type;
-    HttpClientHeader *headers;
-    char **hdr_names;
-    char **hdr_vals;
-    size_t nheaders;
-    void *body;
-    size_t body_len;
-
-    HttpClientReq req;
+    HttpClientReq req; /* what it points at is the job's own */
     HttpClientResp resp;
     HttpClientCb cb;
     void *user_ctx;
@@ -1450,19 +1115,16 @@ typedef struct {
 
 static void async_fetch_free(AsyncFetchJob *j)
 {
-    if (!j) return;
     http_client_resp_free(&j->resp);
-    free(j->method);
-    free(j->url);
-    free(j->content_type);
-    for (size_t i = 0; i < j->nheaders; i++) {
-        free(j->hdr_names[i]);
-        free(j->hdr_vals[i]);
+    free((char *)j->req.method);
+    free((char *)j->req.url);
+    free((char *)j->req.content_type);
+    free((void *)j->req.body);
+    for (size_t i = 0; i < j->req.nheaders; i++) {
+        free((char *)j->req.headers[i].name);
+        free((char *)j->req.headers[i].value);
     }
-    free(j->hdr_names);
-    free(j->hdr_vals);
-    free(j->headers);
-    free(j->body);
+    free((HttpClientHeader *)j->req.headers);
     free(j);
 }
 
@@ -1475,76 +1137,48 @@ static void async_fetch_work(WorkTask *task, void *ctx)
 static void async_fetch_done(Loop *loop, void *ctx, int cancelled)
 {
     AsyncFetchJob *j = ctx;
-    if (cancelled && j->resp.err == HTTP_OK && j->resp.status == 0) {
-        j->resp.err = HTTP_ERR_CANCELLED;
-        snprintf(j->resp.error, sizeof j->resp.error, "request cancelled");
-    }
-    if (j->cb) j->cb(loop, &j->resp, j->user_ctx);
+    if (cancelled && j->resp.err == HTTP_OK && j->resp.status == 0) set_err(&j->resp, HTTP_ERR_CANCELLED, "request cancelled");
+    j->cb(loop, &j->resp, j->user_ctx);
     async_fetch_free(j);
+}
+
+static char *dup_or_null(const char *s, int *ok)
+{
+    char *copy = s ? strdup(s) : NULL;
+    if (s && !copy) *ok = 0;
+    return copy;
 }
 
 WorkId http_fetch_async(WorkPool *pool, Loop *loop, const HttpClientReq *req,
                         HttpClientCb cb, void *ctx)
 {
     (void)loop;
-    if (!pool || !req || !req->url || !cb) return 0;
-
+    if (!pool || !req->url || !cb) return 0;
     AsyncFetchJob *j = calloc(1, sizeof *j);
     if (!j) return 0;
-
-    j->req = *req;
     j->cb = cb;
     j->user_ctx = ctx;
 
-    j->method = strdup((req->method && req->method[0]) ? req->method : "GET");
-    j->url = strdup(req->url);
-    if (!j->method || !j->url) goto oom;
-    j->req.method = j->method;
-    j->req.url = j->url;
+    int ok = 1;
+    HttpClientHeader *headers = req->nheaders ? calloc(req->nheaders, sizeof *headers) : NULL;
+    void *body = req->body_len ? malloc(req->body_len) : NULL;
+    j->req = *req;
+    j->req.method = dup_or_null(req->method, &ok);
+    j->req.url = dup_or_null(req->url, &ok);
+    j->req.content_type = dup_or_null(req->content_type, &ok);
+    j->req.headers = headers;
+    j->req.nheaders = headers ? req->nheaders : 0;
+    j->req.body = body;
+    for (size_t i = 0; i < j->req.nheaders; i++) {
+        headers[i].name = dup_or_null(req->headers[i].name, &ok);
+        headers[i].value = dup_or_null(req->headers[i].value, &ok);
+    }
+    if (body) memcpy(body, req->body, req->body_len);
 
-    if (req->content_type) {
-        j->content_type = strdup(req->content_type);
-        if (!j->content_type) goto oom;
-        j->req.content_type = j->content_type;
-    }
-    if (req->body && req->body_len > 0) {
-        j->body = malloc(req->body_len);
-        if (!j->body) goto oom;
-        memcpy(j->body, req->body, req->body_len);
-        j->body_len = req->body_len;
-        j->req.body = j->body;
-        j->req.body_len = j->body_len;
-    } else {
-        j->req.body = NULL;
-        j->req.body_len = 0;
-    }
-    if (req->nheaders > 0 && req->headers) {
-        j->headers = calloc(req->nheaders, sizeof *j->headers);
-        j->hdr_names = calloc(req->nheaders, sizeof *j->hdr_names);
-        j->hdr_vals = calloc(req->nheaders, sizeof *j->hdr_vals);
-        if (!j->headers || !j->hdr_names || !j->hdr_vals) goto oom;
-        j->nheaders = req->nheaders;
-        for (size_t i = 0; i < req->nheaders; i++) {
-            j->hdr_names[i] = strdup(req->headers[i].name ? req->headers[i].name : "");
-            j->hdr_vals[i] = strdup(req->headers[i].value ? req->headers[i].value : "");
-            if (!j->hdr_names[i] || !j->hdr_vals[i]) goto oom;
-            j->headers[i].name = j->hdr_names[i];
-            j->headers[i].value = j->hdr_vals[i];
-        }
-        j->req.headers = j->headers;
-        j->req.nheaders = j->nheaders;
-    } else {
-        j->req.headers = NULL;
-        j->req.nheaders = 0;
-    }
-
-    WorkId id = work_submit(pool, async_fetch_work, async_fetch_done, j);
-    if (id == 0) goto oom;
+    WorkId id = ok && (headers || !req->nheaders) && (body || !req->body_len)
+        ? work_submit(pool, async_fetch_work, async_fetch_done, j) : 0;
+    if (id == 0) async_fetch_free(j);
     return id;
-
-oom:
-    async_fetch_free(j);
-    return 0;
 }
 
 typedef struct {
@@ -1556,14 +1190,8 @@ static void async_json_cb(Loop *loop, HttpClientResp *resp, void *ctx)
 {
     AsyncJsonWrap *w = ctx;
     HttpJsonResp jr;
-    memset(&jr, 0, sizeof jr);
-    jr.err = resp->err;
-    jr.status = resp->status;
-    snprintf(jr.error, sizeof jr.error, "%s", resp->error);
-    if (resp->err == HTTP_OK && resp->body && resp->body_len > 0) {
-        jr.json = cJSON_ParseWithLength(resp->body, resp->body_len);
-    }
-    if (w->cb) w->cb(loop, &jr, w->user_ctx);
+    json_response(resp, &jr);
+    w->cb(loop, &jr, w->user_ctx);
     http_json_resp_free(&jr);
     free(w);
 }
@@ -1574,47 +1202,14 @@ WorkId http_request_json_async(WorkPool *pool, Loop *loop,
                                const void *body, size_t body_len,
                                int timeout_ms, HttpJsonCb cb, void *ctx)
 {
-    if (!pool || !url || !cb) return 0;
-
-    AsyncJsonWrap *w = calloc(1, sizeof *w);
+    HttpClientHeader all[HTTP_JSON_HEADERS + 1];
+    HttpClientReq req;
+    AsyncJsonWrap *w = cb ? malloc(sizeof *w) : NULL;
     if (!w) return 0;
     w->cb = cb;
     w->user_ctx = ctx;
-
-    HttpClientHeader stack_hdrs[32];
-    HttpClientHeader *all_hdrs = stack_hdrs;
-    int need_accept = !header_list_has(headers, nheaders, "Accept");
-    size_t total = nheaders + (need_accept ? 1 : 0);
-    if (total > sizeof stack_hdrs / sizeof stack_hdrs[0]) {
-        all_hdrs = malloc(total * sizeof *all_hdrs);
-        if (!all_hdrs) {
-            free(w);
-            return 0;
-        }
-    }
-    size_t idx = 0;
-    if (need_accept) {
-        all_hdrs[idx].name = "Accept";
-        all_hdrs[idx].value = "application/json";
-        idx++;
-    }
-    for (size_t i = 0; i < nheaders; i++) all_hdrs[idx++] = headers[i];
-
-    HttpClientReq req;
-    memset(&req, 0, sizeof req);
-    req.method = method ? method : "GET";
-    req.url = url;
-    req.headers = all_hdrs;
-    req.nheaders = total;
-    req.body = body;
-    req.body_len = body_len;
-    req.content_type = (body && body_len > 0) ? "application/json" : NULL;
-    req.timeout_ms = timeout_ms > 0 ? timeout_ms : DEFAULT_TIMEOUT_MS;
-    req.max_body_bytes = DEFAULT_MAX_BODY;
-    req.max_redirects = 0;
-
-    WorkId id = http_fetch_async(pool, loop, &req, async_json_cb, w);
-    if (all_hdrs != stack_hdrs) free(all_hdrs);
+    WorkId id = json_request(&req, all, method, url, headers, nheaders, body, body_len, timeout_ms) == 0
+        ? http_fetch_async(pool, loop, &req, async_json_cb, w) : 0;
     if (id == 0) free(w);
     return id;
 }

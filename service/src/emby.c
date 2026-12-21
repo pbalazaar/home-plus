@@ -1,5 +1,6 @@
 /* Home+ native service: Emby sign-in, suggestion, and Continue Watching. See emby.h. */
 #include "emby.h"
+#include "js.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -36,13 +37,6 @@ static void secure_wipe(void *ptr, size_t len)
     if (!ptr || len == 0) return;
     volatile unsigned char *p = ptr;
     for (size_t i = 0; i < len; i++) p[i] = 0;
-}
-
-static const char *json_str(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return "";
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return (cJSON_IsString(it) && it->valuestring) ? it->valuestring : "";
 }
 
 /* ------------------------------------------------------------------ lifecycle */
@@ -98,124 +92,43 @@ cJSON *emby_status(Emby *emby)
 
 /* ------------------------------------------------------------------ URL normalization */
 
-/* 1 for a "." segment of a path, 2 for "..": "%2e" stands for a dot in either. */
-static int dot_segment(const char *s, size_t len)
-{
-    int dots = 0;
-    size_t i = 0;
-    while (i < len && dots < 3) {
-        if (s[i] == '.') i += 1;
-        else if (i + 3 <= len && strncasecmp(s + i, "%2e", 3) == 0) i += 3;
-        else return 0;
-        dots++;
-    }
-    return (i == len && dots <= 2) ? dots : 0;
-}
-
-/* A segment of a path as a browser sends it: spaces, quotes, non-ASCII and the like percent-encoded. */
-static int append_segment(StrBuf *sb, const char *s, size_t len)
-{
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (c <= 0x20 || c >= 0x7f || strchr("\"#<>?`{}^", c)) {
-            if (sb_printf(sb, "%%%02X", c) < 0) return -1;
-        } else if (sb_putc(sb, (char)c) < 0) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
+/* The address typed, down to the folder the server is in: what's before "web" (its own pages), and without the "emby"
+ * its API answers under too. */
 int emby_base_url(const char *typed, char *out, size_t cap, LangProblem **err_out)
 {
     if (err_out) *err_out = NULL;
     if (out && cap > 0) out[0] = '\0';
 
-    char addr[1024];
+    char addr[1024], host[URL_HOST_MAX];
     if (media_server_address(typed, addr, sizeof addr, err_out) != 0) return -1;
-
-    /* Tabs and line breaks aren't part of an address, and "\" is a "/" in one. */
-    size_t kept = 0;
-    for (const char *q = addr; *q; q++) {
-        if (*q == '\t' || *q == '\r' || *q == '\n') continue;
-        addr[kept++] = *q == '\\' ? '/' : *q;
-    }
-    addr[kept] = '\0';
-
     ParsedUrl u;
-    if (url_parse(addr, &u) != 0) {
-        if (err_out) *err_out = problem_raw("That doesn’t look like a valid server URL");
-        return -1;
-    }
+    if (url_parse(addr, &u) != 0) goto bad;
 
-    /* Reconstruct protocol + "//" + host (omitting default ports 80/443, matching WHATWG URL) */
-    int ipv6 = strchr(u.host, ':') != NULL;
-    int def_port = (strcmp(u.scheme, "https") == 0) ? 443 : 80;
-    char port_s[16] = "";
-    if (u.port > 0 && u.port != def_port) {
-        snprintf(port_s, sizeof port_s, ":%d", u.port);
+    char *folder[64], *rest = NULL;
+    int n = 0;
+    for (char *f = strtok_r(u.path, "/", &rest); f; f = strtok_r(NULL, "/", &rest)) {
+        if (n == 64) goto bad;
+        folder[n++] = f;
     }
+    for (int i = n - 1; i >= 0; i--) {
+        if (strcasecmp(folder[i], "web") != 0) continue;
+        n = i;
+        break;
+    }
+    if (n > 0 && strcasecmp(folder[n - 1], "emby") == 0) n--;
 
     StrBuf sb;
     sb_init(&sb);
-    if (sb_printf(&sb, "%s://%s%s%s%s",
-                  u.scheme,
-                  ipv6 ? "[" : "", u.host, ipv6 ? "]" : "",
-                  port_s) < 0) {
-        sb_free(&sb);
-        return -1;
-    }
-
-    /* Split pathname into non-empty folder segments */
-    const char *seg_ptrs[128];
-    size_t seg_lens[128];
-    int nseg = 0;
-    const char *p = u.path;
-    while (*p) {
-        while (*p == '/') p++;
-        if (!*p) break;
-        const char *start = p;
-        while (*p && *p != '/') p++;
-        int dots = dot_segment(start, (size_t)(p - start));
-        if (dots == 2 && nseg > 0) nseg--;
-        if (!dots && nseg < 128) {
-            seg_ptrs[nseg] = start;
-            seg_lens[nseg] = (size_t)(p - start);
-            nseg++;
-        }
-    }
-
-    /* Trim from last "web" segment onward (case-insensitive) */
-    int web = -1;
-    for (int i = nseg - 1; i >= 0; i--) {
-        if (seg_lens[i] == 3 && strncasecmp(seg_ptrs[i], "web", 3) == 0) {
-            web = i;
-            break;
-        }
-    }
-    if (web >= 0) nseg = web;
-
-    /* Trim trailing "emby" segment (case-insensitive) */
-    if (nseg > 0 && seg_lens[nseg - 1] == 4 && strncasecmp(seg_ptrs[nseg - 1], "emby", 4) == 0) {
-        nseg--;
-    }
-
-    for (int i = 0; i < nseg; i++) {
-        if (sb_putc(&sb, '/') < 0 || append_segment(&sb, seg_ptrs[i], seg_lens[i]) < 0) {
-            sb_free(&sb);
-            return -1;
-        }
-    }
-
-    if (out && cap > 0) {
-        int n = snprintf(out, cap, "%s", sb.data ? sb.data : "");
-        if (n < 0 || (size_t)n >= cap) {
-            sb_free(&sb);
-            return -1;
-        }
-    }
+    url_host_port(&u, host);
+    sb_printf(&sb, "%s://%s", u.scheme, host);
+    for (int i = 0; i < n; i++) sb_printf(&sb, "/%s", folder[i]);
+    int fits = sb.data && sb.len < cap;
+    if (fits) memcpy(out, sb.data, sb.len + 1);
     sb_free(&sb);
-    return 0;
+    if (fits) return 0;
+bad:
+    if (err_out) *err_out = problem_raw(tn("That doesn’t look like a valid server URL"));
+    return -1;
 }
 
 /* ------------------------------------------------------------------ signIn */
@@ -265,10 +178,10 @@ static void on_sign_in_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
 
-    const char *token = json_str(resp->json, "AccessToken");
+    const char *token = js_str(resp->json, "AccessToken");
     const cJSON *who = resp->json ? cJSON_GetObjectItemCaseSensitive(resp->json, "User") : NULL;
-    const char *who_id = json_str(who, "Id");
-    const char *who_name = json_str(who, "Name");
+    const char *who_id = js_str(who, "Id");
+    const char *who_name = js_str(who, "Name");
 
     if (resp->status == 200 && token[0] && who_id[0] && strlen(token) < sizeof(((MediaAccount *)0)->token) &&
         strlen(who_id) < sizeof(((MediaAccount *)0)->user_id)) { /* (one cut short is no sign-in) */
@@ -318,9 +231,7 @@ int emby_sign_in(Emby *emby, const char *url, const char *user, const char *pass
     sc->cb = cb;
     sc->cb_ctx = cb_ctx;
 
-    LangProblem *err = NULL;
-    if (emby_base_url(url, sc->at, sizeof sc->at, &err) != 0) {
-        sc->immediate_err = err ? err : problem_raw("That doesn’t look like a valid server URL");
+    if (emby_base_url(url, sc->at, sizeof sc->at, &sc->immediate_err) != 0) {
         if (loop_post(emby->loop, on_sign_in_immediate_err, sc) < 0) {
             sign_in_ctx_free(sc);
             return -1;
@@ -364,7 +275,7 @@ int emby_sign_in(Emby *emby, const char *url, const char *user, const char *pass
     };
 
     size_t body_len = strlen(body_str);
-    /* media_server_request_json uses http_request_json_async which enforces max_redirects = 0. */
+    /* (a redirect isn't followed: the password goes to the address typed, and no further) */
     WorkId wid = media_server_request_json(emby->server, "POST", auth_url, hdrs, 2,
                                            body_str, body_len, 0,
                                            on_sign_in_resp, sc);
@@ -422,7 +333,7 @@ int emby_suggest(Emby *emby, EmbySuggestCb cb, void *ctx)
     sc->user_ctx = ctx;
 
     cJSON *st = media_server_status(emby->server);
-    const char *last = json_str(st, "serverUrl");
+    const char *last = js_str(st, "serverUrl");
     if (last[0]) {
         snprintf(sc->url, sizeof sc->url, "%s", last);
         cJSON_Delete(st);

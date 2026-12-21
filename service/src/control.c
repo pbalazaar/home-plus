@@ -1,13 +1,16 @@
-/* Home+ native service: Control Center quick controls (service/control.js parity). */
+/* Home+ native service: Control Center quick controls (service/control.js). */
 #include "control.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "js.h"
 #include "lang.h"
 #include "luna_bus.h"
+#include "luna_util.h"
 #include "util.h"
 
 #define LUNA_POWER    "luna://com.webos.service.tvpower/power"
@@ -238,12 +241,6 @@ static void ctrl_write_config(const Control *ctrl, const cJSON *cfg)
     else (void)config_write(cfg);
 }
 
-static int luna_reply_ok(const cJSON *r)
-{
-    if (!r || !cJSON_IsObject(r)) return 0;
-    return !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "returnValue"));
-}
-
 static const char *luna_err_text(const cJSON *r)
 {
     if (r) {
@@ -364,46 +361,84 @@ static const char *sleep_step(double left)
     return "240";
 }
 
-static void json_val_to_str(const cJSON *v, char *buf, size_t cap)
+/* Values here are JSON of any type, from the TV or from a page, taken as a page's script takes them:
+ * what's true, what number it is, what it prints as, and which is the same one ("1" isn't 1). */
+
+/* NaN for what isn't a number */
+static double number_of(const cJSON *v)
 {
-    if (!buf || cap == 0) return;
-    buf[0] = '\0';
-    if (!v) return;
-    if (cJSON_IsString(v) && v->valuestring) {
-        snprintf(buf, cap, "%s", v->valuestring);
+    if (!v) return NAN;
+    if (cJSON_IsNumber(v)) return v->valuedouble;
+    if (cJSON_IsNull(v) || cJSON_IsFalse(v)) return 0;
+    if (cJSON_IsTrue(v)) return 1;
+    if (!cJSON_IsString(v) || !v->valuestring) return NAN;
+    const char *s = v->valuestring;
+    while (isspace((unsigned char)*s)) s++;
+    if (!*s) return 0;
+    const char *t = (*s == '+' || *s == '-') ? s + 1 : s;
+    if ((isalpha((unsigned char)*t)) && strncmp(t, "Infinity", 8) != 0) return NAN; /* (strtod takes "nan", "inf") */
+    char *end = NULL;
+    double d = strtod(s, &end);
+    while (end && isspace((unsigned char)*end)) end++;
+    return end && !*end ? d : NAN;
+}
+
+/* number_of(), 0 where it's no number */
+static double number_or_0(const cJSON *v)
+{
+    double d = number_of(v);
+    return isnan(d) ? 0 : d;
+}
+
+/* as the page prints it in a message; a missing one is "undefined" */
+static void print_value(StrBuf *sb, const cJSON *v)
+{
+    if (!v) {
+        sb_puts(sb, "undefined");
+    } else if (cJSON_IsNull(v)) {
+        sb_puts(sb, "null");
+    } else if (cJSON_IsBool(v)) {
+        sb_puts(sb, cJSON_IsTrue(v) ? "true" : "false");
+    } else if (cJSON_IsString(v)) {
+        sb_puts(sb, v->valuestring ? v->valuestring : "");
     } else if (cJSON_IsNumber(v)) {
         double d = v->valuedouble;
-        if (isfinite(d) && floor(d) == d && d >= -9e15 && d <= 9e15) {
-            snprintf(buf, cap, "%lld", (long long)d);
-        } else {
-            snprintf(buf, cap, "%g", d);
+        if (isnan(d)) sb_puts(sb, "NaN");
+        else if (isinf(d)) sb_puts(sb, d < 0 ? "-Infinity" : "Infinity");
+        else if (floor(d) == d && fabs(d) < 1e21) sb_printf(sb, "%.0f", d);
+        else {
+            char buf[40];
+            for (int p = 1; p <= 17; p++) {
+                snprintf(buf, sizeof buf, "%.*g", p, d);
+                if (strtod(buf, NULL) == d) break;
+            }
+            sb_puts(sb, buf);
         }
-    } else if (cJSON_IsTrue(v)) {
-        snprintf(buf, cap, "true");
-    } else if (cJSON_IsFalse(v)) {
-        snprintf(buf, cap, "false");
+    } else if (cJSON_IsArray(v)) {
+        const cJSON *it = NULL;
+        int first = 1;
+        cJSON_ArrayForEach(it, v) {
+            if (!first) sb_putc(sb, ',');
+            first = 0;
+            if (!cJSON_IsNull(it)) print_value(sb, it);
+        }
+    } else {
+        sb_puts(sb, "[object Object]");
     }
 }
 
-static double json_to_num(const cJSON *v)
+static int same_value(const cJSON *a, const cJSON *b)
 {
-    if (!v) return 0.0;
-    if (cJSON_IsNumber(v)) return v->valuedouble;
-    if (cJSON_IsString(v) && v->valuestring) return strtod(v->valuestring, NULL);
-    return 0.0;
+    if (!a || !b) return 0;
+    if (cJSON_IsString(a) && cJSON_IsString(b)) return strcmp(a->valuestring, b->valuestring) == 0;
+    if (cJSON_IsNumber(a) && cJSON_IsNumber(b)) return a->valuedouble == b->valuedouble;
+    if (cJSON_IsBool(a) && cJSON_IsBool(b)) return cJSON_IsTrue(a) == cJSON_IsTrue(b);
+    return cJSON_IsNull(a) && cJSON_IsNull(b);
 }
 
-/* Safe luna_call_obj wrapper that always invokes cb even if luna_call_obj returns 0. */
-static void call_luna_obj(const char *uri, const cJSON *params, LunaCallCb cb, void *ctx)
+static int is_word(const cJSON *v, const char *word)
 {
-    LunaCallId id = luna_call_obj(uri, params, 0, cb, ctx);
-    if (id == 0 && cb) {
-        cJSON *err = cJSON_CreateObject();
-        cJSON_AddFalseToObject(err, "returnValue");
-        cJSON_AddStringToObject(err, "errorText", "the TV didn't answer");
-        cb(err, ctx);
-        cJSON_Delete(err);
-    }
+    return v && cJSON_IsString(v) && v->valuestring && strcmp(v->valuestring, word) == 0;
 }
 
 /* ------------------------------------------------------------------ describe / settings helpers */
@@ -411,17 +446,14 @@ static void call_luna_obj(const char *uri, const cJSON *params, LunaCallCb cb, v
 typedef struct {
     int present;
     int usable;
-    char **values;
-    int nvalues;
+    cJSON *values; /* what it offers now, as the TV gives them */
 } SettingDesc;
 
 static void desc_free(SettingDesc *d)
 {
     if (!d) return;
-    for (int i = 0; i < d->nvalues; i++) free(d->values[i]);
-    free(d->values);
+    cJSON_Delete(d->values);
     d->values = NULL;
-    d->nvalues = 0;
     d->present = 0;
     d->usable = 0;
 }
@@ -429,7 +461,8 @@ static void desc_free(SettingDesc *d)
 static void parse_setting_desc(const cJSON *r, SettingDesc *out)
 {
     memset(out, 0, sizeof *out);
-    if (!luna_reply_ok(r)) return;
+    out->values = cJSON_CreateArray();
+    if (!luna_ok(r)) return;
     const cJSON *results = cJSON_GetObjectItemCaseSensitive(r, "results");
     if (!cJSON_IsArray(results) || cJSON_GetArraySize(results) < 1) return;
     const cJSON *d = cJSON_GetArrayItem(results, 0);
@@ -441,25 +474,29 @@ static void parse_setting_desc(const cJSON *r, SettingDesc *out)
 
     const cJSON *values = cJSON_GetObjectItemCaseSensitive(d, "values");
     const cJSON *arr = cJSON_IsObject(values) ? cJSON_GetObjectItemCaseSensitive(values, "arrayExt") : NULL;
-    if (cJSON_IsArray(arr)) {
-        int total = cJSON_GetArraySize(arr);
-        if (total > 0) {
-            out->values = calloc((size_t)total, sizeof *out->values);
-            if (out->values) {
-                for (int i = 0; i < total; i++) {
-                    const cJSON *m = cJSON_GetArrayItem(arr, i);
-                    if (!cJSON_IsObject(m)) continue;
-                    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "visible"))) continue;
-                    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "active"))) continue;
-                    const char *val = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "value"));
-                    if (val) {
-                        char *dup = strdup(val);
-                        if (dup) out->values[out->nvalues++] = dup;
-                    }
-                }
-            }
-        }
+    if (!cJSON_IsArray(arr)) return;
+    const cJSON *m = NULL;
+    cJSON_ArrayForEach(m, arr) {
+        if (!js_yes(cJSON_GetObjectItemCaseSensitive(m, "visible"))) continue;
+        if (!js_yes(cJSON_GetObjectItemCaseSensitive(m, "active"))) continue;
+        const cJSON *val = cJSON_GetObjectItemCaseSensitive(m, "value");
+        if (val) cJSON_AddItemToArray(out->values, cJSON_Duplicate(val, 1));
     }
+}
+
+/* a picture mode as the Control Center lists it: its id and LG's name for it */
+static cJSON *picture_mode(const cJSON *id)
+{
+    StrBuf sb;
+    sb_init(&sb);
+    print_value(&sb, id);
+    const char *raw = sb.data ? sb.data : "";
+    const char *mapped = map_lookup(PICTURE_NAMES, raw);
+    cJSON *m = cJSON_CreateObject();
+    cJSON_AddItemToObject(m, "id", cJSON_Duplicate(id, 1));
+    cJSON_AddStringToObject(m, "label", tr(mapped ? mapped : raw));
+    sb_free(&sb);
+    return m;
 }
 
 static cJSON *make_get_settings_params(const char *category, const char *const *keys, int nkeys)
@@ -474,10 +511,93 @@ static cJSON *make_get_settings_params(const char *category, const char *const *
 
 static double parse_sleep_left(const cJSON *r)
 {
-    if (!luna_reply_ok(r)) return 0.0;
-    double mins = json_to_num(cJSON_GetObjectItemCaseSensitive(r, "sleepTimeMinute"));
-    double secs = json_to_num(cJSON_GetObjectItemCaseSensitive(r, "sleepTimeSecond"));
+    if (!luna_ok(r)) return 0.0;
+    double mins = number_or_0(cJSON_GetObjectItemCaseSensitive(r, "sleepTimeMinute"));
+    double secs = number_or_0(cJSON_GetObjectItemCaseSensitive(r, "sleepTimeSecond"));
     return mins + secs / 60.0;
+}
+
+/* The devices behind another on a port (a player behind an AV receiver: CEC depth 2 or more in eim's
+ * subList), less those the TV says are off (webOS 9 gives no cecPower, so there they're listed too), as LG's
+ * own list of inputs shows them, each an input of its own. Its appId, which control_input_launch() opens, is
+ * "<the port's app>#<CEC uniqueId>#<CEC physical address, in hex>". */
+static void add_inputs_behind(cJSON *list, const cJSON *port)
+{
+    const cJSON *sub = cJSON_GetObjectItemCaseSensitive(port, "subList");
+    if (!js_yes(cJSON_GetObjectItemCaseSensitive(port, "hdmiPlugIn")) || !cJSON_IsArray(sub)) return;
+    const cJSON *s = NULL;
+    cJSON_ArrayForEach(s, sub) {
+        const cJSON *name = cJSON_GetObjectItemCaseSensitive(s, "osdName");
+        const cJSON *uid = cJSON_GetObjectItemCaseSensitive(s, "uniqueId");
+        if (!is_word(cJSON_GetObjectItemCaseSensitive(s, "id"), "SIMPLINK")) continue;
+        if (!(number_of(cJSON_GetObjectItemCaseSensitive(s, "depth")) >= 2)) continue;
+        if (!js_yes(name) || is_word(cJSON_GetObjectItemCaseSensitive(s, "cecPower"), "Off")) continue;
+        if (!cJSON_IsNumber(uid) || !isfinite(uid->valuedouble) || uid->valuedouble < 0
+            || floor(uid->valuedouble) != uid->valuedouble) continue;
+
+        StrBuf id, label;
+        sb_init(&id);
+        sb_init(&label);
+        print_value(&id, cJSON_GetObjectItemCaseSensitive(port, "appId"));
+        sb_putc(&id, '#');
+        print_value(&id, uid);
+        sb_putc(&id, '#');
+        const cJSON *address = cJSON_GetObjectItemCaseSensitive(s, "physicalAddress");
+        if (number_of(address) > 0) {
+            if (cJSON_IsNumber(address) && address->valuedouble < 1e15)
+                sb_printf(&id, "%llx", (unsigned long long)address->valuedouble);
+            else
+                print_value(&id, address);
+        }
+        print_value(&label, name);
+
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "appId", id.data ? id.data : "");
+        cJSON_AddStringToObject(it, "label", label.data ? label.data : "");
+        cJSON_AddStringToObject(it, "device", "");
+        cJSON_AddTrueToObject(it, "plugged");
+        cJSON_AddItemToArray(list, it);
+        sb_free(&id);
+        sb_free(&label);
+    }
+}
+
+/* adds a JSON string from part of one */
+static void add_part(cJSON *obj, const char *name, const char *s, size_t len)
+{
+    char *part = strndup(s, len);
+    cJSON_AddStringToObject(obj, name, part ? part : "");
+    free(part);
+}
+
+cJSON *control_input_launch(const char *id)
+{
+    cJSON *p = cJSON_CreateObject();
+    if (!p || !id) return p;
+    /* an input behind another: "<app>#<digits>#<hex, or nothing>", opened as LG's own launch point for it
+     * does (seen on a G4, webOS 10.3.1), its port's app told which device */
+    const char *s = id;
+    while (isalnum((unsigned char)*s) || *s == '_' || *s == '.' || *s == '-') s++;
+    size_t app_len = (size_t)(s - id);
+    if (app_len && *s == '#') {
+        const char *num = ++s;
+        while (*s >= '0' && *s <= '9') s++;
+        size_t num_len = (size_t)(s - num);
+        if (num_len && *s == '#') {
+            const char *address = ++s;
+            while ((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'f')) s++;
+            if (!*s) {
+                add_part(p, "id", id, app_len);
+                cJSON *params = cJSON_AddObjectToObject(p, "params");
+                cJSON_AddStringToObject(params, "id", "uniqueId");
+                add_part(params, "value", num, num_len);
+                if (*address) cJSON_AddStringToObject(params, "PhysicalAddress", address);
+                return p;
+            }
+        }
+    }
+    cJSON_AddStringToObject(p, "id", id); /* any other app */
+    return p;
 }
 
 static cJSON *build_inputs_array(const cJSON *eim, const cJSON *apps_resp)
@@ -504,19 +624,21 @@ static cJSON *build_inputs_array(const cJSON *eim, const cJSON *apps_resp)
     if (cJSON_IsArray(devs)) {
         const cJSON *d = NULL;
         cJSON_ArrayForEach(d, devs) {
-            const char *app_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "appId"));
-            if (!app_id || !app_id[0]) continue;
-            const char *label = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "label"));
-            const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "id"));
-            const char *spd = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "spdProductDescription"));
-            int plugged = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "hdmiPlugIn"));
+            const cJSON *app_id = cJSON_GetObjectItemCaseSensitive(d, "appId");
+            if (!js_yes(app_id)) continue;
+            const cJSON *named = cJSON_GetObjectItemCaseSensitive(d, "label");
+            const cJSON *label = js_yes(named) ? named : cJSON_GetObjectItemCaseSensitive(d, "id");
+            const cJSON *spd = cJSON_GetObjectItemCaseSensitive(d, "spdProductDescription");
 
             cJSON *it = cJSON_CreateObject();
-            cJSON_AddStringToObject(it, "appId", app_id);
-            cJSON_AddStringToObject(it, "label", (label && label[0]) ? label : (id ? id : ""));
-            cJSON_AddStringToObject(it, "device", spd ? spd : "");
-            cJSON_AddBoolToObject(it, "plugged", plugged);
+            cJSON_AddItemToObject(it, "appId", cJSON_Duplicate(app_id, 1));
+            if (label) cJSON_AddItemToObject(it, "label", cJSON_Duplicate(label, 1));
+            /* what's behind it, unless that's its own name over again */
+            if (js_yes(spd) && !same_value(spd, named)) cJSON_AddItemToObject(it, "device", cJSON_Duplicate(spd, 1));
+            else cJSON_AddStringToObject(it, "device", "");
+            cJSON_AddBoolToObject(it, "plugged", js_yes(cJSON_GetObjectItemCaseSensitive(d, "hdmiPlugIn")));
             cJSON_AddItemToArray(list, it);
+            add_inputs_behind(list, d);
         }
     }
     return list;
@@ -940,14 +1062,8 @@ static void state_finish(StateJob *j)
     cJSON_AddStringToObject(pic_j, "mode", pic_mode ? pic_mode : "");
     cJSON_AddStringToObject(pic_j, "label", pic_label);
     cJSON *modes_j = cJSON_CreateArray();
-    for (int i = 0; i < j->pic_desc.nvalues; i++) {
-        const char *mid = j->pic_desc.values[i];
-        const char *mapped = map_lookup(PICTURE_NAMES, mid);
-        cJSON *m = cJSON_CreateObject();
-        cJSON_AddStringToObject(m, "id", mid);
-        cJSON_AddStringToObject(m, "label", tr(mapped ? mapped : mid));
-        cJSON_AddItemToArray(modes_j, m);
-    }
+    const cJSON *mode = NULL;
+    cJSON_ArrayForEach(mode, j->pic_desc.values) cJSON_AddItemToArray(modes_j, picture_mode(mode));
     cJSON_AddItemToObject(pic_j, "modes", modes_j);
     cJSON_AddItemToObject(st, "picture", pic_j);
 
@@ -1080,12 +1196,15 @@ static void on_setting_read_finish(StateJob *j, int pidx)
         rd->available = 0;
         rd->on = -1;
     } else {
-        char raw[128];
-        json_val_to_str(v, raw, sizeof raw);
-        const char *mapped = map_lookup(e->names, raw);
+        StrBuf raw;
+        sb_init(&raw);
+        print_value(&raw, v);
+        const char *text = raw.data ? raw.data : "";
+        const char *mapped = map_lookup(e->names, text);
         rd->available = d->usable;
-        rd->value = strdup(tr(mapped ? mapped : raw));
-        rd->on = e->off_val ? (strcmp(raw, e->off_val) != 0 ? 1 : 0) : -1;
+        rd->value = strdup(tr(mapped ? mapped : text));
+        rd->on = e->off_val ? !is_word(v, e->off_val) : -1;
+        sb_free(&raw);
     }
     state_step_done(j);
 }
@@ -1151,8 +1270,8 @@ static void state_start_reads(StateJob *j)
             const char *k[1] = { e->key };
             cJSON *p1 = make_get_settings_params(e->category, k, 1);
             cJSON *p2 = make_get_settings_params(e->category, k, 1);
-            call_luna_obj(LUNA_SETTINGS "/getSystemSettingDesc", p1, on_setting_read_desc, &j->read_ctxs[i]);
-            call_luna_obj(LUNA_SETTINGS "/getSystemSettings", p2, on_setting_read_val, &j->read_ctxs[i]);
+            luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p1, on_setting_read_desc, &j->read_ctxs[i]);
+            luna_ask(LUNA_SETTINGS "/getSystemSettings", p2, on_setting_read_val, &j->read_ctxs[i]);
             cJSON_Delete(p1);
             cJSON_Delete(p2);
         } else if (e->source == CAT_EXTRA && e->extra_read) {
@@ -1260,25 +1379,25 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx)
     j->pending = 1 + 7; /* guard + 7 core luna calls */
 
     cJSON *empty = cJSON_CreateObject();
-    call_luna_obj(LUNA_CONN "/getStatus", empty, on_state_net, j);
+    luna_ask(LUNA_CONN "/getStatus", empty, on_state_net, j);
 
     const char *snd_keys[2] = { "soundOutput", "eArcSupport" };
     cJSON *snd_p = make_get_settings_params("sound", snd_keys, 2);
-    call_luna_obj(LUNA_SETTINGS "/getSystemSettings", snd_p, on_state_sound, j);
+    luna_ask(LUNA_SETTINGS "/getSystemSettings", snd_p, on_state_sound, j);
     cJSON_Delete(snd_p);
 
-    call_luna_obj(LUNA_TIMER "/getRemainTime", empty, on_state_sleep, j);
-    call_luna_obj(LUNA_EIM "/getAllInputStatus", empty, on_state_eim, j);
-    call_luna_obj(LUNA_APPMGR_C "/listApps", empty, on_state_apps, j);
+    luna_ask(LUNA_TIMER "/getRemainTime", empty, on_state_sleep, j);
+    luna_ask(LUNA_EIM "/getAllInputStatus", empty, on_state_eim, j);
+    luna_ask(LUNA_APPMGR_C "/listApps", empty, on_state_apps, j);
 
     const char *pic_keys[2] = { "pictureMode", "eyeComfortMode" };
     cJSON *pic_p = make_get_settings_params("picture", pic_keys, 2);
-    call_luna_obj(LUNA_SETTINGS "/getSystemSettings", pic_p, on_state_pic, j);
+    luna_ask(LUNA_SETTINGS "/getSystemSettings", pic_p, on_state_pic, j);
     cJSON_Delete(pic_p);
 
     const char *pm_key[1] = { "pictureMode" };
     cJSON *pm_p = make_get_settings_params("picture", pm_key, 1);
-    call_luna_obj(LUNA_SETTINGS "/getSystemSettingDesc", pm_p, on_state_pic_desc, j);
+    luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", pm_p, on_state_pic_desc, j);
     cJSON_Delete(pm_p);
     cJSON_Delete(empty);
 
@@ -1292,7 +1411,7 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx)
             j->pending++;
             const char *k[1] = { e->key };
             cJSON *p = make_get_settings_params(e->category, k, 1);
-            call_luna_obj(LUNA_SETTINGS "/getSystemSettingDesc", p, on_setting_avail_desc, &j->avail_ctxs[i]);
+            luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p, on_setting_avail_desc, &j->avail_ctxs[i]);
             cJSON_Delete(p);
         } else if (e->source == CAT_EXTRA) {
             if (!e->extra_avail) {
@@ -1313,7 +1432,7 @@ typedef struct {
     Control *ctrl;
     ControlJsonCb cb;
     void *cb_ctx;
-    char *value;
+    cJSON *value; /* what was asked, as it came (NULL: nothing) */
     char *chosen;
     int entry_idx;
     SettingDesc desc;
@@ -1323,23 +1442,29 @@ typedef struct {
     cJSON *apps;
 } ActJob;
 
-static ActJob *act_job_new(Control *ctrl, const char *value, ControlJsonCb cb, void *ctx)
+static ActJob *act_job_new(Control *ctrl, const cJSON *value, ControlJsonCb cb, void *ctx)
 {
     ActJob *j = calloc(1, sizeof *j);
-    if (!j) return NULL;
+    if (!j) {
+        if (cb) cb(NULL, "out of memory", ctx);
+        return NULL;
+    }
     ctrl_ref(ctrl);
     j->ctrl = ctrl;
     j->cb = cb;
     j->cb_ctx = ctx;
-    j->value = strdup(value ? value : "");
+    j->value = value ? cJSON_Duplicate(value, 1) : NULL;
     j->entry_idx = -1;
     return j;
 }
 
+static void act(Control *ctrl, const char *action, const cJSON *value,
+                const cJSON *body, ControlJsonCb cb, void *ctx);
+
 static void act_job_free(ActJob *j)
 {
     if (!j) return;
-    free(j->value);
+    cJSON_Delete(j->value);
     free(j->chosen);
     desc_free(&j->desc);
     cJSON_Delete(j->eim);
@@ -1356,6 +1481,28 @@ static void act_fail(ActJob *j, const char *err)
     if (cb) cb(NULL, err, ctx);
 }
 
+/* a refusal that says what was asked: "<what>: <value>" */
+static void act_refuse(ActJob *j, const char *what)
+{
+    StrBuf sb;
+    sb_init(&sb);
+    sb_printf(&sb, "%s: ", what);
+    print_value(&sb, j->value);
+    char *err = sb_take(&sb);
+    act_fail(j, err ? err : what);
+    free(err);
+}
+
+/* what "value || ''" is as a string: the value itself, or "" */
+static char *value_or_empty(const cJSON *v)
+{
+    StrBuf sb;
+    sb_init(&sb);
+    if (js_yes(v)) print_value(&sb, v);
+    char *s = sb_take(&sb);
+    return s ? s : strdup("");
+}
+
 static void act_ok(ActJob *j, cJSON *res)
 {
     ControlJsonCb cb = j->cb;
@@ -1368,7 +1515,7 @@ static void act_ok(ActJob *j, cJSON *res)
 static void on_act_passthrough_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
-    if (!luna_reply_ok(r)) {
+    if (!luna_ok(r)) {
         act_fail(j, luna_err_text(r));
         return;
     }
@@ -1379,7 +1526,7 @@ static void on_act_passthrough_reply(const cJSON *r, void *ctx)
 static void on_sound_set_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
-    if (!luna_reply_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
     cJSON *res = cJSON_CreateObject();
     cJSON_AddStringToObject(res, "soundOutput", j->chosen);
     act_ok(j, res);
@@ -1392,21 +1539,23 @@ static void on_sound_get_reply(const cJSON *r, void *ctx)
     const char *cur = s ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(s, "soundOutput")) : NULL;
     remember_output(j->ctrl, cur);
 
-    const char *out = NULL;
-    if (strcmp(j->value, "next") == 0) {
+    if (is_word(j->value, "next")) {
         int n = 0;
         const char **outs = build_outputs_list(j->ctrl, &n);
-        out = next_in_list(outs, n, cur);
+        const char *out = next_in_list(outs, n, cur);
         j->chosen = out ? strdup(out) : strdup("");
         free(outs);
     } else {
-        j->chosen = strdup(j->value);
+        j->chosen = value_or_empty(j->value);
     }
 
     if (!map_lookup(OUTPUT_NAMES, j->chosen)) {
-        char err[256];
-        snprintf(err, sizeof err, "not a sound output: %s", j->chosen);
-        act_fail(j, err);
+        StrBuf sb;
+        sb_init(&sb);
+        sb_printf(&sb, "not a sound output: %s", j->chosen);
+        char *err = sb_take(&sb);
+        act_fail(j, err ? err : "not a sound output");
+        free(err);
         return;
     }
 
@@ -1415,7 +1564,7 @@ static void on_sound_get_reply(const cJSON *r, void *ctx)
     cJSON *set = cJSON_CreateObject();
     cJSON_AddStringToObject(set, "soundOutput", j->chosen);
     cJSON_AddItemToObject(p, "settings", set);
-    call_luna_obj(LUNA_SETTINGS "/setSystemSettings", p, on_sound_set_reply, j);
+    luna_ask(LUNA_SETTINGS "/setSystemSettings", p, on_sound_set_reply, j);
     cJSON_Delete(p);
 }
 
@@ -1423,7 +1572,7 @@ static void on_sound_get_reply(const cJSON *r, void *ctx)
 static void on_sleep_add_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
-    if (!luna_reply_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
     cJSON *res = cJSON_CreateObject();
     cJSON_AddStringToObject(res, "sleepTimer", j->chosen);
     act_ok(j, res);
@@ -1442,7 +1591,7 @@ static void send_sleep_timer(ActJob *j, const char *v)
     j->chosen = strdup(v);
     cJSON *p = cJSON_CreateObject();
     cJSON_AddNumberToObject(p, "sleepTimeMinute", strcmp(v, "off") == 0 ? 0 : atoi(v));
-    call_luna_obj(LUNA_TIMER "/add", p, on_sleep_add_reply, j);
+    luna_ask(LUNA_TIMER "/add", p, on_sleep_add_reply, j);
     cJSON_Delete(p);
 }
 
@@ -1458,9 +1607,9 @@ static void on_sleep_get_reply(const cJSON *r, void *ctx)
 static void on_pic_set_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
-    if (!luna_reply_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
     cJSON *res = cJSON_CreateObject();
-    cJSON_AddStringToObject(res, "pictureMode", j->value);
+    cJSON_AddItemToObject(res, "pictureMode", cJSON_Duplicate(j->value, 1));
     act_ok(j, res);
 }
 
@@ -1470,22 +1619,21 @@ static void on_pic_desc_reply(const cJSON *r, void *ctx)
     SettingDesc d;
     parse_setting_desc(r, &d);
     int found = 0;
-    for (int i = 0; i < d.nvalues; i++) {
-        if (strcmp(d.values[i], j->value) == 0) { found = 1; break; }
+    const cJSON *m = NULL;
+    cJSON_ArrayForEach(m, d.values) {
+        if (same_value(m, j->value)) { found = 1; break; }
     }
     desc_free(&d);
     if (!found) {
-        char err[256];
-        snprintf(err, sizeof err, "not a picture mode the TV offers now: %s", j->value);
-        act_fail(j, err);
+        act_refuse(j, "not a picture mode the TV offers now");
         return;
     }
     cJSON *p = cJSON_CreateObject();
     cJSON_AddStringToObject(p, "category", "picture");
     cJSON *set = cJSON_CreateObject();
-    cJSON_AddStringToObject(set, "pictureMode", j->value);
+    cJSON_AddItemToObject(set, "pictureMode", cJSON_Duplicate(j->value, 1));
     cJSON_AddItemToObject(p, "settings", set);
-    call_luna_obj(LUNA_SETTINGS "/setSystemSettings", p, on_pic_set_reply, j);
+    luna_ask(LUNA_SETTINGS "/setSystemSettings", p, on_pic_set_reply, j);
     cJSON_Delete(p);
 }
 
@@ -1493,7 +1641,7 @@ static void on_pic_desc_reply(const cJSON *r, void *ctx)
 static void on_eye_set_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
-    if (!luna_reply_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
     cJSON *res = cJSON_CreateObject();
     cJSON_AddStringToObject(res, "eyeComfort", j->chosen);
     act_ok(j, res);
@@ -1504,20 +1652,18 @@ static void on_eye_get_reply(const cJSON *r, void *ctx)
     ActJob *j = ctx;
     const cJSON *s = r ? cJSON_GetObjectItemCaseSensitive(r, "settings") : NULL;
     const char *cur = s ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(s, "eyeComfortMode")) : NULL;
-    const char *v = strcmp(j->value, "next") == 0
-                    ? ((cur && strcmp(cur, "on") == 0) ? "off" : "on")
-                    : j->value;
-    if (strcmp(v, "on") != 0 && strcmp(v, "off") != 0) {
+    j->chosen = is_word(j->value, "next") ? strdup(cur && strcmp(cur, "on") == 0 ? "off" : "on")
+                                          : value_or_empty(j->value);
+    if (!j->chosen || (strcmp(j->chosen, "on") != 0 && strcmp(j->chosen, "off") != 0)) {
         act_fail(j, "Eye Comfort is on or off");
         return;
     }
-    j->chosen = strdup(v);
     cJSON *p = cJSON_CreateObject();
     cJSON_AddStringToObject(p, "category", "picture");
     cJSON *set = cJSON_CreateObject();
     cJSON_AddStringToObject(set, "eyeComfortMode", j->chosen);
     cJSON_AddItemToObject(p, "settings", set);
-    call_luna_obj(LUNA_SETTINGS "/setSystemSettings", p, on_eye_set_reply, j);
+    luna_ask(LUNA_SETTINGS "/setSystemSettings", p, on_eye_set_reply, j);
     cJSON_Delete(p);
 }
 
@@ -1529,19 +1675,19 @@ static void on_input_parts_done(ActJob *j)
     int found = 0;
     const cJSON *it = NULL;
     cJSON_ArrayForEach(it, list) {
-        const char *aid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "appId"));
-        if (aid && strcmp(aid, j->value) == 0) { found = 1; break; }
+        if (same_value(cJSON_GetObjectItemCaseSensitive(it, "appId"), j->value)) { found = 1; break; }
     }
     cJSON_Delete(list);
     if (!found) {
-        char err[256];
-        snprintf(err, sizeof err, "not an input: %s", j->value);
-        act_fail(j, err);
+        act_refuse(j, "not an input");
         return;
     }
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "id", j->value);
-    call_luna_obj(LUNA_APPMGR_C "/launch", p, on_act_passthrough_reply, j);
+    cJSON *p = cJSON_IsString(j->value) ? control_input_launch(j->value->valuestring) : NULL;
+    if (!p) {
+        p = cJSON_CreateObject();
+        cJSON_AddItemToObject(p, "id", cJSON_Duplicate(j->value, 1));
+    }
+    luna_ask(LUNA_APPMGR_C "/launch", p, on_act_passthrough_reply, j);
     cJSON_Delete(p);
 }
 
@@ -1606,7 +1752,7 @@ static int str_in_null_list(const char *const *list, const char *s)
 static void on_run_setting_set_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
-    if (!luna_reply_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
     const CatEntry *e = &j->ctrl->catalog[j->entry_idx];
     log_msg("control: %s %s", e->key, j->chosen ? j->chosen : "");
     cJSON *out = cJSON_CreateObject();
@@ -1619,49 +1765,45 @@ static void on_run_setting_get_reply(const cJSON *r, void *ctx)
     ActJob *j = ctx;
     const CatEntry *e = &j->ctrl->catalog[j->entry_idx];
     const cJSON *s = r ? cJSON_GetObjectItemCaseSensitive(r, "settings") : NULL;
-    const cJSON *cur_j = s ? cJSON_GetObjectItemCaseSensitive(s, e->key) : NULL;
+    const cJSON *cur = s ? cJSON_GetObjectItemCaseSensitive(s, e->key) : NULL;
+
+    cJSON *next = NULL;
+    if (e->steps && e->nsteps > 0) {
+        double at = number_of(cur);
+        int chosen = e->steps[0]; /* a value in between goes up to the next level */
+        for (int i = 0; i < e->nsteps; i++) {
+            if ((double)e->steps[i] > at) { chosen = e->steps[i]; break; }
+        }
+        next = cJSON_CreateNumber(chosen);
+    } else {
+        int n = 0, at = -1;
+        const cJSON *v = NULL, *first = NULL, *after = NULL;
+        cJSON_ArrayForEach(v, j->desc.values) {
+            if (cJSON_IsString(v) && str_in_null_list(e->skip, v->valuestring)) continue;
+            if (!first) first = v;
+            if (at >= 0 && n == at + 1 && !after) after = v;
+            if (at < 0 && same_value(v, cur)) at = n;
+            n++;
+        }
+        if (!n) {
+            StrBuf sb;
+            sb_init(&sb);
+            sb_printf(&sb, "the TV offers no %s now", e->key);
+            char *err = sb_take(&sb);
+            act_fail(j, err ? err : "the TV offers none now");
+            free(err);
+            return;
+        }
+        next = cJSON_Duplicate(after ? after : first, 1);
+    }
+    j->chosen = cJSON_IsString(next) ? strdup(next->valuestring) : cJSON_PrintUnformatted(next);
 
     cJSON *p = cJSON_CreateObject();
     cJSON_AddStringToObject(p, "category", e->category);
     cJSON *set = cJSON_CreateObject();
-
-    if (e->steps && e->nsteps > 0) {
-        double cur = json_to_num(cur_j);
-        int chosen = e->steps[0];
-        for (int i = 0; i < e->nsteps; i++) {
-            if ((double)e->steps[i] > cur) { chosen = e->steps[i]; break; }
-        }
-        char buf[32];
-        snprintf(buf, sizeof buf, "%d", chosen);
-        j->chosen = strdup(buf);
-        cJSON_AddNumberToObject(set, e->key, chosen);
-    } else {
-        const char **vals = malloc((size_t)(j->desc.nvalues > 0 ? j->desc.nvalues : 1) * sizeof *vals);
-        int nvals = 0;
-        for (int i = 0; i < j->desc.nvalues; i++) {
-            if (!str_in_null_list(e->skip, j->desc.values[i])) {
-                vals[nvals++] = j->desc.values[i];
-            }
-        }
-        if (nvals == 0) {
-            free(vals);
-            cJSON_Delete(set);
-            cJSON_Delete(p);
-            char err[256];
-            snprintf(err, sizeof err, "the TV offers no %s now", e->key);
-            act_fail(j, err);
-            return;
-        }
-        char cur_str[128];
-        json_val_to_str(cur_j, cur_str, sizeof cur_str);
-        const char *v = next_in_list(vals, nvals, cur_j ? cur_str : NULL);
-        j->chosen = strdup(v);
-        free(vals);
-        cJSON_AddStringToObject(set, e->key, j->chosen);
-    }
-
+    cJSON_AddItemToObject(set, e->key, next);
     cJSON_AddItemToObject(p, "settings", set);
-    call_luna_obj(LUNA_SETTINGS "/setSystemSettings", p, on_run_setting_set_reply, j);
+    luna_ask(LUNA_SETTINGS "/setSystemSettings", p, on_run_setting_set_reply, j);
     cJSON_Delete(p);
 }
 
@@ -1678,7 +1820,7 @@ static void on_run_setting_desc2(const cJSON *r, void *ctx)
     }
     const char *k[1] = { e->key };
     cJSON *p = make_get_settings_params(e->category, k, 1);
-    call_luna_obj(LUNA_SETTINGS "/getSystemSettings", p, on_run_setting_get_reply, j);
+    luna_ask(LUNA_SETTINGS "/getSystemSettings", p, on_run_setting_get_reply, j);
     cJSON_Delete(p);
 }
 
@@ -1698,12 +1840,12 @@ static void on_run_setting_avail(const cJSON *r, void *ctx)
     }
     const char *k[1] = { e->key };
     cJSON *p = make_get_settings_params(e->category, k, 1);
-    call_luna_obj(LUNA_SETTINGS "/getSystemSettingDesc", p, on_run_setting_desc2, j);
+    luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p, on_run_setting_desc2, j);
     cJSON_Delete(p);
 }
 
-void control_act(Control *ctrl, const char *action, const char *value,
-                 const cJSON *body, ControlJsonCb cb, void *ctx)
+static void act(Control *ctrl, const char *action, const cJSON *value,
+                const cJSON *body, ControlJsonCb cb, void *ctx)
 {
     if (!ctrl || !ctrl->alive) {
         if (cb) cb(NULL, "control closed", ctx);
@@ -1713,86 +1855,95 @@ void control_act(Control *ctrl, const char *action, const char *value,
 
     if (strcmp(action, "powerOff") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
+        if (!j) return;
         cJSON *p = cJSON_CreateObject();
         cJSON_AddStringToObject(p, "reason", "remoteKey");
-        call_luna_obj(LUNA_POWER "/powerOff", p, on_act_passthrough_reply, j);
+        luna_ask(LUNA_POWER "/powerOff", p, on_act_passthrough_reply, j);
         cJSON_Delete(p);
         return;
     }
     if (strcmp(action, "screenOff") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
+        if (!j) return;
         cJSON *p = cJSON_CreateObject();
         cJSON_AddStringToObject(p, "standbyMode", "active");
-        call_luna_obj(LUNA_POWER "/turnOffScreen", p, on_act_passthrough_reply, j);
+        luna_ask(LUNA_POWER "/turnOffScreen", p, on_act_passthrough_reply, j);
         cJSON_Delete(p);
         return;
     }
     if (strcmp(action, "sound") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
+        if (!j) return;
         const char *k[1] = { "soundOutput" };
         cJSON *p = make_get_settings_params("sound", k, 1);
-        call_luna_obj(LUNA_SETTINGS "/getSystemSettings", p, on_sound_get_reply, j);
+        luna_ask(LUNA_SETTINGS "/getSystemSettings", p, on_sound_get_reply, j);
         cJSON_Delete(p);
         return;
     }
     if (strcmp(action, "sleepTimer") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
-        if (value && strcmp(value, "next") == 0) {
+        if (!j) return;
+        if (is_word(value, "next")) {
             cJSON *empty = cJSON_CreateObject();
-            call_luna_obj(LUNA_TIMER "/getRemainTime", empty, on_sleep_get_reply, j);
+            luna_ask(LUNA_TIMER "/getRemainTime", empty, on_sleep_get_reply, j);
             cJSON_Delete(empty);
         } else {
-            send_sleep_timer(j, value ? value : "");
+            char *v = value_or_empty(value);
+            send_sleep_timer(j, v ? v : "");
+            free(v);
         }
         return;
     }
     if (strcmp(action, "pictureMode") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
+        if (!j) return;
         const char *k[1] = { "pictureMode" };
         cJSON *p = make_get_settings_params("picture", k, 1);
-        call_luna_obj(LUNA_SETTINGS "/getSystemSettingDesc", p, on_pic_desc_reply, j);
+        luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p, on_pic_desc_reply, j);
         cJSON_Delete(p);
         return;
     }
     if (strcmp(action, "eyeComfort") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
+        if (!j) return;
         const char *k[1] = { "eyeComfortMode" };
         cJSON *p = make_get_settings_params("picture", k, 1);
-        call_luna_obj(LUNA_SETTINGS "/getSystemSettings", p, on_eye_get_reply, j);
+        luna_ask(LUNA_SETTINGS "/getSystemSettings", p, on_eye_get_reply, j);
         cJSON_Delete(p);
         return;
     }
     if (strcmp(action, "input") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
+        if (!j) return;
         j->pending = 3; /* guard + 2 calls */
         cJSON *empty = cJSON_CreateObject();
-        call_luna_obj(LUNA_EIM "/getAllInputStatus", empty, on_input_eim, j);
-        call_luna_obj(LUNA_APPMGR_C "/listApps", empty, on_input_apps, j);
+        luna_ask(LUNA_EIM "/getAllInputStatus", empty, on_input_eim, j);
+        luna_ask(LUNA_APPMGR_C "/listApps", empty, on_input_apps, j);
         cJSON_Delete(empty);
         on_input_parts_done(j);
         return;
     }
     if (strcmp(action, "run") == 0) {
-        const char *cid = value ? value : "";
+        char *cid = value_or_empty(value);
         int idx = -1;
         const CatEntry *e = find_entry(ctrl, cid, &idx);
+        free(cid);
         int runnable = e && ((e->source == CAT_BUILTIN && e->builtin_act != NULL)
                              || e->source == CAT_SETTING
                              || (e->source == CAT_EXTRA && e->extra_run != NULL));
+        ActJob *j = act_job_new(ctrl, value, cb, ctx);
+        if (!j) return;
         if (!runnable) {
-            char err[256];
-            snprintf(err, sizeof err, "not a control that steps or switches: %s", cid);
-            if (cb) cb(NULL, err, ctx);
+            act_refuse(j, "not a control that steps or switches");
             return;
         }
-        ActJob *j = act_job_new(ctrl, cid, cb, ctx);
         j->entry_idx = idx;
         if (e->source == CAT_BUILTIN) {
             control_act(ctrl, e->builtin_act, "next", NULL, on_run_builtin_done, j);
         } else if (e->source == CAT_SETTING) {
             const char *k[1] = { e->key };
             cJSON *p = make_get_settings_params(e->category, k, 1);
-            call_luna_obj(LUNA_SETTINGS "/getSystemSettingDesc", p, on_run_setting_avail, j);
+            luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p, on_run_setting_avail, j);
             cJSON_Delete(p);
         } else {
             if (!e->extra_avail) e->extra_run(e->extra_ctx, on_run_extra_done, j);
@@ -1828,20 +1979,26 @@ void control_act(Control *ctrl, const char *action, const char *value,
         return;
     }
 
-    char err[256];
-    snprintf(err, sizeof err, "unknown action: %s", action);
-    if (cb) cb(NULL, err, ctx);
+    StrBuf sb;
+    sb_init(&sb);
+    sb_printf(&sb, "unknown action: %s", action);
+    char *err = sb_take(&sb);
+    if (cb) cb(NULL, err ? err : "unknown action", ctx);
+    free(err);
+}
+
+void control_act(Control *ctrl, const char *action, const char *value,
+                 const cJSON *body, ControlJsonCb cb, void *ctx)
+{
+    cJSON *v = value ? cJSON_CreateString(value) : NULL;
+    act(ctrl, action, v, body, cb, ctx);
+    cJSON_Delete(v);
 }
 
 void control_act_body(Control *ctrl, const cJSON *body, ControlJsonCb cb, void *ctx)
 {
-    const char *action = body ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(body, "action")) : "";
-    const cJSON *val_j = body ? cJSON_GetObjectItemCaseSensitive(body, "value") : NULL;
-    char val_buf[256];
-    const char *val = NULL;
-    if (val_j && !cJSON_IsNull(val_j)) {
-        json_val_to_str(val_j, val_buf, sizeof val_buf);
-        val = val_buf;
-    }
-    control_act(ctrl, action ? action : "", val, body, cb, ctx);
+    /* the action is "action || ''", the value as it came: its type matters */
+    char *action = value_or_empty(body ? cJSON_GetObjectItemCaseSensitive(body, "action") : NULL);
+    act(ctrl, action, body ? cJSON_GetObjectItemCaseSensitive(body, "value") : NULL, body, cb, ctx);
+    free(action);
 }

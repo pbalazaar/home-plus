@@ -14,6 +14,8 @@
 
 #include "cJSON.h"
 #include "http_client.h"
+#include "js.h"
+#include "titles.h"
 #include "util.h"
 
 #define AF_LIST_MS    (12LL * 3600LL * 1000LL)
@@ -22,209 +24,11 @@
 
 /* ------------------------------------------------------------------ string helpers */
 
-static int is_ascii_ws(unsigned char c)
-{
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
-}
-
-static void trim_inplace(char *s)
-{
-    if (!s) return;
-    size_t len = strlen(s);
-    size_t start = 0;
-    while (start < len && is_ascii_ws((unsigned char)s[start])) start++;
-    while (len > start && is_ascii_ws((unsigned char)s[len - 1])) len--;
-    if (start > 0 && len > start) memmove(s, s + start, len - start);
-    s[len - start] = '\0';
-}
-
-/* "Disney+" is "Disney Plus", "RaiPlay" is "Rai Play": compared without spaces */
-static char *norm_str(const char *s)
-{
-    StrBuf sb;
-    sb_init(&sb);
-    if (!s) return sb_take(&sb);
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        unsigned char c = *p;
-        if (c == '+') {
-            sb_puts(&sb, "plus");
-        } else if (c >= 'A' && c <= 'Z') {
-            sb_putc(&sb, (char)(c + ('a' - 'A')));
-        } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
-            sb_putc(&sb, (char)c);
-        }
-    }
-    return sb_take(&sb);
-}
-
-static int ends_with(const char *s, const char *suf)
-{
-    size_t sl = strlen(s), sufl = strlen(suf);
-    return sufl <= sl && memcmp(s + sl - sufl, suf, sufl) == 0;
-}
-
-/* Case-insensitive byte/UTF-8 comparison supporting ASCII and Latin-1 supplement (Ä/ä, É/é). */
-static int utf8_ieq_n(const char *a, const char *b, size_t n)
-{
-    for (size_t i = 0; i < n; ) {
-        unsigned char ca = (unsigned char)a[i];
-        unsigned char cb = (unsigned char)b[i];
-        if (ca < 0x80 && cb < 0x80) {
-            if (tolower(ca) != tolower(cb)) return 0;
-            i++;
-        } else if (ca == 0xC3 && cb == 0xC3 && i + 1 < n) {
-            unsigned char la = (unsigned char)a[i + 1];
-            unsigned char lb = (unsigned char)b[i + 1];
-            if (la >= 0x80 && la <= 0x9E && la != 0x97) la = (unsigned char)(la + 0x20);
-            if (lb >= 0x80 && lb <= 0x9E && lb != 0x97) lb = (unsigned char)(lb + 0x20);
-            if (la != lb) return 0;
-            i += 2;
-        } else {
-            if (ca != cb) return 0;
-            i++;
-        }
-    }
-    return 1;
-}
-
-/* Matches any of the 9 localized season words right before `end`. Returns word start or -1. */
-static ssize_t match_season_word_before(const char *s, size_t end)
-{
-    static const char *const WORDS[] = {
-        "Season", "Stagione", "Staffel", "Saison", "Temporada",
-        "Seizoen", "Sezon", "S\xC3\xA4song", "\xC3\x89vad"
-    };
-    for (size_t i = 0; i < sizeof WORDS / sizeof WORDS[0]; i++) {
-        size_t wl = strlen(WORDS[i]);
-        if (end >= wl && utf8_ieq_n(s + end - wl, WORDS[i], wl)) {
-            return (ssize_t)(end - wl);
-        }
-    }
-    return -1;
-}
-
-/* Strips trailing /\s*\((?:Season|...)\s+\d+\)$/i */
-static void strip_paren_season(char *s)
-{
-    size_t len = strlen(s);
-    if (len < 4 || s[len - 1] != ')') return;
-    size_t i = len - 1;
-    size_t d_end = i;
-    while (i > 0 && isdigit((unsigned char)s[i - 1])) i--;
-    if (i == d_end) return;
-    size_t ws_end = i;
-    while (i > 0 && is_ascii_ws((unsigned char)s[i - 1])) i--;
-    if (i == ws_end) return;
-    ssize_t ws = match_season_word_before(s, i);
-    if (ws <= 0 || s[ws - 1] != '(') return;
-    size_t cut = (size_t)(ws - 1);
-    while (cut > 0 && is_ascii_ws((unsigned char)s[cut - 1])) cut--;
-    s[cut] = '\0';
-}
-
-/* Strips trailing /\s*[-:|]\s*(?:Season|...)\s+\d+$/i */
-static void strip_sep_season(char *s)
-{
-    size_t len = strlen(s);
-    size_t i = len;
-    while (i > 0 && isdigit((unsigned char)s[i - 1])) i--;
-    if (i == len) return;
-    size_t ws_end = i;
-    while (i > 0 && is_ascii_ws((unsigned char)s[i - 1])) i--;
-    if (i == ws_end) return;
-    ssize_t ws = match_season_word_before(s, i);
-    if (ws < 0) return;
-    size_t j = (size_t)ws;
-    while (j > 0 && is_ascii_ws((unsigned char)s[j - 1])) j--;
-    if (j == 0) return;
-    char sep = s[j - 1];
-    if (sep != '-' && sep != ':' && sep != '|') return;
-    size_t cut = j - 1;
-    while (cut > 0 && is_ascii_ws((unsigned char)s[cut - 1])) cut--;
-    s[cut] = '\0';
-}
-
-/* Strips trailing /\s*[-:|]\s*(?:Limited Series|Miniserie|Miniseries|Part\s+\d+|Parte\s+\d+|Teil\s+\d+|Partie\s+\d+)$/i */
-static void strip_sep_edition(char *s)
-{
-    size_t len = strlen(s);
-    ssize_t word_start = -1;
-
-    static const char *const FIXED[] = { "Limited Series", "Miniseries", "Miniserie" };
-    for (size_t k = 0; k < sizeof FIXED / sizeof FIXED[0]; k++) {
-        size_t wl = strlen(FIXED[k]);
-        if (len >= wl && utf8_ieq_n(s + len - wl, FIXED[k], wl)) {
-            word_start = (ssize_t)(len - wl);
-            break;
-        }
-    }
-
-    if (word_start < 0) {
-        size_t i = len;
-        while (i > 0 && isdigit((unsigned char)s[i - 1])) i--;
-        if (i < len) {
-            size_t ws_end = i;
-            while (i > 0 && is_ascii_ws((unsigned char)s[i - 1])) i--;
-            if (i < ws_end) {
-                static const char *const PARTS[] = { "Partie", "Parte", "Part", "Teil" };
-                for (size_t k = 0; k < sizeof PARTS / sizeof PARTS[0]; k++) {
-                    size_t wl = strlen(PARTS[k]);
-                    if (i >= wl && utf8_ieq_n(s + i - wl, PARTS[k], wl)) {
-                        word_start = (ssize_t)(i - wl);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    if (word_start < 0) return;
-    size_t j = (size_t)word_start;
-    while (j > 0 && is_ascii_ws((unsigned char)s[j - 1])) j--;
-    if (j == 0) return;
-    char sep = s[j - 1];
-    if (sep != '-' && sep != ':' && sep != '|') return;
-    size_t cut = j - 1;
-    while (cut > 0 && is_ascii_ws((unsigned char)s[cut - 1])) cut--;
-    s[cut] = '\0';
-}
-
-static char *clean_title(const char *input, int *out_strict_year)
-{
-    *out_strict_year = 0;
-    char *title = strdup(input ? input : "");
-    if (!title) return NULL;
-    trim_inplace(title);
-
-    /* /\s+\(((?:19|20)\d{2})\)$/ */
-    size_t len = strlen(title);
-    if (len >= 7 && title[len - 1] == ')' && title[len - 6] == '(') {
-        const char *y = title + len - 5;
-        if (((y[0] == '1' && y[1] == '9') || (y[0] == '2' && y[1] == '0')) &&
-            isdigit((unsigned char)y[2]) && isdigit((unsigned char)y[3])) {
-            size_t p = len - 6;
-            size_t ws_end = p;
-            while (p > 0 && is_ascii_ws((unsigned char)title[p - 1])) p--;
-            if (p < ws_end) {
-                *out_strict_year = (y[0] - '0') * 1000 + (y[1] - '0') * 100 +
-                                   (y[2] - '0') * 10 + (y[3] - '0');
-                title[p] = '\0';
-                trim_inplace(title);
-            }
-        }
-    }
-
-    strip_paren_season(title);
-    strip_sep_season(title);
-    strip_sep_edition(title);
-    trim_inplace(title);
-    return title;
-}
-
 static int year_of_str(const char *s)
 {
     if (!s) return 0;
-    while (*s && is_ascii_ws((unsigned char)*s)) s++;
+    size_t w;
+    while ((w = js_space(s)) != 0) s += w;
     if (((s[0] == '1' && s[1] == '9') || (s[0] == '2' && s[1] == '0')) &&
         isdigit((unsigned char)s[2]) && isdigit((unsigned char)s[3])) {
         return (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
@@ -232,37 +36,14 @@ static int year_of_str(const char *s)
     return 0;
 }
 
-static int is_imdb_id(const char *s)
+/* A field as String() writes it: a name or an id can come as a number. NULL for anything else. */
+static const char *json_str(const cJSON *item, char num[32])
 {
-    if (!s || s[0] != 't' || s[1] != 't' || !isdigit((unsigned char)s[2])) return 0;
-    for (const char *p = s + 3; *p; p++) {
-        if (!isdigit((unsigned char)*p)) return 0;
-    }
-    return 1;
-}
-
-static double json_to_num(const cJSON *item)
-{
-    if (!item) return 0.0;
     if (cJSON_IsNumber(item)) {
-        double v = item->valuedouble;
-        return isnan(v) ? 0.0 : v;
+        snprintf(num, 32, "%.15g", item->valuedouble);
+        return num;
     }
-    if (cJSON_IsString(item) && item->valuestring) {
-        char *end = NULL;
-        double v = strtod(item->valuestring, &end);
-        if (end && end != item->valuestring && !isnan(v)) return v;
-    }
-    return 0.0;
-}
-
-static int json_truthy(const cJSON *item)
-{
-    if (!item) return 0;
-    if (cJSON_IsBool(item)) return cJSON_IsTrue(item);
-    if (cJSON_IsNumber(item)) return item->valuedouble != 0.0 && !isnan(item->valuedouble);
-    if (cJSON_IsString(item)) return item->valuestring && item->valuestring[0] != '\0';
-    return 0;
+    return cJSON_GetStringValue(item);
 }
 
 /* ------------------------------------------------------------------ TVmaze helpers */
@@ -280,7 +61,7 @@ static int channel_matches_norm(const char *c, const char *p)
 static int channel_matches(const cJSON *show, const char *provider_title)
 {
     if (!show || !provider_title || !provider_title[0]) return 0;
-    char *p = norm_str(provider_title);
+    char *p = title_letters(provider_title);
     if (!p) return 0;
     if (strlen(p) < 3) {
         free(p);
@@ -291,7 +72,7 @@ static int channel_matches(const cJSON *show, const char *provider_title)
     const char *wc_name = cJSON_IsObject(wc)
         ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(wc, "name")) : NULL;
     if (wc_name) {
-        char *cn = norm_str(wc_name);
+        char *cn = title_letters(wc_name);
         if (cn) {
             matched = channel_matches_norm(cn, p);
             free(cn);
@@ -302,7 +83,7 @@ static int channel_matches(const cJSON *show, const char *provider_title)
         const char *net_name = cJSON_IsObject(net)
             ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(net, "name")) : NULL;
         if (net_name) {
-            char *cn = norm_str(net_name);
+            char *cn = title_letters(net_name);
             if (cn) {
                 matched = channel_matches_norm(cn, p);
                 free(cn);
@@ -351,11 +132,11 @@ static char *best_tvmaze_background(const cJSON *images)
         if (!cJSON_IsObject(orig)) continue;
         const char *url = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(orig, "url"));
         if (!url || (strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0)) continue;
-        double w = json_to_num(cJSON_GetObjectItemCaseSensitive(orig, "width"));
-        double h = json_to_num(cJSON_GetObjectItemCaseSensitive(orig, "height"));
+        double w = js_number_or_0(cJSON_GetObjectItemCaseSensitive(orig, "width"));
+        double h = js_number_or_0(cJSON_GetObjectItemCaseSensitive(orig, "height"));
         if (w < 960.0 || h < 540.0 || w <= h) continue;
         bgs[count].url = url;
-        bgs[count].is_main = json_truthy(cJSON_GetObjectItemCaseSensitive(img, "main")) ? 1 : 0;
+        bgs[count].is_main = js_yes(cJSON_GetObjectItemCaseSensitive(img, "main")) ? 1 : 0;
         bgs[count].area = w * h;
         count++;
     }
@@ -412,7 +193,7 @@ typedef struct FindJob {
 
     int failed;
     int saw_series;
-    char picked_imdb[64];
+    char *picked_imdb; /* the series' own, or NULL */
 
     WorkId active_work;
     Waiter *waiters;
@@ -422,9 +203,9 @@ typedef struct FindJob {
 struct ArtworkFallback {
     Loop *loop;
     WorkPool *work;
-    char tvmaze[512];
-    char cinemeta[512];
-    char metahub[512];
+    char *tvmaze;
+    char *cinemeta;
+    char *metahub;
     size_t cache_max;
 
     CacheEntry *lru_head; /* MRU */
@@ -451,6 +232,9 @@ static void fb_release(ArtworkFallback *fb)
         free(e);
         e = next;
     }
+    free(fb->tvmaze);
+    free(fb->cinemeta);
+    free(fb->metahub);
     free(fb);
 }
 
@@ -540,6 +324,7 @@ static void job_free(FindJob *job)
     free(job->title_key);
     free(job->provider_title);
     free(job->kept_url);
+    free(job->picked_imdb);
     free(job);
 }
 
@@ -583,6 +368,15 @@ static void job_finish(FindJob *job, const char *found_url, int failed)
 
 /* ------------------------------------------------------------------ Cinemeta step */
 
+static void finish_with_metahub(FindJob *job, const char *imdb)
+{
+    StrBuf url;
+    sb_init(&url);
+    sb_printf(&url, "%s/background/large/%s/img", job->fb->metahub, imdb);
+    job_finish(job, url.data ? url.data : "", 0);
+    sb_free(&url);
+}
+
 static void on_cinemeta_done(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
@@ -619,11 +413,12 @@ static void on_cinemeta_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     for (int i = 0; i < n; i++) {
         const cJSON *m = cJSON_GetArrayItem(metas, i);
         if (!cJSON_IsObject(m)) continue;
-        const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "name"));
+        char num[32], rel_num[32];
+        const char *name = json_str(cJSON_GetObjectItemCaseSensitive(m, "name"), num);
         const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "id"));
-        const char *rel = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "releaseInfo"));
+        const char *rel = json_str(cJSON_GetObjectItemCaseSensitive(m, "releaseInfo"), rel_num);
         if (!name || !is_imdb_id(id)) continue;
-        char *nk = norm_str(name);
+        char *nk = title_letters(name);
         int eq = nk && strcmp(nk, job->title_key) == 0;
         free(nk);
         if (!eq) continue;
@@ -636,7 +431,8 @@ static void on_cinemeta_done(Loop *loop, HttpJsonResp *resp, void *ctx)
         size_t nsame = 0;
         if (same) {
             for (size_t i = 0; i < nexact; i++) {
-                const char *rel = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(exact[i], "releaseInfo"));
+                char num[32];
+                const char *rel = json_str(cJSON_GetObjectItemCaseSensitive(exact[i], "releaseInfo"), num);
                 if (year_of_str(rel) == job->year) same[nsame++] = exact[i];
             }
             if (nsame > 0) {
@@ -649,7 +445,8 @@ static void on_cinemeta_done(Loop *loop, HttpJsonResp *resp, void *ctx)
 
     const char *imdb_id = NULL;
     for (size_t i = 0; i < nexact; i++) {
-        const char *rel = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(exact[i], "releaseInfo"));
+        char num[32];
+        const char *rel = json_str(cJSON_GetObjectItemCaseSensitive(exact[i], "releaseInfo"), num);
         if (year_of_str(rel) > 0) {
             imdb_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(exact[i], "id"));
             break;
@@ -657,13 +454,8 @@ static void on_cinemeta_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
     free(exact);
 
-    if (imdb_id) {
-        char url[1024];
-        snprintf(url, sizeof url, "%s/background/large/%s/img", fb->metahub, imdb_id);
-        job_finish(job, url, 0);
-    } else {
-        job_finish(job, "", job->failed);
-    }
+    if (imdb_id) finish_with_metahub(job, imdb_id);
+    else job_finish(job, "", job->failed);
 }
 
 static void start_cinemeta(FindJob *job)
@@ -699,6 +491,15 @@ static void start_cinemeta(FindJob *job)
 
 /* ------------------------------------------------------------------ TVmaze steps */
 
+/* The series' pictures can't be had: its films are looked for as if no series had been found. */
+static void images_failed(FindJob *job, const char *why)
+{
+    job->failed = 1;
+    job->saw_series = 0;
+    log_msg("artwork-fallback: TVmaze %s", why && why[0] ? why : "request failed");
+    start_cinemeta(job);
+}
+
 static void on_tvmaze_images(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
@@ -714,9 +515,7 @@ static void on_tvmaze_images(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
 
     if (resp->err != HTTP_OK) {
-        job->failed = 1;
-        log_msg("artwork-fallback: TVmaze %s", resp->error[0] ? resp->error : "request failed");
-        start_cinemeta(job);
+        images_failed(job, resp->error);
         return;
     }
 
@@ -730,14 +529,8 @@ static void on_tvmaze_images(Loop *loop, HttpJsonResp *resp, void *ctx)
         free(bg);
     }
 
-    if (job->picked_imdb[0]) {
-        char url[1024];
-        snprintf(url, sizeof url, "%s/background/large/%s/img", fb->metahub, job->picked_imdb);
-        job_finish(job, url, 0);
-        return;
-    }
-
-    start_cinemeta(job);
+    if (job->picked_imdb) finish_with_metahub(job, job->picked_imdb);
+    else start_cinemeta(job);
 }
 
 static void on_tvmaze_search(Loop *loop, HttpJsonResp *resp, void *ctx)
@@ -776,9 +569,10 @@ static void on_tvmaze_search(Loop *loop, HttpJsonResp *resp, void *ctx)
         const cJSON *x = cJSON_GetArrayItem(resp->json, i);
         const cJSON *s = cJSON_IsObject(x) ? cJSON_GetObjectItemCaseSensitive(x, "show") : NULL;
         if (!cJSON_IsObject(s)) continue;
-        const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(s, "name"));
+        char num[32];
+        const char *name = json_str(cJSON_GetObjectItemCaseSensitive(s, "name"), num);
         if (!name) continue;
-        char *nk = norm_str(name);
+        char *nk = title_letters(name);
         int eq = nk && strcmp(nk, job->title_key) == 0;
         free(nk);
         if (!eq) continue;
@@ -786,7 +580,7 @@ static void on_tvmaze_search(Loop *loop, HttpJsonResp *resp, void *ctx)
         if (job->strict_year && year_of_str(prem) != job->strict_year) continue;
         if (matches) {
             matches[nmatches].show = s;
-            matches[nmatches].weight = json_to_num(cJSON_GetObjectItemCaseSensitive(s, "weight"));
+            matches[nmatches].weight = js_number_or_0(cJSON_GetObjectItemCaseSensitive(s, "weight"));
             nmatches++;
         }
     }
@@ -853,25 +647,23 @@ static void on_tvmaze_search(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
 
-    long long show_id = (long long)json_to_num(cJSON_GetObjectItemCaseSensitive(picked, "id"));
+    char num[32];
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(picked, "id");
+    const char *show_id = json_str(id, num);
+    StrBuf url;
+    sb_init(&url);
+    sb_printf(&url, "%s/shows/%s/images", fb->tvmaze, show_id ? show_id : cJSON_IsNull(id) ? "null" : "undefined");
     const cJSON *ext = cJSON_GetObjectItemCaseSensitive(picked, "externals");
-    const char *imdb = cJSON_IsObject(ext)
-        ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ext, "imdb")) : NULL;
-    if (imdb && is_imdb_id(imdb)) {
-        snprintf(job->picked_imdb, sizeof job->picked_imdb, "%s", imdb);
-    } else {
-        job->picked_imdb[0] = '\0';
-    }
+    const char *imdb = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ext, "imdb"));
+    if (imdb && is_imdb_id(imdb)) job->picked_imdb = strdup(imdb);
     free(matches);
 
-    char url[768];
-    snprintf(url, sizeof url, "%s/shows/%lld/images", fb->tvmaze, show_id);
-    WorkId wid = http_request_json_async(fb->work, fb->loop, "GET", url,
-                                         NULL, 0, NULL, 0, AF_TIMEOUT_MS,
-                                         on_tvmaze_images, job);
+    WorkId wid = url.data ? http_request_json_async(fb->work, fb->loop, "GET", url.data,
+                                                    NULL, 0, NULL, 0, AF_TIMEOUT_MS,
+                                                    on_tvmaze_images, job) : 0;
+    sb_free(&url);
     if (wid == 0) {
-        job->failed = 1;
-        start_cinemeta(job);
+        images_failed(job, NULL);
         return;
     }
     job->active_work = wid;
@@ -889,12 +681,13 @@ ArtworkFallback *artwork_fallback_new(Loop *loop, WorkPool *work)
     fb->refs = 1;
     fb->next_req_id = 1;
 
-    snprintf(fb->tvmaze, sizeof fb->tvmaze, "%s",
-             env_str_raw("HOMEPLUS_TVMAZE", "https://api.tvmaze.com"));
-    snprintf(fb->cinemeta, sizeof fb->cinemeta, "%s",
-             env_str_raw("HOMEPLUS_CINEMETA", "https://v3-cinemeta.strem.io"));
-    snprintf(fb->metahub, sizeof fb->metahub, "%s",
-             env_str("HOMEPLUS_METAHUB", "https://images.metahub.space"));
+    fb->tvmaze = strdup(env_str_raw("HOMEPLUS_TVMAZE", "https://api.tvmaze.com"));
+    fb->cinemeta = strdup(env_str_raw("HOMEPLUS_CINEMETA", "https://v3-cinemeta.strem.io"));
+    fb->metahub = strdup(env_str("HOMEPLUS_METAHUB", "https://images.metahub.space"));
+    if (!fb->tvmaze || !fb->cinemeta || !fb->metahub) {
+        fb_release(fb);
+        return NULL;
+    }
 
     int cmax = env_int("HOMEPLUS_ARTWORK_CACHE_MAX", 512);
     if (cmax == 0) cmax = 512;
@@ -923,12 +716,12 @@ ArtworkFallbackReqId artwork_fallback_find(ArtworkFallback *fb, const char *inpu
     if (!fb || fb->destroyed || !cb) return 0;
 
     int strict_year = 0;
-    char *title = clean_title(input, &strict_year);
+    char *title = title_clean(input, &strict_year);
     if (!title) {
         cb("", ctx);
         return 0;
     }
-    char *title_key = norm_str(title);
+    char *title_key = title_letters(title);
     if (!title_key || strlen(title_key) < 2 || (!fb->tvmaze[0] && !fb->cinemeta[0])) {
         free(title);
         free(title_key);
@@ -937,7 +730,7 @@ ArtworkFallbackReqId artwork_fallback_find(ArtworkFallback *fb, const char *inpu
     }
 
     int year = strict_year ? 0 : ((hint_year >= 1900 && hint_year <= 2100) ? hint_year : 0);
-    char *prov_norm = norm_str(provider_title ? provider_title : "");
+    char *prov_norm = title_letters(provider_title ? provider_title : "");
     StrBuf cid;
     sb_init(&cid);
     sb_printf(&cid, "%s:%s:%d:%d", prov_norm ? prov_norm : "", title_key, strict_year, year);

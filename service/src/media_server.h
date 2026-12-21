@@ -131,8 +131,6 @@ int media_server_items(MediaServer *ms, int fresh, MediaItemsCb cb, void *ctx);
 /* Title lookup from cached list without network if cached, else fetches once. */
 int media_server_known(MediaServer *ms, const char *title_id, MediaKnownCb cb, void *ctx);
 
-/* JavaScript encodeURIComponent(): keeps A-Z a-z 0-9 - _ . ! ~ * ' ( ). Caller frees. */
-char *media_uri_component(const char *s);
 /* 1 if the server has been freed (callbacks still arrive, but should do nothing). */
 int media_server_destroyed(const MediaServer *ms);
 

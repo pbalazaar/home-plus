@@ -1,5 +1,5 @@
 /* Home+ native service: app indexing, recents, running, close/delete, system settings
- * apps, and local /icon/<id> + /art/<id> file serving (service.js parity). */
+ * apps, and local /icon/<id> + /art/<id> file serving (service/service.js). */
 #ifndef HOMEPLUS_SVC_APPS_H
 #define HOMEPLUS_SVC_APPS_H
 

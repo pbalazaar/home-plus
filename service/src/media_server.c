@@ -1,5 +1,6 @@
 /* Home+ native service: shared Jellyfin / Emby media-server foundation. See media_server.h. */
 #include "media_server.h"
+#include "js.h"
 #include "service.h"
 #include "util.h"
 
@@ -147,31 +148,11 @@ void media_server_log(MediaServer *ms, const char *fmt, ...)
     else log_msg("%s", buf);
 }
 
-static const char *json_str(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return "";
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return (cJSON_IsString(it) && it->valuestring) ? it->valuestring : "";
-}
-
-static int64_t json_i64(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return 0;
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return cJSON_IsNumber(it) ? (int64_t)it->valuedouble : 0;
-}
-
 static double json_num(const cJSON *obj, const char *key)
 {
     if (!obj || !cJSON_IsObject(obj)) return 0.0;
     const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
     return cJSON_IsNumber(it) ? it->valuedouble : 0.0;
-}
-
-static void strip_trailing_slashes(char *s)
-{
-    size_t len = strlen(s);
-    while (len > 0 && s[len - 1] == '/') s[--len] = '\0';
 }
 
 /* ------------------------------------------------------------------ lifecycle */
@@ -223,25 +204,6 @@ Loop *media_server_loop(const MediaServer *ms) { return ms ? ms->loop : NULL; }
 WorkPool *media_server_work(const MediaServer *ms) { return ms ? ms->work : NULL; }
 int media_server_destroyed(const MediaServer *ms) { return !ms || ms->destroyed; }
 
-char *media_uri_component(const char *s)
-{
-    if (!s) return strdup("");
-    StrBuf sb;
-    sb_init(&sb);
-    static const char HEX[] = "0123456789ABCDEF";
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        unsigned char c = *p;
-        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '!' ||
-            c == '~' || c == '*' || c == '\'' || c == '(' || c == ')') {
-            if (sb_putc(&sb, (char)c) < 0) { sb_free(&sb); return NULL; }
-        } else {
-            char enc[3] = { '%', HEX[c >> 4], HEX[c & 0xF] };
-            if (sb_append(&sb, enc, 3) < 0) { sb_free(&sb); return NULL; }
-        }
-    }
-    return sb_take(&sb);
-}
-
 void media_server_set_discover_target(MediaServer *ms, const char *host, int port, int default_ms)
 {
     if (!ms) return;
@@ -275,11 +237,11 @@ int media_server_account(MediaServer *ms, MediaAccount *out)
     const cJSON *a = cJSON_GetObjectItemCaseSensitive(cfg, ms->id);
     if (cJSON_IsObject(a)) {
         out->valid = 1;
-        snprintf(out->url, sizeof out->url, "%s", json_str(a, "url"));
-        snprintf(out->name, sizeof out->name, "%s", json_str(a, "name"));
-        snprintf(out->user_id, sizeof out->user_id, "%s", json_str(a, "userId"));
-        snprintf(out->user, sizeof out->user, "%s", json_str(a, "user"));
-        snprintf(out->token, sizeof out->token, "%s", json_str(a, "token"));
+        snprintf(out->url, sizeof out->url, "%s", js_str(a, "url"));
+        snprintf(out->name, sizeof out->name, "%s", js_str(a, "name"));
+        snprintf(out->user_id, sizeof out->user_id, "%s", js_str(a, "userId"));
+        snprintf(out->user, sizeof out->user, "%s", js_str(a, "user"));
+        snprintf(out->token, sizeof out->token, "%s", js_str(a, "token"));
     }
     cJSON_Delete(cfg);
     return out->valid;
@@ -342,7 +304,7 @@ cJSON *media_server_status(MediaServer *ms)
     char srv_key[64];
     snprintf(srv_key, sizeof srv_key, "%sServer", ms->id);
     cJSON *cfg = ms_read_cfg(ms);
-    const char *srv_url = json_str(cfg, srv_key);
+    const char *srv_url = js_str(cfg, srv_key);
 
     cJSON_AddBoolToObject(st, "connected", has && a.token[0] != '\0');
     cJSON_AddStringToObject(st, "server", has ? a.name : "");
@@ -358,9 +320,7 @@ int media_server_on_network(const char *address)
 {
     if (!address || !address[0]) return 0;
     ParsedUrl u;
-    if (url_parse(address, &u) != 0) return 0;
-    if (strcmp(u.scheme, "http") != 0 && strcmp(u.scheme, "https") != 0) return 0;
-    return !on_this_tv(u.host);
+    return url_parse(address, &u) == 0 && !on_this_tv(u.host);
 }
 
 int media_server_address(const char *typed, char *out, size_t cap, LangProblem **err_out)
@@ -392,12 +352,12 @@ int media_server_address(const char *typed, char *out, size_t cap, LangProblem *
     }
 
     ParsedUrl parsed;
-    if (len == 0 || url_parse(u, &parsed) != 0 || !parsed.host[0]) {
+    if (url_parse(u, &parsed) != 0) {
         if (err_out) *err_out = problem_raw(tn("That doesn’t look like a valid server URL"));
         return -1;
     }
 
-    strip_trailing_slashes(u);
+    strip_slashes(u);
     if (out && cap > 0) {
         int n = snprintf(out, cap, "%s", u);
         if (n < 0 || (size_t)n >= cap) {
@@ -501,7 +461,7 @@ static void discover_list_add_msg(const char *msg, size_t len, void *feed_ctx)
         cJSON_Delete(s);
         return;
     }
-    const char *addr = json_str(s, "Address");
+    const char *addr = js_str(s, "Address");
     if (!addr[0] || !media_server_on_network(addr)) {
         cJSON_Delete(s);
         return;
@@ -519,9 +479,9 @@ static void discover_list_add_msg(const char *msg, size_t len, void *feed_ctx)
 
     char clean_url[1024];
     snprintf(clean_url, sizeof clean_url, "%s", addr);
-    strip_trailing_slashes(clean_url);
+    strip_slashes(clean_url);
 
-    const char *sname = json_str(s, "Name");
+    const char *sname = js_str(s, "Name");
     char use_name[256];
     snprintf(use_name, sizeof use_name, "%s", sname[0] ? sname : dl->default_name);
     cJSON_Delete(s);
@@ -1036,26 +996,26 @@ cJSON *media_server_to_item(const MediaServer *ms, const MediaAccount *acct,
 {
     if (!ms || !acct || !it || !cJSON_IsObject(it)) return NULL;
 
-    const char *id = json_str(it, "Id");
-    const char *type_s = json_str(it, "Type");
+    const char *id = js_str(it, "Id");
+    const char *type_s = js_str(it, "Type");
     int ep = (strcmp(type_s, "Episode") == 0);
     const cJSON *ud = cJSON_GetObjectItemCaseSensitive(it, "UserData");
     const cJSON *tags = cJSON_GetObjectItemCaseSensitive(it, "ImageTags");
 
-    int64_t run = json_i64(it, "RunTimeTicks");
-    int64_t pos = json_i64(ud, "PlaybackPositionTicks");
+    int64_t run = js_int(it, "RunTimeTicks");
+    int64_t pos = js_int(ud, "PlaybackPositionTicks");
 
-    const char *tag_primary = json_str(tags, "Primary");
-    const char *tag_thumb = json_str(tags, "Thumb");
-    const char *tag_logo = json_str(tags, "Logo");
+    const char *tag_primary = js_str(tags, "Primary");
+    const char *tag_thumb = js_str(tags, "Thumb");
+    const char *tag_logo = js_str(tags, "Logo");
 
     const char *bd0 = first_array_str(it, "BackdropImageTags");
-    const char *pbd_id = json_str(it, "ParentBackdropItemId");
+    const char *pbd_id = js_str(it, "ParentBackdropItemId");
     const char *pbd0 = first_array_str(it, "ParentBackdropImageTags");
-    const char *pth_id = json_str(it, "ParentThumbItemId");
-    const char *pth_tag = json_str(it, "ParentThumbImageTag");
-    const char *plg_id = json_str(it, "ParentLogoItemId");
-    const char *plg_tag = json_str(it, "ParentLogoImageTag");
+    const char *pth_id = js_str(it, "ParentThumbItemId");
+    const char *pth_tag = js_str(it, "ParentThumbImageTag");
+    const char *plg_id = js_str(it, "ParentLogoItemId");
+    const char *plg_tag = js_str(it, "ParentLogoImageTag");
 
     char background[2048] = "";
     if (bd0) {
@@ -1095,8 +1055,8 @@ cJSON *media_server_to_item(const MediaServer *ms, const MediaAccount *acct,
         build_img_url(ms, acct, plg_id, "Logo", 500, plg_tag, logo, sizeof logo);
     }
 
-    const char *series_name = json_str(it, "SeriesName");
-    const char *item_name = json_str(it, "Name");
+    const char *series_name = js_str(it, "SeriesName");
+    const char *item_name = js_str(it, "Name");
     const char *name = (ep && series_name[0]) ? series_name : item_name;
 
     double progress = 0.0;
@@ -1125,12 +1085,12 @@ cJSON *media_server_to_item(const MediaServer *ms, const MediaAccount *acct,
     cJSON_AddStringToObject(out, "thumbnail", thumbnail);
     cJSON_AddStringToObject(out, "logo", logo);
     cJSON_AddStringToObject(out, "poster", "");
-    cJSON_AddNumberToObject(out, "season", ep ? (double)json_i64(it, "ParentIndexNumber") : 0);
-    cJSON_AddNumberToObject(out, "episode", ep ? (double)json_i64(it, "IndexNumber") : 0);
+    cJSON_AddNumberToObject(out, "season", ep ? (double)js_int(it, "ParentIndexNumber") : 0);
+    cJSON_AddNumberToObject(out, "episode", ep ? (double)js_int(it, "IndexNumber") : 0);
     cJSON_AddNumberToObject(out, "positionTicks", (double)pos);
     cJSON_AddNumberToObject(out, "progress", progress);
     cJSON_AddNumberToObject(out, "remainingMin", remaining_min);
-    cJSON_AddStringToObject(out, "lastWatched", json_str(ud, "LastPlayedDate"));
+    cJSON_AddStringToObject(out, "lastWatched", js_str(ud, "LastPlayedDate"));
     cJSON_AddStringToObject(out, "deepLink", "");
     return out;
 }
@@ -1178,7 +1138,7 @@ static int json_list_has_id(const cJSON *arr, const char *id)
     if (!arr || !id) return 0;
     const cJSON *el = NULL;
     cJSON_ArrayForEach(el, arr) {
-        if (strcmp(json_str(el, "id"), id) == 0) return 1;
+        if (strcmp(js_str(el, "id"), id) == 0) return 1;
     }
     return 0;
 }
@@ -1217,7 +1177,7 @@ static void on_nextup_resp(Loop *loop, const HttpJsonResp *resp, int signed_out,
             const cJSON *it = NULL;
             cJSON_ArrayForEach(it, next_arr) {
                 if (cJSON_GetArraySize(list) >= MAX_CONTINUE_ITEMS) break;
-                const char *id = json_str(it, "Id");
+                const char *id = js_str(it, "Id");
                 if (!json_list_has_id(resume_ids, id)) {
                     cJSON *mapped = media_server_to_item(ms, &fc->acct, it);
                     if (mapped) cJSON_AddItemToArray(list, mapped);
@@ -1397,7 +1357,7 @@ static cJSON *find_item_by_id_dup(const cJSON *arr, const char *id)
     if (!arr || !cJSON_IsArray(arr) || !id) return NULL;
     const cJSON *el = NULL;
     cJSON_ArrayForEach(el, arr) {
-        if (strcmp(json_str(el, "id"), id) == 0) {
+        if (strcmp(js_str(el, "id"), id) == 0) {
             return cJSON_Duplicate(el, 1);
         }
     }

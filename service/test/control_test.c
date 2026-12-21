@@ -1,4 +1,4 @@
-/* Unit tests for service/src/control.c — all 20 cases from test/control.test.js. */
+/* Unit tests for service/src/control.c — the cases of test/control.test.js, and values of other types. */
 #include "control.h"
 #include "lang.h"
 #include "loop.h"
@@ -59,6 +59,9 @@ typedef struct {
     char hdrDynamicToneMapping[32];
     const char *const *has; /* NULL => all DESC keys */
     int sdr;
+    /* replies of this test's own: for a call whose URI ends so (and, for settings, asks for that key) */
+    struct { const char *suffix, *key, *json; } own[8];
+    int nown;
 
     CallLog *calls;
     int ncalls;
@@ -116,12 +119,6 @@ static void fake_tv_free(FakeTv *tv)
     tv->cap_calls = 0;
 }
 
-static int ends_with(const char *s, const char *suf)
-{
-    size_t sl = strlen(s), sufl = strlen(suf);
-    return sl >= sufl && strcmp(s + sl - sufl, suf) == 0;
-}
-
 static int tv_has_key(const FakeTv *tv, const char *key)
 {
     if (!tv->has) return 1;
@@ -158,6 +155,18 @@ static LunaCallId fake_luna_call(const char *uri, const char *params_json, int t
     tv->calls[tv->ncalls].uri = strdup(uri);
     tv->calls[tv->ncalls].params = cJSON_Duplicate(params, 1);
     tv->ncalls++;
+
+    for (int i = 0; i < tv->nown; i++) {
+        const cJSON *keys = cJSON_GetObjectItemCaseSensitive(params, "keys");
+        const char *first = cJSON_GetStringValue(cJSON_GetArrayItem(keys, 0));
+        if (!ends_with(uri, tv->own[i].suffix)) continue;
+        if (tv->own[i].key && (!first || strcmp(first, tv->own[i].key) != 0)) continue;
+        cJSON *o = cJSON_Parse(tv->own[i].json);
+        cJSON_Delete(params);
+        if (cb) cb(o, ctx);
+        cJSON_Delete(o);
+        return (LunaCallId)tv->ncalls;
+    }
 
     cJSON *r = cJSON_CreateObject();
     cJSON_AddTrueToObject(r, "returnValue");
@@ -315,6 +324,14 @@ typedef struct {
     char err[256];
     int has_err;
 } SyncRes;
+
+static void own_reply(FakeTv *tv, const char *suffix, const char *key, const char *json)
+{
+    tv->own[tv->nown].suffix = suffix;
+    tv->own[tv->nown].key = key;
+    tv->own[tv->nown].json = json;
+    tv->nown++;
+}
 
 static void capture_res(cJSON *res, const char *err, void *ctx)
 {
@@ -1018,6 +1035,317 @@ static void test_20_short_and_full_names(void)
     fake_tv_free(&tv);
 }
 
+static const char *body_error(Control *c, const char *json, char *buf, size_t cap)
+{
+    cJSON *body = cJSON_Parse(json);
+    SyncRes s = { 0 };
+    control_act_body(c, body, capture_res, &s);
+    CHECK(s.done == 1, "%s answered once", json);
+    cJSON_Delete(body);
+    cJSON_Delete(s.res);
+    snprintf(buf, cap, "%s", s.has_err ? s.err : "(no error)");
+    return buf;
+}
+
+/* a value of another type than the name asked for is said as it came, and matches nothing */
+static void test_21_values_as_they_came(void)
+{
+    FakeTv tv; fake_tv_init(&tv);
+    MemCfg mem = { cJSON_CreateObject() };
+    Control *c = make_ctrl(&tv, &mem, NULL, 0);
+    char e[256];
+
+    CHECK_STR(body_error(c, "{\"action\":\"pictureMode\",\"value\":123}", e, sizeof e),
+              "not a picture mode the TV offers now: 123", "t21 number");
+    CHECK_STR(body_error(c, "{\"action\":\"sound\",\"value\":0}", e, sizeof e), "not a sound output: ", "t21 zero");
+    CHECK_STR(body_error(c, "{\"action\":\"sound\",\"value\":true}", e, sizeof e), "not a sound output: true", "t21 true");
+    CHECK_STR(body_error(c, "{\"action\":\"input\",\"value\":null}", e, sizeof e), "not an input: null", "t21 null");
+    CHECK_STR(body_error(c, "{\"action\":\"input\"}", e, sizeof e), "not an input: undefined", "t21 missing");
+    CHECK_STR(body_error(c, "{\"action\":\"input\",\"value\":{}}", e, sizeof e), "not an input: [object Object]", "t21 object");
+    CHECK_STR(body_error(c, "{\"action\":\"run\"}", e, sizeof e), "not a control that steps or switches: undefined", "t21 run");
+    CHECK_STR(body_error(c, "{\"action\":\"run\",\"value\":[\"power\",2]}", e, sizeof e),
+              "not a control that steps or switches: power,2", "t21 run array");
+    CHECK_STR(body_error(c, "{\"action\":\"eyeComfort\",\"value\":true}", e, sizeof e), "Eye Comfort is on or off", "t21 eye");
+    CHECK_STR(body_error(c, "{\"action\":7}", e, sizeof e), "unknown action: 7", "t21 action number");
+    CHECK_STR(body_error(c, "{}", e, sizeof e), "unknown action: ", "t21 no action");
+
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    fake_tv_free(&tv);
+}
+
+/* what the TV says as numbers or strings is read as a page's script reads it */
+static void test_22_replies_of_other_types(void)
+{
+    FakeTv tv; fake_tv_init(&tv);
+    own_reply(&tv, "/getAllInputStatus", NULL, "{\"returnValue\":true,\"devices\":["
+        "{\"id\":\"A\",\"appId\":7,\"hdmiPlugIn\":1},"
+        "{\"appId\":\"com.webos.app.hdmi3\",\"spdProductDescription\":\"\",\"hdmiPlugIn\":0}]}");
+    own_reply(&tv, "/getSystemSettingDesc", "pictureMode", "{\"returnValue\":true,\"results\":[{\"values\":{\"arrayExt\":["
+        "{\"value\":2,\"visible\":1,\"active\":\"yes\"},{\"value\":\"cinema\",\"visible\":0,\"active\":true},"
+        "{\"value\":\"vivid\",\"visible\":true,\"active\":1}]}}]}");
+    own_reply(&tv, "/timer/sleep/getRemainTime", NULL,
+              "{\"returnValue\":true,\"sleepTimeMinute\":\"46\",\"sleepTimeSecond\":\"59\"}");
+    MemCfg mem = { cJSON_Parse("{\"controlCenter\":[{\"id\":\"soundMode\",\"size\":\"wide\"}]}") };
+    own_reply(&tv, "/getSystemSettings", "soundMode", "{\"returnValue\":true,\"settings\":{\"soundMode\":null}}");
+    Control *c = make_ctrl(&tv, &mem, NULL, 0);
+
+    SyncRes s = sync_state(c);
+    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(s.res, "sleepTimer")), "47", "t22 sleep");
+    const cJSON *inp = cJSON_GetObjectItemCaseSensitive(s.res, "inputs");
+    char *got = cJSON_PrintUnformatted(inp);
+    CHECK_STR(got, "[{\"appId\":\"com.webos.app.livetv\",\"label\":\"Live TV\",\"device\":\"\",\"plugged\":true},"
+                   "{\"appId\":7,\"label\":\"A\",\"device\":\"\",\"plugged\":true},"
+                   "{\"appId\":\"com.webos.app.hdmi3\",\"device\":\"\",\"plugged\":false}]", "t22 inputs");
+    free(got);
+    got = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(s.res, "picture"), "modes"));
+    CHECK_STR(got, "[{\"id\":2,\"label\":\"2\"},{\"id\":\"vivid\",\"label\":\"Vivid\"}]", "t22 modes");
+    free(got);
+    const cJSON *first = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(s.res, "controls"), 0);
+    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(first, "value")), "null", "t22 null setting");
+    cJSON_Delete(s.res);
+
+    /* a number is a mode's name only as a number */
+    char e[256];
+    CHECK_STR(body_error(c, "{\"action\":\"pictureMode\",\"value\":\"2\"}", e, sizeof e),
+              "not a picture mode the TV offers now: 2", "t22 string 2");
+    CHECK_STR(body_error(c, "{\"action\":\"pictureMode\",\"value\":2}", e, sizeof e), "(no error)", "t22 number 2");
+    const cJSON *p = tv.calls[tv.ncalls - 1].params;
+    got = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(p, "settings"));
+    CHECK_STR(got, "{\"pictureMode\":2}", "t22 sent as a number");
+    free(got);
+
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    fake_tv_free(&tv);
+}
+
+/* a range steps from a level told as a string, and from nothing it goes to the first */
+static void test_23_brightness_from_a_string(void)
+{
+    FakeTv tv; fake_tv_init(&tv);
+    MemCfg mem = { cJSON_CreateObject() };
+    own_reply(&tv, "/getSystemSettings", "backlight", "{\"returnValue\":true,\"settings\":{\"backlight\":\"47\"}}");
+    Control *c = make_ctrl(&tv, &mem, NULL, 0);
+    SyncRes s = sync_act(c, "run", "brightness", NULL);
+    CHECK(!s.has_err, "t23 ran: %s", s.err);
+    cJSON_Delete(s.res);
+    CHECK(tv.backlight == 60, "t23 47 goes to 60 (got %d)", tv.backlight);
+    tv.nown = 0;
+    own_reply(&tv, "/getSystemSettings", "backlight", "{\"returnValue\":false}");
+    s = sync_act(c, "run", "brightness", NULL);
+    cJSON_Delete(s.res);
+    CHECK(tv.backlight == 20, "t23 nothing to go from: the first level (got %d)", tv.backlight);
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    fake_tv_free(&tv);
+}
+
+/* HDMI 2 as an LG G4 (webOS 10.3.1) says it: a Marantz receiver, and a player behind it. player and port
+ * patch the player's and the port's fields; a field of "-" is taken away. */
+static void apply_patch(cJSON *o, const char *patch)
+{
+    cJSON *p = cJSON_Parse(patch ? patch : "{}");
+    const cJSON *it = NULL;
+    cJSON_ArrayForEach(it, p) {
+        cJSON_DeleteItemFromObjectCaseSensitive(o, it->string);
+        if (!cJSON_IsString(it) || strcmp(it->valuestring, "-") != 0)
+            cJSON_AddItemToObject(o, it->string, cJSON_Duplicate(it, 1));
+    }
+    cJSON_Delete(p);
+}
+
+static char *receiver(const char *player, const char *port)
+{
+    cJSON *r = cJSON_Parse("{\"returnValue\":true,\"arcDevice\":true,\"devices\":[{\"id\":\"HDMI_2\","
+        "\"appId\":\"com.webos.app.hdmi2\",\"label\":\"SR6010\",\"spdProductDescription\":\"SR6010\",\"hdmiPlugIn\":true,"
+        "\"subList\":[{\"id\":\"SIMPLINK\",\"uniqueId\":3,\"depth\":1,\"osdName\":\"AV Receiver\",\"cecPower\":\"On\"},"
+        "{\"id\":\"SIMPLINK\",\"uniqueId\":5,\"depth\":1,\"osdName\":\"SR6010\",\"cecPower\":\"On\"},"
+        "{\"id\":\"SIMPLINK\",\"uniqueId\":11,\"depth\":2,\"osdName\":\"Z9X 8K\",\"cecPower\":\"On\",\"physicalAddress\":8960},"
+        "{\"id\":\"URCU\",\"brandName\":\"Z9X\"}]}]}");
+    cJSON *dev = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(r, "devices"), 0);
+    apply_patch(cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(dev, "subList"), 2), player);
+    apply_patch(dev, port);
+    char *s = cJSON_PrintUnformatted(r);
+    cJSON_Delete(r);
+    return s;
+}
+
+/* the inputs after Live TV, as their appIds */
+static const char *behind_ids(FakeTv *tv, const char *player, const char *port, char *buf, size_t cap)
+{
+    char *reply = receiver(player, port);
+    tv->nown = 0;
+    own_reply(tv, "/getAllInputStatus", NULL, reply);
+    MemCfg mem = { cJSON_CreateObject() };
+    Control *c = make_ctrl(tv, &mem, NULL, 0);
+    SyncRes s = sync_state(c);
+    const cJSON *inp = cJSON_GetObjectItemCaseSensitive(s.res, "inputs");
+    buf[0] = '\0';
+    for (int i = 1; i < cJSON_GetArraySize(inp); i++) {
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(inp, i), "appId"));
+        snprintf(buf + strlen(buf), cap - strlen(buf), "%s%s", buf[0] ? " " : "", id ? id : "?");
+    }
+    cJSON_Delete(s.res);
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    tv->nown = 0;
+    free(reply);
+    return buf;
+}
+
+static void test_24_behind_a_receiver(void)
+{
+    FakeTv tv; fake_tv_init(&tv);
+    char *reply = receiver(NULL, NULL);
+    own_reply(&tv, "/getAllInputStatus", NULL, reply);
+    MemCfg mem = { cJSON_CreateObject() };
+    Control *c = make_ctrl(&tv, &mem, NULL, 0);
+
+    SyncRes s = sync_state(c);
+    cJSON *inp = cJSON_GetObjectItemCaseSensitive(s.res, "inputs");
+    cJSON_DeleteItemFromArray(inp, 0); /* Live TV */
+    char *got = cJSON_PrintUnformatted(inp);
+    CHECK_STR(got, "[{\"appId\":\"com.webos.app.hdmi2\",\"label\":\"SR6010\",\"device\":\"\",\"plugged\":true},"
+                   "{\"appId\":\"com.webos.app.hdmi2#11#2300\",\"label\":\"Z9X 8K\",\"device\":\"\",\"plugged\":true}]",
+              "t24 the port, then what's behind it");
+    free(got);
+    cJSON_Delete(s.res);
+
+    s = sync_act(c, "input", "com.webos.app.hdmi2#11#2300", NULL);
+    CHECK(!s.has_err, "t24 opens: %s", s.err);
+    cJSON_Delete(s.res);
+    CHECK_STR(tv.calls[tv.ncalls - 1].uri, "luna://com.webos.applicationManager/launch", "t24 launch");
+    got = cJSON_PrintUnformatted(tv.calls[tv.ncalls - 1].params);
+    CHECK_STR(got, "{\"id\":\"com.webos.app.hdmi2\",\"params\":{\"id\":\"uniqueId\",\"value\":\"11\",\"PhysicalAddress\":\"2300\"}}",
+              "t24 as LG opens it");
+    free(got);
+    s = sync_act(c, "input", "com.webos.app.hdmi2#12#2400", NULL);
+    CHECK(s.has_err && strcmp(s.err, "not an input: com.webos.app.hdmi2#12#2400") == 0, "t24 only one it lists: %s", s.err);
+
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    free(reply);
+    fake_tv_free(&tv);
+}
+
+static void test_25_behind_a_receiver_left_out(void)
+{
+    FakeTv tv; fake_tv_init(&tv);
+    char b[256];
+    CHECK_STR(behind_ids(&tv, "{\"cecPower\":\"Off\"}", NULL, b, sizeof b), "com.webos.app.hdmi2", "t25 off");
+    CHECK_STR(behind_ids(&tv, "{\"osdName\":\"\"}", NULL, b, sizeof b), "com.webos.app.hdmi2", "t25 no name");
+    CHECK_STR(behind_ids(&tv, "{\"uniqueId\":\"-\"}", NULL, b, sizeof b), "com.webos.app.hdmi2", "t25 no id");
+    CHECK_STR(behind_ids(&tv, "{\"uniqueId\":1.5}", NULL, b, sizeof b), "com.webos.app.hdmi2", "t25 not a whole id");
+    CHECK_STR(behind_ids(&tv, "{\"uniqueId\":\"11\"}", NULL, b, sizeof b), "com.webos.app.hdmi2", "t25 id as a string");
+    CHECK_STR(behind_ids(&tv, "{\"depth\":1}", NULL, b, sizeof b), "com.webos.app.hdmi2", "t25 not behind");
+    CHECK_STR(behind_ids(&tv, NULL, "{\"hdmiPlugIn\":false}", b, sizeof b), "com.webos.app.hdmi2", "t25 unplugged");
+    CHECK_STR(behind_ids(&tv, "{\"physicalAddress\":\"-\"}", NULL, b, sizeof b),
+              "com.webos.app.hdmi2 com.webos.app.hdmi2#11#", "t25 no address: its id alone");
+    CHECK_STR(behind_ids(&tv, "{\"cecPower\":\"-\"}", NULL, b, sizeof b),
+              "com.webos.app.hdmi2 com.webos.app.hdmi2#11#2300", "t25 webOS 9 gives no cecPower");
+    fake_tv_free(&tv);
+
+    /* what the launch takes, whoever asks (POST /api/launch too) */
+    static const struct { const char *id, *want; } launch[] = {
+        { "netflix", "{\"id\":\"netflix\"}" },
+        { "com.webos.app.hdmi3#11#2300", "{\"id\":\"com.webos.app.hdmi3\",\"params\":{\"id\":\"uniqueId\",\"value\":\"11\",\"PhysicalAddress\":\"2300\"}}" },
+        { "a_b.c-d#1#", "{\"id\":\"a_b.c-d\",\"params\":{\"id\":\"uniqueId\",\"value\":\"1\"}}" },
+        { "a#1#23G", "{\"id\":\"a#1#23G\"}" },
+        { "a#1#23#", "{\"id\":\"a#1#23#\"}" },
+        { "a##23", "{\"id\":\"a##23\"}" },
+        { "#1#23", "{\"id\":\"#1#23\"}" },
+        { "a b#1#23", "{\"id\":\"a b#1#23\"}" },
+        { "", "{\"id\":\"\"}" },
+        { NULL, "{}" },
+    };
+    for (size_t i = 0; i < sizeof launch / sizeof launch[0]; i++) {
+        cJSON *p = control_input_launch(launch[i].id);
+        char *got = cJSON_PrintUnformatted(p);
+        CHECK_STR(got, launch[i].want, "t25 launch %s", launch[i].id ? launch[i].id : "(null)");
+        free(got);
+        cJSON_Delete(p);
+    }
+}
+
+/* every word of an answer that a screen shows, not looked up: with a language whose every text is between
+ * ‹ and ›, one without them was never looked up */
+static void unmarked(const cJSON *o, StrBuf *out)
+{
+    static const char *const shown[] = { "title", "name", "value", "group", "label", "about", "body", "desc",
+                                         "summary", "message" };
+    static const char *const own[] = { "", "Home+", "HDMI ARC", "HDMI 1", "HW-Q990F", "PS5", "Home Wi-Fi" };
+    const cJSON *v;
+    cJSON_ArrayForEach(v, o) {
+        if (cJSON_IsString(v) && o->type != cJSON_Array && v->string) {
+            int word = 0, ours = strncmp(v->valuestring, "‹", strlen("‹")) == 0;
+            for (size_t i = 0; i < sizeof shown / sizeof *shown; i++) word |= !strcmp(v->string, shown[i]);
+            for (size_t i = 0; i < sizeof own / sizeof *own; i++) ours |= !strcmp(v->valuestring, own[i]);
+            ours |= v->valuestring[0] && !v->valuestring[strspn(v->valuestring, "0123456789")];
+            if (word && !ours) sb_printf(out, "[%s=%s] ", v->string, v->valuestring);
+        } else {
+            unmarked(v, out);
+        }
+    }
+}
+
+static void test_26_in_a_language(void)
+{
+    cJSON *strings = cJSON_CreateObject();
+    const char *funcs[] = { "tr", "tn", "problem" };
+    const char *sources[] = { "src/control.c", "service/src/control.c" };
+    size_t len = 0;
+    char *src = NULL;
+    for (size_t i = 0; i < 2 && !src; i++) src = read_file_all(sources[i], 1 << 20, &len);
+    CHECK(src != NULL, "t26 control.c");
+    char **texts = NULL;
+    int n = 0;
+    if (src) lang_texts_in(src, funcs, 3, &texts, &n);
+    CHECK(n > 40, "t26 %d texts", n);
+    for (int i = 0; i < n; i++) {
+        char *marked = lang_fmt_dup("‹%s›", texts[i]);
+        if (marked && !cJSON_GetObjectItemCaseSensitive(strings, texts[i]))
+            cJSON_AddStringToObject(strings, texts[i], marked);
+        free(marked);
+    }
+    cJSON *file = cJSON_CreateObject();
+    cJSON_AddStringToObject(file, "name", "Every text");
+    cJSON_AddStringToObject(file, "status", "draft");
+    cJSON_AddItemToObject(file, "strings", strings);
+    char *json = cJSON_PrintUnformatted(file);
+    char dir[] = "/tmp/homeplus-ctrl-words-XXXXXX", path[128];
+    CHECK(mkdtemp(dir) != NULL, "t26 dir");
+    snprintf(path, sizeof path, "%s/qps.json", dir);
+    write_file_atomic(path, json, strlen(json), 0600);
+    CHECK(lang_use("qps", dir) == 1, "t26 language");
+
+    FakeTv tv; fake_tv_init(&tv);
+    MemCfg mem = { cJSON_Parse("{\"controlCenter\":[{\"id\":\"power\"},{\"id\":\"screenOff\"},{\"id\":\"network\"},"
+        "{\"id\":\"sleepTimer\"},{\"id\":\"inputs\"},{\"id\":\"sound\"},{\"id\":\"pictureMode\"},{\"id\":\"eyeComfort\"},"
+        "{\"id\":\"soundMode\"},{\"id\":\"brightness\"},{\"id\":\"energySaving\"},{\"id\":\"gameOptimizer\"},"
+        "{\"id\":\"toneMapping\"},{\"id\":\"recents\"},{\"id\":\"accessibility\"},{\"id\":\"settings\"}]}") };
+    Control *c = make_ctrl(&tv, &mem, NULL, 0);
+    SyncRes s = sync_state(c);
+    StrBuf left;
+    sb_init(&left);
+    unmarked(s.res, &left);
+    CHECK(left.len == 0, "t26 never looked up: %s", left.data ? left.data : "");
+    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(
+                  find_by_id(cJSON_GetObjectItemCaseSensitive(s.res, "controls"), "power"), "title")),
+              "‹Power Off›", "t26 a title");
+    sb_free(&left);
+    cJSON_Delete(s.res);
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    fake_tv_free(&tv);
+    lang_clear();
+    lang_free_texts(texts, n);
+    free(src);
+    free(json);
+    cJSON_Delete(file);
+    rm_rf(dir);
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-ctrl-test-XXXXXX";
@@ -1051,6 +1379,12 @@ int main(void)
     test_18_on_tristate_glyphs();
     test_19_extra_controls();
     test_20_short_and_full_names();
+    test_21_values_as_they_came();
+    test_22_replies_of_other_types();
+    test_23_brightness_from_a_string();
+    test_24_behind_a_receiver();
+    test_25_behind_a_receiver_left_out();
+    test_26_in_a_language();
 
     luna_set_test_hooks(NULL);
     luna_shutdown();
@@ -1061,6 +1395,6 @@ int main(void)
         printf("control_test: %d failure(s)\n", failures);
         return 1;
     }
-    printf("control_test: ok (20 cases)\n");
+    printf("control_test: ok (26 cases)\n");
     return 0;
 }

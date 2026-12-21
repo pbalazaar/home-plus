@@ -1,4 +1,4 @@
-/* Home+ native service: QR code encoder + 8-bit greyscale PNG writer (service/qr.js parity).
+/* Home+ native service: QR code encoder + 8-bit greyscale PNG writer (service/qr.js).
  * Byte mode, error correction M, versions 1-10 (up to 213 UTF-8 bytes), after Project Nayuki's
  * QR Code generator (MIT). */
 #include "qr.h"
@@ -256,7 +256,7 @@ int qr_encode(const char *text, size_t len, QrGrid *out)
         }
     }
 
-    /* Evaluate all 8 masks with the same simplified penalty as service/qr.js */
+    /* The 8 masks, by qr.js's score (simpler than the standard's) */
     uint8_t best_grid[QR_MAX_SIZE * QR_MAX_SIZE];
     int best_score = 0, best_mask = -1;
     for (int m = 0; m < 8; m++) {

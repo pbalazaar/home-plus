@@ -42,42 +42,117 @@ static void test_strbuf(void)
     sb_free(&sb);
 }
 
+static void test_text(void)
+{
+    CHECK(contains_ci("Audio Guidance is OFF", "guidance is off") && contains_ci("abc", "C"), "in any case");
+    CHECK(!contains_ci("abc", "abcd") && !contains_ci("", "a") && !contains_ci("abc", "") && !contains_ci(NULL, "a") &&
+          !contains_ci("abc", NULL), "not there");
+    CHECK(ends_with("abc", "bc") && ends_with("abc", "") && !ends_with("bc", "abc") && !ends_with("abc", "ab"), "ends_with");
+    CHECK(has_token_ci("keep-alive, Upgrade", "upgrade") && has_token_ci("close", "close") && has_token_ci(" ,,\tClose ,x", "close"), "a token");
+    CHECK(!has_token_ci("closed", "close") && !has_token_ci("not close", "close") && !has_token_ci("", "close") &&
+          !has_token_ci(NULL, "close") && !has_token_ci(", ,", ""), "no such token");
+    CHECK(is_word_or_dash('a') && is_word_or_dash('Z') && is_word_or_dash('0') && is_word_or_dash('_') && is_word_or_dash('-') &&
+          !is_word_or_dash('.') && !is_word_or_dash('\0') && !is_word_or_dash('\xC3'), "is_word_or_dash");
+    CHECK(hex_digit('0') == 0 && hex_digit('f') == 15 && hex_digit('A') == 10 && hex_digit('g') < 0 && hex_digit('\0') < 0, "hex_digit");
+    char s[] = "http://a//", all[] = "//";
+    strip_slashes(s);
+    strip_slashes(all);
+    CHECK(!strcmp(s, "http://a") && !strcmp(all, ""), "'%s' '%s'", s, all);
+}
+
+/* "scheme://[userinfo@]host[:port]path[?query]" as url_parse() read it, or "" if it wasn't an address */
+static const char *parsed(const char *url)
+{
+    static char out[3 * URL_MAX];
+    static ParsedUrl u;
+    char host[URL_HOST_MAX];
+    if (url_parse(url, &u) != 0) return "";
+    url_host_port(&u, host);
+    snprintf(out, sizeof out, "%s://%s%s%s%s%s%s", u.scheme, u.userinfo, u.userinfo[0] ? "@" : "", host, u.path,
+             u.query[0] ? "?" : "", u.query);
+    return out;
+}
+
 static void test_urls(void)
 {
-    ParsedUrl u;
+    static ParsedUrl u;
     CHECK(url_parse("https://API.Example.COM:8443/p/q?x=1&y=2#frag", &u) == 0, "parse https");
-    CHECK(!strcmp(u.scheme, "https"), "scheme");
-    CHECK(!strcmp(u.host, "api.example.com"), "host lower");
-    CHECK(u.port == 8443 && url_effective_port(&u) == 8443, "port");
-    CHECK(!strcmp(u.path, "/p/q"), "path");
-    CHECK(!strcmp(u.query, "x=1&y=2"), "query");
-    CHECK(!strcmp(u.raw_path, "/p/q?x=1&y=2"), "raw_path");
-
+    CHECK(!strcmp(u.scheme, "https") && !strcmp(u.host, "api.example.com") && u.port == 8443, "scheme, host and port");
+    CHECK(!strcmp(u.path, "/p/q") && !strcmp(u.query, "x=1&y=2") && !u.userinfo[0], "path and query");
+    CHECK(url_effective_port(&u) == 8443, "its own port");
     CHECK(url_parse("http://u%40s:p%3Aw@[::1]:8090/", &u) == 0, "parse ipv6+userinfo");
-    CHECK(!strcmp(u.host, "::1"), "ipv6 stripped: '%s'", u.host);
-    CHECK(u.port == 8090, "ipv6 port");
-    CHECK(!strcmp(u.userinfo, "u%40s:p%3Aw"), "userinfo");
-    CHECK(!strcmp(u.raw_path, "/"), "root path");
+    CHECK(!strcmp(u.host, "::1") && u.port == 8090 && !strcmp(u.userinfo, "u%40s:p%3Aw"), "ipv6 host '%s'", u.host);
+    CHECK(url_parse("https://example.com", &u) == 0 && url_effective_port(&u) == 443 && !u.port, "the scheme's port");
+    CHECK(url_parse("http://example.com:80", &u) == 0 && url_effective_port(&u) == 80 && !u.port, "the same, given");
 
-    CHECK(url_parse("https://example.com", &u) == 0, "no trailing slash");
-    CHECK(url_effective_port(&u) == 443 && !strcmp(u.path, "/"), "default port & path");
+    /* as a browser reads them; "" is no address */
+    static const struct { const char *url, *want; } cases[] = {
+        { "https://example.com", "https://example.com/" },
+        { "  HTTP://Example.com:80/a b\t\r\n/c  ", "http://example.com/a%20b/c" },
+        { "http:\\\\example.com\\a\\b?c\\d", "http://example.com/a/b?c\\d" },
+        { "http:example.com/x", "http://example.com/x" },
+        { "http://example.com?q", "http://example.com/?q" },
+        { "http://example.com/?#x", "http://example.com/" },
+        { "http://example.com:/x", "http://example.com/x" },
+        { "http://a@b@example.com/", "http://a@b@example.com/" }, /* (the last "@" ends the name) */
+        { "http://:@example.com/", "http://example.com/" },
+        { "http://example.com/a/./b/../c/%2e%2E/d/.", "http://example.com/a/d/" },
+        { "http://example.com/../../a//b/..", "http://example.com/a//" },
+        { "http://example.com/...", "http://example.com/..." },
+        { "http://example.com/caf\xC3\xA9 {x}\"<>`^|[]?caf\xC3\xA9 {x}\"<>`^|[]'#\xC3\xA9",
+          "http://example.com/caf%C3%A9%20%7Bx%7D%22%3C%3E%60%5E|[]?caf%C3%A9%20{x}%22%3C%3E`^|[]%27" },
+        { "http://example.com/%zz%", "http://example.com/%zz%" },
+        { "", "" }, { "not a url", "" }, { "ftp://example.com/x", "" }, { "//example.com/x", "" }, { "http://", "" },
+        { "http://[::1/x", "" }, { "http://[::1]x/", "" }, { "http://[localhost]/", "" }, { "http://[::1%25lo0]/", "" },
+        { "http://example.com:99999/", "" }, { "http://example.com:8o/", "" }, { "http://:80/", "" },
+        { "http://ex ample.com/", "" }, { "http://%6cocalhost/", "" }, { "http://a|b/", "" }, { "http://a]/", "" }, { "http://user@/", "" },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        const char *got = parsed(cases[i].url);
+        CHECK(!strcmp(got, cases[i].want), "'%s': '%s', not '%s'", cases[i].url, got, cases[i].want);
+    }
 
-    CHECK(url_parse("not a url", &u) < 0, "reject bad url");
-    CHECK(url_parse("http://[::1/x", &u) < 0, "reject unclosed ipv6");
-    CHECK(url_parse("http://example.com:99999/", &u) < 0, "reject huge port");
+    /* too long is refused, not cut */
+    char *longest = malloc(URL_MAX + 64);
+    memcpy(longest, "http://a/", 9);
+    memset(longest + 9, 'x', URL_MAX);
+    longest[9 + URL_MAX - 2] = '\0';
+    CHECK(url_parse(longest, &u) == 0 && strlen(u.path) == URL_MAX - 1, "as long as one may be");
+    longest[9 + URL_MAX - 2] = 'x';
+    longest[9 + URL_MAX - 1] = '\0';
+    CHECK(url_parse(longest, &u) < 0, "longer");
+    longest[9] = '?';
+    longest[9 + URL_MAX - 1] = longest[9 + URL_MAX] = 'x';
+    longest[9 + URL_MAX + 1] = '\0';
+    CHECK(url_parse(longest, &u) < 0, "a longer query");
+    free(longest);
 
+    static const struct { const char *base, *ref, *want; } refs[] = {
+        { "https://a.example/dir/sub/page?k=1", "../img.jpg", "https://a.example/dir/img.jpg" },
+        { "https://a.example/dir/page", "/abs/x?q=2#h", "https://a.example/abs/x?q=2" },
+        { "https://a.example/dir/page", " img\t.jpg\n", "https://a.example/dir/img.jpg" },
+        { "https://a.example/dir/", "//cdn.example/a.png", "https://cdn.example/a.png" },
+        { "https://a.example/dir/", "\\\\cdn.example\\a.png", "https://cdn.example/a.png" },
+        { "http://[::1]:8080/a/b", "/c", "http://[::1]:8080/c" },
+        { "http://me:pw@a.example/b?c", "?d", "http://me:pw@a.example/b?d" },
+        { "http://a.example/b?c#d", "#e", "http://a.example/b?c" },
+        { "http://a.example/b?c#d", "", "http://a.example/b?c" },
+        { "http://a.example/b", "HTTPS://Other.example:443", "https://other.example/" },
+        { "http://a.example/b", "x:y/z", "" }, /* (a scheme, though no address of ours: no path of base's) */
+        { "http://a.example/b", "http://[broken/", "" },
+        { "http://a.example/b", "ftp://a.example/", "" },
+        { "not a url", "/x", "" },
+    };
     char out[512];
-    CHECK(url_resolve("https://a.example/dir/sub/page?k=1", "../img.jpg", out, sizeof out) == 0, "resolve rel");
-    CHECK(!strcmp(out, "https://a.example/dir/img.jpg"), "resolved: %s", out);
-    CHECK(url_resolve("https://a.example/dir/page", "/abs/x?q=2#h", out, sizeof out) == 0, "resolve root");
-    CHECK(!strcmp(out, "https://a.example/abs/x?q=2"), "resolved root: %s", out);
-    CHECK(url_resolve("https://a.example/dir/", "//cdn.example/a.png", out, sizeof out) == 0, "resolve scheme-rel");
-    CHECK(!strcmp(out, "https://cdn.example/a.png"), "resolved scheme-rel: %s", out);
-    CHECK(url_resolve("http://[::1]:8080/a/b", "/c", out, sizeof out) == 0, "resolve ipv6");
-    CHECK(!strcmp(out, "http://[::1]:8080/c"), "resolved ipv6: %s", out);
+    for (size_t i = 0; i < sizeof refs / sizeof *refs; i++) {
+        if (url_resolve(refs[i].base, refs[i].ref, out, sizeof out) != 0) out[0] = '\0';
+        CHECK(!strcmp(out, refs[i].want), "'%s' on '%s': '%s'", refs[i].ref, refs[i].base, out);
+    }
+    CHECK(url_resolve("http://a.example/", "/123456", out, 23) < 0, "no room");
+    CHECK(url_resolve("http://a.example/", "/123456", out, 24) == 0 && !strcmp(out, "http://a.example/123456"), "just enough");
 
-    char *enc = url_encode("tt0903747:2:5 a/b");
-    CHECK(enc && !strcmp(enc, "tt0903747%3A2%3A5%20a%2Fb"), "url_encode: %s", enc ? enc : "null");
+    char *enc = url_encode("tt0903747:2:5 a/b?&=+#%-_.!~*'()\xC3\xA9");
+    CHECK(enc && !strcmp(enc, "tt0903747%3A2%3A5%20a%2Fb%3F%26%3D%2B%23%25-_.!~*'()%C3%A9"), "url_encode: %s", enc ? enc : "null");
     free(enc);
     char *encc = url_encode_keep_colon("tt0903747:2:5 a");
     CHECK(encc && !strcmp(encc, "tt0903747:2:5%20a"), "url_encode_keep_colon: %s", encc ? encc : "null");
@@ -306,6 +381,7 @@ static void test_fs_tmp_log_config(void)
 int main(void)
 {
     test_strbuf();
+    test_text();
     test_urls();
     test_crypto_encoding();
     test_stable_sort();

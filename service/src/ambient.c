@@ -1,5 +1,5 @@
 /* Home+ native service: Ambient light controls — HyperHDR LEDs & PicCap capture
- * (service/ambient.js parity). */
+ * (service/ambient.js). */
 #include "ambient.h"
 
 #include <stdio.h>
@@ -8,8 +8,10 @@
 #include <unistd.h>
 
 #include "http_client.h"
+#include "js.h"
 #include "lang.h"
 #include "luna_bus.h"
+#include "luna_util.h"
 #include "util.h"
 
 #define SERVICES_DIR  "/media/developer/apps/usr/palm/services"
@@ -48,21 +50,6 @@ static void amb_unref(Ambient *a)
     if (!a) return;
     if (--a->refcount > 0) return;
     free(a);
-}
-
-static int luna_reply_ok(const cJSON *r)
-{
-    if (!r || !cJSON_IsObject(r)) return 0;
-    return !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "returnValue"));
-}
-
-static const char *luna_err(const cJSON *r, const char *fallback)
-{
-    if (r) {
-        const char *et = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "errorText"));
-        if (et && et[0]) return et;
-    }
-    return fallback;
 }
 
 static void call_luna_empty(const char *uri, LunaCallCb cb, void *ctx)
@@ -107,16 +94,15 @@ static void on_rpc_done(Loop *loop, HttpJsonResp *resp, void *ctx)
         free(j);
         return;
     }
-    if (resp->err != HTTP_OK || !resp->json ||
-        cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(resp->json, "success"))) {
+    if (resp->err != HTTP_OK) { /* said as it is, as for any other request */
+        if (j->cb) j->cb(NULL, resp->error[0] ? resp->error : "request failed", j->ctx);
+    } else if (!js_yes(resp->json) || cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(resp->json, "success"))) {
         char err[320];
         const char *je = resp->json ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(resp->json, "error")) : NULL;
         if (je && je[0]) {
             snprintf(err, sizeof err, "HyperHDR: %s", je);
-        } else if (resp->err == HTTP_OK) {
-            snprintf(err, sizeof err, "HyperHDR: %d", resp->status);
         } else {
-            snprintf(err, sizeof err, "HyperHDR: %s", resp->error[0] ? resp->error : "request failed");
+            snprintf(err, sizeof err, "HyperHDR: %d", resp->status);
         }
         if (j->cb) j->cb(NULL, err, j->ctx);
     } else {
@@ -173,20 +159,23 @@ static void on_serverinfo_done(const cJSON *json, const char *err, void *ctx)
         free(j);
         return;
     }
+    /* an answer with nothing to read the components from counts as not running */
     const cJSON *info = cJSON_GetObjectItemCaseSensitive(json, "info");
-    const cJSON *comps = info ? cJSON_GetObjectItemCaseSensitive(info, "components") : NULL;
-    int on = 0;
-    if (cJSON_IsArray(comps)) {
+    int running = info && !cJSON_IsNull(info), on = 0;
+    const cJSON *comps = running ? cJSON_GetObjectItemCaseSensitive(info, "components") : NULL;
+    if (running && js_yes(comps) && !cJSON_IsArray(comps)) running = 0;
+    if (running && cJSON_IsArray(comps)) {
         const cJSON *c = NULL;
         cJSON_ArrayForEach(c, comps) {
+            if (cJSON_IsNull(c)) { running = 0; break; }
             const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(c, "name"));
             if (name && strcmp(name, "LEDDEVICE") == 0) {
-                on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(c, "enabled")) ? 1 : 0;
+                on = js_yes(cJSON_GetObjectItemCaseSensitive(c, "enabled"));
                 break;
             }
         }
     }
-    j->cb(1, on, j->ctx);
+    j->cb(running, on, j->ctx);
     free(j);
 }
 
@@ -243,9 +232,9 @@ typedef struct {
 static void on_loader_start(const cJSON *r, void *ctx)
 {
     LightsRunCtx *c = ctx;
-    if (!luna_reply_ok(r)) {
+    if (!luna_ok(r)) {
         char err[256];
-        snprintf(err, sizeof err, "HyperHDR didn't start: %s", luna_err(r, "no answer"));
+        snprintf(err, sizeof err, "HyperHDR didn't start: %s", luna_error(r, "no answer"));
         c->cb(err, c->ctx);
     } else {
         log_msg("ambient: HyperHDR started");
@@ -330,10 +319,10 @@ static void on_start_piccap_reply(const cJSON *r, void *ctx)
     int is_retry = sc->is_retry;
     free(sc);
 
-    if (luna_reply_ok(r)) {
+    if (luna_ok(r)) {
         log_msg("ambient: capture started again");
     } else {
-        log_msg("ambient: capture didn't start again: %s", luna_err(r, "no answer"));
+        log_msg("ambient: capture didn't start again: %s", luna_error(r, "no answer"));
         if (!is_retry && a->alive) {
             loop_timer_cancel(a->loop, a->retry_timer);
             a->retry_timer = loop_timer_add(a->loop, RETRY_START_MS, 0, on_start_retry_timer, a);
@@ -388,12 +377,12 @@ typedef struct {
 static void on_cap_read_reply(const cJSON *r, void *ctx)
 {
     CapReadCtx *c = ctx;
-    if (!luna_reply_ok(r)) {
+    if (!luna_ok(r)) {
         char err[256];
-        snprintf(err, sizeof err, "PicCap: %s", luna_err(r, "it didn't answer"));
+        snprintf(err, sizeof err, "PicCap: %s", luna_error(r, "it didn't answer"));
         c->cb(0, -1, NULL, NULL, err, c->ctx);
     } else {
-        int on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "isRunning")) ? 1 : 0;
+        int on = js_yes(cJSON_GetObjectItemCaseSensitive(r, "isRunning"));
         c->cb(1, on, on ? tr("On") : tr("Off"), NULL, NULL, c->ctx);
     }
     amb_unref(c->amb);
@@ -426,9 +415,9 @@ typedef struct {
 static void on_cap_toggle_reply(const cJSON *r, void *ctx)
 {
     CapRunCtx *c = ctx;
-    if (!luna_reply_ok(r)) {
+    if (!luna_ok(r)) {
         char err[256];
-        snprintf(err, sizeof err, "PicCap: %s", luna_err(r, "it didn't answer"));
+        snprintf(err, sizeof err, "PicCap: %s", luna_error(r, "it didn't answer"));
         c->cb(err, c->ctx);
     } else {
         log_msg("ambient: capture %s", c->was_on ? "stopped" : "started");
@@ -447,15 +436,15 @@ static void on_cap_run_status(const cJSON *r, void *ctx)
         free(c);
         return;
     }
-    if (!luna_reply_ok(r)) {
+    if (!luna_ok(r)) {
         char err[256];
-        snprintf(err, sizeof err, "PicCap: %s", luna_err(r, "it didn't answer"));
+        snprintf(err, sizeof err, "PicCap: %s", luna_error(r, "it didn't answer"));
         c->cb(err, c->ctx);
         amb_unref(c->amb);
         free(c);
         return;
     }
-    int on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "isRunning")) ? 1 : 0;
+    int on = js_yes(cJSON_GetObjectItemCaseSensitive(r, "isRunning"));
     c->was_on = on;
     call_luna_empty(on ? (LUNA_PICCAP "/stop") : (LUNA_PICCAP "/start"), on_cap_toggle_reply, c);
 }
@@ -489,7 +478,7 @@ typedef struct {
 static void on_pause_stop_reply(const cJSON *r, void *ctx)
 {
     PauseCtx *p = ctx;
-    if (!p->amb->alive || !luna_reply_ok(r)) {
+    if (!p->amb->alive || !luna_ok(r)) {
         p->cb(0, p->ctx);
     } else {
         set_paused(p->amb, 1);
@@ -503,8 +492,8 @@ static void on_pause_stop_reply(const cJSON *r, void *ctx)
 static void on_pause_status_reply(const cJSON *r, void *ctx)
 {
     PauseCtx *p = ctx;
-    if (!p->amb->alive || !luna_reply_ok(r) ||
-        !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "isRunning"))) {
+    if (!p->amb->alive || !luna_ok(r) ||
+        !js_yes(cJSON_GetObjectItemCaseSensitive(r, "isRunning"))) {
         p->cb(0, p->ctx);
         amb_unref(p->amb);
         free(p);

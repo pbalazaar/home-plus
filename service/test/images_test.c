@@ -114,7 +114,7 @@ static void *art_client(void *arg)
             }
             usleep(40000);
         }
-    } else if (strcmp(path, "/slow-complete") == 0) {
+    } else if (strcmp(path, "/slow-complete") == 0 || strcmp(path, "/twice") == 0) {
         const char *h = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nTransfer-Encoding: chunked\r\n\r\n";
         send_all(fd, h, strlen(h));
         for (int i = 0; i < 4; i++) {
@@ -141,7 +141,30 @@ static void *art_client(void *arg)
         atomic_fetch_add(&m->x_hits, 1);
         const char *r = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecret";
         send_all(fd, r, strlen(r));
-    } else if (strcmp(path, "/fallback-ok") == 0) {
+    } else if (strcmp(path, "/redir-back") == 0) { /* (a browser reads '\\' as '/': this is the TV all the same) */
+        char r[256];
+        snprintf(r, sizeof r, "HTTP/1.1 302 Found\r\nLocation: \\\\127.0.0.1:%d\\x\r\nContent-Length: 0\r\n\r\n",
+                 m->port);
+        send_all(fd, r, strlen(r));
+    } else if (strcmp(path, "/rel") == 0) {
+        const char *r = "HTTP/1.1 300 Choose\r\nLocation: ok\r\nContent-Length: 0\r\n\r\n";
+        send_all(fd, r, strlen(r));
+    } else if (strncmp(path, "/chain/", 7) == 0 && atoi(path + 7) > 0) {
+        char r[256];
+        snprintf(r, sizeof r, "HTTP/1.1 302 Found\r\nLocation: /chain/%d\r\nContent-Length: 0\r\n\r\n",
+                 atoi(path + 7) - 1);
+        send_all(fd, r, strlen(r));
+    } else if (strcmp(path, "/chain/0") == 0 || strcmp(path, "/a%20b%C3%A9.jpg") == 0) {
+        const char *r = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 9\r\n\r\na picture";
+        send_all(fd, r, strlen(r));
+    } else if (strcmp(path, "/bad-type") == 0) {
+        const char *r = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\rX-Evil: 1\r\nContent-Length: 1\r\n\r\nx";
+        send_all(fd, r, strlen(r));
+    } else if (strcmp(path, "/slow-404") == 0) {
+        usleep(150000);
+        const char *r = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+        send_all(fd, r, strlen(r));
+    } else if (strcmp(path, "/fallback-2") == 0 || strcmp(path, "/fallback-ok") == 0) {
         const char *r = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 9\r\n\r\nthumbnail";
         send_all(fd, r, strlen(r));
     } else {
@@ -239,6 +262,21 @@ static int file_exists(const char *p)
     return stat(p, &st) == 0;
 }
 
+typedef struct {
+    char url[128];
+    int ok;
+} Ask;
+
+static void *ask_fn(void *arg)
+{
+    Ask *a = arg;
+    HttpClientReq req = { .url = a->url, .timeout_ms = 2000 };
+    HttpClientResp r;
+    a->ok = http_fetch(&req, NULL, &r) == 0 && r.status == 200 && r.body && !strcmp(r.body, "KKKK");
+    http_client_resp_free(&r);
+    return NULL;
+}
+
 static void test_images_proxy_and_cache(void)
 {
     puts("images: proxy, disk cache, PNG/JPEG detection, size cap, timeout, deadline, fallback, SSRF, LRU, hangup");
@@ -260,7 +298,7 @@ static void test_images_proxy_and_cache(void)
     WorkPool *work = work_pool_new(loop, 4);
     ImagesOpts opts = {
         .cache_dir = cache_dir,
-        .max_entries = 16,
+        .max_entries = 32,
         .max_image_bytes = 64 * 1024, /* 64 KB cap for fast oversized stream test */
         .cache_max_bytes = 1024 * 1024,
         .timeout_ms = 350,
@@ -270,6 +308,9 @@ static void test_images_proxy_and_cache(void)
     Images *im = images_new(loop, work, &opts);
     HttpServer *srv = http_server_start(loop, "127.0.0.1", 0, img_http_handler, im);
     int port = http_server_port(srv);
+
+    /* (https:// goes to the mock, past the check on the address it resolves to: how a redirect can be followed here) */
+    setenv("HOMEPLUS_PREVIEW_HTTPS", base, 1);
 
     /* Register test URLs BEFORE starting loop thread */
     char p_ok[32], p_png[32], p_bigcl[32], p_bigst[32], p_hang[32], p_trickle[32], p_redir[32], p_fb[32], p_slow[32];
@@ -281,10 +322,25 @@ static void test_images_proxy_and_cache(void)
     snprintf(u, sizeof u, "%s/hang", base);          images_register(im, u, NULL, p_hang, sizeof p_hang);
     snprintf(u, sizeof u, "%s/trickle", base);       images_register(im, u, NULL, p_trickle, sizeof p_trickle);
     snprintf(u, sizeof u, "%s/redir-tv", base);      images_register(im, u, NULL, p_redir, sizeof p_redir);
+    char p_back[32];
+    images_register(im, "https://art.invalid/redir-back", NULL, p_back, sizeof p_back);
     snprintf(u, sizeof u, "%s/missing", base);
     snprintf(fb_u, sizeof fb_u, "%s/fallback-ok", base);
     images_register(im, u, fb_u, p_fb, sizeof p_fb);
     snprintf(u, sizeof u, "%s/slow-complete", base); images_register(im, u, NULL, p_slow, sizeof p_slow);
+    char p_rel[32], p_chain4[32], p_chain5[32], p_spaces[32], p_badtype[32], p_gone[32];
+    char gone_fb[160];
+    images_register(im, "https://art.invalid/rel", NULL, p_rel, sizeof p_rel);
+    images_register(im, "https://art.invalid/chain/4", NULL, p_chain4, sizeof p_chain4);
+    images_register(im, "https://art.invalid/chain/5", NULL, p_chain5, sizeof p_chain5);
+    snprintf(u, sizeof u, " %s/a b\xC3\xA9.jpg#top\n", base); images_register(im, u, NULL, p_spaces, sizeof p_spaces);
+    snprintf(u, sizeof u, "%s/bad-type", base);      images_register(im, u, NULL, p_badtype, sizeof p_badtype);
+    snprintf(u, sizeof u, "%s/slow-404", base);
+    snprintf(gone_fb, sizeof gone_fb, "%s/fallback-2", base);
+    images_register(im, u, gone_fb, p_gone, sizeof p_gone);
+    char p_twice[32];
+    snprintf(u, sizeof u, "%s/twice", base);
+    images_register(im, u, NULL, p_twice, sizeof p_twice);
 
     pthread_t tid;
     pthread_create(&tid, NULL, loop_thread_fn, loop);
@@ -381,6 +437,11 @@ static void test_images_proxy_and_cache(void)
         CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 502, "redirect to TV -> 502 (got %d)", r.status);
         CHECK(atomic_load(&art.x_hits) == 0, "/x never fetched (%d)", atomic_load(&art.x_hits));
         http_client_resp_free(&r);
+
+        snprintf(url, sizeof url, "http://127.0.0.1:%d%s", port, p_back);
+        CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 502 && atomic_load(&art.x_hits) == 0,
+              "redirect with backslashes to TV -> 502 (got %d, /x %d)", r.status, atomic_load(&art.x_hits));
+        http_client_resp_free(&r);
     }
 
     /* 7. Fallback URL fetched when primary 404s, cached under fallback's own key */
@@ -396,6 +457,69 @@ static void test_images_proxy_and_cache(void)
               "fallback served thumbnail (status=%d body=%s)", r.status, r.body ? r.body : "");
         http_client_resp_free(&r);
         CHECK(!file_exists(primary_kept) && file_exists(fb_kept), "cached under fallback key only");
+    }
+
+    /* redirects: any 3xx with a Location, relative too, 4 of them at most; addresses as a browser sends them */
+    {
+        struct { const char *path; int status; const char *body; } cases[] = {
+            { p_rel, 200, "a picture" },
+            { p_chain4, 200, "a picture" },
+            { p_chain5, 404, "" },
+            { p_spaces, 200, "a picture" },
+            { p_badtype, 502, "" },
+            { "/img/0123456789abcdef", 404, "{\"returnValue\":false,\"errorText\":\"not found\"}" },
+            { "/img/nothex", 404, "{\"returnValue\":false,\"errorText\":\"not found\"}" },
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            char url[128];
+            snprintf(url, sizeof url, "http://127.0.0.1:%d%s", port, cases[i].path);
+            HttpClientReq req = { .url = url, .timeout_ms = 2000 };
+            HttpClientResp r;
+            CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == cases[i].status &&
+                  r.body && strcmp(r.body, cases[i].body) == 0,
+                  "case %zu: %d %s", i, r.status, r.body ? r.body : r.error);
+            http_client_resp_free(&r);
+        }
+    }
+
+    /* the launcher hangs up before the server's answer: its fallback still comes into the cache */
+    {
+        char fb_key[17], fb_kept[320];
+        images_key(gone_fb, NULL, fb_key);
+        snprintf(fb_kept, sizeof fb_kept, "%s/%s", cache_dir, fb_key);
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in sa = { 0 };
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons((uint16_t)port);
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        CHECK(connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0, "connect slow-404");
+        char req[128];
+        snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", p_gone);
+        send_all(fd, req, strlen(req));
+        usleep(30000);
+        close(fd);
+        for (int i = 0; i < 40 && !file_exists(fb_kept); i++) usleep(25000);
+        CHECK(file_exists(fb_kept), "the fallback is kept for next time");
+    }
+
+    /* two ask for one picture at once: each gets all of it, and one whole copy is kept */
+    {
+        char kept[320];
+        snprintf(kept, sizeof kept, "%s/%s", cache_dir, p_twice + 5);
+        Ask a = { 0 }, b = { 0 };
+        snprintf(a.url, sizeof a.url, "http://127.0.0.1:%d%s", port, p_twice);
+        snprintf(b.url, sizeof b.url, "%s", a.url);
+        pthread_t ta, tb;
+        pthread_create(&ta, NULL, ask_fn, &a);
+        pthread_create(&tb, NULL, ask_fn, &b);
+        pthread_join(ta, NULL);
+        pthread_join(tb, NULL);
+        CHECK(a.ok && b.ok, "both got the picture (%d %d)", a.ok, b.ok);
+        usleep(100000);
+        size_t len = 0;
+        char *data = read_file_all(kept, 1024, &len);
+        CHECK(data && len == 4 && !has_part_files(cache_dir), "one whole copy kept (%zu)", len);
+        free(data);
     }
 
     /* 8. Client hangup with cache -> still finishes into cache */
@@ -424,6 +548,7 @@ static void test_images_proxy_and_cache(void)
     work_pool_free(work);
     images_free(im);
     loop_free(loop);
+    unsetenv("HOMEPLUS_PREVIEW_HTTPS");
 
     /* 9. Strict SSRF (no PREVIEW_ART exception) + no-cache hangup aborts upstream + LRU eviction + disk trim */
     {
@@ -521,14 +646,18 @@ static void test_images_proxy_and_cache(void)
         utimes(f1, tv1);
         utimes(f2, tv2);
         utimes(f3, tv3);
+        char left[300]; /* a part a power cut left is counted, and goes with the oldest */
+        snprintf(left, sizeof left, "%s/0000000000000004.1.part", trim_dir);
+        write_file_atomic(left, data, 500, 0600);
+        utimes(left, tv1);
 
         Loop *l3 = loop_new();
         WorkPool *w3 = work_pool_new(l3, 1);
         ImagesOpts o3 = { .cache_dir = trim_dir, .cache_max_bytes = 1000 }; /* total=1500 -> trim to <=800 */
         Images *im3 = images_new(l3, w3, &o3);
         images_trim_now(im3);
-        CHECK(!file_exists(f1) && !file_exists(f2) && file_exists(f3),
-              "LRU disk trim removed oldest f1/f2 and kept newest f3");
+        CHECK(!file_exists(f1) && !file_exists(f2) && !file_exists(left) && file_exists(f3),
+              "LRU disk trim removed oldest f1/f2 and the part, and kept newest f3");
         work_pool_free(w3);
         images_free(im3);
         loop_free(l3);

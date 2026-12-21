@@ -209,7 +209,19 @@ int main(void)
 
         err[0] = '\0';
         CHECK(png_brightness(c3_black, 60, &luma, err, sizeof err) == -1, "truncated PNG fails");
-        CHECK(err[0] != '\0', "truncated error message present");
+        CHECK(strcmp(err, "unexpected end of file") == 0, "truncated error message, as Node's zlib");
+    }
+
+    /* 5. As service/png.js reads it: no IEND is needed, and a last chunk that says more than is there
+     * gives what there is */
+    {
+        size_t len = 0;
+        uint8_t *buf = make_test_png(160, 90, 3, colour_pix, filter_cycle, &len);
+        CHECK(png_brightness(buf, len - 12, &luma, err, sizeof err) == 0 && fabs(luma - want) < 1e-6,
+              "no IEND");
+        CHECK(png_brightness(buf, len - 14, &luma, err, sizeof err) == 0 && fabs(luma - want) < 1e-6,
+              "the IDAT's checksum cut off");
+        free(buf);
     }
 
     if (failures) {
