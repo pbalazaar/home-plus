@@ -1,0 +1,569 @@
+/* Unit tests for service/src/trakt.c
+ * Ports all cases from test/trakt.test.js plus refresh/cache/401/error/toItem tests. */
+#include "trakt.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "cJSON.h"
+#include "http_client.h"
+#include "http_server.h"
+#include "loop.h"
+#include "util.h"
+#include "work.h"
+
+static int failures;
+static int tests_run;
+
+#define CHECK(cond, ...)                                    \
+    do {                                                    \
+        if (!(cond)) {                                      \
+            failures++;                                     \
+            printf("  FAIL (line %d): ", __LINE__);         \
+            printf(__VA_ARGS__);                            \
+            printf("\n");                                   \
+        }                                                   \
+    } while (0)
+
+typedef struct {
+    char path[256];
+    char query[256];
+    char body[2048];
+    char auth[256];
+    char api_key[256];
+    char api_ver[32];
+} Hit;
+
+typedef struct {
+    Hit hits[64];
+    int nhits;
+
+    int device_code_status;
+    int device_poll_pending_count; /* return 400 this many times before 200 */
+    int device_poll_terminal_status; /* if non-zero (e.g. 410), return this immediately */
+    int token_refresh_status;      /* 0 -> 200 */
+    int playback_status;           /* 0 -> 200 */
+    int playback_cut;              /* 1 -> cut connection halfway */
+    const char *playback_json;
+} MockTrakt;
+
+static void mock_trakt_handler(HttpReq *req, void *ctx)
+{
+    MockTrakt *m = ctx;
+    const char *path = http_req_path(req);
+    const char *query = http_req_query(req);
+    const char *body = http_req_body(req, NULL);
+    const char *auth = http_req_header(req, "Authorization");
+    const char *key = http_req_header(req, "trakt-api-key");
+    const char *ver = http_req_header(req, "trakt-api-version");
+
+    if (m->nhits < 64) {
+        Hit *h = &m->hits[m->nhits++];
+        snprintf(h->path, sizeof h->path, "%s", path ? path : "");
+        snprintf(h->query, sizeof h->query, "%s", query ? query : "");
+        snprintf(h->body, sizeof h->body, "%s", body ? body : "");
+        snprintf(h->auth, sizeof h->auth, "%s", auth ? auth : "");
+        snprintf(h->api_key, sizeof h->api_key, "%s", key ? key : "");
+        snprintf(h->api_ver, sizeof h->api_ver, "%s", ver ? ver : "");
+    }
+
+    if (strcmp(path, "/oauth/device/code") == 0) {
+        if (m->device_code_status && m->device_code_status != 200) {
+            http_reply_json_str(req, m->device_code_status, "{\"error\":\"bad\"}");
+            return;
+        }
+        http_reply_json_str(req, 200,
+                            "{\"device_code\":\"device-code\",\"user_code\":\"ABCD1234\","
+                            "\"verification_url\":\"https://trakt.tv/activate\","
+                            "\"expires_in\":600,\"interval\":0.01}");
+        return;
+    }
+
+    if (strcmp(path, "/oauth/device/token") == 0) {
+        if (m->device_poll_terminal_status) {
+            http_reply_empty(req, m->device_poll_terminal_status);
+            return;
+        }
+        if (m->device_poll_pending_count > 0) {
+            m->device_poll_pending_count--;
+            http_reply_empty(req, 400);
+            return;
+        }
+        http_reply_json_str(req, 200,
+                            "{\"access_token\":\"access\",\"refresh_token\":\"refresh\",\"expires_in\":86400}");
+        return;
+    }
+
+    if (strcmp(path, "/oauth/token") == 0) {
+        if (m->token_refresh_status && m->token_refresh_status != 200) {
+            http_reply_empty(req, m->token_refresh_status);
+            return;
+        }
+        http_reply_json_str(req, 200,
+                            "{\"access_token\":\"access-next\",\"refresh_token\":\"refresh-next\",\"expires_in\":86400}");
+        return;
+    }
+
+    if (strcmp(path, "/sync/playback") == 0) {
+        if (m->playback_cut) {
+            http_reply_begin(req, 200, "application/json", NULL, 100);
+            http_reply_write(req, "[{\"type\":", 9);
+            http_reply_abort(req);
+            return;
+        }
+        if (m->playback_status && m->playback_status != 200) {
+            http_reply_empty(req, m->playback_status);
+            return;
+        }
+        http_reply_json_str(req, 200, m->playback_json ? m->playback_json : "[]");
+        return;
+    }
+
+    http_reply_empty(req, 404);
+}
+
+static const Hit *find_hit(const MockTrakt *m, int from, const char *path)
+{
+    for (int i = from; i < m->nhits; i++) {
+        if (strcmp(m->hits[i].path, path) == 0) return &m->hits[i];
+    }
+    return NULL;
+}
+
+static char g_cfg_dir[256];
+static int64_t g_fake_now;
+
+static int64_t fake_clock(void)
+{
+    return g_fake_now;
+}
+
+static void reset_cfg(void)
+{
+    rm_rf(g_cfg_dir);
+    mkdir_p(g_cfg_dir, 0755);
+    setenv("HOMEPLUS_CONFIG_DIR", g_cfg_dir, 1);
+    config_reset_cache();
+}
+
+typedef struct {
+    int done;
+    cJSON *status;
+    char error[256];
+} StatusRes;
+
+static void on_status_cb(const cJSON *st, const char *err, void *ctx)
+{
+    StatusRes *r = ctx;
+    r->done = 1;
+    if (st) r->status = cJSON_Duplicate(st, 1);
+    snprintf(r->error, sizeof r->error, "%s", err ? err : "");
+}
+
+typedef struct {
+    int done;
+    cJSON *items;
+    char error[256];
+} PlayRes;
+
+static void on_playback_cb(const cJSON *items, const char *err, void *ctx)
+{
+    PlayRes *r = ctx;
+    r->done = 1;
+    if (items) r->items = cJSON_Duplicate(items, 1);
+    snprintf(r->error, sizeof r->error, "%s", err ? err : "");
+}
+
+static void spin_until(Loop *loop, int *flag, int max_ms)
+{
+    int64_t end = monotonic_ms() + max_ms;
+    while (!*flag && monotonic_ms() < end) {
+        loop_step(loop, 20);
+    }
+}
+
+/* 1. Client ID alone signs in (with 400 pending poll) and refreshes without Client Secret */
+static void test_01_public_client_signin_and_refresh(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    m->nhits = 0;
+    m->device_code_status = 0;
+    m->device_poll_pending_count = 1;
+    m->device_poll_terminal_status = 0;
+    m->token_refresh_status = 0;
+    m->playback_status = 0;
+    m->playback_cut = 0;
+    m->playback_json = "[]";
+
+    Trakt *t = trakt_new(loop, work);
+    cJSON *s0 = trakt_setup(t, "  public-id  ", "");
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s0, "configured")), "configured=true");
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(s0, "connected")), "connected=false");
+    cJSON_Delete(s0);
+
+    StatusRes sr = {0};
+    trakt_start_device(t, on_status_cb, &sr);
+    spin_until(loop, &sr.done, 3000);
+    CHECK(sr.done && sr.error[0] == '\0' && sr.status != NULL, "startDevice ok (err='%s')", sr.error);
+    const cJSON *pend = cJSON_GetObjectItemCaseSensitive(sr.status, "pending");
+    CHECK(pend && strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(pend, "code")), "ABCD1234") == 0,
+          "pending user code ABCD1234");
+    cJSON_Delete(sr.status);
+
+    /* Wait for background poll to finish */
+    int64_t end = monotonic_ms() + 2000;
+    while (!trakt_is_connected(t) && monotonic_ms() < end) loop_step(loop, 20);
+    CHECK(trakt_is_connected(t), "device sign-in completed");
+
+    const Hit *dt = find_hit(m, 0, "/oauth/device/token");
+    CHECK(dt != NULL, "hit /oauth/device/token");
+    if (dt) {
+        cJSON *b = cJSON_Parse(dt->body);
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "code")), "device-code") == 0, "code");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "client_id")), "public-id") == 0, "client_id");
+        CHECK(cJSON_GetObjectItemCaseSensitive(b, "client_secret") == NULL, "no client_secret for public app");
+        cJSON_Delete(b);
+    }
+
+    /* Expire token to trigger refresh */
+    cJSON *cfg = config_read();
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "traktExpires");
+    cJSON_AddNumberToObject(cfg, "traktExpires", 0);
+    config_write(cfg);
+    cJSON_Delete(cfg);
+
+    PlayRes pr = {0};
+    trakt_playback(t, on_playback_cb, &pr);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && pr.error[0] == '\0' && cJSON_IsArray(pr.items) && cJSON_GetArraySize(pr.items) == 0,
+          "playback ok (err='%s')", pr.error);
+    cJSON_Delete(pr.items);
+
+    const Hit *rt = find_hit(m, 0, "/oauth/token");
+    CHECK(rt != NULL, "hit /oauth/token");
+    if (rt) {
+        cJSON *b = cJSON_Parse(rt->body);
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "refresh_token")), "refresh") == 0, "refresh_token");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "client_id")), "public-id") == 0, "client_id");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "redirect_uri")), "http://localhost") == 0, "localhost redirect");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "grant_type")), "refresh_token") == 0, "grant_type");
+        CHECK(cJSON_GetObjectItemCaseSensitive(b, "client_secret") == NULL, "no client_secret on refresh");
+        cJSON_Delete(b);
+    }
+
+    const Hit *pb = find_hit(m, 0, "/sync/playback");
+    CHECK(pb != NULL && strcmp(pb->query, "extended=full&limit=20") == 0, "playback query");
+    CHECK(pb != NULL && strcmp(pb->auth, "Bearer access-next") == 0, "uses refreshed bearer token");
+    CHECK(pb != NULL && strcmp(pb->api_key, "public-id") == 0 && strcmp(pb->api_ver, "2") == 0, "trakt headers");
+
+    cfg = config_read();
+    CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "traktRefresh")), "refresh-next") == 0,
+          "saved traktRefresh=refresh-next");
+    cJSON_Delete(cfg);
+
+    trakt_free(t);
+}
+
+/* 2. Older app keeps Client Secret and OOB redirect_uri */
+static void test_02_legacy_secret_and_oob(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    m->nhits = 0;
+    m->device_poll_pending_count = 0;
+    m->device_poll_terminal_status = 0;
+    m->token_refresh_status = 0;
+    m->playback_status = 0;
+    m->playback_cut = 0;
+    m->playback_json = "[]";
+
+    Trakt *t = trakt_new(loop, work);
+    cJSON_Delete(trakt_setup(t, "old-id", "old-secret"));
+
+    StatusRes sr = {0};
+    trakt_start_device(t, on_status_cb, &sr);
+    spin_until(loop, &sr.done, 3000);
+    CHECK(sr.done && sr.error[0] == '\0', "startDevice ok");
+    cJSON_Delete(sr.status);
+
+    int64_t end = monotonic_ms() + 2000;
+    while (!trakt_is_connected(t) && monotonic_ms() < end) loop_step(loop, 20);
+    CHECK(trakt_is_connected(t), "legacy app signed in");
+
+    const Hit *dt = find_hit(m, 0, "/oauth/device/token");
+    CHECK(dt != NULL, "hit /oauth/device/token");
+    if (dt) {
+        cJSON *b = cJSON_Parse(dt->body);
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "client_secret")), "old-secret") == 0,
+              "sent client_secret in device/token");
+        cJSON_Delete(b);
+    }
+
+    cJSON *cfg = config_read();
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "traktExpires");
+    cJSON_AddNumberToObject(cfg, "traktExpires", 0);
+    config_write(cfg);
+    cJSON_Delete(cfg);
+
+    PlayRes pr = {0};
+    trakt_playback(t, on_playback_cb, &pr);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && pr.error[0] == '\0', "playback ok");
+    cJSON_Delete(pr.items);
+
+    const Hit *rt = find_hit(m, 0, "/oauth/token");
+    CHECK(rt != NULL, "hit /oauth/token");
+    if (rt) {
+        cJSON *b = cJSON_Parse(rt->body);
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "client_secret")), "old-secret") == 0,
+              "sent client_secret on refresh");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "redirect_uri")), "urn:ietf:wg:oauth:2.0:oob") == 0,
+              "OOB redirect_uri for secret app");
+        cJSON_Delete(b);
+    }
+
+    trakt_free(t);
+}
+
+/* 3. trakt_to_item conversion + HOMEPLUS_METAHUB override */
+static void test_03_to_item_and_metahub(void)
+{
+    tests_run++;
+    setenv("HOMEPLUS_METAHUB", "https://meta.example.test/", 1);
+
+    cJSON *ep_raw = cJSON_Parse(
+        "{\"type\":\"episode\",\"progress\":40.5,\"paused_at\":\"2026-10-20T12:00:00Z\","
+        "\"show\":{\"title\":\"Breaking Bad\",\"ids\":{\"imdb\":\"tt0903747\",\"trakt\":1388}},"
+        "\"episode\":{\"season\":2,\"number\":5,\"runtime\":50}}");
+    cJSON *ep = trakt_to_item(ep_raw);
+    cJSON_Delete(ep_raw);
+    CHECK(ep != NULL, "episode converted");
+    if (ep) {
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "id")), "tt0903747") == 0, "ep id");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "source")), "trakt") == 0, "source");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "type")), "series") == 0, "type=series");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "name")), "Breaking Bad") == 0, "name");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "background")), "https://meta.example.test/background/large/tt0903747/img") == 0, "bg");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "thumbnail")), "https://meta.example.test/background/medium/tt0903747/img") == 0, "thumb");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "logo")), "https://meta.example.test/logo/medium/tt0903747/img") == 0, "logo");
+        CHECK((int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(ep, "season")) == 2, "season=2");
+        CHECK((int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(ep, "episode")) == 5, "episode=5");
+        CHECK(fabs(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(ep, "progress")) - 0.405) < 1e-6, "progress");
+        CHECK((int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(ep, "remainingMin")) == 30, "remainingMin=30");
+        CHECK((int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(ep, "position")) == 1215, "position=1215");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "videoId")), "tt0903747:2:5") == 0, "videoId");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ep, "deepLink")), "stremio:///detail/series/tt0903747/tt0903747:2:5") == 0, "deepLink");
+        cJSON_Delete(ep);
+    }
+
+    /* Movie without IMDb id -> trakt-<id>, empty artwork & deepLink */
+    cJSON *mv_raw = cJSON_Parse(
+        "{\"type\":\"movie\",\"progress\":99.5,\"paused_at\":\"2026-10-19T10:00:00Z\","
+        "\"movie\":{\"title\":\"Indie Film\",\"runtime\":100,\"ids\":{\"trakt\":4242}}}");
+    cJSON *mv = trakt_to_item(mv_raw);
+    cJSON_Delete(mv_raw);
+    CHECK(mv != NULL, "movie converted");
+    if (mv) {
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(mv, "id")), "trakt-4242") == 0, "trakt-4242 id");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(mv, "type")), "movie") == 0, "type=movie");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(mv, "background")), "") == 0, "empty bg");
+        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(mv, "deepLink")), "") == 0, "empty deepLink");
+        CHECK((int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(mv, "remainingMin")) == 1, "remainingMin clamped >= 1");
+        cJSON_Delete(mv);
+    }
+
+    cJSON *bad = cJSON_Parse("{\"type\":\"movie\"}");
+    CHECK(trakt_to_item(bad) == NULL, "invalid entry returns NULL");
+    cJSON_Delete(bad);
+
+    unsetenv("HOMEPLUS_METAHUB");
+}
+
+/* 4. Playback 60s cache, stale fallback on 500, 401 auto-disconnect, truncated reply */
+static void test_04_cache_stale_401_and_cut(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    g_fake_now = 1700000000000LL;
+    util_set_clock_fn(fake_clock);
+
+    cJSON *cfg = cJSON_CreateObject();
+    cJSON_AddStringToObject(cfg, "traktClientId", "cid");
+    cJSON_AddStringToObject(cfg, "traktAccess", "tok");
+    cJSON_AddStringToObject(cfg, "traktRefresh", "ref");
+    cJSON_AddNumberToObject(cfg, "traktExpires", (double)(g_fake_now + 86400000LL));
+    config_write(cfg);
+    cJSON_Delete(cfg);
+
+    m->nhits = 0;
+    m->playback_status = 200;
+    m->playback_cut = 0;
+    m->playback_json =
+        "[{\"type\":\"movie\",\"progress\":50,\"paused_at\":\"2026-10-20T09:00:00Z\","
+        "\"movie\":{\"title\":\"Dune\",\"runtime\":150,\"ids\":{\"imdb\":\"tt1160419\",\"trakt\":1}}}]";
+
+    Trakt *t = trakt_new(loop, work);
+
+    /* First fetch populates cache */
+    PlayRes r1 = {0};
+    trakt_playback(t, on_playback_cb, &r1);
+    spin_until(loop, &r1.done, 3000);
+    CHECK(r1.done && r1.error[0] == '\0' && cJSON_GetArraySize(r1.items) == 1, "fetched 1 item");
+    CHECK(m->nhits == 1, "1 HTTP request");
+    cJSON_Delete(r1.items);
+
+    /* Within 60s -> served from cache without HTTP hit */
+    g_fake_now += 30000;
+    PlayRes r2 = {0};
+    trakt_playback(t, on_playback_cb, &r2);
+    CHECK(r2.done && cJSON_GetArraySize(r2.items) == 1 && m->nhits == 1, "served from 60s cache");
+    cJSON_Delete(r2.items);
+
+    /* After 60s + server 500 -> stale cache kept! */
+    g_fake_now += 40000;
+    m->playback_status = 500;
+    PlayRes r3 = {0};
+    trakt_playback(t, on_playback_cb, &r3);
+    spin_until(loop, &r3.done, 3000);
+    CHECK(r3.done && r3.error[0] == '\0' && cJSON_GetArraySize(r3.items) == 1, "stale cache kept on 500");
+    CHECK(m->nhits == 2, "attempted refresh");
+    cJSON_Delete(r3.items);
+
+    /* After 60s + 401 -> auto-disconnects & returns [] */
+    g_fake_now += 65000;
+    m->playback_status = 401;
+    PlayRes r4 = {0};
+    trakt_playback(t, on_playback_cb, &r4);
+    spin_until(loop, &r4.done, 3000);
+    CHECK(r4.done && r4.error[0] == '\0' && cJSON_GetArraySize(r4.items) == 0, "401 returns empty list");
+    CHECK(!trakt_is_connected(t), "401 cleared saved token");
+    cJSON_Delete(r4.items);
+
+    /* Truncated connection without cache -> returns error promptly */
+    cfg = config_read();
+    cJSON_AddStringToObject(cfg, "traktAccess", "tok2");
+    cJSON_AddNumberToObject(cfg, "traktExpires", (double)(g_fake_now + 86400000LL));
+    config_write(cfg);
+    cJSON_Delete(cfg);
+
+    m->playback_status = 0;
+    m->playback_cut = 1;
+    PlayRes r5 = {0};
+    trakt_playback(t, on_playback_cb, &r5);
+    spin_until(loop, &r5.done, 3000);
+    CHECK(r5.done && r5.error[0] != '\0' && r5.items == NULL, "cut reply fails cleanly (err='%s')", r5.error);
+
+    util_set_clock_fn(NULL);
+    trakt_free(t);
+}
+
+/* 5. Device flow error cases: unconfigured, non-200 code, terminal 410 poll, refresh 500 fallback */
+static void test_05_errors_and_terminal_poll(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    m->nhits = 0;
+    m->device_code_status = 0;
+    m->device_poll_pending_count = 0;
+    m->device_poll_terminal_status = 0;
+    m->token_refresh_status = 0;
+    m->playback_status = 0;
+    m->playback_cut = 0;
+
+    Trakt *t = trakt_new(loop, work);
+
+    /* Unconfigured startDevice */
+    StatusRes sr0 = {0};
+    trakt_start_device(t, on_status_cb, &sr0);
+    CHECK(sr0.done && strstr(sr0.error, "not set up") != NULL, "unconfigured error");
+
+    /* Non-200 /oauth/device/code */
+    cJSON_Delete(trakt_setup(t, "cid", ""));
+    m->device_code_status = 503;
+    StatusRes sr1 = {0};
+    trakt_start_device(t, on_status_cb, &sr1);
+    spin_until(loop, &sr1.done, 3000);
+    CHECK(sr1.done && strstr(sr1.error, "503") != NULL, "503 device code error (got '%s')", sr1.error);
+
+    /* Terminal 410 poll clears pending */
+    m->device_code_status = 200;
+    m->device_poll_terminal_status = 410;
+    StatusRes sr2 = {0};
+    trakt_start_device(t, on_status_cb, &sr2);
+    spin_until(loop, &sr2.done, 3000);
+    CHECK(sr2.done && sr2.error[0] == '\0', "device code issued");
+    cJSON_Delete(sr2.status);
+
+    int64_t end = monotonic_ms() + 1500;
+    int cleared = 0;
+    while (monotonic_ms() < end) {
+        loop_step(loop, 20);
+        cJSON *st = trakt_status_json(t);
+        int is_null = cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending"));
+        cJSON_Delete(st);
+        if (is_null) { cleared = 1; break; }
+    }
+    CHECK(cleared, "410 expired clears pending");
+
+    /* Refresh 500 falls back to old access token */
+    cJSON *cfg = config_read();
+    cJSON_AddStringToObject(cfg, "traktAccess", "old-access");
+    cJSON_AddStringToObject(cfg, "traktRefresh", "old-ref");
+    cJSON_AddNumberToObject(cfg, "traktExpires", 0);
+    config_write(cfg);
+    cJSON_Delete(cfg);
+
+    m->nhits = 0;
+    m->token_refresh_status = 500;
+    m->playback_status = 200;
+    m->playback_json = "[]";
+    PlayRes pr = {0};
+    trakt_playback(t, on_playback_cb, &pr);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && pr.error[0] == '\0', "falls back to old access token on refresh 500");
+    cJSON_Delete(pr.items);
+    const Hit *pb = find_hit(m, 0, "/sync/playback");
+    CHECK(pb != NULL && strcmp(pb->auth, "Bearer old-access") == 0, "used old access token");
+
+    trakt_free(t);
+}
+
+int main(void)
+{
+    char tmpl[] = "/tmp/homeplus-trakt-cfg-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    if (!dir) {
+        perror("mkdtemp");
+        return 1;
+    }
+    snprintf(g_cfg_dir, sizeof g_cfg_dir, "%s", dir);
+
+    Loop *loop = loop_new();
+    WorkPool *work = work_pool_new(loop, 2);
+    MockTrakt mock = {0};
+    HttpServer *srv = http_server_start(loop, "127.0.0.1", 0, mock_trakt_handler, &mock);
+    CHECK(srv != NULL, "mock trakt http server started");
+
+    char base[64];
+    snprintf(base, sizeof base, "http://127.0.0.1:%d", http_server_port(srv));
+    setenv("HOMEPLUS_TRAKT_API", base, 1);
+
+    test_01_public_client_signin_and_refresh(loop, work, &mock);
+    test_02_legacy_secret_and_oob(loop, work, &mock);
+    test_03_to_item_and_metahub();
+    test_04_cache_stale_401_and_cut(loop, work, &mock);
+    test_05_errors_and_terminal_poll(loop, work, &mock);
+
+    http_server_stop(srv);
+    work_pool_free(work);
+    loop_free(loop);
+    http_client_global_cleanup();
+    rm_rf(g_cfg_dir);
+
+    printf("trakt_test: %d tests, %d failures\n", tests_run, failures);
+    return failures ? 1 : 0;
+}

@@ -20,10 +20,9 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import url from 'node:url';
-import { createRequire } from 'node:module';
+import * as lang from './locale-lib.mjs'; // standalone locale reader and placeholder rule
 
 const root = path.dirname(path.dirname(url.fileURLToPath(import.meta.url)));
-const lang = createRequire(import.meta.url)('../service/lang.js'); // the service's reader and its placeholder rule
 
 // The launcher's functions that put a text on the screen, and which of their arguments are texts.
 const HELPERS = {
@@ -150,12 +149,30 @@ export function collect() {
       else if (bare(s)) problems.push(`${file}:${s.line}: "${s.text}" goes to the screen without T()`);
     }
   }
-  for (const [dir, part, functions] of [['service', 'service', ['tr', 'tn', 'problem']], ['native/qml', 'overlay', ['tr']]]) {
-    for (const file of files(dir, (f) => f.endsWith(part === 'service' ? '.js' : '.qml'))) {
-      const source = read(file);
-      if (new RegExp(`(?:^|[^\\w$])(?:${functions.join('|')})\\(\\s*\``).test(source)) problems.push(`${file}: a text in backticks: write it in quotes, so it can be found`);
-      for (const text of lang.textsIn(source, functions)) add(text, file, part);
+  const nativeService = process.env.HOMEPLUS_LOCALES_NATIVE === '1' || !fs.existsSync(path.join(root, 'service/service.js'));
+  if (nativeService) {
+    const svcSrcDir = path.join(root, 'service/src');
+    // C service lookup functions/macros and which argument carries the English literal
+    const SVC_FNS = { tr: 0, tn: 0, problem: 0, lang_tr: 0, lang_tn: 0, lang_problem: 0, tr_fmt: 2, lang_tr_fmt: 2, problem_fmt: 2, lang_problem_fmt: 2 };
+    if (fs.existsSync(svcSrcDir)) {
+      for (const file of files('service/src', (f) => /\.[ch]$/.test(f))) {
+        for (const s of cStrings(read(file))) {
+          const call = s.stack.filter((f) => f.name !== '').pop();
+          if (call && SVC_FNS[call.name] !== undefined && call.arg === SVC_FNS[call.name]) add(s.text, `${file}:${s.line}`, 'service');
+        }
+      }
     }
+  } else {
+    for (const file of files('service', (f) => f.endsWith('.js'))) {
+      const source = read(file);
+      if (/(?:^|[^\w$])(?:tr|tn|problem)\(\s*`/.test(source)) problems.push(`${file}: a text in backticks: write it in quotes, so it can be found`);
+      for (const text of lang.textsIn(source, ['tr', 'tn', 'problem'])) add(text, file, 'service');
+    }
+  }
+  for (const file of files('native/qml', (f) => f.endsWith('.qml'))) {
+    const source = read(file);
+    if (/(?:^|[^\w$])tr\(\s*`/.test(source)) problems.push(`${file}: a text in backticks: write it in quotes, so it can be found`);
+    for (const text of lang.textsIn(source, ['tr'])) add(text, file, 'overlay');
   }
   for (const [text, t] of texts) {
     const specs = lang.specs(text), where = t.where[0];

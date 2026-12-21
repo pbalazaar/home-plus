@@ -139,9 +139,11 @@ async function startService(dir, env = {}) {
 async function launch(dir, env, logFile) {
   const port = env.HOMEPLUS_PORT ? Number(env.HOMEPLUS_PORT) : await freePort();
   const front = env.HOMEPLUS_PREVIEW_FOREGROUND;
+  const nativeBin = env.HOMEPLUS_SERVICE_BIN !== undefined ? env.HOMEPLUS_SERVICE_BIN : process.env.HOMEPLUS_SERVICE_BIN;
   const args = [path.join(ROOT, 'tools/native-preview/harness.js'), dir, path.join(ROOT, 'service')];
-  if (env.HOMEPLUS_PREVIEW_DEFAULT_HOME) args.unshift('-r', guardShellFixture(dir));
-  const child = spawn(process.env.HOMEPLUS_SERVICE_NODE || process.execPath,
+  if (env.HOMEPLUS_PREVIEW_DEFAULT_HOME && !nativeBin) args.unshift('-r', guardShellFixture(dir));
+  const nodeBin = nativeBin ? process.execPath : (process.env.HOMEPLUS_SERVICE_NODE || process.execPath);
+  const child = spawn(nodeBin,
     args, {
       env: Object.assign({}, process.env, {
         NODE_PATH: path.join(ROOT, 'tools/native-preview/stub'),

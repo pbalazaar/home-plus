@@ -1,0 +1,1173 @@
+/* Home+ native service: app indexing, recents, running, close/delete, local icons/art. */
+#include "apps.h"
+#include "luna_bus.h"
+#include "service.h"
+#include "util.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+
+#define MAX_LOCAL_IMAGE_BYTES (16 * 1024 * 1024)
+#define MAX_RECENTS_BYTES     (256 * 1024)
+#define ICON_CANDIDATES       5
+
+typedef struct {
+    char *id;
+    char *title;
+    char *folder;
+    char *icons[ICON_CANDIDATES];
+    int nicons;
+    char *art;
+} AppEntry;
+
+typedef struct {
+    char *id;
+    int64_t at;
+} RecentEntry;
+
+struct Apps {
+    Loop *loop;
+    char recents_file[1024];
+    int logged_sample;
+
+    AppEntry *entries;
+    size_t nentries;
+
+    RecentEntry *recents;
+    size_t nrecents;
+    size_t recents_cap;
+};
+
+static const char *const HIDDEN_APPS[] = {
+    NATIVE_ID,
+    OLD_ID,
+    LG_HOME_ID,
+    "com.webos.app.homeconnect",
+    "com.webos.app.voice"
+};
+
+static const char *const KEEP_APPS[] = {
+    "org.webosbrew.hbchannel",
+    "org.webosbrew.inputhook",
+    NATIVE_ID
+};
+
+static const struct {
+    const char *id;
+    const char *label;
+} SETTINGS_APPS[] = {
+    { "com.palm.app.settings",         tn("All Settings") },
+    { "com.webos.app.quicksettings",   tn("Quick Settings") },
+    { "com.webos.app.picturesettings", tn("Picture") },
+    { "com.webos.app.soundsettings",   tn("Sound") },
+    { "com.webos.app.inputmgr",        tn("Input Manager") }
+};
+
+/* ------------------------------------------------------------------ pure helpers */
+
+static int str_in_list(const char *s, const char *const *list, size_t n)
+{
+    if (!s) return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(s, list[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static int is_hidden_app(const char *id)
+{
+    if (!id || !id[0]) return 1;
+    if (str_in_list(id, HIDDEN_APPS, sizeof HIDDEN_APPS / sizeof HIDDEN_APPS[0])) return 1;
+    return strncmp(id, "com.atvlauncher.", 16) == 0;
+}
+
+static int is_deletable_app(const cJSON *a)
+{
+    if (!cJSON_IsObject(a)) return 0;
+    const cJSON *rem = cJSON_GetObjectItemCaseSensitive(a, "removable");
+    if (!cJSON_IsTrue(rem)) return 0;
+    const cJSON *sys = cJSON_GetObjectItemCaseSensitive(a, "systemApp");
+    if (sys && (cJSON_IsTrue(sys) || (cJSON_IsNumber(sys) && sys->valuedouble != 0) ||
+                (cJSON_IsString(sys) && sys->valuestring && sys->valuestring[0]))) {
+        return 0;
+    }
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(a, "id");
+    if (!cJSON_IsString(id)) return 0;
+    return !str_in_list(id->valuestring, KEEP_APPS, sizeof KEEP_APPS / sizeof KEEP_APPS[0]);
+}
+
+void apps_hex_color(const char *in, char out[8])
+{
+    out[0] = '\0';
+    if (!in || !in[0]) return;
+    if (*in == '#') in++;
+    if (strlen(in) != 6) return;
+    out[0] = '#';
+    for (int i = 0; i < 6; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (!isxdigit(c)) {
+            out[0] = '\0';
+            return;
+        }
+        out[i + 1] = (char)tolower(c);
+    }
+    out[7] = '\0';
+}
+
+const char *apps_mime_for_path(const char *path)
+{
+    if (!path) return NULL;
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    const char *dot = strrchr(base, '.');
+    if (!dot) return NULL;
+    if (strcasecmp(dot, ".png") == 0) return "image/png";
+    if (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0) return "image/jpeg";
+    if (strcasecmp(dot, ".webp") == 0) return "image/webp";
+    if (strcasecmp(dot, ".gif") == 0) return "image/gif";
+    if (strcasecmp(dot, ".svg") == 0) return "image/svg+xml";
+    return NULL;
+}
+
+static int contains_ci(const char *hay, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    if (nlen == 0) return 1;
+    for (const char *p = hay; *p; p++) {
+        if (strncasecmp(p, needle, nlen) == 0) return 1;
+    }
+    return 0;
+}
+
+static int ends_with_ci(const char *s, const char *suf)
+{
+    size_t sl = strlen(s), fl = strlen(suf);
+    return sl >= fl && strcasecmp(s + sl - fl, suf) == 0;
+}
+
+/* Matches /default_background|_preview\.(png|jpe?g)$/i on basename. */
+static int is_generic_art(const char *path)
+{
+    if (!path) return 1;
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    if (contains_ci(base, "default_background")) return 1;
+    if (ends_with_ci(base, "_preview.png") ||
+        ends_with_ci(base, "_preview.jpg") ||
+        ends_with_ci(base, "_preview.jpeg")) {
+        return 1;
+    }
+    return 0;
+}
+
+static char *resolve_app_path(const char *p, const char *folder)
+{
+    if (!p || !p[0]) return NULL;
+    if (p[0] == '/') return strdup(p);
+    const char *f = (folder && folder[0]) ? folder : "/";
+    size_t fl = strlen(f), pl = strlen(p);
+    int need_slash = (fl > 0 && f[fl - 1] != '/');
+    char *out = malloc(fl + (size_t)need_slash + pl + 1);
+    if (!out) return NULL;
+    memcpy(out, f, fl);
+    if (need_slash) out[fl] = '/';
+    memcpy(out + fl + need_slash, p, pl + 1);
+    return out;
+}
+
+/* Verifies realpath(file) is strictly inside realpath(folder), has an allowed image MIME,
+ * and is a regular file. Writes resolved path into out (cap >= PATH_MAX). Returns 1 ok, 0 no. */
+static int inside_app(const char *file, const char *folder, char *out, size_t cap)
+{
+    if (!file || !file[0] || !folder || !folder[0]) return 0;
+    char real_file[PATH_MAX];
+    char real_dir[PATH_MAX];
+    if (!realpath(file, real_file) || !realpath(folder, real_dir)) return 0;
+
+    size_t dlen = strlen(real_dir);
+    if (dlen == 1 && real_dir[0] == '/') {
+        if (real_file[0] != '/' || real_file[1] == '\0') return 0;
+    } else {
+        if (strncmp(real_file, real_dir, dlen) != 0 || real_file[dlen] != '/') return 0;
+    }
+    if (!apps_mime_for_path(real_file)) return 0;
+
+    struct stat st;
+    if (stat(real_file, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    if (strlen(real_file) >= cap) return 0;
+    memcpy(out, real_file, strlen(real_file) + 1);
+    return 1;
+}
+
+static int is_guess_icon_name(const char *name)
+{
+    if (!name || !contains_ci(name, "icon")) return 0;
+    return ends_with_ci(name, ".png") || ends_with_ci(name, ".jpg") ||
+           ends_with_ci(name, ".jpeg") || ends_with_ci(name, ".webp");
+}
+
+static int guess_icon_priority(const char *name)
+{
+    return contains_ci(name, "large") || contains_ci(name, "big") ||
+           contains_ci(name, "130") || contains_ci(name, "256") ||
+           contains_ci(name, "512");
+}
+
+static int cmp_guess_icon(const void *a, const void *b)
+{
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    return guess_icon_priority(sb) - guess_icon_priority(sa);
+}
+
+static int guess_icon(const char *folder, char *out, size_t cap)
+{
+    if (!folder || !folder[0]) return 0;
+    DIR *d = opendir(folder);
+    if (!d) return 0;
+
+    char **names = NULL;
+    size_t n = 0, cap_n = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!is_guess_icon_name(de->d_name)) continue;
+        if (n == cap_n) {
+            size_t nc = cap_n ? cap_n * 2 : 8;
+            char **nn = realloc(names, nc * sizeof *nn);
+            if (!nn) break;
+            names = nn;
+            cap_n = nc;
+        }
+        names[n] = strdup(de->d_name);
+        if (names[n]) n++;
+    }
+    closedir(d);
+
+    int ok = 0;
+    if (n > 0) {
+        stable_sort(names, n, sizeof *names, cmp_guess_icon);
+        char *cand = resolve_app_path(names[0], folder);
+        if (cand) {
+            ok = inside_app(cand, folder, out, cap);
+            free(cand);
+        }
+    }
+    for (size_t i = 0; i < n; i++) free(names[i]);
+    free(names);
+    return ok;
+}
+
+/* ------------------------------------------------------------------ index & recents */
+
+static void free_entries(AppEntry *entries, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        free(entries[i].id);
+        free(entries[i].title);
+        free(entries[i].folder);
+        for (int k = 0; k < entries[i].nicons; k++) free(entries[i].icons[k]);
+        free(entries[i].art);
+    }
+    free(entries);
+}
+
+static const AppEntry *find_entry(const Apps *apps, const char *id)
+{
+    if (!apps || !id) return NULL;
+    for (size_t i = 0; i < apps->nentries; i++) {
+        if (strcmp(apps->entries[i].id, id) == 0) return &apps->entries[i];
+    }
+    return NULL;
+}
+
+static void load_recents(Apps *apps)
+{
+    size_t len = 0;
+    char *raw = tmp_read(apps->recents_file, MAX_RECENTS_BYTES, &len);
+    if (!raw) return;
+    cJSON *j = cJSON_ParseWithLength(raw, len);
+    free(raw);
+    if (!cJSON_IsObject(j)) {
+        cJSON_Delete(j);
+        return;
+    }
+    const cJSON *it = NULL;
+    cJSON_ArrayForEach(it, j) {
+        if (!it->string || !cJSON_IsNumber(it)) continue;
+        if (apps->nrecents == apps->recents_cap) {
+            size_t nc = apps->recents_cap ? apps->recents_cap * 2 : 16;
+            RecentEntry *nr = realloc(apps->recents, nc * sizeof *nr);
+            if (!nr) break;
+            apps->recents = nr;
+            apps->recents_cap = nc;
+        }
+        char *dup = strdup(it->string);
+        if (!dup) break;
+        apps->recents[apps->nrecents].id = dup;
+        apps->recents[apps->nrecents].at = (int64_t)it->valuedouble;
+        apps->nrecents++;
+    }
+    cJSON_Delete(j);
+}
+
+static void save_recents(const Apps *apps)
+{
+    cJSON *o = cJSON_CreateObject();
+    if (!o) return;
+    for (size_t i = 0; i < apps->nrecents; i++) {
+        cJSON_AddNumberToObject(o, apps->recents[i].id, (double)apps->recents[i].at);
+    }
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (!s) return;
+    (void)tmp_write(apps->recents_file, s, strlen(s));
+    free(s);
+}
+
+static int64_t recent_at(const Apps *apps, const char *id, int *found)
+{
+    for (size_t i = 0; i < apps->nrecents; i++) {
+        if (strcmp(apps->recents[i].id, id) == 0) {
+            if (found) *found = 1;
+            return apps->recents[i].at;
+        }
+    }
+    if (found) *found = 0;
+    return 0;
+}
+
+static void recent_delete_nosave(Apps *apps, const char *id)
+{
+    for (size_t i = 0; i < apps->nrecents; i++) {
+        if (strcmp(apps->recents[i].id, id) == 0) {
+            free(apps->recents[i].id);
+            apps->recents[i] = apps->recents[apps->nrecents - 1];
+            apps->nrecents--;
+            return;
+        }
+    }
+}
+
+Apps *apps_new(Loop *loop, const char *recents_file)
+{
+    Apps *apps = calloc(1, sizeof *apps);
+    if (!apps) return NULL;
+    apps->loop = loop;
+    const char *rf = (recents_file && recents_file[0])
+        ? recents_file
+        : env_str("HOMEPLUS_RECENTS_FILE", "/tmp/homeplus-recents.json");
+    snprintf(apps->recents_file, sizeof apps->recents_file, "%s", rf);
+    load_recents(apps);
+    return apps;
+}
+
+void apps_free(Apps *apps)
+{
+    if (!apps) return;
+    free_entries(apps->entries, apps->nentries);
+    for (size_t i = 0; i < apps->nrecents; i++) free(apps->recents[i].id);
+    free(apps->recents);
+    free(apps);
+}
+
+void apps_note_foreground(Apps *apps, const char *app_id)
+{
+    if (!apps || !app_id || !app_id[0]) return;
+    int64_t now = clock_now_ms();
+    for (size_t i = 0; i < apps->nrecents; i++) {
+        if (strcmp(apps->recents[i].id, app_id) == 0) {
+            apps->recents[i].at = now;
+            save_recents(apps);
+            return;
+        }
+    }
+    if (apps->nrecents == apps->recents_cap) {
+        size_t nc = apps->recents_cap ? apps->recents_cap * 2 : 16;
+        RecentEntry *nr = realloc(apps->recents, nc * sizeof *nr);
+        if (!nr) return;
+        apps->recents = nr;
+        apps->recents_cap = nc;
+    }
+    char *dup = strdup(app_id);
+    if (!dup) return;
+    apps->recents[apps->nrecents].id = dup;
+    apps->recents[apps->nrecents].at = now;
+    apps->nrecents++;
+    save_recents(apps);
+}
+
+void apps_forget_recent(Apps *apps, const char *app_id)
+{
+    if (!apps || !app_id || !app_id[0]) return;
+    recent_delete_nosave(apps, app_id);
+    save_recents(apps);
+}
+
+void apps_index_json(Apps *apps, const cJSON *apps_arr)
+{
+    if (!apps || !cJSON_IsArray(apps_arr)) return;
+    int count = cJSON_GetArraySize(apps_arr);
+    if (!apps->logged_sample && count > 0) {
+        apps->logged_sample = 1;
+        log_msg("listApps %d apps", count);
+    }
+
+    AppEntry *next = count > 0 ? calloc((size_t)count, sizeof *next) : NULL;
+    size_t n = 0;
+    const cJSON *a = NULL;
+    cJSON_ArrayForEach(a, apps_arr) {
+        if (!cJSON_IsObject(a) || !next) continue;
+        const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "id");
+        if (!cJSON_IsString(jid) || !jid->valuestring[0]) continue;
+        const cJSON *jtitle = cJSON_GetObjectItemCaseSensitive(a, "title");
+        const cJSON *jfolder = cJSON_GetObjectItemCaseSensitive(a, "folderPath");
+        const char *folder = cJSON_IsString(jfolder) ? jfolder->valuestring : "";
+
+        AppEntry *e = &next[n];
+        e->id = strdup(jid->valuestring);
+        e->title = strdup(cJSON_IsString(jtitle) && jtitle->valuestring[0] ? jtitle->valuestring : jid->valuestring);
+        e->folder = strdup(folder);
+        if (!e->id || !e->title || !e->folder) {
+            free(e->id);
+            free(e->title);
+            free(e->folder);
+            memset(e, 0, sizeof *e);
+            continue;
+        }
+
+        static const char *const ICON_FIELDS[ICON_CANDIDATES] = {
+            "extraLargeIcon", "mediumLargeIcon", "largeIcon", "icon", "mediumIcon"
+        };
+        for (int k = 0; k < ICON_CANDIDATES; k++) {
+            const cJSON *jf = cJSON_GetObjectItemCaseSensitive(a, ICON_FIELDS[k]);
+            if (cJSON_IsString(jf) && jf->valuestring[0]) {
+                char *rp = resolve_app_path(jf->valuestring, folder);
+                if (rp) e->icons[e->nicons++] = rp;
+            }
+        }
+
+        const cJSON *jbg = cJSON_GetObjectItemCaseSensitive(a, "bgImage");
+        if (cJSON_IsString(jbg) && jbg->valuestring[0]) {
+            char *rp = resolve_app_path(jbg->valuestring, folder);
+            if (rp) {
+                if (!is_generic_art(rp)) e->art = rp;
+                else free(rp);
+            }
+        }
+        n++;
+    }
+
+    free_entries(apps->entries, apps->nentries);
+    apps->entries = next;
+    apps->nentries = n;
+}
+
+const char *apps_title(const Apps *apps, const char *id)
+{
+    const AppEntry *e = find_entry(apps, id);
+    return e ? e->title : NULL;
+}
+
+const char *apps_folder(const Apps *apps, const char *id)
+{
+    const AppEntry *e = find_entry(apps, id);
+    return (e && e->folder[0]) ? e->folder : NULL;
+}
+
+int apps_has_art(const Apps *apps, const char *id)
+{
+    const AppEntry *e = find_entry(apps, id);
+    return e && e->art != NULL;
+}
+
+int apps_is_known(const Apps *apps, const char *id)
+{
+    return find_entry(apps, id) != NULL;
+}
+
+/* ------------------------------------------------------------------ apps_list & system settings */
+
+static cJSON *build_api_apps_array(Apps *apps, const cJSON *raw_apps)
+{
+    apps_index_json(apps, raw_apps);
+    cJSON *out = cJSON_CreateArray();
+    if (!out) return NULL;
+
+    const cJSON *a = NULL;
+    cJSON_ArrayForEach(a, raw_apps) {
+        if (!cJSON_IsObject(a)) continue;
+        const cJSON *jvis = cJSON_GetObjectItemCaseSensitive(a, "visible");
+        if (cJSON_IsFalse(jvis)) continue;
+        const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "id");
+        if (!cJSON_IsString(jid) || is_hidden_app(jid->valuestring)) continue;
+
+        const char *id = jid->valuestring;
+        const AppEntry *e = find_entry(apps, id);
+        const cJSON *jtitle = cJSON_GetObjectItemCaseSensitive(a, "title");
+        const char *title = (cJSON_IsString(jtitle) && jtitle->valuestring[0]) ? jtitle->valuestring : id;
+
+        char *enc = url_encode(id);
+        char icon_url[512] = "";
+        char art_url[512] = "";
+        if (enc) {
+            if (e && e->nicons > 0) snprintf(icon_url, sizeof icon_url, "/icon/%s", enc);
+            if (e && e->art) snprintf(art_url, sizeof art_url, "/art/%s", enc);
+            free(enc);
+        }
+
+        char color[8] = "";
+        const cJSON *jic = cJSON_GetObjectItemCaseSensitive(a, "iconColor");
+        const cJSON *jbgc = cJSON_GetObjectItemCaseSensitive(a, "bgColor");
+        if (cJSON_IsString(jic)) apps_hex_color(jic->valuestring, color);
+        if (!color[0] && cJSON_IsString(jbgc)) apps_hex_color(jbgc->valuestring, color);
+
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddStringToObject(item, "id", id);
+        cJSON_AddStringToObject(item, "title", title);
+        cJSON_AddStringToObject(item, "icon", icon_url);
+        cJSON_AddStringToObject(item, "art", art_url);
+        cJSON_AddStringToObject(item, "color", color);
+        cJSON_AddBoolToObject(item, "removable", is_deletable_app(a));
+        cJSON_AddItemToArray(out, item);
+    }
+    return out;
+}
+
+typedef struct {
+    Apps *apps;
+    AppsJsonCb cb;
+    void *ctx;
+} ListOp;
+
+static void on_list_apps_reply(const cJSON *payload, void *ctx)
+{
+    ListOp *op = ctx;
+    Apps *apps = op->apps;
+    AppsJsonCb cb = op->cb;
+    void *uctx = op->ctx;
+    free(op);
+
+    const cJSON *arr = payload ? cJSON_GetObjectItemCaseSensitive(payload, "apps") : NULL;
+    if (!cJSON_IsArray(arr)) {
+        const cJSON *et = payload ? cJSON_GetObjectItemCaseSensitive(payload, "errorText") : NULL;
+        const char *why = (cJSON_IsString(et) && et->valuestring[0]) ? et->valuestring : "no answer";
+        char buf[256];
+        snprintf(buf, sizeof buf, "the TV didn't list its apps: %s", why);
+        LangProblem *p = problem_raw(buf);
+        if (cb) cb(-1, NULL, p, uctx);
+        problem_free(p);
+        return;
+    }
+
+    cJSON *res = build_api_apps_array(apps, arr);
+    if (!res) {
+        LangProblem *p = problem_raw("out of memory");
+        if (cb) cb(-1, NULL, p, uctx);
+        problem_free(p);
+        return;
+    }
+    if (cb) cb(0, res, NULL, uctx);
+    cJSON_Delete(res);
+}
+
+void apps_list(Apps *apps, AppsJsonCb cb, void *ctx)
+{
+    if (!apps) {
+        LangProblem *p = problem_raw("the TV didn't list its apps: no answer");
+        if (cb) cb(-1, NULL, p, ctx);
+        problem_free(p);
+        return;
+    }
+    ListOp *op = calloc(1, sizeof *op);
+    if (!op) {
+        LangProblem *p = problem_raw("out of memory");
+        if (cb) cb(-1, NULL, p, ctx);
+        problem_free(p);
+        return;
+    }
+    op->apps = apps;
+    op->cb = cb;
+    op->ctx = ctx;
+    if (!luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_list_apps_reply, op)) {
+        on_list_apps_reply(NULL, op);
+    }
+}
+
+static void on_system_list_reply(const cJSON *payload, void *ctx)
+{
+    ListOp *op = ctx;
+    Apps *apps = op->apps;
+    AppsJsonCb cb = op->cb;
+    void *uctx = op->ctx;
+    free(op);
+
+    const cJSON *arr = payload ? cJSON_GetObjectItemCaseSensitive(payload, "apps") : NULL;
+    if (cJSON_IsArray(arr)) apps_index_json(apps, arr);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *settings = cJSON_AddArrayToObject(root, "settings");
+    size_t nset = sizeof SETTINGS_APPS / sizeof SETTINGS_APPS[0];
+    for (size_t i = 0; i < nset; i++) {
+        int found = 0;
+        if (cJSON_IsArray(arr)) {
+            const cJSON *a = NULL;
+            cJSON_ArrayForEach(a, arr) {
+                const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "id");
+                if (cJSON_IsString(jid) && strcmp(jid->valuestring, SETTINGS_APPS[i].id) == 0) {
+                    found = 1;
+                    break;
+                }
+            }
+        }
+        if (found) {
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "id", SETTINGS_APPS[i].id);
+            cJSON_AddStringToObject(o, "label", tr(SETTINGS_APPS[i].label));
+            cJSON_AddItemToArray(settings, o);
+        }
+    }
+
+    if (cb) cb(0, root, NULL, uctx);
+    cJSON_Delete(root);
+}
+
+void apps_system_settings(Apps *apps, AppsJsonCb cb, void *ctx)
+{
+    if (!apps) return;
+    ListOp *op = calloc(1, sizeof *op);
+    if (!op) return;
+    op->apps = apps;
+    op->cb = cb;
+    op->ctx = ctx;
+    if (!luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_system_list_reply, op)) {
+        on_system_list_reply(NULL, op);
+    }
+}
+
+/* ------------------------------------------------------------------ apps_running */
+
+typedef struct {
+    Apps *apps;
+    AppsJsonCb cb;
+    void *ctx;
+    int got_running;
+    int got_apps;
+    cJSON *running_reply;
+    cJSON *apps_arr;
+    LangProblem *apps_err;
+} RunningOp;
+
+typedef struct {
+    const cJSON *app;
+    int64_t at;
+} RankedRunning;
+
+static int cmp_ranked_running(const void *a, const void *b)
+{
+    const RankedRunning *ra = a;
+    const RankedRunning *rb = b;
+    if (rb->at > ra->at) return 1;
+    if (rb->at < ra->at) return -1;
+    return 0;
+}
+
+static void running_maybe_finish(RunningOp *op)
+{
+    if (!op->got_running || !op->got_apps) return;
+
+    Apps *apps = op->apps;
+    AppsJsonCb cb = op->cb;
+    void *uctx = op->ctx;
+
+    if (op->apps_err || !op->apps_arr) {
+        LangProblem *p = op->apps_err ? op->apps_err : problem_raw("the TV didn't list its apps");
+        if (cb) cb(-1, NULL, p, uctx);
+        if (op->apps_err) problem_free(op->apps_err);
+        else problem_free(p);
+        cJSON_Delete(op->running_reply);
+        cJSON_Delete(op->apps_arr);
+        free(op);
+        return;
+    }
+
+    const cJSON *r = op->running_reply;
+    const cJSON *rarr = r ? cJSON_GetObjectItemCaseSensitive(r, "running") : NULL;
+    int running_ok = r && !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "returnValue"));
+
+    /* Collect running ids set (small list, typically <32) */
+    size_t nrun = cJSON_IsArray(rarr) ? (size_t)cJSON_GetArraySize(rarr) : 0;
+    const char **run_ids = nrun > 0 ? calloc(nrun, sizeof *run_ids) : NULL;
+    size_t nvalid = 0;
+    if (run_ids) {
+        const cJSON *x = NULL;
+        cJSON_ArrayForEach(x, rarr) {
+            const cJSON *jid = cJSON_GetObjectItemCaseSensitive(x, "id");
+            if (cJSON_IsString(jid) && jid->valuestring[0]) {
+                int dup = 0;
+                for (size_t k = 0; k < nvalid; k++) {
+                    if (strcmp(run_ids[k], jid->valuestring) == 0) { dup = 1; break; }
+                }
+                if (!dup) run_ids[nvalid++] = jid->valuestring;
+            }
+        }
+    }
+
+    /* Prune stopped apps from lastUsed */
+    if (running_ok) {
+        size_t i = 0;
+        while (i < apps->nrecents) {
+            int alive = 0;
+            for (size_t k = 0; k < nvalid; k++) {
+                if (strcmp(apps->recents[i].id, run_ids[k]) == 0) { alive = 1; break; }
+            }
+            if (!alive) {
+                free(apps->recents[i].id);
+                apps->recents[i] = apps->recents[apps->nrecents - 1];
+                apps->nrecents--;
+            } else {
+                i++;
+            }
+        }
+        save_recents(apps);
+    }
+
+    /* Join running + visible home-screen apps + lastUsed, newest first */
+    RankedRunning *ranked = nvalid > 0 ? calloc(nvalid, sizeof *ranked) : NULL;
+    size_t nranked = 0;
+    if (ranked) {
+        for (size_t k = 0; k < nvalid; k++) {
+            int has_recent = 0;
+            int64_t at = recent_at(apps, run_ids[k], &has_recent);
+            if (!has_recent) continue;
+            const cJSON *a = NULL;
+            cJSON_ArrayForEach(a, op->apps_arr) {
+                const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "id");
+                if (cJSON_IsString(jid) && strcmp(jid->valuestring, run_ids[k]) == 0) {
+                    ranked[nranked].app = a;
+                    ranked[nranked].at = at;
+                    nranked++;
+                    break;
+                }
+            }
+        }
+        if (nranked > 1) stable_sort(ranked, nranked, sizeof *ranked, cmp_ranked_running);
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *out_arr = cJSON_AddArrayToObject(root, "apps");
+    for (size_t i = 0; i < nranked; i++) {
+        cJSON_AddItemToArray(out_arr, cJSON_Duplicate(ranked[i].app, 1));
+    }
+
+    free(ranked);
+    free(run_ids);
+    cJSON_Delete(op->running_reply);
+    cJSON_Delete(op->apps_arr);
+    free(op);
+
+    if (cb) cb(0, root, NULL, uctx);
+    cJSON_Delete(root);
+}
+
+static void on_running_luna(const cJSON *payload, void *ctx)
+{
+    RunningOp *op = ctx;
+    op->got_running = 1;
+    op->running_reply = payload ? cJSON_Duplicate(payload, 1) : NULL;
+    running_maybe_finish(op);
+}
+
+static void on_running_apps(int err, const cJSON *result, const LangProblem *prob, void *ctx)
+{
+    RunningOp *op = ctx;
+    op->got_apps = 1;
+    if (err != 0 || !result) {
+        op->apps_err = problem_raw(prob ? problem_message(prob) : "the TV didn't list its apps");
+    } else {
+        op->apps_arr = cJSON_Duplicate(result, 1);
+    }
+    running_maybe_finish(op);
+}
+
+void apps_running(Apps *apps, AppsJsonCb cb, void *ctx)
+{
+    if (!apps) return;
+    RunningOp *op = calloc(1, sizeof *op);
+    if (!op) return;
+    op->apps = apps;
+    op->cb = cb;
+    op->ctx = ctx;
+    if (!luna_call(LUNA_APPMGR "/running", "{}", 0, on_running_luna, op)) {
+        on_running_luna(NULL, op);
+    }
+    apps_list(apps, on_running_apps, op);
+}
+
+/* ------------------------------------------------------------------ apps_close */
+
+typedef struct {
+    Apps *apps;
+    char **ids;
+    size_t nids;
+    size_t idx;
+    AppsJsonCb cb;
+    void *ctx;
+} CloseOp;
+
+static void close_next(CloseOp *op);
+
+static void on_close_one(const cJSON *payload, void *ctx)
+{
+    (void)payload;
+    CloseOp *op = ctx;
+    recent_delete_nosave(op->apps, op->ids[op->idx]);
+    op->idx++;
+    close_next(op);
+}
+
+static void close_next(CloseOp *op)
+{
+    if (op->idx < op->nids) {
+        cJSON *p = cJSON_CreateObject();
+        cJSON_AddStringToObject(p, "id", op->ids[op->idx]);
+        LunaCallId cid = luna_call_obj(LUNA_APPMGR "/closeByAppId", p, 0, on_close_one, op);
+        cJSON_Delete(p);
+        if (!cid) on_close_one(NULL, op);
+        return;
+    }
+
+    save_recents(op->apps);
+
+    cJSON *closed_arr = cJSON_CreateArray();
+    for (size_t i = 0; i < op->nids; i++) {
+        cJSON_AddItemToArray(closed_arr, cJSON_CreateString(op->ids[i]));
+        free(op->ids[i]);
+    }
+    free(op->ids);
+
+    char *logged = cJSON_PrintUnformatted(closed_arr);
+    log_msg("closed %s", logged ? logged : "[]");
+    free(logged);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "returnValue", 1);
+    cJSON_AddItemToObject(root, "closed", closed_arr);
+
+    AppsJsonCb cb = op->cb;
+    void *uctx = op->ctx;
+    free(op);
+
+    if (cb) cb(0, root, NULL, uctx);
+    cJSON_Delete(root);
+}
+
+static void on_close_all_running(int err, const cJSON *result, const LangProblem *prob, void *ctx)
+{
+    CloseOp *op = ctx;
+    if (err != 0 || !result) {
+        AppsJsonCb cb = op->cb;
+        void *uctx = op->ctx;
+        free(op);
+        if (cb) cb(-1, NULL, prob, uctx);
+        return;
+    }
+    const cJSON *arr = cJSON_GetObjectItemCaseSensitive(result, "apps");
+    size_t n = cJSON_IsArray(arr) ? (size_t)cJSON_GetArraySize(arr) : 0;
+    if (n > 0) {
+        op->ids = calloc(n, sizeof *op->ids);
+        if (op->ids) {
+            const cJSON *a = NULL;
+            cJSON_ArrayForEach(a, arr) {
+                const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "id");
+                if (cJSON_IsString(jid) && jid->valuestring[0]) {
+                    op->ids[op->nids] = strdup(jid->valuestring);
+                    if (op->ids[op->nids]) op->nids++;
+                }
+            }
+        }
+    }
+    close_next(op);
+}
+
+void apps_close(Apps *apps, const char *id, int close_all, AppsJsonCb cb, void *ctx)
+{
+    if (!apps) return;
+    CloseOp *op = calloc(1, sizeof *op);
+    if (!op) return;
+    op->apps = apps;
+    op->cb = cb;
+    op->ctx = ctx;
+
+    if (close_all) {
+        apps_running(apps, on_close_all_running, op);
+        return;
+    }
+    if (id && id[0]) {
+        op->ids = calloc(1, sizeof *op->ids);
+        if (op->ids) {
+            op->ids[0] = strdup(id);
+            if (op->ids[0]) op->nids = 1;
+        }
+    }
+    close_next(op);
+}
+
+/* ------------------------------------------------------------------ apps_remove */
+
+typedef struct {
+    Apps *apps;
+    char *id;
+    int is_dev;
+    AppsJsonCb cb;
+    void *ctx;
+} RemoveOp;
+
+static void on_remove_done(const cJSON *payload, void *ctx)
+{
+    RemoveOp *op = ctx;
+    Apps *apps = op->apps;
+    AppsJsonCb cb = op->cb;
+    void *uctx = op->ctx;
+
+    if (!payload || cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(payload, "returnValue"))) {
+        const cJSON *et = payload ? cJSON_GetObjectItemCaseSensitive(payload, "errorText") : NULL;
+        const char *msg = (cJSON_IsString(et) && et->valuestring[0])
+            ? et->valuestring : tn("the TV didn't delete it");
+        LangProblem *p = problem_raw(msg);
+        free(op->id);
+        free(op);
+        if (cb) cb(-1, NULL, p, uctx);
+        problem_free(p);
+        return;
+    }
+
+    log_msg("deleted %s%s", op->id, op->is_dev ? " (developer app)" : "");
+    apps_forget_recent(apps, op->id);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "returnValue", 1);
+    cJSON_AddStringToObject(root, "deleted", op->id);
+    free(op->id);
+    free(op);
+
+    if (cb) cb(0, root, NULL, uctx);
+    cJSON_Delete(root);
+}
+
+static void on_remove_list_apps(const cJSON *payload, void *ctx)
+{
+    RemoveOp *op = ctx;
+    const cJSON *arr = payload ? cJSON_GetObjectItemCaseSensitive(payload, "apps") : NULL;
+    if (cJSON_IsArray(arr)) apps_index_json(op->apps, arr);
+
+    const cJSON *found = NULL;
+    if (cJSON_IsArray(arr)) {
+        const cJSON *a = NULL;
+        cJSON_ArrayForEach(a, arr) {
+            const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "id");
+            if (cJSON_IsString(jid) && strcmp(jid->valuestring, op->id) == 0) {
+                found = a;
+                break;
+            }
+        }
+    }
+
+    if (!found || !is_deletable_app(found)) {
+        const cJSON *jt = found ? cJSON_GetObjectItemCaseSensitive(found, "title") : NULL;
+        const char *label = (cJSON_IsString(jt) && jt->valuestring[0]) ? jt->valuestring : op->id;
+        LangProblem *p = problem("%s can't be deleted", label);
+        AppsJsonCb cb = op->cb;
+        void *uctx = op->ctx;
+        free(op->id);
+        free(op);
+        if (cb) cb(-1, NULL, p, uctx);
+        problem_free(p);
+        return;
+    }
+
+    const cJSON *jf = cJSON_GetObjectItemCaseSensitive(found, "folderPath");
+    op->is_dev = (cJSON_IsString(jf) && strncmp(jf->valuestring, "/media/developer/", 17) == 0);
+
+    cJSON *params = cJSON_CreateObject();
+    const char *uri;
+    if (op->is_dev) {
+        uri = "luna://com.webos.appInstallService/dev/remove";
+        cJSON_AddStringToObject(params, "id", op->id);
+    } else {
+        uri = LUNA_APPMGR "/removeLaunchPoint";
+        char lp[256];
+        snprintf(lp, sizeof lp, "%s_default", op->id);
+        cJSON_AddStringToObject(params, "launchPointId", lp);
+    }
+
+    LunaCallId cid = luna_call_obj(uri, params, 0, on_remove_done, op);
+    cJSON_Delete(params);
+    if (!cid) on_remove_done(NULL, op);
+}
+
+void apps_remove(Apps *apps, const char *id, AppsJsonCb cb, void *ctx)
+{
+    if (!apps) return;
+    RemoveOp *op = calloc(1, sizeof *op);
+    if (!op) return;
+    op->apps = apps;
+    op->id = strdup(id ? id : "");
+    op->cb = cb;
+    op->ctx = ctx;
+    if (!op->id || !luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_remove_list_apps, op)) {
+        on_remove_list_apps(NULL, op);
+    }
+}
+
+/* ------------------------------------------------------------------ local icon/art serving */
+
+static int resolve_image_from_index(const Apps *apps, AppsImgKind kind, const char *id,
+                                    char *out, size_t cap)
+{
+    const AppEntry *e = find_entry(apps, id);
+    if (!e) {
+        log_msg("image: unknown app %s", id);
+        return 0;
+    }
+    if (!e->folder[0]) return 0;
+
+    if (kind == APPS_IMG_ICON) {
+        for (int i = 0; i < e->nicons; i++) {
+            if (inside_app(e->icons[i], e->folder, out, cap)) return 1;
+        }
+        if (guess_icon(e->folder, out, cap)) return 1;
+        log_msg("image: no icon file for %s folder %s", id, e->folder);
+        return 0;
+    }
+    if (e->art && inside_app(e->art, e->folder, out, cap)) return 1;
+    return 0;
+}
+
+typedef struct {
+    Apps *apps;
+    AppsImgKind kind;
+    char *id;
+    AppsFileCb cb;
+    void *ctx;
+} ImgFileOp;
+
+static void on_img_list_apps(const cJSON *payload, void *ctx)
+{
+    ImgFileOp *op = ctx;
+    const cJSON *arr = payload ? cJSON_GetObjectItemCaseSensitive(payload, "apps") : NULL;
+    if (cJSON_IsArray(arr)) apps_index_json(op->apps, arr);
+
+    char path[PATH_MAX];
+    int ok = resolve_image_from_index(op->apps, op->kind, op->id, path, sizeof path);
+    AppsFileCb cb = op->cb;
+    void *uctx = op->ctx;
+    free(op->id);
+    free(op);
+    if (cb) cb(ok ? path : NULL, uctx);
+}
+
+void apps_image_file(Apps *apps, AppsImgKind kind, const char *id, AppsFileCb cb, void *ctx)
+{
+    if (!apps || !id || !id[0]) {
+        if (cb) cb(NULL, ctx);
+        return;
+    }
+    if (find_entry(apps, id)) {
+        char path[PATH_MAX];
+        int ok = resolve_image_from_index(apps, kind, id, path, sizeof path);
+        if (cb) cb(ok ? path : NULL, ctx);
+        return;
+    }
+
+    ImgFileOp *op = calloc(1, sizeof *op);
+    if (!op) {
+        if (cb) cb(NULL, ctx);
+        return;
+    }
+    op->apps = apps;
+    op->kind = kind;
+    op->id = strdup(id);
+    op->cb = cb;
+    op->ctx = ctx;
+    if (!op->id || !luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_img_list_apps, op)) {
+        on_img_list_apps(NULL, op);
+    }
+}
+
+typedef struct {
+    HttpReq *req;
+    int closed;
+} ServeMediaCtx;
+
+static void on_serve_media_close(HttpReq *req, void *ctx)
+{
+    (void)req;
+    ServeMediaCtx *sc = ctx;
+    sc->closed = 1;
+    sc->req = NULL;
+}
+
+static void on_serve_media_file(const char *file_path, void *ctx)
+{
+    ServeMediaCtx *sc = ctx;
+    HttpReq *req = sc->req;
+    int closed = sc->closed;
+    free(sc);
+
+    if (closed || !req || !http_req_is_open(req)) return;
+    if (!file_path) {
+        http_reply_empty(req, 404);
+        return;
+    }
+    size_t len = 0;
+    char *data = read_file_all(file_path, MAX_LOCAL_IMAGE_BYTES, &len);
+    if (!data) {
+        http_reply_empty(req, 404);
+        return;
+    }
+    const char *mime = apps_mime_for_path(file_path);
+    http_reply(req, 200, mime ? mime : "application/octet-stream",
+               "Cache-Control: max-age=604800\r\n", data, len);
+    free(data);
+}
+
+static void serve_media(Apps *apps, HttpReq *req, AppsImgKind kind, const char *encoded_id)
+{
+    if (!apps || !req || !encoded_id || !encoded_id[0]) {
+        if (req) http_reply_empty(req, 404);
+        return;
+    }
+    char *id = url_decode(encoded_id, 0);
+    if (!id || !id[0]) {
+        free(id);
+        http_reply_empty(req, 404);
+        return;
+    }
+
+    ServeMediaCtx *sc = calloc(1, sizeof *sc);
+    if (!sc) {
+        free(id);
+        http_reply_empty(req, 500);
+        return;
+    }
+    sc->req = req;
+    http_req_hold(req, on_serve_media_close, sc);
+    apps_image_file(apps, kind, id, on_serve_media_file, sc);
+    free(id);
+}
+
+void apps_serve_icon(Apps *apps, HttpReq *req, const char *encoded_id)
+{
+    serve_media(apps, req, APPS_IMG_ICON, encoded_id);
+}
+
+void apps_serve_art(Apps *apps, HttpReq *req, const char *encoded_id)
+{
+    serve_media(apps, req, APPS_IMG_ART, encoded_id);
+}
