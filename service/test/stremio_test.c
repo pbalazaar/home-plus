@@ -817,6 +817,41 @@ static void test_12_free_calls_back(Loop *loop, WorkPool *work, MockApi *m)
     run_for(loop, 30);
 }
 
+/* 13. config.json can't be written: a login says so, and an approved code is asked about again until it can be kept */
+static void test_13_not_saved(Loop *loop, WorkPool *work, MockApi *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    char in_the_way[400]; /* a folder with its temporary file's name */
+    snprintf(in_the_way, sizeof in_the_way, "%s/config.json.%ld.tmp", g_cfg_dir, (long)getpid());
+    mkdir_p(in_the_way, 0755);
+
+    Stremio *st = stremio_new(loop, work);
+    LoginRes lr = {0};
+    stremio_login(st, "user@example.com", "secret", on_login_cb, &lr);
+    spin_until(loop, &lr.done, 3000);
+    CHECK(lr.done && !lr.ok && !strcmp(lr.error, CONFIG_NOT_WRITTEN), "why it isn't signed in: %s", lr.error);
+
+    stremio_set_link_poll_ms(st, 20);
+    StatusRes sr = {0};
+    stremio_start_link(st, on_status_cb, &sr);
+    spin_until(loop, &sr.done, 3000);
+    cJSON_Delete(sr.status);
+    int64_t end = monotonic_ms() + 3000;
+    while (m->link_read_hits < 2 && monotonic_ms() < end) loop_step(loop, 10);
+    cJSON *now = stremio_status_json(st);
+    CHECK(m->link_read_hits >= 2 && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(now, "connected")) &&
+          cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(now, "pending")), "not signed in, its code still on show");
+    cJSON_Delete(now);
+
+    rm_rf(in_the_way);
+    end = monotonic_ms() + 3000;
+    while (!stremio_is_connected(st) && monotonic_ms() < end) loop_step(loop, 10);
+    CHECK(stremio_is_connected(st), "signed in once it can be written");
+    stremio_free(st);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/homeplus-stremio-cfg-XXXXXX";
@@ -854,6 +889,7 @@ int main(void)
     test_10_list_for_the_account_before(loop, work, &mock);
     test_11_not_a_list(loop, work, &mock);
     test_12_free_calls_back(loop, work, &mock);
+    test_13_not_saved(loop, work, &mock);
 
     http_server_stop(srv);
     work_pool_free(work);

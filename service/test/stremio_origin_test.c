@@ -1693,6 +1693,48 @@ static void test_19_time_limits(void)
     rx_destroy(&rx);
 }
 
+/* 20. config.json can't be written: the code's sheet says so, and Home+ isn't paired; nor is it unpaired */
+static void test_20_not_saved(void)
+{
+    tests_run++;
+    reset_config(NULL);
+    MockRx rx;
+    rx_init(&rx, NULL, 0);
+    int port = rx_listen(&rx, 0);
+    set_origin_env(port, 1500);
+    char in_the_way[400]; /* a folder with its temporary file's name */
+    snprintf(in_the_way, sizeof in_the_way, "%s/config.json.%ld.tmp", g_cfg_dir, (long)getpid());
+
+    Loop *loop = loop_new();
+    StremioOrigin *so = stremio_origin_new(loop);
+    StremioOriginStatus st;
+    for (int locked = 1; locked >= 0; locked--) {
+        if (locked) mkdir_p(in_the_way, 0755);
+        else rm_rf(in_the_way);
+        PairRes pr = {0};
+        stremio_origin_pair(so, on_pair_cb, &pr);
+        spin_until(loop, &pr.done, 3000);
+        CHECK(pr.done && !pr.error[0], "a code is up");
+        CodeRes cr = {0};
+        stremio_origin_code(so, RX_CODE, on_code_cb, &cr);
+        spin_until(loop, &cr.done, 3000);
+        CHECK(cr.done && cr.paired == !locked && !strcmp(cr.error, locked ? CONFIG_NOT_WRITTEN : ""),
+              "locked %d: paired %d, '%s'", locked, cr.paired, cr.error);
+        stremio_origin_status(so, &st);
+        CHECK(st.paired == !locked, "locked %d: paired: %d", locked, st.paired);
+    }
+    mkdir_p(in_the_way, 0755);
+    CHECK(stremio_origin_forget(so, "a test") == -1, "not forgotten");
+    stremio_origin_status(so, &st);
+    CHECK(st.paired, "still paired");
+    rm_rf(in_the_way);
+    CHECK(stremio_origin_forget(so, "a test") == 0, "forgotten once it can be written");
+
+    stremio_origin_free(so);
+    loop_free(loop);
+    rx_destroy(&rx);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/homeplus-so-cfg-XXXXXX";
@@ -1724,6 +1766,7 @@ int main(void)
     test_17_hang_ups();
     test_18_frames();
     test_19_time_limits();
+    test_20_not_saved();
 
     rm_rf(g_cfg_dir);
     unlink(g_log);

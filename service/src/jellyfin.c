@@ -195,13 +195,11 @@ typedef struct {
     void *user_ctx;
 } DisconnectCtx;
 
-static void on_disconnect_done(Loop *loop, void *ctx)
+static void on_disconnect_done(Loop *loop, const char *err, void *ctx)
 {
     DisconnectCtx *dc = ctx;
-    if (dc->cb) {
-        if (dc->jf->destroyed) dc->cb(loop, NULL, "cancelled", dc->user_ctx);
-        else dc->cb(loop, jellyfin_status(dc->jf), NULL, dc->user_ctx);
-    }
+    if (dc->jf->destroyed) err = "cancelled";
+    if (dc->cb) dc->cb(loop, err ? NULL : jellyfin_status(dc->jf), err, dc->user_ctx);
     jf_unref(dc->jf);
     free(dc);
 }
@@ -289,9 +287,12 @@ static void on_qc_finish_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     snprintf(acct.user, sizeof acct.user, "%s", js_str(user, "Name"));
     snprintf(acct.token, sizeof acct.token, "%s", tok);
 
-    media_server_remember(jf->server, &acct);
-    memset(&jf->pending, 0, sizeof jf->pending);
-
+    if (media_server_remember(jf->server, &acct) == 0) {
+        memset(&jf->pending, 0, sizeof jf->pending);
+    } else {
+        media_server_log(jf->server, "jellyfin: poll error %s", CONFIG_NOT_WRITTEN);
+        qc_schedule_poll(jf);
+    }
     jf_unref(jf);
     free(pc);
 }

@@ -1217,14 +1217,16 @@ static void code_on_msg(const cJSON *msg, void *ctx)
             so->pairing_conn = NULL;
             so->pairing_gen++;
             cJSON *cfg = config_read();
-            if (cfg) {
-                cJSON *value = cJSON_CreateString(tok);
-                if (cJSON_GetObjectItemCaseSensitive(cfg, "stremioOriginToken"))
-                    cJSON_ReplaceItemInObjectCaseSensitive(cfg, "stremioOriginToken", value);
-                else
-                    cJSON_AddItemToObject(cfg, "stremioOriginToken", value);
-                config_write(cfg);
-                cJSON_Delete(cfg);
+            cJSON *value = cJSON_CreateString(tok);
+            if (cJSON_GetObjectItemCaseSensitive(cfg, "stremioOriginToken"))
+                cJSON_ReplaceItemInObjectCaseSensitive(cfg, "stremioOriginToken", value);
+            else
+                cJSON_AddItemToObject(cfg, "stremioOriginToken", value);
+            int rc = config_write(cfg);
+            cJSON_Delete(cfg);
+            if (rc != 0) {
+                code_finish(op, 0, CONFIG_NOT_WRITTEN);
+                return;
             }
             log_msg("stremio origin: paired");
             hello_start(so, op->conn, code_on_hello, op);
@@ -1308,22 +1310,23 @@ void stremio_origin_cancel(StremioOrigin *so)
     if (p && !p->authed) ws_close(p);
 }
 
-void stremio_origin_forget(StremioOrigin *so, const char *why)
+int stremio_origin_forget(StremioOrigin *so, const char *why)
 {
-    if (!so) return;
+    if (!so) return 0;
     cJSON *cfg = config_read();
-    if (cfg) {
-        const char *tok = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioOriginToken"));
-        if (tok && tok[0]) {
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioOriginToken");
-            config_write(cfg);
-            log_msg("stremio origin: unpaired %s", why ? why : "");
-        }
-        cJSON_Delete(cfg);
+    const char *tok = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioOriginToken"));
+    int rc = 0;
+    if (tok && tok[0]) {
+        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioOriginToken");
+        rc = config_write(cfg);
+        if (rc == 0) log_msg("stremio origin: unpaired %s", why ? why : "");
     }
+    cJSON_Delete(cfg);
+    if (rc != 0) return -1;
     so->pairing_conn = NULL;
     so->pairing_gen++;
     if (so->link) ws_close(so->link);
+    return 0;
 }
 
 /* ------------------------------------------------------------------ play() */

@@ -286,6 +286,7 @@ static void jf_mock_handler(HttpReq *req, void *ctx)
 
 typedef struct {
     cJSON *cfg;
+    int locked; /* it can't be written */
     char logs[128][512];
     int nlogs;
 } Store;
@@ -299,6 +300,7 @@ static cJSON *st_read(void *ctx)
 static int st_write(const cJSON *cfg, void *ctx)
 {
     Store *s = ctx;
+    if (s->locked) return -1;
     cJSON_Delete(s->cfg);
     s->cfg = cJSON_Duplicate(cfg, 1);
     return 0;
@@ -308,6 +310,14 @@ static void st_log(const char *line, void *ctx)
 {
     Store *s = ctx;
     if (s->nlogs < 128) snprintf(s->logs[s->nlogs++], sizeof s->logs[0], "%s", line);
+}
+
+static int logged(const Store *s, const char *line)
+{
+    for (int i = 0; i < s->nlogs; i++) {
+        if (!strcmp(s->logs[i], line)) return 1;
+    }
+    return 0;
 }
 
 static MediaHooks st_hooks(Store *s)
@@ -1428,6 +1438,50 @@ int main(void)
         cJSON_Delete(now);
         CHECK(cJSON_GetObjectItemCaseSensitive(st.cfg, "jellyfin") == NULL, "37: nothing kept");
         cJSON_Delete(sync_disconnect(loop, jf).status);
+        jellyfin_free(jf);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 38. config.json can't be written: an approved code is asked about again until its sign-in can be kept, and one the
+     * server refuses isn't signed out of */
+    {
+        reset_mode(&mode);
+        mode.approved = 1;
+        Store st = { .cfg = cJSON_CreateObject() };
+        cJSON_AddStringToObject(st.cfg, "jellyfinServer", base);
+        cJSON_AddStringToObject(st.cfg, "jellyfinDevice", "dev1");
+        MediaHooks h = st_hooks(&st);
+        Jellyfin *jf = jellyfin_new(loop, work, &h);
+        jellyfin_set_link_poll_ms(jf, 10);
+        StatusRes r = sync_start_link(loop, jf);
+        cJSON_Delete(r.status);
+        st.locked = 1;
+        int64_t dl = monotonic_ms() + 3000;
+        while (!logged(&st, "jellyfin: poll error " CONFIG_NOT_WRITTEN) && monotonic_ms() < dl) loop_step(loop, 10);
+        CHECK(logged(&st, "jellyfin: poll error " CONFIG_NOT_WRITTEN), "38: the log says why");
+        cJSON *now = jellyfin_status(jf);
+        CHECK(!jbool(now, "connected") &&
+              !strcmp(jstr(cJSON_GetObjectItemCaseSensitive(now, "pending"), "code"), "123456"),
+              "38: not signed in, its code still on show");
+        cJSON_Delete(now);
+        st.locked = 0;
+        int connected = 0;
+        dl = monotonic_ms() + 3000;
+        while (!connected && monotonic_ms() < dl) {
+            loop_step(loop, 10);
+            now = jellyfin_status(jf);
+            connected = jbool(now, "connected");
+            cJSON_Delete(now);
+        }
+        CHECK(connected, "38: signed in once it can be written");
+
+        mode.expired_all = 1;
+        st.locked = 1;
+        ItemsRes items = sync_items(loop, jf, 0);
+        CHECK(!items.items && items.err[0], "38: a refused token: no list, and why (%s)", items.err);
+        now = jellyfin_status(jf);
+        CHECK(jbool(now, "connected"), "38: still signed in");
+        cJSON_Delete(now);
         jellyfin_free(jf);
         cJSON_Delete(st.cfg);
     }

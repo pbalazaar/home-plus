@@ -330,13 +330,17 @@ cJSON *plex_status(Plex *p)
     return st;
 }
 
-cJSON *plex_disconnect(Plex *p)
+cJSON *plex_disconnect(Plex *p, LangProblem **err)
 {
     if (!p || p->destroyed) return cJSON_CreateObject();
     cJSON *cfg = plex_read_cfg(p);
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "plex");
-    (void)plex_write_cfg(p, cfg);
+    int rc = plex_write_cfg(p, cfg);
     cJSON_Delete(cfg);
+    if (rc != 0) {
+        *err = problem_raw(CONFIG_NOT_WRITTEN);
+        return NULL;
+    }
 
     if (p->poll_timer) {
         loop_timer_cancel(p->loop, p->poll_timer);
@@ -443,6 +447,7 @@ static void on_user_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 
     cJSON *cfg = plex_read_cfg(p);
     cJSON *obj = cJSON_CreateObject();
+    int rc = -1;
     if (obj) {
         cJSON_AddStringToObject(obj, "token", fc->auth_token);
         cJSON_AddStringToObject(obj, "user", user);
@@ -451,9 +456,14 @@ static void on_user_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         cJSON_AddStringToObject(obj, "serverToken", fc->chosen.server_token);
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "plex");
         cJSON_AddItemToObject(cfg, "plex", obj);
-        (void)plex_write_cfg(p, cfg);
+        rc = plex_write_cfg(p, cfg);
     }
     cJSON_Delete(cfg);
+    if (rc != 0) {
+        plex_log(p, "plex: poll error %s", CONFIG_NOT_WRITTEN);
+        finish_ctx_free(fc);
+        return;
+    }
 
     if (p->cache_items) {
         cJSON_Delete(p->cache_items);
@@ -986,6 +996,17 @@ static void plex_finish_items_list(Loop *loop, PlexItemsCtx *ic, cJSON *mapped_i
     plex_items_ctx_free(ic);
 }
 
+/* The server doesn't know the token any more: signed out here too */
+static void plex_items_refused(Loop *loop, PlexItemsCtx *ic)
+{
+    plex_log(ic->p, "plex: token rejected; sign in again");
+    LangProblem *err = NULL;
+    cJSON_Delete(plex_disconnect(ic->p, &err));
+    if (err) plex_items_fail_or_keep(loop, ic, problem_message(err));
+    else plex_items_dropped(loop, ic);
+    problem_free(err);
+}
+
 static void on_ondeck_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     PlexItemsCtx *ic = ctx;
@@ -1004,13 +1025,7 @@ static void on_ondeck_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
     if (resp->status == 401) {
-        plex_log(p, "plex: token rejected; sign in again");
-        cJSON *st = plex_disconnect(p);
-        cJSON_Delete(st);
-        cJSON *empty = cJSON_CreateArray();
-        if (ic->cb) ic->cb(loop, empty, NULL, ic->user_ctx);
-        else cJSON_Delete(empty);
-        plex_items_ctx_free(ic);
+        plex_items_refused(loop, ic);
         return;
     }
     if (resp->status != 200) {
@@ -1060,13 +1075,7 @@ static void on_hubs_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
     if (resp->status == 401) {
-        plex_log(p, "plex: token rejected; sign in again");
-        cJSON *st = plex_disconnect(p);
-        cJSON_Delete(st);
-        cJSON *empty = cJSON_CreateArray();
-        if (ic->cb) ic->cb(loop, empty, NULL, ic->user_ctx);
-        else cJSON_Delete(empty);
-        plex_items_ctx_free(ic);
+        plex_items_refused(loop, ic);
         return;
     }
     if (resp->status != 200) {

@@ -1,0 +1,68 @@
+/* config.json can't be written (its folder's disk is full, say): whoever asked for a change is told, and everything is
+ * as it was. On the real service. */
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { mockServer, startService } = require('./helpers');
+
+const ROOT_USER = !!process.getuid && process.getuid() === 0;
+
+test('a change that can\'t be saved is refused, and changes nothing', { skip: ROOT_USER && 'root writes to a locked folder' }, async (t) => {
+  const online = await mockServer(async () => ({ json: {} })); /* Stremio, Google and the media servers */
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-config-save-'));
+  const folder = path.join(dir, 'config'), file = path.join(folder, 'config.json');
+  const later = Date.now() + 24 * 3600 * 1000;
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix');
+  fs.writeFileSync(file, JSON.stringify({
+    homeAsked: true, homeMode: 'off', prefs: { sounds: true }, controlCenter: [{ id: 'power', size: 'small' }, { id: 'settings', size: 'small' }],
+    stremioAuthKey: 'key', stremioOriginToken: 'f'.repeat(32),
+    traktClientId: 'id', traktAccess: 'access', traktRefresh: 'refresh', traktExpires: later,
+    youtubeClientId: 'x.apps.googleusercontent.com', youtubeClientSecret: 's', youtubeAccess: 'access', youtubeRefresh: 'refresh', youtubeExpires: later,
+    plex: { token: 't', user: 'u', url: online.base, server: 'Plex', serverToken: 't' },
+    jellyfin: { url: online.base, name: 'Jellyfin', userId: '1', user: 'u', token: 't' },
+    emby: { url: online.base, name: 'Emby', userId: '1', user: 'u', token: 't' }
+  }));
+  const svc = await startService(dir, { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1', HOMEPLUS_PREVIEW_HTTPS: online.base, HOMEPLUS_GOOGLE_OAUTH: online.base });
+  t.after(async () => {
+    await svc.stop();
+    await online.close();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const EVERY = ['stremio', 'trakt', 'youtube', 'plex', 'jellyfin', 'emby', 'stremio-origin'];
+  const accounts = async () => {
+    const all = await Promise.all(EVERY.map((a) => svc.call('GET', `/api/${a}/status`)));
+    return EVERY.filter((a, i) => all[i].json.connected || all[i].json.paired);
+  };
+  assert.deepEqual(await accounts(), EVERY, 'signed in everywhere');
+
+  const changes = [
+    ['/api/prefs', { sounds: false }],
+    ['/api/control', { action: 'layout', controls: [{ id: 'soundMode', size: 'wide' }] }],
+    ['/api/control', { action: 'reset' }],
+    ['/api/jellyfin/server', { url: 'http://192.168.1.9:8096' }],
+    ['/api/stremio/disconnect', {}], ['/api/trakt/disconnect', {}], ['/api/youtube/disconnect', {}], ['/api/plex/disconnect', {}],
+    ['/api/jellyfin/disconnect', {}], ['/api/emby/disconnect', {}], ['/api/stremio-origin/forget', {}]
+  ];
+  const before = fs.readFileSync(file, 'utf8');
+  fs.chmodSync(folder, 0o500);
+  try {
+    for (const [p, body] of changes) {
+      const r = await svc.call('POST', p, { body });
+      assert.deepEqual([r.status, r.json], [500, { returnValue: false, errorText: 'config.json can\'t be written' }], `${p} ${JSON.stringify(body)}`);
+    }
+  } finally {
+    fs.chmodSync(folder, 0o700);
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(await accounts(), EVERY, 'still signed in');
+  assert.deepEqual((await svc.call('GET', '/api/control')).json.controls.map((c) => c.id), ['power', 'settings']);
+  assert.deepEqual(online.hits.map((h) => h.path).filter((p) => /logout|revoke/.test(p)), [], 'and neither Stremio nor Google was told of a sign-out');
+
+  for (const [p, body] of changes) assert.equal((await svc.call('POST', p, { body })).status, 200, `${p}, once it can be written again`);
+  assert.deepEqual(await accounts(), []);
+});

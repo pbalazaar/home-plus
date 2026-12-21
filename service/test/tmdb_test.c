@@ -379,6 +379,7 @@ static void mock_handler(HttpReq *req, void *ctx)
 
 typedef struct {
     cJSON *cfg;
+    int locked; /* it can't be written */
 } MemStore;
 
 static cJSON *mem_read(void *ctx)
@@ -390,6 +391,7 @@ static cJSON *mem_read(void *ctx)
 static int mem_write(const cJSON *cfg, void *ctx)
 {
     MemStore *ms = ctx;
+    if (ms->locked) return -1;
     cJSON_Delete(ms->cfg);
     ms->cfg = cJSON_Duplicate(cfg, 1);
     return 0;
@@ -403,6 +405,7 @@ static void tv_region_us(TmdbRegionDoneCb done, void *done_ctx, void *ctx)
 
 static Tmdb *make_tmdb(Loop *loop, WorkPool *work, MemStore *ms, const char *init_key)
 {
+    ms->locked = 0;
     ms->cfg = cJSON_CreateObject();
     if (init_key) cJSON_AddStringToObject(ms->cfg, "tmdbKey", init_key);
     TmdbOpts opts = {
@@ -938,6 +941,19 @@ int main(void)
         CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ar.json, "configured")), "configured true");
         cJSON_Delete(ar.json);
         SAME(jstr(ms.cfg, "tmdbKey"), "goodkey", "trimmed key saved");
+
+        ms.locked = 1; /* config.json can't be written: said, and the key there is stays */
+        for (int i = 0; i < 2; i++) {
+            memset(&ar, 0, sizeof ar);
+            tmdb_set_key(t, i ? "" : "good.read.token", on_key_res, &ar);
+            wait_done(loop, &ar.done, 5000);
+            CHECK(ar.done && !ar.json && ar.err && !strcmp(problem_message(ar.err), CONFIG_NOT_WRITTEN), "%d: not kept", i);
+            problem_free(ar.err);
+        }
+        char why[128] = "";
+        CHECK(!tmdb_set_region(t, "AL", why, sizeof why) && !strcmp(why, CONFIG_NOT_WRITTEN), "nor a region: %s", why);
+        SAME(jstr(ms.cfg, "tmdbKey"), "goodkey", "the key there was");
+        ms.locked = 0;
 
         memset(&ar, 0, sizeof ar);
         tmdb_set_key(t, "", on_key_res, &ar);

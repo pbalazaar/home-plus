@@ -154,6 +154,7 @@ static void emby_mock_handler(HttpReq *req, void *ctx)
 
 typedef struct {
     cJSON *cfg;
+    int locked; /* it can't be written */
     char logs[64][512];
     int nlogs;
 } Store;
@@ -167,6 +168,7 @@ static cJSON *st_read(void *ctx)
 static int st_write(const cJSON *cfg, void *ctx)
 {
     Store *s = ctx;
+    if (s->locked) return -1;
     cJSON_Delete(s->cfg);
     s->cfg = cJSON_Duplicate(cfg, 1);
     return 0;
@@ -264,14 +266,16 @@ static void on_suggest(Loop *loop, const char *url, void *ctx)
 typedef struct {
     int done;
     cJSON *status;
+    char err[256];
 } DisconnRes;
 
-static void on_disconn(Loop *loop, cJSON *status, void *ctx)
+static void on_disconn(Loop *loop, cJSON *status, const char *err, void *ctx)
 {
     (void)loop;
     DisconnRes *r = ctx;
     r->done = 1;
     r->status = status;
+    snprintf(r->err, sizeof r->err, "%s", err ? err : "");
 }
 
 static int return_false(void *ctx) { (void)ctx; return 0; }
@@ -724,6 +728,40 @@ int main(void)
         CHECK(emby_suggest(emby, on_suggest, &sr) == 0, "11: suggest");
         while (!sr.done) loop_step(loop, 20);
         CHECK(sr.url[0] == '\0', "11: empty suggest");
+        emby_free(emby);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 12. config.json can't be written: that's why it isn't signed in, or still is */
+    {
+        reset_mode(&mode);
+        Store st = { .cfg = cJSON_CreateObject() };
+        cJSON_AddStringToObject(st.cfg, "embyDevice", "dev1");
+        MediaHooks h = st_hooks(&st);
+        Emby *emby = emby_new(loop, work, &h);
+        st.locked = 1;
+        SignInRes r = run_sign_in(loop, emby, base, "ann", PASSWORD, NULL, NULL);
+        CHECK(!r.status && r.err && !strcmp(problem_message(r.err), CONFIG_NOT_WRITTEN), "12: the page is told why");
+        problem_free(r.err);
+        CHECK(!cJSON_GetObjectItemCaseSensitive(st.cfg, "emby"), "12: not signed in");
+        st.locked = 0;
+        r = run_sign_in(loop, emby, base, "ann", PASSWORD, NULL, NULL);
+        CHECK(r.status && !r.err, "12: signed in once it can be written");
+        cJSON_Delete(r.status);
+
+        st.locked = 1;
+        DisconnRes dr = { 0 };
+        CHECK(emby_disconnect(emby, on_disconn, &dr) == 0, "12: signing out");
+        int64_t dl = monotonic_ms() + 3000;
+        while (!dr.done && monotonic_ms() < dl) loop_step(loop, 10);
+        CHECK(dr.done && !dr.status && !strcmp(dr.err, CONFIG_NOT_WRITTEN), "12: told why not: %s", dr.err);
+        mode.expired = 1;
+        ItemsRes ir = { 0 };
+        CHECK(emby_items(emby, 0, on_items, &ir) == 0, "12: its list");
+        dl = monotonic_ms() + 3000;
+        while (!ir.done && monotonic_ms() < dl) loop_step(loop, 10);
+        CHECK(ir.done && !ir.items && ir.err[0], "12: a refused token: no list, and why (%s)", ir.err);
+        CHECK(cJSON_GetObjectItemCaseSensitive(st.cfg, "emby") != NULL, "12: still signed in");
         emby_free(emby);
         cJSON_Delete(st.cfg);
     }

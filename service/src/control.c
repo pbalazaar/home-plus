@@ -235,10 +235,9 @@ static cJSON *ctrl_read_config(const Control *ctrl)
     return cfg;
 }
 
-static void ctrl_write_config(const Control *ctrl, const cJSON *cfg)
+static int ctrl_write_config(const Control *ctrl, const cJSON *cfg)
 {
-    if (ctrl->write_config) (void)ctrl->write_config(cfg, ctrl->config_ctx);
-    else (void)config_write(cfg);
+    return ctrl->write_config ? ctrl->write_config(cfg, ctrl->config_ctx) : config_write(cfg);
 }
 
 static const char *luna_err_text(const cJSON *r)
@@ -317,7 +316,7 @@ static void remember_output(Control *ctrl, const char *out)
     }
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "soundOutputs");
     cJSON_AddItemToObject(cfg, "soundOutputs", arr);
-    ctrl_write_config(ctrl, cfg);
+    (void)ctrl_write_config(ctrl, cfg); /* (one that can't be kept is still offered while the service runs) */
     cJSON_Delete(cfg);
 }
 
@@ -1458,6 +1457,21 @@ static ActJob *act_job_new(Control *ctrl, const cJSON *value, ControlJsonCb cb, 
     return j;
 }
 
+/* The controls on show, now that cfg (taken) has them */
+static void act_saved(Control *ctrl, cJSON *cfg, ControlJsonCb cb, void *ctx)
+{
+    int rc = ctrl_write_config(ctrl, cfg);
+    cJSON_Delete(cfg);
+    if (!cb) return;
+    if (rc != 0) {
+        cb(NULL, CONFIG_NOT_WRITTEN, ctx);
+        return;
+    }
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddItemToObject(res, "controls", control_layout(ctrl));
+    cb(res, NULL, ctx);
+}
+
 static void act(Control *ctrl, const char *action, const cJSON *value,
                 const cJSON *body, ControlJsonCb cb, void *ctx);
 
@@ -1956,26 +1970,14 @@ static void act(Control *ctrl, const char *action, const cJSON *value,
         cJSON *list = control_clean(ctrl, controls);
         cJSON *cfg = ctrl_read_config(ctrl);
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "controlCenter");
-        cJSON_AddItemToObject(cfg, "controlCenter", cJSON_Duplicate(list, 1));
-        ctrl_write_config(ctrl, cfg);
-        cJSON_Delete(cfg);
-
-        cJSON *res = cJSON_CreateObject();
-        cJSON_AddItemToObject(res, "controls", list);
-        if (cb) cb(res, NULL, ctx);
-        else cJSON_Delete(res);
+        cJSON_AddItemToObject(cfg, "controlCenter", list);
+        act_saved(ctrl, cfg, cb, ctx);
         return;
     }
     if (strcmp(action, "reset") == 0) {
         cJSON *cfg = ctrl_read_config(ctrl);
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "controlCenter");
-        ctrl_write_config(ctrl, cfg);
-        cJSON_Delete(cfg);
-
-        cJSON *res = cJSON_CreateObject();
-        cJSON_AddItemToObject(res, "controls", control_layout(ctrl));
-        if (cb) cb(res, NULL, ctx);
-        else cJSON_Delete(res);
+        act_saved(ctrl, cfg, cb, ctx);
         return;
     }
 

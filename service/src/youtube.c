@@ -738,17 +738,6 @@ static int yt_save_tokens(YouTube *yt, const cJSON *t)
     return rc;
 }
 
-static void ended_by_google(YouTube *yt, const char *why)
-{
-    cJSON *cfg = yt_read_cfg(yt);
-    yt_forget(yt, cfg);
-    yt_write_cfg(yt, cfg);
-    cJSON_Delete(cfg);
-    yt_set_error(yt, tr("Google ended the YouTube sign-in. Sign in again in Settings \xE2\x86\x92 Accounts"));
-    yt_log(yt, "youtube: signed out by Google: %s", why ? why : "");
-    yt_emit(yt, "featured");
-}
-
 static void renew_finish(YouTube *yt, const char *tok, int status, const char *err)
 {
     yt->renewing = 0;
@@ -763,6 +752,25 @@ static void renew_finish(YouTube *yt, const char *tok, int status, const char *e
         waiters = next;
     }
     yt_release(yt);
+}
+
+/* Google ended the sign-in, so there's no new token: signed out here too. When config.json can't be written it's still
+ * signed in, and only whoever asked is told: the launcher, told as well, would ask for the Top Shelf again, which
+ * would have the sign-in renewed again, and so on. */
+static void ended_by_google(YouTube *yt, const char *why)
+{
+    cJSON *cfg = yt_read_cfg(yt);
+    yt_forget(yt, cfg);
+    int rc = yt_write_cfg(yt, cfg);
+    cJSON_Delete(cfg);
+    if (rc != 0) {
+        renew_finish(yt, NULL, 0, CONFIG_NOT_WRITTEN);
+        return;
+    }
+    yt_set_error(yt, tr("Google ended the YouTube sign-in. Sign in again in Settings \xE2\x86\x92 Accounts"));
+    yt_log(yt, "youtube: signed out by Google: %s", why);
+    yt_emit(yt, "featured");
+    renew_finish(yt, NULL, 401, "YouTube isn\xE2\x80\x99t signed in");
 }
 
 typedef struct {
@@ -798,7 +806,7 @@ static void on_renew_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     const cJSON *at = cJSON_GetObjectItemCaseSensitive(j, "access_token");
     if (resp->status == 200 && js_yes(at)) {
         char *tok = js_text(at);
-        if (yt_save_tokens(yt, j) < 0) renew_finish(yt, NULL, 0, strerror(errno));
+        if (yt_save_tokens(yt, j) < 0) renew_finish(yt, NULL, 0, CONFIG_NOT_WRITTEN);
         else renew_finish(yt, tok, 200, NULL);
         free(tok);
         yt_release(yt);
@@ -811,7 +819,6 @@ static void on_renew_done(Loop *loop, HttpJsonResp *resp, void *ctx)
                  strcmp(jerr, "invalid_client") == 0 ||
                  strcmp(jerr, "unauthorized_client") == 0)) {
         ended_by_google(yt, jerr);
-        renew_finish(yt, NULL, 401, "YouTube isn\xE2\x80\x99t signed in");
         yt_release(yt);
         return;
     }
@@ -871,7 +878,6 @@ static void get_token(YouTube *yt, void (*cb)(const char *tok, int status, const
     if (!ref || !ref[0]) {
         cJSON_Delete(cfg);
         ended_by_google(yt, "no refresh token");
-        renew_finish(yt, NULL, 401, "YouTube isn\xE2\x80\x99t signed in");
         return;
     }
 
@@ -961,7 +967,7 @@ static void on_api_http(Loop *loop, HttpJsonResp *resp, void *ctx)
         const char *cur = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
         if (cur && ar->used_token && strcmp(cur, ar->used_token) == 0) {
             cfg_set(cfg, "youtubeExpires", cJSON_CreateNumber(0));
-            yt_write_cfg(yt, cfg);
+            (void)yt_write_cfg(yt, cfg); /* (unwritten, the second answer of 401 is the caller's) */
         }
         cJSON_Delete(cfg);
         ar->again = 1;
@@ -1514,7 +1520,7 @@ static void on_poll_http(Loop *loop, HttpJsonResp *resp, void *ctx)
     const cJSON *j = resp->json;
     if (resp->status == 200 && js_yes(cJSON_GetObjectItemCaseSensitive(j, "access_token"))) {
         int saved = yt_save_tokens(yt, j);
-        if (saved < 0) yt_log(yt, "youtube: save tokens error %s", strerror(errno));
+        if (saved < 0) yt_log(yt, "youtube: save tokens error %s", CONFIG_NOT_WRITTEN);
         pending_free(yt->pending);
         yt->pending = NULL;
         if (saved >= 0) {
@@ -1671,13 +1677,17 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
 
     cfg_set(cfg, "youtubeClientId", cJSON_CreateString(id));
     cfg_set(cfg, "youtubeClientSecret", cJSON_CreateString(sec));
-    yt_write_cfg(yt, cfg);
+    int rc = yt_write_cfg(yt, cfg);
 
     const char *now_acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
     int now = now_acc && now_acc[0];
     cJSON_Delete(cfg);
     free(id);
     free(sec);
+    if (rc != 0) {
+        if (out_err) *out_err = problem_raw(CONFIG_NOT_WRITTEN);
+        return NULL;
+    }
 
     yt_set_error(yt, NULL);
     if (was && !now) yt_emit(yt, "featured");
@@ -2021,7 +2031,7 @@ static void on_revoke_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     yt_release(yt);
 }
 
-cJSON *youtube_disconnect(YouTube *yt)
+cJSON *youtube_disconnect(YouTube *yt, LangProblem **err)
 {
     if (!yt) return youtube_status(NULL);
     cJSON *cfg = yt_read_cfg(yt);
@@ -2030,8 +2040,13 @@ cJSON *youtube_disconnect(YouTube *yt)
     char *grant = strdup((ref && ref[0]) ? ref : (acc ? acc : ""));
 
     yt_forget(yt, cfg);
-    yt_write_cfg(yt, cfg);
+    int rc = yt_write_cfg(yt, cfg);
     cJSON_Delete(cfg);
+    if (rc != 0) {
+        free(grant);
+        *err = problem_raw(CONFIG_NOT_WRITTEN);
+        return NULL;
+    }
 
     if (yt->poll_timer) {
         loop_timer_cancel(yt->loop, yt->poll_timer);

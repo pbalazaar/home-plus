@@ -20,7 +20,7 @@ typedef int (*EmbyStillWantedFn)(void *ctx);
  * On sign-in failure: status == NULL, err != NULL (caller frees with problem_free). */
 typedef void (*EmbySignInCb)(Loop *loop, cJSON *status, LangProblem *err, void *ctx);
 typedef void (*EmbySuggestCb)(Loop *loop, const char *url, void *ctx);
-typedef void (*EmbyStatusCb)(Loop *loop, cJSON *status, void *ctx);
+typedef void (*EmbyStatusCb)(Loop *loop, cJSON *status, const char *err, void *ctx);
 
 Emby *emby_new(Loop *loop, WorkPool *work, const MediaHooks *hooks);
 void emby_free(Emby *emby);

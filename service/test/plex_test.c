@@ -200,6 +200,7 @@ static void plex_mock_handler(HttpReq *req, void *ctx)
 
 typedef struct {
     cJSON *cfg;
+    int locked; /* it can't be written */
     char logs[64][512];
     int nlogs;
 } Store;
@@ -213,6 +214,7 @@ static cJSON *st_read(void *ctx)
 static int st_write(const cJSON *cfg, void *ctx)
 {
     Store *s = ctx;
+    if (s->locked) return -1;
     cJSON_Delete(s->cfg);
     s->cfg = cJSON_Duplicate(cfg, 1);
     return 0;
@@ -222,6 +224,14 @@ static void st_log(const char *line, void *ctx)
 {
     Store *s = ctx;
     if (s->nlogs < 64) snprintf(s->logs[s->nlogs++], sizeof s->logs[0], "%s", line);
+}
+
+static int logged(const Store *s, const char *line)
+{
+    for (int i = 0; i < s->nlogs; i++) {
+        if (!strcmp(s->logs[i], line)) return 1;
+    }
+    return 0;
 }
 
 static MediaHooks st_hooks(Store *s)
@@ -287,6 +297,15 @@ static void on_status(Loop *loop, cJSON *status, const char *err, void *ctx)
     r->done = 1;
     r->status = status;
     snprintf(r->err, sizeof r->err, "%s", err ? err : "");
+}
+
+static cJSON *signed_out(Plex *p)
+{
+    LangProblem *err = NULL;
+    cJSON *st = plex_disconnect(p, &err);
+    CHECK(st && !err, "signed out");
+    problem_free(err);
+    return st;
 }
 
 static StatusRes sync_start_link(Loop *loop, Plex *p)
@@ -618,7 +637,7 @@ int main(void)
                   "10.%d: the code", i);
             cJSON_Delete(r.status);
             CHECK(reached(loop, &mode), "10.%d: asked", i);
-            cJSON *out = plex_disconnect(px);
+            cJSON *out = signed_out(px);
             CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(out, "pending")), "10.%d: the code is gone", i);
             cJSON_Delete(out);
             int probed = mode.identity_order_n;
@@ -692,7 +711,7 @@ int main(void)
             cJSON_ReplaceItemInObjectCaseSensitive(acct, "user", cJSON_CreateString("bea"));
             signed_again = cJSON_Duplicate(acct, 1);
         } else {
-            cJSON_Delete(plex_disconnect(px));
+            cJSON_Delete(signed_out(px));
         }
         release(&mode);
         int64_t dl = monotonic_ms() + 3000;
@@ -708,6 +727,42 @@ int main(void)
             cJSON_Delete(after.items);
         }
         cJSON_Delete(signed_again);
+        plex_free(px);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 13. config.json can't be written: a code that's approved ends without signing in, and a token the server refuses
+     * isn't signed out of */
+    {
+        reset_mode(&mode, base, dead_url);
+        mode.approved = 1;
+        Store st = { .cfg = cJSON_CreateObject() };
+        cJSON_AddStringToObject(st.cfg, "plexClient", "client1");
+        MediaHooks h = st_hooks(&st);
+        Plex *px = plex_new(loop, work, &h);
+        plex_set_link_poll_ms(px, 10);
+        StatusRes r = sync_start_link(loop, px);
+        cJSON_Delete(r.status);
+        st.locked = 1;
+        int64_t dl = monotonic_ms() + 3000;
+        while (!logged(&st, "plex: poll error " CONFIG_NOT_WRITTEN) && monotonic_ms() < dl) loop_step(loop, 10);
+        CHECK(logged(&st, "plex: poll error " CONFIG_NOT_WRITTEN), "13: the log says why");
+        cJSON *now = plex_status(px);
+        CHECK(!jbool(now, "connected") && cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(now, "pending")),
+              "13: not signed in, and the code is gone");
+        cJSON_Delete(now);
+        plex_free(px);
+        cJSON_Delete(st.cfg);
+
+        reset_mode(&mode, base, dead_url);
+        mode.expired = 1;
+        st = (Store){ .cfg = signed_in_cfg(base), .locked = 1 };
+        px = plex_new(loop, work, &h);
+        ItemsRes items = sync_items(loop, px);
+        CHECK(!items.items && !strcmp(items.err, CONFIG_NOT_WRITTEN), "13: why there's no list: %s", items.err);
+        now = plex_status(px);
+        CHECK(jbool(now, "connected"), "13: still signed in");
+        cJSON_Delete(now);
         plex_free(px);
         cJSON_Delete(st.cfg);
     }

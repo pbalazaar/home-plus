@@ -2870,9 +2870,13 @@ cJSON *tmdb_set_region(Tmdb *t, const char *region, char *err_buf, size_t err_ca
     cJSON *cfg = tmdb_read_cfg(t);
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "tmdbRegion");
     if (r[0]) cJSON_AddStringToObject(cfg, "tmdbRegion", r);
-    tmdb_write_cfg(t, cfg);
+    int rc = tmdb_write_cfg(t, cfg);
     cJSON_Delete(cfg);
     free(r);
+    if (rc != 0) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "%s", CONFIG_NOT_WRITTEN);
+        return NULL;
+    }
 
     tmdb_reset_data(t);
     return tmdb_status(t);
@@ -2885,6 +2889,19 @@ typedef struct {
     void *ctx;
     CallerReq *creq;
 } SetKeyReq;
+
+/* The status with cfg, which has the key now (or none any more) and is taken; or NULL, and why it isn't kept in *err */
+static cJSON *tmdb_save_key(Tmdb *t, cJSON *cfg, LangProblem **err)
+{
+    int rc = tmdb_write_cfg(t, cfg);
+    cJSON_Delete(cfg);
+    if (rc != 0) {
+        *err = problem_raw(CONFIG_NOT_WRITTEN);
+        return NULL;
+    }
+    tmdb_reset_data(t);
+    return tmdb_status(t);
+}
 
 static void on_set_key_done(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
@@ -2910,10 +2927,7 @@ static void on_set_key_done(Loop *loop, HttpJsonResp *resp, void *ctx)
             cJSON *cfg = tmdb_read_cfg(t);
             cJSON_DeleteItemFromObjectCaseSensitive(cfg, "tmdbKey");
             cJSON_AddStringToObject(cfg, "tmdbKey", sk->key);
-            tmdb_write_cfg(t, cfg);
-            cJSON_Delete(cfg);
-            tmdb_reset_data(t);
-            status = tmdb_status(t);
+            status = tmdb_save_key(t, cfg, &err);
         }
     }
 
@@ -2943,10 +2957,9 @@ TmdbReqId tmdb_set_key(Tmdb *t, const char *key, TmdbSetKeyCb cb, void *ctx)
         free(k);
         cJSON *cfg = tmdb_read_cfg(t);
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "tmdbKey");
-        tmdb_write_cfg(t, cfg);
-        cJSON_Delete(cfg);
-        tmdb_reset_data(t);
-        cb(tmdb_status(t), NULL, ctx);
+        LangProblem *err = NULL;
+        cJSON *status = tmdb_save_key(t, cfg, &err);
+        cb(status, err, ctx);
         return 0;
     }
 

@@ -25,7 +25,7 @@ static void on_emit(const char *event, void *ctx)
 
 LangProblem *config_save(const cJSON *c)
 {
-    return config_write(c) == 0 ? NULL : problem_raw("config.json can't be written");
+    return config_write(c) == 0 ? NULL : problem_raw(CONFIG_NOT_WRITTEN);
 }
 
 static int is_uninstalling(void *ctx)
@@ -153,7 +153,7 @@ static void keys_set_tmdb(const char *key, KeysDoneCb done, void *done_ctx, void
 
 static int keys_set_trakt(const char *id, const char *secret, LangProblem **err, void *ctx)
 {
-    cJSON *status = trakt_setup(S.trakt, id, secret);
+    cJSON *status = trakt_setup(S.trakt, id, secret, err);
     cJSON_Delete(status);
     return status ? 0 : -1;
 }

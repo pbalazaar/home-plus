@@ -53,6 +53,13 @@ static void fail(HttpReq *req, LangProblem *why) /* takes why */
     problem_free(why);
 }
 
+/* What was asked for (answer), or why it couldn't be done; takes both */
+static void reply_or_fail(HttpReq *req, cJSON *answer, LangProblem *why)
+{
+    if (answer) reply(req, 200, answer);
+    else fail(req, why);
+}
+
 /* A request answered later, by one of the later_ functions, which end it. The launcher may hang up first: then its
  * answer goes nowhere. */
 typedef struct {
@@ -479,11 +486,6 @@ static void on_media_status(Loop *loop, cJSON *status, const char *err, void *ct
     on_json_or_text(status, err, ctx);
 }
 
-static void on_emby_status(Loop *loop, cJSON *status, void *ctx)
-{
-    later_json(ctx, 200, status);
-}
-
 /* A media server that can't be asked (it's stopping) says how it is */
 static void asked(int rc, Later *l, cJSON *(*status)(void))
 {
@@ -518,15 +520,14 @@ static int account(HttpReq *req, const char *who, const char *what, const cJSON 
     } else if (out && stremio) {
         stremio_sign_out(S.stremio, on_borrowed_or_text, later(req));
     } else if (out && plex) {
-        reply(req, 200, plex_disconnect(S.plex));
+        LangProblem *why = NULL;
+        reply_or_fail(req, plex_disconnect(S.plex, &why), why);
     } else if (out) {
         Later *l = later(req);
-        asked(jellyfin ? jellyfin_disconnect(S.jellyfin, on_media_status, l) : emby_disconnect(S.emby, on_emby_status, l), l, jellyfin ? jellyfin_now : emby_now);
+        asked(jellyfin ? jellyfin_disconnect(S.jellyfin, on_media_status, l) : emby_disconnect(S.emby, on_media_status, l), l, jellyfin ? jellyfin_now : emby_now);
     } else if (server && jellyfin) {
         LangProblem *why = NULL;
-        cJSON *status = jellyfin_set_server(S.jellyfin, js_str(body, "url"), &why);
-        if (status) reply(req, 200, status);
-        else fail(req, why);
+        reply_or_fail(req, jellyfin_set_server(S.jellyfin, js_str(body, "url"), &why), why);
     } else {
         return 0;
     }
@@ -545,7 +546,8 @@ static void trakt_link(HttpReq *req, const cJSON *body)
 
 static void trakt_out(HttpReq *req, const cJSON *body)
 {
-    reply(req, 200, trakt_disconnect(S.trakt));
+    LangProblem *why = NULL;
+    reply_or_fail(req, trakt_disconnect(S.trakt, &why), why);
 }
 
 static void youtube_now(HttpReq *req, const cJSON *body)
@@ -560,7 +562,8 @@ static void youtube_link(HttpReq *req, const cJSON *body)
 
 static void youtube_out(HttpReq *req, const cJSON *body)
 {
-    reply(req, 200, youtube_disconnect(S.youtube));
+    LangProblem *why = NULL;
+    reply_or_fail(req, youtube_disconnect(S.youtube, &why), why);
 }
 
 /* ------------------------------------------------------------------ opening things */
@@ -612,7 +615,10 @@ static int stremio_origin(HttpReq *req, const char *what, const cJSON *body)
         return 1;
     }
     if (!strcmp(what, "cancel")) stremio_origin_cancel(S.origin);
-    if (!strcmp(what, "forget")) stremio_origin_forget(S.origin, "in Settings");
+    if (!strcmp(what, "forget") && stremio_origin_forget(S.origin, "in Settings") != 0) {
+        fail(req, problem_raw(CONFIG_NOT_WRITTEN));
+        return 1;
+    }
     reply(req, 200, stremio_origin_status_json(S.origin));
     return 1;
 }

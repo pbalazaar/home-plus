@@ -449,6 +449,7 @@ static void google_handler(HttpReq *req, void *ctx)
 
 typedef struct {
     cJSON *cfg;
+    int locked; /* it can't be written */
     char emitted[32][32];
     size_t nemitted;
     char logs[64][256];
@@ -464,6 +465,7 @@ static cJSON *env_read(void *ctx)
 static int env_write(const cJSON *cfg, void *ctx)
 {
     YtEnv *e = ctx;
+    if (e->locked) return -1;
     cJSON_Delete(e->cfg);
     e->cfg = cJSON_Duplicate(cfg, 1);
     return 0;
@@ -586,6 +588,15 @@ static void on_async_json(cJSON *j, void *ctx)
     AsyncJson *a = ctx;
     a->json = j;
     a->done = 1;
+}
+
+static cJSON *signed_out(YouTube *yt)
+{
+    LangProblem *err = NULL;
+    cJSON *st = youtube_disconnect(yt, &err);
+    CHECK(st && !err, "signed out");
+    problem_free(err);
+    return st;
 }
 
 static cJSON *start_device_sync(Loop *loop, YouTube *yt)
@@ -1226,7 +1237,7 @@ int main(void)
         YtEnv e;
         YouTube *yt = make_yt(loop, work, &e, 1, clock_now_ms() + HOUR_MS);
         size_t start = w.nhits;
-        cJSON *st = youtube_disconnect(yt);
+        cJSON *st = signed_out(yt);
         CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "configured")), "configured");
         CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")), "disconnected");
         CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")), "no code on show");
@@ -1247,7 +1258,7 @@ int main(void)
         CHECK(cfg_is(&e, CLIENT_ONLY), "only the client is left");
         CHECK(e.nemitted == 1 && strcmp(e.emitted[0], "featured") == 0, "featured emitted");
         CHECK(featured_sync(loop, yt, YT_APP_ID) == NULL, "featured NULL after disconnect");
-        cJSON_Delete(youtube_disconnect(yt));
+        cJSON_Delete(signed_out(yt));
         CHECK(e.nemitted == 1, "second disconnect doesn't re-emit");
         youtube_free(yt);
         cJSON_Delete(e.cfg);
@@ -1316,7 +1327,7 @@ int main(void)
             CHECK(w.held_req != NULL, "sub %d: /token held", sub);
 
             if (sub < 2) {
-                cJSON_Delete(youtube_disconnect(yt));
+                cJSON_Delete(signed_out(yt));
             } else {
                 LangProblem *err = NULL;
                 cJSON_Delete(youtube_setup(yt, "456-def.apps.googleusercontent.com", "GOCSPX-other", &err));
@@ -1384,7 +1395,7 @@ int main(void)
             while (!w.held_req && monotonic_ms() < end) loop_step(loop, 15);
             CHECK(w.held_req != NULL, "hp %d: held %s", hp, held_paths[hp]);
 
-            cJSON_Delete(youtube_disconnect(yt));
+            cJSON_Delete(signed_out(yt));
             w.hold_path[0] = '\0';
             http_reply_json_str(w.held_req, w.held_status, w.held_json);
             w.held_req = NULL;
@@ -1617,6 +1628,53 @@ int main(void)
         CHECK(strstr(jstr(st, "error"), "Google ended the YouTube sign-in") != NULL, "says so");
         cJSON_Delete(st);
 
+        youtube_free(yt);
+        cJSON_Delete(e.cfg);
+        util_set_clock_fn(NULL);
+        g_clock_offset_ms = 0;
+    }
+
+    /* 19. config.json can't be written: a sign-in Google ended isn't signed out of here, and nobody is told to look (the
+     * launcher would ask for the list again, and Google again, without end); a new client isn't taken; and a code that's
+     * approved ends without signing in */
+    {
+        mock_world_reset(&w);
+        w.token_status = 400;
+        snprintf(w.token_json, sizeof w.token_json, "{\"error\":\"invalid_grant\"}");
+        YtEnv e;
+        YouTube *yt = make_yt(loop, work, &e, 1, 0);
+        util_set_clock_fn(mock_clock_ms);
+        e.locked = 1;
+        CHECK(featured_sync(loop, yt, YT_APP_ID) == NULL, "no list");
+        LangProblem *err = NULL;
+        CHECK(!youtube_setup(yt, "456-def.apps.googleusercontent.com", "GOCSPX-other", &err) && err &&
+              !strcmp(problem_message(err), CONFIG_NOT_WRITTEN), "why the client isn't kept");
+        problem_free(err);
+        cJSON *st = youtube_status(yt);
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "connected")), "still signed in");
+        SAME(jstr(st, "error"), "", "nothing said in Settings");
+        cJSON_Delete(st);
+        SAME(jstr(e.cfg, "youtubeClientId"), YT_CLIENT, "the client there was");
+        CHECK(e.nemitted == 0, "and nobody told");
+        e.locked = 0;
+        g_clock_offset_ms = HOUR_MS; /* (a list that didn't come isn't asked for again at once) */
+        CHECK(featured_sync(loop, yt, YT_APP_ID) == NULL && e.nemitted == 1, "signed out once it can be written");
+
+        w.token_status = 200;
+        snprintf(w.token_json, sizeof w.token_json, "{\"access_token\":\"access-1\",\"refresh_token\":\"refresh-1\"}");
+        cJSON_Delete(start_device_sync(loop, yt));
+        e.locked = 1;
+        int said = 0;
+        for (int64_t end = monotonic_ms() + 5000; !said && monotonic_ms() < end;) {
+            loop_step(loop, 15);
+            for (size_t i = 0; i < e.nlogs; i++)
+                said |= !strcmp(e.logs[i], "youtube: save tokens error " CONFIG_NOT_WRITTEN);
+        }
+        CHECK(said, "the log says why");
+        st = youtube_status(yt);
+        CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")) &&
+              cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")), "not signed in, and the code is gone");
+        cJSON_Delete(st);
         youtube_free(yt);
         cJSON_Delete(e.cfg);
         util_set_clock_fn(NULL);

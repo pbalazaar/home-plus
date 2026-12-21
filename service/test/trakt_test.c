@@ -47,6 +47,8 @@ typedef struct {
     int token_refresh_status;      /* 0 -> 200 */
     int playback_status;           /* 0 -> 200 */
     int playback_cut;              /* 1 -> cut connection halfway */
+    int strict;                    /* 1 -> a refresh token works once, and ends the token it came with */
+    int renewed;                   /* how often a strict one has been asked for new tokens */
     const char *playback_json;
 
     /* A request to hold_path is kept unanswered until release() */
@@ -118,6 +120,10 @@ static void mock_trakt_handler(HttpReq *req, void *ctx)
             http_reply_empty(req, m->token_refresh_status);
             return;
         }
+        if (m->strict && m->renewed++) {
+            http_reply_empty(req, 400);
+            return;
+        }
         http_reply_json_str(req, 200,
                             "{\"access_token\":\"access-next\",\"refresh_token\":\"refresh-next\",\"expires_in\":86400}");
         return;
@@ -134,11 +140,22 @@ static void mock_trakt_handler(HttpReq *req, void *ctx)
             http_reply_empty(req, m->playback_status);
             return;
         }
+        if (m->strict && m->renewed && strcmp(auth ? auth : "", "Bearer access-next") != 0) {
+            http_reply_empty(req, 401);
+            return;
+        }
         http_reply_json_str(req, 200, m->playback_json ? m->playback_json : "[]");
         return;
     }
 
     http_reply_empty(req, 404);
+}
+
+static int count_hits(const MockTrakt *m, const char *path)
+{
+    int n = 0;
+    for (int i = 0; i < m->nhits; i++) n += strcmp(m->hits[i].path, path) == 0;
+    return n;
 }
 
 static const Hit *find_hit(const MockTrakt *m, int from, const char *path)
@@ -163,6 +180,33 @@ static void reset_cfg(void)
     mkdir_p(g_cfg_dir, 0755);
     setenv("HOMEPLUS_CONFIG_DIR", g_cfg_dir, 1);
     config_reset_cache();
+}
+
+static cJSON *set_up(Trakt *t, const char *id, const char *secret)
+{
+    LangProblem *err = NULL;
+    cJSON *status = trakt_setup(t, id, secret, &err);
+    CHECK(status && !err, "set up");
+    problem_free(err);
+    return status;
+}
+
+static cJSON *signed_out(Trakt *t)
+{
+    LangProblem *err = NULL;
+    cJSON *status = trakt_disconnect(t, &err);
+    CHECK(status && !err, "signed out");
+    problem_free(err);
+    return status;
+}
+
+/* From now on (or no longer) config.json can't be written: a folder has its temporary file's name */
+static void lock_cfg(int on)
+{
+    char in_the_way[400];
+    snprintf(in_the_way, sizeof in_the_way, "%s/config.json.%ld.tmp", g_cfg_dir, (long)getpid());
+    if (on) mkdir_p(in_the_way, 0755);
+    else rm_rf(in_the_way);
 }
 
 typedef struct {
@@ -216,7 +260,7 @@ static void test_01_public_client_signin_and_refresh(Loop *loop, WorkPool *work,
     m->playback_json = "[]";
 
     Trakt *t = trakt_new(loop, work);
-    cJSON *s0 = trakt_setup(t, "  public-id  ", "");
+    cJSON *s0 = set_up(t, "  public-id  ", "");
     CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s0, "configured")), "configured=true");
     CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(s0, "connected")), "connected=false");
     cJSON_Delete(s0);
@@ -304,7 +348,7 @@ static void test_02_legacy_secret_and_oob(Loop *loop, WorkPool *work, MockTrakt 
     memset(secret, 's', 300);
     id[300] = secret[300] = '\0';
     Trakt *t = trakt_new(loop, work);
-    cJSON_Delete(trakt_setup(t, id, secret));
+    cJSON_Delete(set_up(t, id, secret));
 
     StatusRes sr = {0};
     trakt_start_device(t, on_status_cb, &sr);
@@ -512,7 +556,7 @@ static void test_05_errors_and_terminal_poll(Loop *loop, WorkPool *work, MockTra
     CHECK(sr0.done && strstr(sr0.error, "not set up") != NULL, "unconfigured error");
 
     /* Non-200 /oauth/device/code */
-    cJSON_Delete(trakt_setup(t, "cid", ""));
+    cJSON_Delete(set_up(t, "cid", ""));
     m->device_code_status = 503;
     StatusRes sr1 = {0};
     trakt_start_device(t, on_status_cb, &sr1);
@@ -597,6 +641,16 @@ static void write_signed_in(void)
     cJSON_Delete(cfg);
 }
 
+/* ...or due for a new one */
+static void write_signed_in_due(void)
+{
+    write_signed_in();
+    cJSON *cfg = config_read();
+    cJSON_ReplaceItemInObjectCaseSensitive(cfg, "traktExpires", cJSON_CreateNumber(0));
+    config_write(cfg);
+    cJSON_Delete(cfg);
+}
+
 static int cfg_has(const char *key)
 {
     cJSON *cfg = config_read();
@@ -613,7 +667,7 @@ static void test_06_signed_out_while_approval_asked(Loop *loop, WorkPool *work, 
     memset(m, 0, sizeof *m);
 
     Trakt *t = trakt_new(loop, work);
-    cJSON_Delete(trakt_setup(t, "id", ""));
+    cJSON_Delete(set_up(t, "id", ""));
     m->hold_path = "/oauth/device/token";
     StatusRes sr = {0};
     trakt_start_device(t, on_status_cb, &sr);
@@ -621,7 +675,7 @@ static void test_06_signed_out_while_approval_asked(Loop *loop, WorkPool *work, 
     cJSON_Delete(sr.status);
     CHECK(reached(loop, m), "asked whether it was approved");
 
-    cJSON *out = trakt_disconnect(t);
+    cJSON *out = signed_out(t);
     CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(out, "pending")), "the code is gone");
     cJSON_Delete(out);
     release(m);
@@ -640,18 +694,14 @@ static void test_07_signed_out_while_renewed(Loop *loop, WorkPool *work, MockTra
     tests_run++;
     reset_cfg();
     memset(m, 0, sizeof *m);
-    write_signed_in();
-    cJSON *cfg = config_read(); /* (due for a new token) */
-    cJSON_ReplaceItemInObjectCaseSensitive(cfg, "traktExpires", cJSON_CreateNumber(0));
-    config_write(cfg);
-    cJSON_Delete(cfg);
+    write_signed_in_due();
 
     Trakt *t = trakt_new(loop, work);
     m->hold_path = "/oauth/token";
     PlayRes pr = {0};
     trakt_playback(t, on_playback_cb, &pr);
     CHECK(reached(loop, m), "renewing");
-    cJSON_Delete(trakt_disconnect(t));
+    cJSON_Delete(signed_out(t));
     release(m);
     spin_until(loop, &pr.done, 3000);
     CHECK(pr.done && !pr.error[0] && cJSON_GetArraySize(pr.items) == 0, "[]");
@@ -677,7 +727,7 @@ static void test_08_list_after_sign_out(Loop *loop, WorkPool *work, MockTrakt *m
     PlayRes pr = {0};
     trakt_playback(t, on_playback_cb, &pr);
     CHECK(reached(loop, m), "Trakt is still answering");
-    cJSON_Delete(trakt_disconnect(t));
+    cJSON_Delete(signed_out(t));
     release(m);
     spin_until(loop, &pr.done, 3000);
     CHECK(pr.done && !pr.error[0] && cJSON_GetArraySize(pr.items) == 0, "nothing shown");
@@ -688,6 +738,137 @@ static void test_08_list_after_sign_out(Loop *loop, WorkPool *work, MockTrakt *m
     spin_until(loop, &again.done, 3000);
     CHECK(again.done && cJSON_GetArraySize(again.items) == 0, "signed out: nothing of that account's");
     cJSON_Delete(again.items);
+    trakt_free(t);
+}
+
+static const char ONE_FILM[] =
+    "[{\"type\":\"movie\",\"progress\":40,\"paused_at\":\"2026-10-20T10:00:00Z\","
+    "\"movie\":{\"title\":\"Film\",\"runtime\":100,\"ids\":{\"imdb\":\"tt0000001\",\"trakt\":1}}}]";
+
+/* 9. asked for again while the sign-in is renewed: one renewal, whose list everyone gets. (Two would each use the same
+ * refresh token, which works once: the second would be turned down, and would sign out of the first's.) */
+static void test_09_asked_again_while_renewed(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    write_signed_in_due();
+    m->strict = 1;
+    m->playback_json = ONE_FILM;
+
+    Trakt *t = trakt_new(loop, work);
+    m->hold_path = "/oauth/token";
+    PlayRes r[3] = {{0}};
+    trakt_playback(t, on_playback_cb, &r[0]);
+    CHECK(reached(loop, m), "renewing");
+    trakt_playback(t, on_playback_cb, &r[1]);
+    run_for(loop, 50);
+    release(m);
+    trakt_playback(t, on_playback_cb, &r[2]);
+    for (int i = 0; i < 3; i++) {
+        spin_until(loop, &r[i].done, 3000);
+        CHECK(r[i].done && !r[i].error[0] && cJSON_GetArraySize(r[i].items) == 1, "asker %d has the list: %s", i, r[i].error);
+        cJSON_Delete(r[i].items);
+    }
+    CHECK(m->renewed == 1, "one renewal, not %d", m->renewed);
+    cJSON *cfg = config_read();
+    const char *access = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "traktAccess"));
+    CHECK(access && !strcmp(access, "access-next"), "still signed in: %s", access ? access : "no");
+    cJSON_Delete(cfg);
+    trakt_free(t);
+}
+
+/* ...but another sign-in's request isn't the first's to answer, and nobody waits for ever for one that's called off */
+static void test_10_askers_of_two_sign_ins(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    write_signed_in();
+    m->playback_json = ONE_FILM;
+
+    Trakt *t = trakt_new(loop, work);
+    m->hold_path = "/sync/playback";
+    PlayRes before = {0}, after = {0};
+    trakt_playback(t, on_playback_cb, &before);
+    CHECK(reached(loop, m), "Trakt is still answering");
+    cJSON_Delete(signed_out(t));
+    write_signed_in(); /* (in again, as another) */
+    trakt_playback(t, on_playback_cb, &after);
+    spin_until(loop, &after.done, 3000);
+    CHECK(after.done && cJSON_GetArraySize(after.items) == 1, "its own list");
+    cJSON_Delete(after.items);
+    CHECK(!before.done, "while the one before still waits");
+    release(m);
+    spin_until(loop, &before.done, 3000);
+    CHECK(before.done && cJSON_GetArraySize(before.items) == 0, "for nothing: that sign-in is over");
+    cJSON_Delete(before.items);
+
+    cJSON_Delete(signed_out(t));
+    write_signed_in();
+    m->hold_path = "/sync/playback";
+    PlayRes r[2] = {{0}};
+    for (int i = 0; i < 2; i++) trakt_playback(t, on_playback_cb, &r[i]);
+    CHECK(reached(loop, m), "asked again");
+    trakt_free(t);
+    for (int i = 0; i < 2; i++) {
+        spin_until(loop, &r[i].done, 3000);
+        CHECK(r[i].done && !strcmp(r[i].error, "cancelled"), "asker %d hears it's off: %s", i, r[i].error);
+    }
+    release(m);
+}
+
+/* 11. config.json can't be written: that's what is said, and what was there stays */
+static void test_11_not_saved(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    m->playback_json = ONE_FILM;
+    write_signed_in();
+    Trakt *t = trakt_new(loop, work);
+
+    lock_cfg(1);
+    LangProblem *err = NULL;
+    CHECK(!trakt_setup(t, "another", "", &err) && err && !strcmp(problem_message(err), CONFIG_NOT_WRITTEN), "its keys");
+    problem_free(err);
+    err = NULL;
+    CHECK(!trakt_disconnect(t, &err) && err && !strcmp(problem_message(err), CONFIG_NOT_WRITTEN), "a sign-out");
+    problem_free(err);
+    CHECK(trakt_is_connected(t), "still signed in");
+
+    /* turned down by Trakt, but it can't be signed out of */
+    m->playback_status = 401;
+    PlayRes pr = {0};
+    trakt_playback(t, on_playback_cb, &pr);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && !pr.items && !strcmp(pr.error, CONFIG_NOT_WRITTEN), "a refused token: %s", pr.error);
+
+    /* a renewal */
+    lock_cfg(0);
+    write_signed_in_due();
+    lock_cfg(1);
+    m->playback_status = 0;
+    pr = (PlayRes){0};
+    trakt_playback(t, on_playback_cb, &pr);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && !pr.items && !strcmp(pr.error, CONFIG_NOT_WRITTEN), "new tokens: %s", pr.error);
+
+    /* a sign-in: its code is asked about again, until it can be kept */
+    lock_cfg(0);
+    cJSON_Delete(signed_out(t));
+    StatusRes sr = {0};
+    trakt_start_device(t, on_status_cb, &sr);
+    spin_until(loop, &sr.done, 3000);
+    cJSON_Delete(sr.status);
+    lock_cfg(1);
+    int64_t end = monotonic_ms() + 3000;
+    while (count_hits(m, "/oauth/device/token") < 2 && monotonic_ms() < end) loop_step(loop, 10);
+    CHECK(count_hits(m, "/oauth/device/token") >= 2 && !trakt_is_connected(t), "not signed in yet");
+    lock_cfg(0);
+    end = monotonic_ms() + 3000;
+    while (!trakt_is_connected(t) && monotonic_ms() < end) loop_step(loop, 10);
+    CHECK(trakt_is_connected(t), "signed in once it can be written");
     trakt_free(t);
 }
 
@@ -719,6 +900,9 @@ int main(void)
     test_06_signed_out_while_approval_asked(loop, work, &mock);
     test_07_signed_out_while_renewed(loop, work, &mock);
     test_08_list_after_sign_out(loop, work, &mock);
+    test_09_asked_again_while_renewed(loop, work, &mock);
+    test_10_askers_of_two_sign_ins(loop, work, &mock);
+    test_11_not_saved(loop, work, &mock);
 
     http_server_stop(srv);
     work_pool_free(work);

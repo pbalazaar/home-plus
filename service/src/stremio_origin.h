@@ -66,8 +66,9 @@ void stremio_origin_code(StremioOrigin *so, const char *digits,
 /* Cancels in-progress pairing (closes unauthenticated connection so the app hides the code). */
 void stremio_origin_cancel(StremioOrigin *so);
 
-/* Removes saved token from config.json and closes the receiver connection. */
-void stremio_origin_forget(StremioOrigin *so, const char *why);
+/* Removes saved token from config.json and closes the receiver connection: 0, or -1 and it's still paired (config.json
+ * can't be written). */
+int stremio_origin_forget(StremioOrigin *so, const char *why);
 
 /* Plays item on receiver via hello + playbest (fromStart!=0 sets pos=0). Deep-copies item. */
 void stremio_origin_play(StremioOrigin *so, const StremioOriginItem *item, int from_start,

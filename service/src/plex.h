@@ -21,8 +21,9 @@ void plex_free(Plex *plex);
 cJSON *plex_status(Plex *plex);
 
 /* Synchronous disconnect: removes config.plex, clears pending/error/cache/timers.
- * Returns updated status JSON (caller frees). */
-cJSON *plex_disconnect(Plex *plex);
+ * Returns updated status JSON (caller frees), or NULL and why in *err (caller frees) when config.json can't be written:
+ * then it's still signed in. */
+cJSON *plex_disconnect(Plex *plex, LangProblem **err);
 
 /* Async PIN sign-in startLink & Continue Watching (with /library/onDeck 404 fallback). */
 int plex_start_link(Plex *plex, PlexStatusCb cb, void *ctx);

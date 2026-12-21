@@ -194,8 +194,12 @@ static void on_sign_in_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
             snprintf(acct.user_id, sizeof acct.user_id, "%s", who_id);
             snprintf(acct.user, sizeof acct.user, "%s", who_name[0] ? who_name : sc->user);
             snprintf(acct.token, sizeof acct.token, "%s", token);
-            media_server_remember(emby->server, &acct);
-            (void)media_server_set_server(emby->server, sc->at, NULL);
+            if (media_server_remember(emby->server, &acct) != 0) {
+                if (sc->cb) sc->cb(loop, NULL, problem_raw(CONFIG_NOT_WRITTEN), sc->cb_ctx);
+                sign_in_ctx_free(sc);
+                return;
+            }
+            (void)media_server_set_server(emby->server, sc->at, NULL); /* (to suggest next time) */
         }
         if (sc->cb) sc->cb(loop, emby_status(emby), NULL, sc->cb_ctx);
         sign_in_ctx_free(sc);
@@ -360,13 +364,11 @@ typedef struct {
     void *user_ctx;
 } EmbyDisconnectCtx;
 
-static void on_emby_disconnect(Loop *loop, void *ctx)
+static void on_emby_disconnect(Loop *loop, const char *err, void *ctx)
 {
     EmbyDisconnectCtx *dc = ctx;
-    if (dc->cb) {
-        cJSON *st = dc->emby->destroyed ? NULL : emby_status(dc->emby);
-        dc->cb(loop, st, dc->user_ctx);
-    }
+    if (dc->emby->destroyed) err = "cancelled";
+    if (dc->cb) dc->cb(loop, err ? NULL : emby_status(dc->emby), err, dc->user_ctx);
     emby_unref(dc->emby);
     free(dc);
 }

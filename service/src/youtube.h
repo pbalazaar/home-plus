@@ -48,8 +48,9 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
 void youtube_start_device(YouTube *yt, YouTubeJsonCb cb, void *ctx);
 
 /* Signs out locally, keeps OAuth client, emits "featured", and revokes token at Google in background.
- * Returns caller-owned status JSON. */
-cJSON *youtube_disconnect(YouTube *yt);
+ * Returns caller-owned status JSON, or NULL with caller-owned *err when config.json can't be written: then it's still
+ * signed in. */
+cJSON *youtube_disconnect(YouTube *yt, LangProblem **err);
 
 /* Returns YouTube's Top Shelf {"kind":"subscriptions","provider":"","items":[...]} or NULL via cb. */
 void youtube_featured(YouTube *yt, const char *app_id, YouTubeJsonCb cb, void *ctx);

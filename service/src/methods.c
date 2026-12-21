@@ -32,6 +32,14 @@ static void refuse(LunaReq *req, const char *why)
     luna_reply_fail(req, why);
 }
 
+/* status, or why it couldn't be done; takes both */
+static void answer_or_refuse(LunaReq *req, cJSON *status, LangProblem *why)
+{
+    if (status) answer(req, status);
+    else refuse(req, why ? problem_message(why) : "failed");
+    problem_free(why);
+}
+
 /* ------------------------------------------------------------------ the Control Center's actions */
 
 /* {"action": "powerOff" | "screenOff" | "sound" | "sleepTimer" | "input", "value": ...} (see control.c) */
@@ -58,9 +66,7 @@ static void control(LunaReq *req, const cJSON *p, void *ctx)
 
 static void on_tmdb_key(cJSON *status, LangProblem *err, void *ctx)
 {
-    if (err) refuse(ctx, problem_message(err));
-    else answer(ctx, status);
-    problem_free(err);
+    answer_or_refuse(ctx, status, err);
 }
 
 /* For what's popular on streaming apps: {"key"} is a v3 API key or a Read Access Token ("" removes it); {"region"} the
@@ -91,8 +97,12 @@ static void trakt_setup_method(LunaReq *req, const cJSON *p, void *ctx)
 {
     (void)ctx;
     const char *id = js_str(p, "clientId");
-    if (!*id) refuse(req, "clientId is required");
-    else answer(req, trakt_setup(S.trakt, id, js_str(p, "clientSecret")));
+    if (!*id) {
+        refuse(req, "clientId is required");
+        return;
+    }
+    LangProblem *err = NULL;
+    answer_or_refuse(req, trakt_setup(S.trakt, id, js_str(p, "clientSecret"), &err), err);
 }
 
 static void trakt_status_method(LunaReq *req, const cJSON *p, void *ctx)
@@ -113,7 +123,8 @@ static void trakt_link(LunaReq *req, const cJSON *p, void *ctx)
 
 static void trakt_disconnect_method(LunaReq *req, const cJSON *p, void *ctx)
 {
-    answer(req, trakt_disconnect(S.trakt));
+    LangProblem *err = NULL;
+    answer_or_refuse(req, trakt_disconnect(S.trakt, &err), err);
 }
 
 /* ------------------------------------------------------------------ Stremio and Jellyfin */
@@ -162,10 +173,7 @@ static void jellyfin_server_method(LunaReq *req, const cJSON *p, void *ctx)
 {
     (void)ctx;
     LangProblem *err = NULL;
-    cJSON *status = jellyfin_set_server(S.jellyfin, js_str(p, "url"), &err);
-    if (status) answer(req, status);
-    else refuse(req, err ? problem_message(err) : "not set");
-    problem_free(err);
+    answer_or_refuse(req, jellyfin_set_server(S.jellyfin, js_str(p, "url"), &err), err);
 }
 
 /* ------------------------------------------------------------------ and whether the service is up */

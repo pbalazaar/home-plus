@@ -631,11 +631,14 @@ static void on_link_poll_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         : NULL;
     if (key && key[0]) {
         cJSON *cfg = config_read();
-        if (cfg) {
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
-            cJSON_AddStringToObject(cfg, "stremioAuthKey", key);
-            config_write(cfg);
-            cJSON_Delete(cfg);
+        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
+        cJSON_AddStringToObject(cfg, "stremioAuthKey", key);
+        int rc = config_write(cfg);
+        cJSON_Delete(cfg);
+        if (rc != 0) {
+            log_msg("stremio: link poll error %s", CONFIG_NOT_WRITTEN);
+            schedule_link_poll(st);
+            return;
         }
         cJSON_Delete(st->cache_items);
         st->cache_items = NULL;
@@ -789,15 +792,17 @@ static void on_login_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
 
     cJSON *cfg = config_read();
-    if (cfg) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioEmail");
-        cJSON_AddStringToObject(cfg, "stremioAuthKey", key);
-        cJSON_AddStringToObject(cfg, "stremioEmail", j->email);
-        config_write(cfg);
-        cJSON_Delete(cfg);
-    }
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioEmail");
+    cJSON_AddStringToObject(cfg, "stremioAuthKey", key);
+    cJSON_AddStringToObject(cfg, "stremioEmail", j->email);
+    int rc = config_write(cfg);
+    cJSON_Delete(cfg);
     job_free(j);
+    if (rc != 0) {
+        if (cb) cb(0, CONFIG_NOT_WRITTEN, uctx);
+        return;
+    }
     cJSON_Delete(st->cache_items);
     st->cache_items = NULL;
     st->cache_at = 0;
@@ -872,13 +877,16 @@ void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx)
     }
     char *key = NULL;
     cJSON *cfg = config_read();
-    if (cfg) {
-        const char *k = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey"));
-        if (k && k[0]) key = strdup(k);
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioEmail");
-        config_write(cfg);
-        cJSON_Delete(cfg);
+    const char *k = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey"));
+    if (k && k[0]) key = strdup(k);
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioEmail");
+    int rc = config_write(cfg);
+    cJSON_Delete(cfg);
+    if (rc != 0) {
+        free(key);
+        if (cb) cb(NULL, CONFIG_NOT_WRITTEN, ctx);
+        return;
     }
     cJSON_Delete(st->cache_items);
     st->cache_items = NULL;

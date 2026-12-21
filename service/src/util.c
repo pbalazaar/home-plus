@@ -1209,6 +1209,11 @@ int config_write(const cJSON *cfg)
     if (!json) return -1;
     int rc = write_file_atomic(p, json, strlen(json), 0600);
     free(json);
+    if (rc != 0) {
+        int saved = errno;
+        log_msg("%s: %s", CONFIG_NOT_WRITTEN, strerror(saved));
+        errno = saved;
+    }
     return rc;
 }
 

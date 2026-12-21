@@ -379,33 +379,35 @@ int media_server_set_server(MediaServer *ms, const char *url, LangProblem **err_
     char key[64];
     snprintf(key, sizeof key, "%sServer", ms->id);
 
+    int rc;
     if (*s) {
         char norm[1024];
         if (media_server_address(url, norm, sizeof norm, err_out) != 0) return -1;
         cJSON *cfg = ms_read_cfg(ms);
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, key);
         cJSON_AddStringToObject(cfg, key, norm);
-        (void)ms_write_cfg(ms, cfg);
+        rc = ms_write_cfg(ms, cfg);
         cJSON_Delete(cfg);
     } else {
         cJSON *cfg = ms_read_cfg(ms);
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, key);
-        (void)ms_write_cfg(ms, cfg);
+        rc = ms_write_cfg(ms, cfg);
         cJSON_Delete(cfg);
     }
-    return 0;
+    if (rc != 0 && err_out) *err_out = problem_raw(CONFIG_NOT_WRITTEN);
+    return rc;
 }
 
 /* ------------------------------------------------------------------ persistence */
 
-void media_server_remember(MediaServer *ms, const MediaAccount *acct)
+int media_server_remember(MediaServer *ms, const MediaAccount *acct)
 {
-    if (!ms || !acct) return;
+    if (!ms || !acct) return -1;
     cJSON *cfg = ms_read_cfg(ms);
     cJSON *obj = cJSON_CreateObject();
     if (!obj) {
         cJSON_Delete(cfg);
-        return;
+        return -1;
     }
     cJSON_AddStringToObject(obj, "url", acct->url);
     cJSON_AddStringToObject(obj, "name", acct->name);
@@ -415,8 +417,9 @@ void media_server_remember(MediaServer *ms, const MediaAccount *acct)
 
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, ms->id);
     cJSON_AddItemToObject(cfg, ms->id, obj);
-    (void)ms_write_cfg(ms, cfg);
+    int rc = ms_write_cfg(ms, cfg);
     cJSON_Delete(cfg);
+    if (rc != 0) return -1;
 
     if (ms->cache_items) {
         cJSON_Delete(ms->cache_items);
@@ -424,15 +427,17 @@ void media_server_remember(MediaServer *ms, const MediaAccount *acct)
     }
     ms->cache_at = 0;
     media_server_log(ms, "%s: connected to %s as %s", ms->id, acct->name, acct->user);
+    return 0;
 }
 
-void media_server_forget(MediaServer *ms)
+int media_server_forget(MediaServer *ms)
 {
-    if (!ms) return;
+    if (!ms) return -1;
     cJSON *cfg = ms_read_cfg(ms);
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, ms->id);
-    (void)ms_write_cfg(ms, cfg);
+    int rc = ms_write_cfg(ms, cfg);
     cJSON_Delete(cfg);
+    if (rc != 0) return -1;
 
     if (ms->cache_items) {
         cJSON_Delete(ms->cache_items);
@@ -440,6 +445,7 @@ void media_server_forget(MediaServer *ms)
     }
     ms->cache_at = 0;
     if (ms->on_forgotten) ms->on_forgotten(ms->forgotten_ctx);
+    return 0;
 }
 
 /* ------------------------------------------------------------------ UDP discovery */
@@ -842,11 +848,11 @@ static void on_call_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     MediaServer *ms = cw->ms;
     int signed_out = 0;
     if (!ms->destroyed && resp->err == HTTP_OK && resp->status == 401) {
+        signed_out = 1;
         if (still_current(ms, &cw->acct)) { /* (the token of a sign-in that's over: the one there is now stays) */
             media_server_log(ms, "%s: token rejected; sign in again", ms->id);
-            media_server_forget(ms);
+            signed_out = media_server_forget(ms) == 0;
         }
-        signed_out = 1;
     }
     if (cw->cb) {
         cw->cb(loop, resp, signed_out, cw->user_ctx);
@@ -901,28 +907,25 @@ WorkId media_server_get(MediaServer *ms, const MediaAccount *acct,
 
 typedef struct {
     MediaServer *ms;
+    int kept; /* it couldn't be forgotten: config.json can't be written */
     MediaSignOutCb cb;
     void *user_ctx;
 } SignOutCtx;
+
+static void on_signed_out(Loop *loop, void *ctx)
+{
+    SignOutCtx *sc = ctx;
+    if (sc->cb) sc->cb(loop, sc->kept ? CONFIG_NOT_WRITTEN : NULL, sc->user_ctx);
+    ms_unref(sc->ms);
+    free(sc);
+}
 
 static void on_sign_out_http(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)resp;
     SignOutCtx *sc = ctx;
-    if (!sc->ms->destroyed) {
-        media_server_forget(sc->ms);
-    }
-    if (sc->cb) sc->cb(loop, sc->user_ctx);
-    ms_unref(sc->ms);
-    free(sc);
-}
-
-static void on_sign_out_immediate(Loop *loop, void *ctx)
-{
-    SignOutCtx *sc = ctx;
-    if (sc->cb) sc->cb(loop, sc->user_ctx);
-    ms_unref(sc->ms);
-    free(sc);
+    if (!sc->ms->destroyed) sc->kept = media_server_forget(sc->ms) != 0;
+    on_signed_out(loop, sc);
 }
 
 int media_server_sign_out(MediaServer *ms, MediaSignOutCb cb, void *ctx)
@@ -954,8 +957,8 @@ int media_server_sign_out(MediaServer *ms, MediaSignOutCb cb, void *ctx)
     }
     /* With nothing to tell the server, it's forgotten at once: a code's answer that's already waiting
      * can't sign in after this. */
-    media_server_forget(ms);
-    if (loop_post(ms->loop, on_sign_out_immediate, sc) < 0) {
+    sc->kept = media_server_forget(ms) != 0;
+    if (loop_post(ms->loop, on_signed_out, sc) < 0) {
         ms_unref(ms);
         free(sc);
         return -1;

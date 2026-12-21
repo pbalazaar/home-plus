@@ -76,7 +76,8 @@ typedef struct {
  * callback (free with cJSON_Delete); resp in MediaCallCb is borrowed for the callback duration. */
 typedef void (*MediaDiscoverCb)(Loop *loop, const MediaDiscovered *servers,
                                 int count, void *ctx);
-typedef void (*MediaSignOutCb)(Loop *loop, void *ctx);
+/* err: why it's still signed in here, or NULL */
+typedef void (*MediaSignOutCb)(Loop *loop, const char *err, void *ctx);
 typedef void (*MediaCallCb)(Loop *loop, const HttpJsonResp *resp,
                             int signed_out, void *ctx);
 typedef void (*MediaItemsCb)(Loop *loop, cJSON *items, const char *err, void *ctx);
@@ -104,9 +105,9 @@ int media_server_on_network(const char *address);
 int media_server_address(const char *typed, char *out, size_t cap, LangProblem **err_out);
 int media_server_set_server(MediaServer *ms, const char *url, LangProblem **err_out);
 
-/* Account persistence & cache invalidation. */
-void media_server_remember(MediaServer *ms, const MediaAccount *acct);
-void media_server_forget(MediaServer *ms);
+/* Account persistence & cache invalidation: 0, or -1 and nothing has changed (config.json can't be written). */
+int media_server_remember(MediaServer *ms, const MediaAccount *acct);
+int media_server_forget(MediaServer *ms);
 
 /* Async UDP discovery, sign-out, authenticated API calls, and raw JSON requests. */
 int media_server_discover(MediaServer *ms, int window_ms,
