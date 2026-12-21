@@ -45,10 +45,11 @@ WEBOS_SDK ?= $(HOME)/toolchain/arm-webos-linux-gnueabi_sdk-buildroot
 WEBOS_CC := $(WEBOS_SDK)/bin/arm-webos-linux-gnueabi-gcc
 WEBOS_STRIP := $(WEBOS_SDK)/bin/arm-webos-linux-gnueabi-strip
 WEBOS_SYSROOT = $(shell $(WEBOS_CC) -print-sysroot)
-WEBOS_CFLAGS = $(CFLAGS_ALL) -O2 -ffunction-sections -fdata-sections \
+# (it's root's, and reads what servers send: an overrun stack stops it, and what the loader fills in is read-only)
+WEBOS_CFLAGS = $(CFLAGS_ALL) -g -O2 -ffunction-sections -fdata-sections -fPIE -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
                -I$(WEBOS_SYSROOT)/usr/include/luna-service2 -I$(WEBOS_SYSROOT)/usr/include/glib-2.0 \
                -I$(WEBOS_SYSROOT)/usr/lib/glib-2.0/include
-WEBOS_LIBS = -L$(WEBOS_SYSROOT)/usr/lib -Wl,--gc-sections -lluna-service2 -lglib-2.0 -lz \
+WEBOS_LIBS = -L$(WEBOS_SYSROOT)/usr/lib -pie -Wl,-z,relro,-z,now -Wl,--gc-sections -lluna-service2 -lglib-2.0 -lz \
              -Wl,-Bstatic -lssl -lcrypto -Wl,-Bdynamic -lpthread -ldl -lm -Wl,-rpath-link,$(WEBOS_SYSROOT)/usr/lib
 
 # Everything but main.c is in a library the tests link; the version is compiled in, so a new one rebuilds it all
@@ -99,9 +100,10 @@ build/webos/obj/%.o: %.c ../native/appinfo.json Makefile
 	@mkdir -p $(@D)
 	$(WEBOS_CC) $(WEBOS_CFLAGS) -DHOMEPLUS_VERSION='"$(VERSION)"' -MMD -MP -c $< -o $@
 
+# (.debug says where a crash in the log was: arm-webos-linux-gnueabi-addr2line -fe build/webos/homeplus-service.debug 0x...)
 build/webos/homeplus-service: $(WEBOS_OBJ)
-	$(WEBOS_CC) -o $@ $^ $(WEBOS_LIBS)
-	$(WEBOS_STRIP) $@
+	$(WEBOS_CC) -o $@.debug $^ $(WEBOS_LIBS)
+	$(WEBOS_STRIP) -o $@ $@.debug
 
 clean:
 	rm -rf build

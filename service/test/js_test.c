@@ -54,6 +54,19 @@ static void test_set(void)
     cJSON_Delete(o);
 }
 
+static void test_parse(void)
+{
+    static const struct { const char *text; int json; } cases[] = {
+        { "{\"a\":1}", 1 }, { " [1] \r\n", 1 }, { "null", 1 }, { "{\"a\":1} x", 0 }, { "{\"a\":1}{}", 0 }, { "{\"a\":", 0 }, { "", 0 }, { "  ", 0 },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        cJSON *v = js_parse(cases[i].text, strlen(cases[i].text));
+        CHECK((v != NULL) == cases[i].json, "'%s'", cases[i].text);
+        cJSON_Delete(v);
+    }
+    CHECK(!js_parse(NULL, 0), "nothing");
+}
+
 static void test_number(void)
 {
     static const struct { const char *json; double n; } cases[] = {
@@ -119,6 +132,7 @@ int main(void)
     test_yes();
     test_get();
     test_set();
+    test_parse();
     test_number();
     test_trim();
     test_length();

@@ -1,5 +1,6 @@
 /* Home+ native service: reusable non-blocking HTTP/1.0 & HTTP/1.1 server built on loop.h. */
 #include "http_server.h"
+#include "js.h"
 #include "util.h"
 
 #include <arpa/inet.h>
@@ -980,8 +981,7 @@ int http_req_body_large(const HttpReq *req)
 
 cJSON *http_req_json(const HttpReq *req)
 {
-    if (!req || req->body.len == 0 || !req->body.data) return cJSON_CreateObject();
-    cJSON *v = cJSON_ParseWithLength(req->body.data, req->body.len);
+    cJSON *v = req ? js_parse(req->body.data, req->body.len) : NULL;
     return v ? v : cJSON_CreateObject();
 }
 

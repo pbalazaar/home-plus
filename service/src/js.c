@@ -5,6 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+cJSON *js_parse(const char *s, size_t len)
+{
+    return s && len ? cJSON_ParseWithLengthOpts(s, len + 1, NULL, 1) : NULL;
+}
+
 const cJSON *js_get(const cJSON *obj, const char *key)
 {
     return cJSON_IsObject(obj) ? cJSON_GetObjectItemCaseSensitive(obj, key) : NULL;

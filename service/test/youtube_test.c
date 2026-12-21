@@ -1368,7 +1368,7 @@ int main(void)
         CHECK(s2 != NULL, "the old list is shown while the new one comes");
         cJSON_Delete(s2);
         int64_t end = monotonic_ms() + 3000;
-        const char *said = "youtube: list not updated: (j.items || []).map is not a function";
+        const char *said = "youtube: list not updated: YouTube's answer has no list where one should be";
         while (!has_log(&e, said) && monotonic_ms() < end) loop_step(loop, 15);
         CHECK(has_log(&e, said), "the wrong shape is said");
         cJSON *s3 = featured_sync(loop, yt, YT_APP_ID);
@@ -1376,11 +1376,11 @@ int main(void)
         cJSON_Delete(s3);
 
         w.broken = 2;
+        e.nlogs = 0;
         snprintf(w.token_json, sizeof w.token_json, "{\"access_token\":\"access-1\",\"expires_in\":3599}");
         g_clock_offset_ms = 7 * HOUR_MS; /* the token is renewed, the subscriptions asked for again */
         cJSON *s4 = featured_sync(loop, yt, YT_APP_ID);
         cJSON_Delete(s4);
-        said = "youtube: list not updated: object is not iterable (cannot read property Symbol(Symbol.iterator))";
         end = monotonic_ms() + 3000;
         while (!has_log(&e, said) && monotonic_ms() < end) loop_step(loop, 15);
         CHECK(has_log(&e, said), "subscriptions of the wrong shape");

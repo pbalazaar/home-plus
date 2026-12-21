@@ -47,6 +47,7 @@ cJSON *stremio_origin_status_json(StremioOrigin *so);
 
 /* Builds launch link "stremio:///detail/<type>/<id>[/<videoId>]" (<400 UTF-16 units, no %-escapes,
  * no '/' inside parts, film without redundant videoId). Returns 0 on success, -1 if invalid. */
+#define STREMIO_ORIGIN_LINK_MAX 1200 /* it takes under 400 characters, of 3 bytes at most */
 int stremio_origin_link(const char *type, const char *id, const char *video_id,
                         char *out, size_t cap);
 

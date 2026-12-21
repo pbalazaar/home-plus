@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "http_client.h"
+#include "js.h"
 #include "service.h"
 #include "util.h"
 
@@ -122,7 +123,7 @@ int updates_fetch_release_sync(const char *url_override, WorkTask *task,
     }
 
     /* as JSON.parse: nothing after the value */
-    cJSON *entry = resp.body ? cJSON_ParseWithLengthOpts(resp.body, resp.body_len + 1, NULL, 1) : NULL;
+    cJSON *entry = js_parse(resp.body, resp.body_len);
     http_client_resp_free(&resp);
     if (!cJSON_IsObject(entry)) {
         cJSON_Delete(entry);

@@ -1,5 +1,6 @@
 /* Home+ native service: localization (service/lang.js). See lang.h. */
 #include "lang.h"
+#include "js.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -174,7 +175,7 @@ static cJSON *parse_locale_file(const char *path, LangInfo *meta)
     char *raw = read_file_all(path, LANG_MAX_FILE, &len);
     if (!raw) return NULL;
     /* a whole JSON value and nothing else: no byte order mark before it, nothing after it */
-    cJSON *root = strncmp(raw, "\xEF\xBB\xBF", 3) ? cJSON_ParseWithLengthOpts(raw, len + 1, NULL, 1) : NULL;
+    cJSON *root = strncmp(raw, "\xEF\xBB\xBF", 3) ? js_parse(raw, len) : NULL;
     free(raw);
     if (!root || !cJSON_IsObject(root)) {
         cJSON_Delete(root);

@@ -29,6 +29,7 @@
 #define YT_MAYBE_SHORT_S 180
 #define YT_FIRST_WAIT_MS 5000
 #define YT_WARM_MS       (30 * 1000)
+#define YT_NO_LIST       "YouTube's answer has no list where one should be"
 
 /* ------------------------------------------------------------------ pure helpers */
 
@@ -1167,7 +1168,7 @@ static void on_videos_done(cJSON *json, int status, const char *reason, const ch
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(json, "items");
     if (js_yes(items) && !cJSON_IsArray(items)) {
         cJSON_Delete(json);
-        refresh_complete(fj, NULL, 0, 0, "(j.items || []).filter is not a function");
+        refresh_complete(fj, NULL, 0, 0, YT_NO_LIST);
         return;
     }
 
@@ -1320,7 +1321,7 @@ static void on_chan_playlist_done(cJSON *json, int status, const char *reason, c
     if (json) {
         const cJSON *items = cJSON_GetObjectItemCaseSensitive(json, "items");
         if (js_yes(items) && !cJSON_IsArray(items)) {
-            feed_job_fail(fj, "(j.items || []).map is not a function");
+            feed_job_fail(fj, YT_NO_LIST);
         } else {
             for (const cJSON *it = items ? items->child : NULL; it; it = it->next) {
                 const cJSON *cd = cJSON_GetObjectItemCaseSensitive(it, "contentDetails");
@@ -1387,17 +1388,8 @@ static void on_subs_page_done(cJSON *json, int status, const char *reason, const
 
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(json, "items");
     if (js_yes(items) && !cJSON_IsArray(items) && !cJSON_IsString(items)) {
-        /* (as Node says it for a list that isn't one) */
-        char why[128];
-        if (cJSON_IsNumber(items)) {
-            snprintf(why, sizeof why, "number %.15g is not iterable (cannot read property Symbol(Symbol.iterator))",
-                     items->valuedouble);
-        } else {
-            snprintf(why, sizeof why, "%s is not iterable (cannot read property Symbol(Symbol.iterator))",
-                     cJSON_IsTrue(items) ? "boolean true" : "object");
-        }
         cJSON_Delete(json);
-        refresh_complete(fj, NULL, 0, 0, why);
+        refresh_complete(fj, NULL, 0, 0, YT_NO_LIST);
         return;
     }
     for (const cJSON *s = items ? items->child : NULL; s; s = s->next) {

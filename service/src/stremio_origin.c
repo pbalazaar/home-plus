@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "js.h"
 #include "lang.h"
 #include "luna_bus.h"
 #include "util.h"
@@ -474,7 +475,7 @@ static void ws_process_frames(WsConn *c)
             }
         } else if (op == 1 && c->waits && payload) {
             /* as JSON.parse: nothing after the value */
-            cJSON *m = cJSON_ParseWithLengthOpts(payload, n + 1, NULL, 1);
+            cJSON *m = js_parse(payload, n);
             if (m && cJSON_IsObject(m)) {
                 ws_dispatch_json(c, m);
             }

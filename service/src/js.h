@@ -7,6 +7,7 @@
 
 #include "cJSON.h"
 
+cJSON *js_parse(const char *s, size_t len);             /* JSON.parse(): NULL if there's more behind it than white space. s[len] is '\0' */
 const cJSON *js_get(const cJSON *obj, const char *key); /* obj.key; NULL when there's none */
 const char *js_str(const cJSON *obj, const char *key);  /* obj.key where it's a string, else "" */
 int js_yes(const cJSON *v);                             /* what `if (v)` makes of it: not null, false, 0 or "" */

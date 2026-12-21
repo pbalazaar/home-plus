@@ -1,5 +1,6 @@
 /* Home+ native service: blocking HTTP/HTTPS client + WorkPool async wrapper. */
 #include "http_client.h"
+#include "js.h"
 #include "util.h"
 
 #include <arpa/inet.h>
@@ -1070,9 +1071,7 @@ static void json_response(const HttpClientResp *resp, HttpJsonResp *out)
     out->err = resp->err;
     out->status = resp->status;
     snprintf(out->error, sizeof out->error, "%s", resp->error);
-    /* All of the body, to the NUL after it: JSON with something behind it is no JSON. What isn't JSON is no error: json
-     * stays NULL, beside the status. */
-    if (resp->body && resp->body_len > 0) out->json = cJSON_ParseWithLengthOpts(resp->body, resp->body_len + 1, NULL, 1);
+    out->json = js_parse(resp->body, resp->body_len); /* (no JSON is no error: NULL, beside the status) */
 }
 
 int http_request_json(const char *method, const char *url,

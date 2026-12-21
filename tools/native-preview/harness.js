@@ -43,7 +43,10 @@ function trackServer(srv, port) {
     sockets.forEach((s) => s.destroy());
     try { srv.close(); } catch (e) { /* closed */ }
   });
-  readyPromises.push(new Promise((resolve) => srv.listen(port, '127.0.0.1', resolve)));
+  readyPromises.push(new Promise((resolve) => {
+    srv.on('error', (e) => { process.stderr.write(`harness: ${e.message}\n`); resolve(); }); /* (another harness has it: its stand-ins do) */
+    srv.listen(port, '127.0.0.1', resolve);
+  }));
   return srv;
 }
 const APPS = fs.readFileSync(path.join(assets, 'apps.txt'), 'utf8').trim().split(',').map((s) => s.split('|'));
@@ -904,6 +907,7 @@ if (SERVICE_BIN) {
     const mode = process.env.HOMEPLUS_PREVIEW_UPDATES || '';
     const childEnv = Object.assign({}, process.env, mountEnv, {
       HOMEPLUS_LUNA_MOCK: `127.0.0.1:${lunaPort}`,
+      HOMEPLUS_SERVICE_DIR: path.resolve(serviceDir),
       HOMEPLUS_MOCK_UID: process.env.HOMEPLUS_PREVIEW_UNROOTED ? '1000' : '0',
       HOMEPLUS_UPDATES_URL: `${previewBase}/updates/latest.json`,
       HOMEPLUS_UPDATES_STARTUP_MS: mode ? String(Number(process.env.HOMEPLUS_PREVIEW_UPDATE_STARTUP || 600000)) : '86400000'
