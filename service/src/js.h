@@ -14,6 +14,10 @@ int js_yes(const cJSON *v);                             /* what `if (v)` makes o
 double js_number(const cJSON *v);                       /* Number(v), NAN where JavaScript gives NaN */
 double js_number_or_0(const cJSON *v);                  /* Number(v) || 0 */
 int64_t js_int(const cJSON *obj, const char *key);      /* obj.key where it's a number, whole, else 0 */
+/* A number without its fraction: 0 for NAN, and the nearest there is for one too big (C leaves those casts open). An
+ * int64_t stops at 2^53, as far as JavaScript's are exact: two can be added, and s made ms, without a look. */
+int64_t js_to_int64(double n);
+int js_to_int(double n);
 void js_set(cJSON *obj, const char *key, cJSON *value); /* obj.key = value, in its place if it was there; takes value */
 
 /* White space as trim() and \s have it: more than ASCII's (a no-break space, an ideographic one) */

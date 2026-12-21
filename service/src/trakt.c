@@ -178,7 +178,7 @@ static void save_tokens(Trakt *t, const cJSON *tok_json)
     const char *ref = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tok_json, "refresh_token"));
     const cJSON *exp = cJSON_GetObjectItemCaseSensitive(tok_json, "expires_in");
     double exp_s = (cJSON_IsNumber(exp) && exp->valuedouble > 0) ? exp->valuedouble : 86400.0;
-    int64_t expires_ms = clock_now_ms() + (int64_t)(exp_s * 1000.0);
+    int64_t expires_ms = clock_now_ms() + js_to_int64(exp_s * 1000.0);
 
     cJSON *cfg = config_read();
     if (cfg) {
@@ -414,7 +414,7 @@ static void on_device_code_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 
     double expires_s = (cJSON_IsNumber(exp) && exp->valuedouble > 0) ? exp->valuedouble : 600.0;
     double interval_s = (cJSON_IsNumber(iv) && iv->valuedouble > 0) ? iv->valuedouble : 5.0;
-    int64_t interval_ms = (int64_t)(interval_s * 1000.0);
+    int64_t interval_ms = js_to_int64(interval_s * 1000.0);
     if (interval_ms < 1) interval_ms = 1;
 
     cancel_poll_jobs(t);
@@ -424,7 +424,7 @@ static void on_device_code_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     snprintf(t->pending_device_code, sizeof t->pending_device_code, "%s", dcode ? dcode : "");
     snprintf(t->pending_client_id, sizeof t->pending_client_id, "%s", cid);
     snprintf(t->pending_client_secret, sizeof t->pending_client_secret, "%s", sec);
-    t->pending_expires_at = clock_now_ms() + (int64_t)(expires_s * 1000.0);
+    t->pending_expires_at = clock_now_ms() + js_to_int64(expires_s * 1000.0);
     t->poll_interval_ms = interval_ms;
 
     log_msg("trakt: device code issued %s", t->pending_user_code);
@@ -507,8 +507,8 @@ cJSON *trakt_to_item(const cJSON *p)
     if (ep && cJSON_IsObject(ep_obj)) {
         const cJSON *sn = cJSON_GetObjectItemCaseSensitive(ep_obj, "season");
         const cJSON *en = cJSON_GetObjectItemCaseSensitive(ep_obj, "number");
-        if (cJSON_IsNumber(sn)) season = (int)sn->valuedouble;
-        if (cJSON_IsNumber(en)) episode = (int)en->valuedouble;
+        if (cJSON_IsNumber(sn)) season = sn->valueint;
+        if (cJSON_IsNumber(en)) episode = en->valueint;
     }
 
     char id_buf[128];
@@ -517,7 +517,7 @@ cJSON *trakt_to_item(const cJSON *p)
     } else {
         const cJSON *tid = cJSON_GetObjectItemCaseSensitive(ids, "trakt");
         if (cJSON_IsNumber(tid)) {
-            snprintf(id_buf, sizeof id_buf, "trakt-%lld", (long long)tid->valuedouble);
+            snprintf(id_buf, sizeof id_buf, "trakt-%lld", (long long)js_to_int64(tid->valuedouble));
         } else if (cJSON_IsString(tid) && tid->valuestring) {
             snprintf(id_buf, sizeof id_buf, "trakt-%s", tid->valuestring);
         } else {
@@ -547,9 +547,9 @@ cJSON *trakt_to_item(const cJSON *p)
     int remaining_min = 0;
     int position = 0;
     if (runtime > 0.0) {
-        int r = (int)floor(runtime * (1.0 - progress) + 0.5);
+        int r = js_to_int(floor(runtime * (1.0 - progress) + 0.5));
         remaining_min = r < 1 ? 1 : r;
-        position = (int)floor(runtime * 60.0 * progress);
+        position = js_to_int(floor(runtime * 60.0 * progress));
     }
 
     const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(media, "title"));
@@ -744,7 +744,7 @@ void trakt_playback(Trakt *t, TraktPlaybackCb cb, void *ctx)
     const char *acc = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "traktAccess")) : NULL;
     const char *ref = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "traktRefresh")) : NULL;
     const cJSON *exp = cfg ? cJSON_GetObjectItemCaseSensitive(cfg, "traktExpires") : NULL;
-    int64_t expires_ms = cJSON_IsNumber(exp) ? (int64_t)exp->valuedouble : 0;
+    int64_t expires_ms = cJSON_IsNumber(exp) ? js_to_int64(exp->valuedouble) : 0;
 
     if (!acc || !acc[0]) {
         cJSON_Delete(cfg);

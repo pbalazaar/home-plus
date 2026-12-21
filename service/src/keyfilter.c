@@ -75,11 +75,10 @@ cJSON *keyfilter_with_filter(const cJSON *list, const char *file)
     if (!cJSON_IsArray(list)) return NULL;
     cJSON *lg = cJSON_CreateArray();
     if (!lg) return NULL;
-    int n = cJSON_GetArraySize(list);
     int insert_at = -1;
     int idx = 0;
-    for (int i = 0; i < n; i++) {
-        const cJSON *f = cJSON_GetArrayItem(list, i);
+    const cJSON *f;
+    cJSON_ArrayForEach(f, list) {
         if (is_ours_entry(f)) continue;
         if (insert_at < 0 && cJSON_IsObject(f)) {
             const char *h = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(f, "handler"));

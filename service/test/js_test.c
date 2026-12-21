@@ -42,6 +42,18 @@ static void test_get(void)
     cJSON_Delete(list);
 }
 
+static void test_whole(void)
+{
+    static const struct { double n; int64_t far; int near; } cases[] = {
+        { 0, 0, 0 }, { 12.9, 12, 12 }, { -12.9, -12, -12 }, { NAN, 0, 0 }, { 3e9, 3000000000, INT32_MAX }, { -3e9, -3000000000, INT32_MIN },
+        { 1e300, 9007199254740992, INT32_MAX }, { -INFINITY, -9007199254740992, INT32_MIN }, { INFINITY, 9007199254740992, INT32_MAX },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        CHECK(js_to_int64(cases[i].n) == cases[i].far && js_to_int(cases[i].n) == cases[i].near, "%g: %lld, %d", cases[i].n,
+              (long long)js_to_int64(cases[i].n), js_to_int(cases[i].n));
+    }
+}
+
 static void test_set(void)
 {
     cJSON *o = cJSON_Parse("{\"a\":1,\"b\":2}");
@@ -131,6 +143,7 @@ int main(void)
 {
     test_yes();
     test_get();
+    test_whole();
     test_set();
     test_parse();
     test_number();

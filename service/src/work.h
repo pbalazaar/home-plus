@@ -37,5 +37,7 @@ void work_set_fd(WorkTask *task, int fd);
 /* For the tests: how long a thread stays with nothing to do, and how many there are */
 void work_pool_set_idle_ms(WorkPool *pool, int ms);
 int work_pool_threads(WorkPool *pool);
+/* And as when the TV has neither the memory nor a thread for another job: no more are taken while it's on */
+void work_pool_refuse(WorkPool *pool, int on);
 
 #endif /* HOMEPLUS_SVC_WORK_H */

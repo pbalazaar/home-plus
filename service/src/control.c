@@ -1021,7 +1021,7 @@ static void state_finish(StateJob *j)
     char sleep_str[32];
     int sleep_ceil = 0;
     if (left > 0.0) {
-        sleep_ceil = (int)ceil(left);
+        sleep_ceil = js_to_int(ceil(left));
         snprintf(sleep_str, sizeof sleep_str, "%d", sleep_ceil);
     } else {
         snprintf(sleep_str, sizeof sleep_str, "off");

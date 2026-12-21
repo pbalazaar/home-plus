@@ -591,7 +591,7 @@ static void on_resources_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         const char *sname = js_str(s, "name");
         const char *stok = js_str(s, "accessToken");
         const char *use_tok = stok[0] ? stok : fc->auth_token;
-        if (strlen(use_tok) >= sizeof(((PlexAccount *)0)->server_token)) continue;
+        if (strlen(use_tok) >= sizeof(((PlexAccount *)0)->server_token)) k = 0; /* (one too long to carry) */
 
         for (int j = 0; j < k; j++) {
             if (!plex_valid_server_uri(p, conns[j].uri)) continue;
@@ -766,7 +766,7 @@ static void on_create_pin_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     if (cJSON_IsString(id_it) && id_it->valuestring) {
         snprintf(p->pending.id, sizeof p->pending.id, "%s", id_it->valuestring);
     } else if (cJSON_IsNumber(id_it)) {
-        snprintf(p->pending.id, sizeof p->pending.id, "%lld", (long long)id_it->valuedouble);
+        snprintf(p->pending.id, sizeof p->pending.id, "%lld", (long long)js_to_int64(id_it->valuedouble));
     }
     snprintf(p->pending.code, sizeof p->pending.code, "%s", code);
     snprintf(p->pending.qr, sizeof p->pending.qr, "%s", js_str(resp->json, "qr"));
@@ -869,7 +869,7 @@ static cJSON *plex_to_item(const PlexAccount *a, const cJSON *m)
     if (cJSON_IsString(rk) && rk->valuestring) {
         snprintf(id_buf, sizeof id_buf, "%s", rk->valuestring);
     } else if (cJSON_IsNumber(rk)) {
-        snprintf(id_buf, sizeof id_buf, "%lld", (long long)rk->valuedouble);
+        snprintf(id_buf, sizeof id_buf, "%lld", (long long)js_to_int64(rk->valuedouble));
     }
 
     const char *gp_title = js_str(m, "grandparentTitle");
@@ -900,7 +900,7 @@ static cJSON *plex_to_item(const PlexAccount *a, const cJSON *m)
     int remaining_min = 0;
     if (duration != 0) {
         double mins = (double)(duration - offset) / 60000.0;
-        int rounded = (int)floor(mins + 0.5);
+        int rounded = js_to_int(floor(mins + 0.5));
         remaining_min = rounded > 1 ? rounded : 1;
     }
 

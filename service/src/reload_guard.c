@@ -131,8 +131,8 @@ static void on_screen(ReloadGuard *rg, const cJSON *apps)
     char **ids = calloc((size_t)(count > 0 ? count : 1), sizeof *ids);
     if (!ids) return;
     int nids = 0;
-    for (int i = 0; i < count; i++) {
-        const cJSON *it = cJSON_GetArrayItem(apps, i);
+    const cJSON *it;
+    cJSON_ArrayForEach(it, apps) {
         const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "appId"));
         if (id && *id) ids[nids++] = strdup(id);
     }

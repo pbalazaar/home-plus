@@ -497,7 +497,7 @@ static GuardKind guard_watching(const DefaultHome *dh, const cJSON *s)
     cJSON *ready = raw ? cJSON_Parse(raw) : NULL;
     free(raw);
     const cJSON *id = cJSON_GetObjectItemCaseSensitive(ready, "pid");
-    pid_t pid = cJSON_IsNumber(id) && id->valuedouble > 0 ? (pid_t)id->valuedouble : 0;
+    pid_t pid = cJSON_IsNumber(id) && id->valueint > 0 ? (pid_t)id->valueint : 0;
     int ours = pid > 0 && dhg_same_transaction(ready, s) && kill(pid, 0) == 0;
     cJSON_Delete(ready);
     if (!ours) return GUARD_NONE;

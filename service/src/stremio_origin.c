@@ -1446,7 +1446,7 @@ static void play_on_hello(int result, void *ctx)
 
     int pos = 0;
     if (!op->from_start && op->position > 0.0) {
-        pos = (int)floor(op->position);
+        pos = js_to_int(floor(op->position));
         if (pos < 0) pos = 0;
     }
 
@@ -1585,8 +1585,8 @@ void stremio_origin_item_from_json(const cJSON *obj, StremioOriginItem *out)
     const cJSON *sn = cJSON_GetObjectItemCaseSensitive(obj, "season");
     const cJSON *ep = cJSON_GetObjectItemCaseSensitive(obj, "episode");
     const cJSON *pos = cJSON_GetObjectItemCaseSensitive(obj, "position");
-    if (cJSON_IsNumber(sn)) out->season = (int)sn->valuedouble;
-    if (cJSON_IsNumber(ep)) out->episode = (int)ep->valuedouble;
+    if (cJSON_IsNumber(sn)) out->season = sn->valueint;
+    if (cJSON_IsNumber(ep)) out->episode = ep->valueint;
     if (cJSON_IsNumber(pos)) out->position = pos->valuedouble;
 }
 

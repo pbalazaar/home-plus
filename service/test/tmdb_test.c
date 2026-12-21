@@ -55,6 +55,7 @@ typedef struct {
     int logo_hang;
     int availability_down;
 
+    WorkPool *refuse; /* takes nothing more once the genres are asked for */
     /* A request to hold_path is kept unanswered until it's handed to mock_handler again */
     const char *hold_path;
     HttpReq *held;
@@ -204,6 +205,7 @@ static void mock_handler(HttpReq *req, void *ctx)
         http_reply_json_str(req, 200, PROVIDERS_JSON);
         return;
     }
+    if (m->refuse && strncmp(path, "/3/genre/", 9) == 0) work_pool_refuse(m->refuse, 1);
     if (strcmp(path, "/3/genre/tv/list") == 0) {
         if (m->genre_hang) { http_req_hold(req, NULL, NULL); return; }
         if (m->genre_down) { http_reply_json_str(req, 500, "{}"); return; }
@@ -1194,6 +1196,22 @@ int main(void)
         cJSON_Delete(ms.cfg);
     }
 
+    /* 27. no logo can be asked for: the titles come without, each once */
+    {
+        MemStore ms = { 0 };
+        Tmdb *t = make_tmdb(loop, work, &ms, "goodkey");
+        m.refuse = work;
+        cJSON *f = featured_sync(loop, t, "Netflix", 1);
+        m.refuse = NULL;
+        work_pool_refuse(work, 0);
+        cJSON *items = cJSON_GetObjectItemCaseSensitive(f, "items"), *it;
+        CHECK(cJSON_GetArraySize(items) > 1, "%d titles", cJSON_GetArraySize(items));
+        cJSON_ArrayForEach(it, items) CHECK(jstr(it, "logo") && !*jstr(it, "logo") && *jstr(it, "name"), "without a logo");
+        cJSON_Delete(f);
+        tmdb_free(t);
+        cJSON_Delete(ms.cfg);
+    }
+
     free(m.hits);
     http_server_stop(srv);
     work_pool_free(work);
@@ -1204,6 +1222,6 @@ int main(void)
         printf("tmdb_test: %d FAILED\n", failures);
         return 1;
     }
-    printf("tmdb_test: ALL 26 CASES PASSED\n");
+    printf("tmdb_test: ALL 27 CASES PASSED\n");
     return 0;
 }

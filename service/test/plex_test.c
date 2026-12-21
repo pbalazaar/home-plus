@@ -115,10 +115,13 @@ static void plex_mock_handler(HttpReq *req, void *ctx)
         return;
     }
     if (strcmp(p, "/api/v2/resources") == 0) {
-        char buf[4096];
+        char buf[MEDIA_TOKEN_MAX + 4096], long_token[MEDIA_TOKEN_MAX + 1] = ""; /* (one too long to carry: its server is no use) */
+        memset(long_token, 'x', sizeof long_token - 1);
         if (m->rank_test) {
             snprintf(buf, sizeof buf,
-                     "[{\"name\":\"PlayerOnly\",\"provides\":\"player\",\"owned\":true,\"accessToken\":\"p\","
+                     "[{\"name\":\"Long\",\"provides\":\"server\",\"owned\":true,\"accessToken\":\"%s\","
+                     "\"connections\":[{\"uri\":\"%s/long\",\"local\":true}]},"
+                     "{\"name\":\"PlayerOnly\",\"provides\":\"player\",\"owned\":true,\"accessToken\":\"p\","
                      "\"connections\":[{\"uri\":\"%s/player\",\"local\":true}]},"
                      "{\"name\":\"Friend\",\"provides\":\"server\",\"owned\":false,\"accessToken\":\"f\","
                      "\"connections\":[{\"uri\":\"%s/friend\",\"local\":true}]},"
@@ -126,7 +129,7 @@ static void plex_mock_handler(HttpReq *req, void *ctx)
                      "\"connections\":[{\"uri\":\"%s/relay\",\"local\":false,\"relay\":true},"
                      "{\"uri\":\"%s/remote\",\"local\":false,\"relay\":false},"
                      "{\"uri\":\"%s/local\",\"local\":true,\"relay\":false}]}]",
-                     m->base, m->base, m->base, m->base, m->base);
+                     long_token, m->base, m->base, m->base, m->base, m->base, m->base);
         } else {
             snprintf(buf, sizeof buf,
                      "[{\"name\":\"Friend\",\"provides\":\"server\",\"owned\":false,\"accessToken\":\"f\","

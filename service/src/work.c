@@ -29,7 +29,7 @@ struct WorkPool {
     pthread_cond_t wake; /* there's a job, or the pool is going */
     pthread_cond_t gone; /* a thread has ended */
     int nthreads, nidle;
-    int stopping;
+    int stopping, refusing;
     WorkId next_id;
 
     WorkTask *q_head, *q_tail;
@@ -156,9 +156,9 @@ WorkId work_submit(WorkPool *pool, WorkFn fn, WorkDoneCb done, void *ctx)
 
     pthread_mutex_lock(&pool->mu);
     /* A thread for it, unless one is free. (Without any, nothing would ever run it.) */
-    int free_one = pool->nqueued < pool->nidle;
-    int started = !pool->stopping && !free_one && pool->nthreads < pool->max_threads && start_thread(pool);
-    if (pool->stopping || (!started && pool->nthreads == 0)) {
+    int free_one = pool->nqueued < pool->nidle, open = !pool->stopping && !pool->refusing;
+    int started = open && !free_one && pool->nthreads < pool->max_threads && start_thread(pool);
+    if (!open || (!started && pool->nthreads == 0)) {
         pthread_mutex_unlock(&pool->mu);
         free(t);
         return 0;
@@ -222,4 +222,11 @@ int work_pool_threads(WorkPool *pool)
     int n = pool->nthreads;
     pthread_mutex_unlock(&pool->mu);
     return n;
+}
+
+void work_pool_refuse(WorkPool *pool, int on)
+{
+    pthread_mutex_lock(&pool->mu);
+    pool->refusing = on;
+    pthread_mutex_unlock(&pool->mu);
 }

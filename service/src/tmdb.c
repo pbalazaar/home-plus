@@ -148,13 +148,13 @@ static GenreMap genre_map_parse(const cJSON *json)
     if (n <= 0) return out;
     out.items = calloc((size_t)n, sizeof *out.items);
     if (!out.items) return out;
-    for (int i = 0; i < n; i++) {
-        const cJSON *g = cJSON_GetArrayItem(arr, i);
+    const cJSON *g;
+    cJSON_ArrayForEach(g, arr) {
         if (!cJSON_IsObject(g)) continue;
         const cJSON *id_it = cJSON_GetObjectItemCaseSensitive(g, "id");
         const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(g, "name"));
         if (!cJSON_IsNumber(id_it) || !name) continue;
-        out.items[out.count].id = (int)id_it->valuedouble;
+        out.items[out.count].id = id_it->valueint;
         out.items[out.count].name = strdup(name);
         out.count++;
     }
@@ -176,11 +176,10 @@ static const char *first_genre_name(const cJSON *m, const GenreMap *gm)
 {
     const cJSON *ids = cJSON_GetObjectItemCaseSensitive(m, "genre_ids");
     if (!cJSON_IsArray(ids) || !gm) return "";
-    int n = cJSON_GetArraySize(ids);
-    for (int i = 0; i < n; i++) {
-        const cJSON *it = cJSON_GetArrayItem(ids, i);
+    const cJSON *it;
+    cJSON_ArrayForEach(it, ids) {
         if (!cJSON_IsNumber(it)) continue;
-        const char *name = genre_map_lookup(gm, (int)it->valuedouble);
+        const char *name = genre_map_lookup(gm, it->valueint);
         if (name && name[0]) return name;
     }
     return "";
@@ -718,23 +717,22 @@ static void prov_build_finish(ProvBuild *pb)
         if (list) {
             for (int a = 0; a < 2; a++) {
                 if (!cJSON_IsArray(arrs[a])) continue;
-                int n = cJSON_GetArraySize(arrs[a]);
-                for (int i = 0; i < n; i++) {
-                    const cJSON *p = cJSON_GetArrayItem(arrs[a], i);
+                const cJSON *p;
+                cJSON_ArrayForEach(p, arrs[a]) {
                     if (!cJSON_IsObject(p)) continue;
                     const cJSON *pid_it = cJSON_GetObjectItemCaseSensitive(p, "provider_id");
                     if (!cJSON_IsNumber(pid_it)) continue;
-                    int pid = (int)pid_it->valuedouble;
+                    int pid = pid_it->valueint;
                     int dup = 0;
                     for (size_t j = 0; j < cnt; j++) {
                         if (list[j].id == pid) { dup = 1; break; }
                     }
                     if (dup) continue;
                     if (cnt == cap) {
-                        cap *= 2;
-                        Provider *nl = realloc(list, cap * sizeof *nl);
+                        Provider *nl = realloc(list, cap * 2 * sizeof *nl);
                         if (!nl) break;
                         list = nl;
+                        cap *= 2;
                     }
                     const char *pname = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "provider_name"));
                     const cJSON *dp = cJSON_GetObjectItemCaseSensitive(p, "display_priorities");
@@ -1002,8 +1000,8 @@ static void on_logo_done(Loop *loop, HttpJsonResp *resp, void *ctx)
                 LogoCand *cands = calloc((size_t)n, sizeof *cands);
                 size_t cnt = 0;
                 if (cands) {
-                    for (int i = 0; i < n; i++) {
-                        const cJSON *l = cJSON_GetArrayItem(logos, i);
+                    const cJSON *l;
+                    cJSON_ArrayForEach(l, logos) {
                         if (!cJSON_IsObject(l)) continue;
                         const char *fp = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(l, "file_path"));
                         const char *iso_l = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(l, "iso_639_1"));
@@ -1503,7 +1501,7 @@ static void on_list_logo_done(const char *url, void *ctx)
         const FoundItem *fi = &lb->found[i];
         const cJSON *m = fi->media;
         const char *kind = fi->is_tv ? "tv" : "movie";
-        long long mid = (long long)js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "id"));
+        long long mid = js_to_int64(js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "id")));
         const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "name"));
         if (!name || !name[0]) name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "title"));
         const char *ov_raw = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "overview"));
@@ -1544,15 +1542,17 @@ static void on_list_genres_done(const GenreMap *tv, const GenreMap *movie, void 
         list_build_finish(lb, cJSON_CreateArray(), NULL);
         return;
     }
-    lb->logos = calloc(lb->top_count, sizeof *lb->logos);
+    size_t n = lb->top_count;
+    lb->logos = calloc(n, sizeof *lb->logos);
     lb->logos_done = 0;
 
-    for (size_t i = 0; i < lb->top_count; i++) {
+    /* (the last one's answer may come at once, and ends the build: lb is gone then) */
+    for (size_t i = 0; i < n; i++) {
         ListLogoCtx *lc = calloc(1, sizeof *lc);
         lc->lb = lb;
         lc->idx = i;
         const FoundItem *fi = &lb->found[i];
-        long long mid = (long long)js_number_or_0(cJSON_GetObjectItemCaseSensitive(fi->media, "id"));
+        long long mid = js_to_int64(js_number_or_0(cJSON_GetObjectItemCaseSensitive(fi->media, "id")));
         fetch_logo(lb->t, fi->is_tv ? "tv" : "movie", mid, lb->asks, 10000, on_list_logo_done, lc);
     }
 }
@@ -1579,9 +1579,8 @@ static void on_discover_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
     const cJSON *results = cJSON_GetObjectItemCaseSensitive(resp->json, "results");
     if (cJSON_IsArray(results)) {
-        int n = cJSON_GetArraySize(results);
-        for (int i = 0; i < n; i++) {
-            const cJSON *m = cJSON_GetArrayItem(results, i);
+        const cJSON *m;
+        cJSON_ArrayForEach(m, results) {
             const char *bp = cJSON_IsObject(m)
                 ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "backdrop_path")) : NULL;
             if (bp && bp[0]) list_build_push_found(lb, lb->step == 0, m);
@@ -1658,9 +1657,8 @@ static void on_trending_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
     const cJSON *results = cJSON_GetObjectItemCaseSensitive(resp->json, "results");
     if (cJSON_IsArray(results)) {
-        int n = cJSON_GetArraySize(results);
-        for (int i = 0; i < n; i++) {
-            const cJSON *m = cJSON_GetArrayItem(results, i);
+        const cJSON *m;
+        cJSON_ArrayForEach(m, results) {
             if (!cJSON_IsObject(m)) continue;
             const char *bp = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "backdrop_path"));
             const char *mt = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "media_type"));
@@ -2377,7 +2375,7 @@ static void title_build_got_media(TitleBuild *tb, cJSON *chosen_owned)
     }
     tb->chosen = chosen_owned;
     const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(chosen_owned, "media_type"));
-    long long mid = (long long)js_number_or_0(cJSON_GetObjectItemCaseSensitive(chosen_owned, "id"));
+    long long mid = js_to_int64(js_number_or_0(cJSON_GetObjectItemCaseSensitive(chosen_owned, "id")));
 
     /* Start both in parallel; fetch_genres may complete synchronously. */
     fetch_logo(tb->t, kind ? kind : "movie", mid, tb->asks, 1200, on_title_logo_done, tb);
@@ -2396,11 +2394,10 @@ static int offers_include_provider(const cJSON *offers, int provider_id)
     for (size_t k = 0; k < sizeof KINDS / sizeof KINDS[0]; k++) {
         const cJSON *arr = cJSON_GetObjectItemCaseSensitive(offers, KINDS[k]);
         if (!cJSON_IsArray(arr)) continue;
-        int n = cJSON_GetArraySize(arr);
-        for (int i = 0; i < n; i++) {
-            const cJSON *p = cJSON_GetArrayItem(arr, i);
+        const cJSON *p;
+        cJSON_ArrayForEach(p, arr) {
             const cJSON *pid = cJSON_IsObject(p) ? cJSON_GetObjectItemCaseSensitive(p, "provider_id") : NULL;
-            if (cJSON_IsNumber(pid) && (int)pid->valuedouble == provider_id) return 1;
+            if (cJSON_IsNumber(pid) && pid->valueint == provider_id) return 1;
         }
     }
     return 0;
@@ -2491,7 +2488,7 @@ static void on_pm_providers_done(int ok, const char *err, void *ctx)
     for (size_t i = 0; i < tb->pm_count; i++) {
         const cJSON *m = tb->pm_cands[i];
         const char *mt = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "media_type"));
-        long long mid = (long long)js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "id"));
+        long long mid = js_to_int64(js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "id")));
         char path[128];
         snprintf(path, sizeof path, "/%s/%lld/watch/providers", mt ? mt : "movie", mid);
         AvailCtx *ac = calloc(1, sizeof *ac);
@@ -2560,8 +2557,8 @@ static void on_search_multi_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     const cJSON **choices = n > 0 ? calloc((size_t)n, sizeof *choices) : NULL;
     size_t nchoices = 0;
 
-    for (int i = 0; i < n; i++) {
-        const cJSON *m = cJSON_GetArrayItem(results, i);
+    const cJSON *m;
+    cJSON_ArrayForEach(m, results) {
         if (!cJSON_IsObject(m)) continue;
         const char *mt = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "media_type"));
         if (!mt || (strcmp(mt, "tv") != 0 && strcmp(mt, "movie") != 0)) continue;

@@ -449,8 +449,8 @@ static const cJSON **filter_cards(const cJSON *all, const char *app_id, size_t *
     const cJSON **list = calloc((size_t)n, sizeof *list);
     if (!list) return NULL;
     size_t cnt = 0;
-    for (int i = 0; i < n; i++) {
-        const cJSON *c = cJSON_GetArrayItem(contents, i);
+    const cJSON *c;
+    cJSON_ArrayForEach(c, contents) {
         if (!cJSON_IsObject(c)) continue;
         const char *type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(c, "type"));
         if (!type || strcmp(type, "content") != 0) continue;

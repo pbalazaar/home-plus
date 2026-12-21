@@ -10,9 +10,12 @@
 #include "service.h"
 #include "util.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static char tv[64];        /* the TV's menu language as it says it ("de-DE"): "" until it has */
 static char said[64];      /* the pick the log last said has no file */
@@ -26,15 +29,33 @@ static const char *locales_dir(void)
     return dir;
 }
 
+/* Whether a file is that text already, as it was left here: the launcher's start asks for them each time, and needn't
+ * wait for the TV's disk */
+static int is_already(const char *file, const char *text)
+{
+    int fd = open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct stat st = { 0 };
+    char has[512];
+    size_t len = strlen(text);
+    int same = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && (st.st_mode & 0777) == 0644 &&
+               st.st_size == (off_t)len && len <= sizeof has && read(fd, has, len) == (ssize_t)len && !memcmp(has, text, len);
+    close(fd);
+    return same;
+}
+
 /* A file the launcher reads, in its folder (stand_in: where the preview and the tests have it instead). Written beside
  * it, then renamed over it: a link put in its place is replaced, never followed. */
 int launcher_file(const char *name, const char *stand_in, const char *text)
 {
     char installed[1200];
     snprintf(installed, sizeof installed, "%s/%s", S.installed, name);
-    int written = write_file_nofollow(installed, text, strlen(text), 0644) == 0;
-    if (stand_in && *stand_in) written |= write_file_nofollow(stand_in, text, strlen(text), 0644) == 0;
-    return written;
+    const char *files[] = { installed, stand_in };
+    int there = 0;
+    for (int i = 0; i < 2; i++) {
+        if (files[i] && *files[i]) there |= is_already(files[i], text) || write_file_nofollow(files[i], text, strlen(text), 0644) == 0;
+    }
+    return there;
 }
 
 int token_write(void)

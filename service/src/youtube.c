@@ -1791,7 +1791,7 @@ static void on_device_code_done(Loop *loop, HttpJsonResp *resp, void *ctx)
         p->code = js_text(uc);
         p->url = strdup(url);
         p->device = js_text(dc);
-        p->expires_at = clock_now_ms() + (int64_t)fmax(-1e15, fmin(exp_s * 1000.0, 1e15));
+        p->expires_at = clock_now_ms() + js_to_int64(exp_s * 1000.0);
         p->interval_s = interval_s;
         p->client_id = sd->client_id;
         p->secret = sd->secret;

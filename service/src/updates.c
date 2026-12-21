@@ -226,7 +226,7 @@ static int64_t prefs_next_check(const cJSON *cfg)
 {
     const cJSON *p = prefs_obj(cfg);
     const cJSON *n = p ? cJSON_GetObjectItemCaseSensitive(p, "nextCheck") : NULL;
-    return cJSON_IsNumber(n) ? (int64_t)n->valuedouble : 0;
+    return cJSON_IsNumber(n) ? js_to_int64(n->valuedouble) : 0;
 }
 
 /* -1 when it couldn't be written (errno says why, if anything does) */

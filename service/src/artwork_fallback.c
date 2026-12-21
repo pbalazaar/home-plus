@@ -122,8 +122,8 @@ static char *best_tvmaze_background(const cJSON *images)
     if (!bgs) return strdup("");
     size_t count = 0;
 
-    for (int i = 0; i < n; i++) {
-        const cJSON *img = cJSON_GetArrayItem(images, i);
+    const cJSON *img;
+    cJSON_ArrayForEach(img, images) {
         if (!cJSON_IsObject(img)) continue;
         const char *type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(img, "type"));
         if (!type || strcmp(type, "background") != 0) continue;
@@ -410,8 +410,8 @@ static void on_cinemeta_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     const cJSON **exact = n > 0 ? calloc((size_t)n, sizeof *exact) : NULL;
     size_t nexact = 0;
 
-    for (int i = 0; i < n; i++) {
-        const cJSON *m = cJSON_GetArrayItem(metas, i);
+    const cJSON *m;
+    cJSON_ArrayForEach(m, metas) {
         if (!cJSON_IsObject(m)) continue;
         char num[32], rel_num[32];
         const char *name = json_str(cJSON_GetObjectItemCaseSensitive(m, "name"), num);
@@ -565,8 +565,8 @@ static void on_tvmaze_search(Loop *loop, HttpJsonResp *resp, void *ctx)
     ShowCand *matches = n > 0 ? calloc((size_t)n, sizeof *matches) : NULL;
     size_t nmatches = 0;
 
-    for (int i = 0; i < n; i++) {
-        const cJSON *x = cJSON_GetArrayItem(resp->json, i);
+    const cJSON *x;
+    cJSON_ArrayForEach(x, resp->json) {
         const cJSON *s = cJSON_IsObject(x) ? cJSON_GetObjectItemCaseSensitive(x, "show") : NULL;
         if (!cJSON_IsObject(s)) continue;
         char num[32];

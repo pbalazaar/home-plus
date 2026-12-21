@@ -349,10 +349,10 @@ cJSON *stremio_to_item(const cJSON *li)
     if (duration != 0.0) {
         progress = offset / duration;
         if (progress > 1.0) progress = 1.0;
-        int r = (int)floor((duration - offset) / 60000.0 + 0.5);
+        int r = js_to_int(floor((duration - offset) / 60000.0 + 0.5));
         remaining_min = r < 1 ? 1 : r;
     }
-    int position = (int)floor(offset / 1000.0);
+    int position = js_to_int(floor(offset / 1000.0));
 
     const char *lw = st ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(st, "lastWatched")) : NULL;
     if (!lw || !lw[0]) lw = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(li, "_mtime"));

@@ -1,6 +1,7 @@
 /* JSON values and texts read as JavaScript read them. See js.h. */
 #include "js.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,10 +53,21 @@ double js_number_or_0(const cJSON *v)
     return isnan(n) ? 0 : n;
 }
 
+int64_t js_to_int64(double n)
+{
+    static const double farthest = 9007199254740992.0;
+    return isnan(n) ? 0 : (int64_t)fmax(-farthest, fmin(n, farthest));
+}
+
+int js_to_int(double n)
+{
+    return isnan(n) ? 0 : (int)fmax(INT_MIN, fmin(n, INT_MAX));
+}
+
 int64_t js_int(const cJSON *obj, const char *key)
 {
     const cJSON *v = js_get(obj, key);
-    return cJSON_IsNumber(v) ? (int64_t)v->valuedouble : 0;
+    return cJSON_IsNumber(v) ? js_to_int64(v->valuedouble) : 0;
 }
 
 void js_set(cJSON *obj, const char *key, cJSON *value)

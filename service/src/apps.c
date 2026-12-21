@@ -296,7 +296,7 @@ static void load_recents(Apps *apps)
         char *dup = strdup(it->string);
         if (!dup) break;
         apps->recents[apps->nrecents].id = dup;
-        apps->recents[apps->nrecents].at = (int64_t)it->valuedouble;
+        apps->recents[apps->nrecents].at = js_to_int64(it->valuedouble);
         apps->nrecents++;
     }
     cJSON_Delete(j);

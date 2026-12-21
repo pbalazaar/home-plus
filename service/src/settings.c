@@ -168,7 +168,7 @@ static int json_int(const cJSON *obj, const char *key, int dflt)
     if (!obj) return dflt;
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
     if (!v || !cJSON_IsNumber(v)) return dflt;
-    return (int)v->valuedouble;
+    return v->valueint;
 }
 
 static const char *json_str(const cJSON *obj, const char *key, const char *dflt)

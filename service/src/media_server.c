@@ -472,7 +472,7 @@ static void discover_list_add_msg(const char *msg, size_t len, void *feed_ctx)
     if (cJSON_IsString(id_it) && id_it->valuestring && id_it->valuestring[0]) {
         snprintf(key, sizeof key, "%s", id_it->valuestring);
     } else if (cJSON_IsNumber(id_it)) {
-        snprintf(key, sizeof key, "%lld", (long long)id_it->valuedouble);
+        snprintf(key, sizeof key, "%lld", (long long)js_to_int64(id_it->valuedouble));
     } else {
         snprintf(key, sizeof key, "%s", addr);
     }
@@ -1070,7 +1070,7 @@ cJSON *media_server_to_item(const MediaServer *ms, const MediaAccount *acct,
     int remaining_min = 0;
     if (run != 0) {
         double mins = (double)(run - pos) / (double)TICKS_PER_MIN;
-        int rounded = (int)floor(mins + 0.5);
+        int rounded = js_to_int(floor(mins + 0.5));
         remaining_min = rounded > 1 ? rounded : 1;
     }
 
