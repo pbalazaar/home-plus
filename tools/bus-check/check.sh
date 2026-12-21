@@ -2,7 +2,8 @@
 # The service as it ships, on webOS's own bus: the package's 32-bit ARM program, with ls-hubd and luna-send from the
 # toolchain, all emulated. Every other test runs a build for this computer, on a stand-in for the bus: only this one
 # runs what the TV gets, with its compiler's guards and its libraries.
-# `tools/test.sh bus` runs it, as root in its own Docker image, on the package in dist/.
+# `tools/test.sh bus` runs it, as root in its own Docker image, on the package in dist/. (SYS_PTRACE: the hub looks at
+# which program a caller is, in /proc.)
 set -u
 cd "$(dirname "$0")/../.."
 APP=com.github.pbalazaar.homeplus SVC=$APP.service APPS=/media/developer/apps/usr/palm
@@ -44,7 +45,8 @@ echo "{\"exeName\":\"/usr/bin/qemu-arm\",\"type\":\"privileged\",\"trustLevel\":
 all=$(for n in $names; do printf '%s:["homeplus"],' "$n"; done)
 echo "{${all%,}}" > $L/client-permissions.d/check.perm.json
 echo "{\"homeplus\":[\"$SVC/*\",\"com.webos.applicationManager/*\"]}" > $L/api-permissions.d/check.api.json
-printf '[D-BUS Service]\nName=%s\nExec=%s\nType=dynamic\n' $SVC "$EXE" > $L/services.d/check.service
+unit() { printf '[D-BUS Service]\nName=%s\nExec=%s\nType=dynamic\n' $SVC "$1" > $L/services.d/check.service; }
+unit "/usr/bin/setpriv --reuid=5000 --regid=5000 --clear-groups $EXE"
 printf '[D-BUS Service]\nName=com.webos.applicationManager\nExec=/usr/local/bin/stand-in\nType=static\n' > $L/services.d/stand-in.service
 cat > $L/manifests.d/check.manifest.json <<END
 {"id":"check","version":"1.0.0","roleFiles":["$L/roles.d/check.role.json"],
@@ -64,11 +66,23 @@ stand-in &
 apps() { call luna://com.webos.applicationManager/listApps '{}' | grep -q Netflix; }
 eventually apps || die "nothing gets through on the bus: $(call luna://com.webos.applicationManager/listApps '{}')"
 
-# ---- the service
-want "the hub starts it when it's asked for something" "\"returnValue\":true.*\"version\":\"$VERSION\",\"uid\":0" "$(call luna://$SVC/ping '{}')"
+status() { curl -s -m 5 http://127.0.0.1:47823/api/status; }
+gone() { ! pgrep -f "$EXE"; }
+
+# ---- its first start after an install: webOS runs it without root, with root's files around from before an update
+echo "from before" > $LOG; chmod 600 $LOG
+want "the hub starts it when it's asked for something" "\"returnValue\":true.*\"version\":\"$VERSION\",\"uid\":5000" "$(call luna://$SVC/ping '{}')"
+want "it says that it hasn't root" '"elevated":false.*"token":false' "$(status)"
+curl -s -m 5 -o /dev/null -X POST -d '{}' http://127.0.0.1:47823/api/restart
+eventually gone
+want "and stops when the launcher has had it elevated" '^gone$' "$(pgrep -f "$EXE" || echo gone)"
+
+# ---- elevated, as Homebrew Channel leaves it
+unit "$EXE"; pkill -HUP ls-hubd
+want "it starts with root" "\"uid\":0" "$(call luna://$SVC/ping '{}')"
 pid=$(pgrep -f "$EXE" | head -1)
 TOKEN=$(cat $APPS/applications/$APP/api-token 2>/dev/null)
-want "its API answers" '"elevated":true' "$(curl -s -m 5 http://127.0.0.1:47823/api/status)"
+want "its API answers" '"elevated":true.*"token":true' "$(status)"
 want "the TV's apps come over the bus" '"title":"Netflix"' "$(curl -s -m 9 -H "X-Homeplus-Token: $TOKEN" http://127.0.0.1:47823/api/apps)"
 want "luna-send may ask it for more" '"returnValue":true' "$(call luna://$SVC/stremioStatus '{}')"
 want "another app may not" 'not permitted' "$(call -a com.example.other luna://$SVC/stremioStatus '{}')"

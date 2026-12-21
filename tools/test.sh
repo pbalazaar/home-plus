@@ -90,7 +90,7 @@ bus() {
   echo "== the service on webOS's bus"
   docker build -q -t homeplus-build docker >/dev/null
   docker build -q -t homeplus-bus tools/bus-check >/dev/null
-  docker run --rm -v "$PWD":/src:ro homeplus-bus
+  docker run --rm --cap-add SYS_PTRACE -v "$PWD":/src:ro homeplus-bus
 }
 
 case ${1:-service} in # (not "a && b": sh ignores set -e inside functions run that way)
