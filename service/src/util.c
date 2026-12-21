@@ -947,7 +947,7 @@ int tmp_append(const char *path, const void *data, size_t len, size_t max_size)
     if (fd < 0) return -1;
     struct stat st;
     int rc = 0;
-    if (max_size > 0 && fstat(fd, &st) == 0 && (size_t)st.st_size > max_size) rc = ftruncate(fd, 0);
+    if (max_size > 0 && fstat(fd, &st) == 0 && st.st_size > (off_t)max_size) rc = ftruncate(fd, 0);
     if (len > 0 && write_all_fd(fd, data, len) < 0) rc = -1;
     close(fd);
     return rc;
@@ -1082,7 +1082,7 @@ int is_root(void)
     return getuid() == 0;
 }
 
-static char cached_exe_dir[1024];
+static char cached_exe_dir[PATH_MAX];
 
 const char *exe_dir(void)
 {
@@ -1109,8 +1109,8 @@ const char *exe_dir(void)
     return cached_exe_dir;
 }
 
-static char cached_cfg_dir[1024];
-static char cached_cfg_file[1056];
+static char cached_cfg_dir[PATH_MAX + 8];
+static char cached_cfg_file[PATH_MAX + 24];
 
 void config_reset_cache(void)
 {
@@ -1121,7 +1121,7 @@ void config_reset_cache(void)
 const char *config_dir_path(void)
 {
     if (cached_cfg_dir[0]) return cached_cfg_dir;
-    char data_dir[1056];
+    char data_dir[PATH_MAX + 8];
     snprintf(data_dir, sizeof data_dir, "%s/data", exe_dir());
     const char *candidates[3] = {
         env_str("HOMEPLUS_CONFIG_DIR", NULL),

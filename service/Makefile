@@ -20,8 +20,9 @@ AR ?= ar
 BUILD_DIR ?= build/$(shell uname -s | tr A-Z a-z)
 SANITIZE ?= 0
 
+# (64-bit sizes and inode numbers on the 32-bit TV too: without them stat() fails on some of an overlay's files)
 CFLAGS_ALL := -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -D_REENTRANT \
-              -Isrc -I../native/third_party
+              -D_FILE_OFFSET_BITS=64 -Isrc -I../native/third_party
 
 ifeq ($(SANITIZE),1)
   OPT := -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined

@@ -64,7 +64,7 @@ struct KeysPage {
     KeysOpts opts;
     HttpServer *server;
     char secret[33]; /* 16 random bytes as 32 lowercase hex chars */
-    char url[256];
+    char url[320]; /* http://<host>:<port>/<secret> */
     PageMode mode;
     int had_wallpaper; /* this server has been the wallpaper's (see on_http_req) */
     int emby_suggest_done;

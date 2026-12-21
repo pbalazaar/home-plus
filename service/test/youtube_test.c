@@ -1134,10 +1134,10 @@ int main(void)
         w.nsubs = 6; w.nchannels = 6;
         for (int i = 0; i < 6; i++) {
             make_chan_id((char)('a' + i), w.subs[i]);
-            snprintf(w.channels[i].id, 32, "%s", w.subs[i]);
+            make_chan_id((char)('a' + i), w.channels[i].id);
             snprintf(w.channels[i].title, 64, "Channel %d", i);
             w.channels[i].is_long = 1; w.channels[i].nvideos = 1;
-            snprintf(w.channels[i].videos[0].id, 16, "video00000%d", i);
+            snprintf(w.channels[i].videos[0].id, 16, "video00000%c", '0' + i);
             w.channels[i].videos[0].hours = (double)(i + 1);
             w.channels[i].videos[0].seconds = 600;
         }

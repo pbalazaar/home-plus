@@ -324,7 +324,7 @@ static void check_artwork_cases(Loop *loop, const char *app_id, const char *app_
     cJSON_AddStringToObject(row, "launchPointId", lp);
     cJSON *contents = cJSON_CreateArray();
     for (size_t i = 0; i < n; i++) {
-        char t[32], cid[16];
+        char t[32], cid[24];
         snprintf(t, sizeof t, "Title %zu", i);
         snprintf(cid, sizeof cid, "%zu", i);
         cJSON_AddItemToArray(contents, make_card(app_id, t, cid,

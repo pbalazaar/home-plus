@@ -92,7 +92,7 @@ static SSL_CTX *acquire_ssl_ctx(char *err_buf, size_t err_cap)
             ERR_error_string_n(e, eb, sizeof eb);
             SSL_CTX_free(ctx);
             pthread_mutex_unlock(&g_ssl_mu);
-            snprintf(err_buf, err_cap, "failed to load CA file %s: %s", ca_file, eb);
+            snprintf(err_buf, err_cap, "failed to load the CA file: %s", eb);
             return NULL;
         }
         if (!loaded) SSL_CTX_set_default_verify_paths(ctx);
