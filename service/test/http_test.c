@@ -306,7 +306,7 @@ static void test_http_server(void)
     CHECK(http_is_local_host("127.0.0.1.evil.com") == 0, "127.0.0.1.evil.com");
     CHECK(http_is_local_host("127.0.0.1:") == 0, "empty port");
     CHECK(http_is_local_host("127.0.0.1:abc") == 0, "non-digit port");
-    CHECK(http_is_local_host("LOCALHOST") == 0, "uppercase LOCALHOST rejected like service.js");
+    CHECK(http_is_local_host("LOCALHOST") == 0, "uppercase LOCALHOST refused, as it always was");
     CHECK(http_is_local_host("192.168.1.5:8080") == 0, "LAN host");
 
     CHECK(http_token_eq("abc123", "abc123") == 1, "token eq match");

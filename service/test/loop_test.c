@@ -272,10 +272,11 @@ static void test_work_threads(void)
     WorkPool *pool = work_pool_new(loop, 3);
     CHECK(work_pool_threads(pool) == 0, "none before there's a job");
 
-    int sv[2];
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    /* (a socket each: one's end would let the other go before it's cancelled) */
+    int sv[2][2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv[0]) == 0 && socketpair(AF_UNIX, SOCK_STREAM, 0, sv[1]) == 0, "socketpair");
     int blocked = 2, quick = 1;
-    JobCtx slow[2] = { { .sock_fd = sv[0], .remaining = &blocked }, { .sock_fd = sv[0], .remaining = &blocked } };
+    JobCtx slow[2] = { { .sock_fd = sv[0][0], .remaining = &blocked }, { .sock_fd = sv[1][0], .remaining = &blocked } };
     JobCtx fast = { .val = 21, .remaining = &quick };
     WorkId ids[2];
     for (int i = 0; i < 2; i++) ids[i] = work_submit(pool, job_blocking_recv, job_done, &slow[i]);
@@ -320,8 +321,7 @@ static void test_work_threads(void)
         CHECK(work_pool_threads(pool) == 0, "its thread has gone");
     }
     work_pool_free(pool);
-    close(sv[0]);
-    close(sv[1]);
+    for (int i = 0; i < 4; i++) close(sv[i / 2][i % 2]);
     loop_free(loop);
 }
 
