@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs Home+'s checks; CI runs all of them but the screens on every pull request.
+# Runs Home+'s checks; CI runs all of them but the screens and the bus on every pull request.
 #   tools/test.sh            the service's tests: its own (service/test/), as they are and under ASan and UBSan,
 #                            then those that start it on a stand-in webOS and ask it things (test/). On Linux and
 #                            on a Mac with OpenSSL 3's headers and Node 22, else in Docker (a few minutes)
@@ -13,7 +13,10 @@
 #   tools/test.sh qml        loads the Control Center's QML (native/qml) and drives it, as LG's
 #                            compositor would (on Linux with the preview packages, else in Docker)
 #   tools/test.sh package    builds the .ipk for the TV and checks it (WEBOS_SDK, else Docker)
-#   tools/test.sh all        all five
+#   tools/test.sh bus        runs the service of the .ipk in dist/, the TV's own 32-bit program, on webOS's own bus, both
+#                            emulated (Docker; seconds, once its image is there). Not in CI: run it before a release,
+#                            and when a change touches how the service starts, luna_ls2.c or how it's built
+#   tools/test.sh all        all six
 # On Windows, run it in WSL.
 set -eu
 cd "$(dirname "$0")/.."
@@ -83,8 +86,15 @@ package() {
   node tools/check-package.mjs
 }
 
+bus() {
+  echo "== the service on webOS's bus"
+  docker build -q -t homeplus-build docker >/dev/null
+  docker build -q -t homeplus-bus tools/bus-check >/dev/null
+  docker run --rm -v "$PWD":/src:ro homeplus-bus
+}
+
 case ${1:-service} in # (not "a && b": sh ignores set -e inside functions run that way)
-  service | native | screens | qml | package) "${1:-service}" ;;
-  all) service; native; screens; qml; package ;;
-  *) sed -n '2,14p' "$0" >&2; exit 2 ;;
+  service | native | screens | qml | package | bus) "${1:-service}" ;;
+  all) service; native; screens; qml; package; bus ;;
+  *) sed -n '2,20p' "$0" >&2; exit 2 ;;
 esac

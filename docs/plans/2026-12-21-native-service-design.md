@@ -61,8 +61,8 @@ What JavaScript gave for free, each file keeps by hand:
   answers compared.
 - The texts `tools/locales.mjs` collects from the C are the ones it collected from the JavaScript.
 - The package: 32-bit ARM, only libraries the TV has, `webosbrew-ipk-verify` over every firmware from webOS 5.
-- The program for the TV, from the package, on webOS's own `ls-hubd` (the toolchain has it, and `luna-send`) in a
-  container, both emulated: the hub starts it when it's asked for, it answers whom it should and refuses the others,
+- `tools/test.sh bus`: the program for the TV, from the package, on webOS's own `ls-hubd` (the toolchain has it, and
+  `luna-send`) in a container, both emulated: the hub starts it when it's asked for, it answers whom it should and refuses the others,
   follows a subscription, comes back after a crash, and is started again after it was stopped. That's how a buffer
   too small for `realpath()` was found, which only the TV's build checked, and stopped at.
 

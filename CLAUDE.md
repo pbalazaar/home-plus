@@ -312,6 +312,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   and checked (`screens`, on a desktop only), the .ipk built and checked (`package`: `tools/check-package.mjs` — contents,
   versions, modes, 32-bit ARM, only SDL 2.0.14 functions, only libraries every TV has). They run on a Mac too, with
   Homebrew's `openssl@3`. Node is only for the tests and the tools: nothing of it ships.
+  All of these run a build for this computer. `tools/test.sh bus` (`tools/bus-check/`) runs the package's own program,
+  32-bit ARM, on webOS's `ls-hubd` (both from the toolchain, emulated in Docker), with a stand-in for SAM: the hub starts
+  it, whom it answers, a subscription, a crash, a stop. Not in CI: run it before a release. It found a buffer too small
+  for `realpath()`, at which only the TV's build stopped, at every start.
   The service reads its stand-ins' addresses from the environment (`HOMEPLUS_TMDB`, `HOMEPLUS_PLEX_TV`, ...);
   `HOMEPLUS_CONFIG_DIR` and `HOMEPLUS_PORT` let it run without root, on another port, and
   `HOMEPLUS_APP_DIR`, `HOMEPLUS_INITD_DIR` and `HOMEPLUS_INPUTHOOK_BINDS` stand in for the app folder,

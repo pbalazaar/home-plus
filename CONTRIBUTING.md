@@ -77,7 +77,8 @@ tools/test.sh native        # the launcher's own tests, as they are and under AS
 tools/test.sh screens       # renders every launcher screen and checks it (about 6 minutes)
 tools/test.sh qml           # loads the Control Center's QML and drives it, as LG's compositor would
 tools/test.sh package       # builds the .ipk and checks it
-tools/test.sh all           # all five
+tools/test.sh bus           # runs that .ipk's service, the TV's own program, on webOS's own bus, both emulated (seconds)
+tools/test.sh all           # all six
 ```
 
 - **The service's tests** are its own, in C (`service/test/`: `make -C service test`, and `make -C service sanitize` under AddressSanitizer and UBSan), and those in `test/`, on Node 22's test runner or newer, which start the built service on a stand-in webOS and talk to it over HTTP. `make -C service` builds it for your computer, with a C compiler and OpenSSL 3's and zlib's headers (`libssl-dev`, `zlib1g-dev` and `pkg-config` on Debian and Ubuntu; Homebrew's `openssl@3` on a Mac). It runs on Linux and macOS, not on Windows: use WSL there. `tools/test.sh` runs all of them, in Docker where Node or OpenSSL 3 is missing. Everything the service talks to (TMDB, Jellyfin, Plex, Emby, Stremio, Stremio Origin, YouTube, the TV) is mocked, so they need no network and no TV.

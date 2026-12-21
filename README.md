@@ -411,7 +411,7 @@ The launcher and the service are built with the webOS TV toolchain ([openlgtv/bu
 ```sh
 tools/docker-build.sh                  # -> dist/com.github.pbalazaar.homeplus_<version>_all.ipk
 tools/install.sh <tv-ip>               # copy it to the TV over SSH, install, set up root, open it
-tools/test.sh                          # run the tests (tools/test.sh all: every check CI runs)
+tools/test.sh                          # run the tests (tools/test.sh all: every check there is)
 ```
 
 Without Docker, unpack the toolchain, run its `relocate-sdk.sh`, then `WEBOS_SDK=/path/to/arm-webos-linux-gnueabi_sdk-buildroot tools/build-release.sh`. `tools/native-preview/run.sh` renders screenshots on a Linux desktop. It runs the real service against a stand-in for webOS, and the shots land in `preview/`.
