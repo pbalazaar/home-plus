@@ -9,13 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { startService, mockServer, configStore, quiet, last, sleep, until } = require('./helpers');
-const { URL, URLSearchParams } = require('url');
-const { requestOptions } = require('../service/net');
-const { rmSync } = require('../service/remove');
-const qr = require('../service/qr');
-const createKeysPage = require('../service/keys');
-const createEmby = require('../service/emby');
+const { startService, mockServer, last, sleep } = require('./helpers');
 
 let svc, dir, tmdbServer;
 const call = (...args) => svc.call(...args);
@@ -24,7 +18,7 @@ const call = (...args) => svc.call(...args);
 function fetchPage(url, form) {
   return new Promise((resolve, reject) => {
     const body = form ? new URLSearchParams(form).toString() : '';
-    const req = http.request(requestOptions(url, { method: form ? 'POST' : 'GET', headers: form ? { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) } : {} }), (res) => {
+    const req = http.request(url, { method: form ? 'POST' : 'GET', headers: form ? { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) } : {} }, (res) => {
       let buf = '';
       res.on('data', (c) => { buf += c; });
       res.on('end', () => resolve({ status: res.statusCode, html: buf }));
@@ -50,18 +44,7 @@ test.before(async () => {
 test.after(async () => {
   if (svc) await svc.stop();
   tmdbServer.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
-});
-
-test('qr: a link becomes a QR code of the right size, as a PNG', () => {
-  const link = 'http://192.168.1.23:40000/0123456789abcdef0123456789abcdef';
-  const g = qr.encode(link);
-  assert.equal(g.length, 33, 'version 4: up to 62 bytes at level M');
-  assert.ok(g[0][0] && g[0][6] && !g[1][1] && g[2][2], 'a finder pattern in the corner');
-  const png = qr.png(link, 4);
-  assert.equal(png.readUInt32BE(0), 0x89504e47);
-  assert.equal(png.readUInt32BE(16), (33 + 8) * 4, 'with its 4-module margin');
-  assert.throws(() => qr.encode('x'.repeat(300)), /too long/);
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 test('keys: closed until the launcher opens it; then a link with 128 random bits, and its QR code', async () => {
@@ -224,40 +207,4 @@ test('keys: opened again just after it was used, the page stays open', async (t)
     const now = (await call('GET', '/api/keys')).json;
     assert.deepEqual([now.open, now.url], [true, again.url], form.embyUser ? 'Emby\'s' : 'the keys\'');
   }
-});
-
-test('keys: a slow answer to a page the TV has since closed, or opened for something else, leaves the new one alone', async (t) => {
-  let answer; /* ends the wait */
-  const slow = await mockServer(() => new Promise((resolve) => { answer = () => resolve({ json: { AccessToken: 'tok', User: { Id: 'u1', Name: 'Ann' } } }); }));
-  t.after(() => slow.close());
-  const store = configStore({ embyServer: slow.base }), told = [], none = { status: () => ({}) };
-  const tmdb = { status: none.status, setKey: () => new Promise((resolve) => { answer = resolve; }) };
-  const emby = createEmby(Object.assign({ log: quiet, version: 'test' }, store));
-  const page = createKeysPage({ tmdb, trakt: none, youtube: none, jellyfin: none, emby, log: quiet, emit: (name) => told.push(name) });
-  t.after(() => page.close());
-  const sends = async (wanted, form) => { /* the phone, and what it's told */
-    answer = null;
-    const told = fetchPage((await page.open(wanted)).url, form).then((r) => r.status, () => 'hung up');
-    await until(() => answer);
-    return { told };
-  };
-  const signIn = ['emby', { embyServer: slow.base, embyUser: 'ann', embyPassword: PASSWORD }], key = [undefined, { tmdbKey: 'a-key' }];
-  for (const [sent, next, closed] of [[signIn, 'emby', true], [signIn, undefined, false], [key, 'emby', true]]) {
-    const phone = await sends(...sent);
-    if (closed) page.close();
-    const { url } = await page.open(next);
-    answer();
-    await sleep(800); /* (once used, a page closes after 500 ms) */
-    assert.deepEqual([page.status().open, page.status().url], [true, url]);
-    assert.equal(await phone.told, closed ? 'hung up' : 404);
-    page.close();
-  }
-  assert.deepEqual(told, [], 'the launcher isn\'t told that the one on screen is done');
-  assert.equal(store.get().emby, undefined, 'the sign-in isn\'t kept: the TV closed its page');
-
-  await sends(...key);
-  page.close();
-  answer();
-  await until(() => told.length, 2000, 'the launcher to be told');
-  assert.deepEqual(told, ['keys'], 'a key is saved all the same: with no page on screen, the launcher hears of it');
 });

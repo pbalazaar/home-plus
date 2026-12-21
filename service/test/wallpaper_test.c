@@ -1,4 +1,4 @@
-/* Home+ native service: unit tests for wallpaper.{c,h}: the module's cases of test/wallpaper.test.js. */
+/* Home+ native service: unit tests for wallpaper.{c,h}: what's taken as a picture, saving, removing, and cut(). */
 #include "wallpaper.h"
 
 #include <stdio.h>
@@ -281,6 +281,7 @@ static void test_none(const char *dir)
     CHECK(wallpaper_read(w, "0123456789abcdef", &n) == NULL && n == 0, "nothing to read");
     CHECK(wallpaper_read(w, "", &n) == NULL && wallpaper_read(w, NULL, &n) == NULL, "nor without a version");
     CHECK(wallpaper_remove(w) == 0 && changes == 0, "removing none changes nothing");
+    CHECK(status_path(w)[0] == '\0', "and there's still none");
     wallpaper_free(w);
 }
 
@@ -434,9 +435,9 @@ static void test_what_isnt_one(const char *dir)
     put(file, b, len);
     free(b);
     w = make(dir);
+    CHECK(is_version_path(status_path(w)), "there");
     char v[32];
     snprintf(v, sizeof v, "%s", status_path(w) + 11);
-    CHECK(strlen(v) == 16, "there");
     b = jpeg(1280, 720, BASELINE, &len);
     put(file, b, len);
     free(b);

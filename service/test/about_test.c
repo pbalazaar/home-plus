@@ -1,4 +1,4 @@
-/* Unit tests for about.{c,h} (port of all unit test cases from test/about.test.js). */
+/* Unit tests for about.{c,h}: the three addresses the QR codes hold, their sizes, and that no other name gets one. */
 #include "about.h"
 #include "qr.h"
 #include "service.h"

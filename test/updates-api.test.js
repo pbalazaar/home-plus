@@ -5,7 +5,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { startService, until } = require('./helpers');
-const remove = require('../service/remove');
 
 test('authenticated updates route performs a manual check and persists suppression', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-update-notice-'));
@@ -36,6 +35,6 @@ test('authenticated updates route performs a manual check and persists suppressi
     assert.deepStrictEqual(actions.map(action => action.action), ['install', 'check', 'keep']);
   } finally {
     if (service) await service.stop();
-    remove.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });

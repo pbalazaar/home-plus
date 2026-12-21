@@ -1,4 +1,4 @@
-/* Unit tests for service/src/settings.c: the cases of test/settings.test.js and test/settings-updates.test.js, and that
+/* Unit tests for service/src/settings.c: the pages and their rows, changing one (update checks too), and that
  * a change of language asks for the apps again. */
 #include "lang.h"
 #include "settings.h"
@@ -281,6 +281,34 @@ static const char *str_of(const cJSON *o, const char *k)
     return o ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, k)) : NULL;
 }
 
+/* The one asked of a mock, and nothing else */
+static int asked_is(const cJSON *got, const char *want)
+{
+    cJSON *w = cJSON_Parse(want);
+    int same = cJSON_Compare(got, w, 1);
+    cJSON_Delete(w);
+    return same;
+}
+
+/* Changing a row that isn't offered says so */
+static int not_offered(Settings *st, const char *row, int dir)
+{
+    SyncSt s = do_act(st, row, dir);
+    return s.has_err && strstr(s.err, "not a setting") != NULL;
+}
+
+/* The ids of a page's rows, joined: what's on it, in order */
+static void row_ids(const cJSON *state, const char *page_id, char *out, size_t size)
+{
+    const cJSON *r = NULL;
+    out[0] = '\0';
+    cJSON_ArrayForEach(r, cJSON_GetObjectItemCaseSensitive(
+                              find_id(cJSON_GetObjectItemCaseSensitive(state, "pages"), page_id), "rows")) {
+        size_t n = strlen(out);
+        snprintf(out + n, size - n, "%s%s", n ? "," : "", str_of(r, "id"));
+    }
+}
+
 static void patch_obj(cJSON *dst, const char *json)
 {
     cJSON *p = cJSON_Parse(json);
@@ -343,7 +371,8 @@ static void test_02_rows_have_id_kind_label_no_set(void)
     cJSON_ArrayForEach(p, cJSON_GetObjectItemCaseSensitive(res, "pages")) {
         const cJSON *r = NULL;
         cJSON_ArrayForEach(r, cJSON_GetObjectItemCaseSensitive(p, "rows")) {
-            CHECK(str_of(r, "id") && str_of(r, "kind") && str_of(r, "label"), "t2 row fields");
+            CHECK(str_of(r, "id") && *str_of(r, "id") && str_of(r, "kind") && *str_of(r, "kind") &&
+                  str_of(r, "label") && *str_of(r, "label"), "t2 row fields");
             CHECK(cJSON_GetObjectItemCaseSensitive(r, "set") == NULL, "t2 no set field");
         }
     }
@@ -530,17 +559,24 @@ static void test_08_remote_and_startup(void)
     CHECK(cJSON_GetArraySize(rows) == 6, "t8 6 rows");
     for (int i = 0; i < 6; i++) CHECK_STR(str_of(cJSON_GetArrayItem(rows, i), "id"), want[i], "t8 row %d", i);
     CHECK_STR(str_of(cJSON_GetArrayItem(rows, 0), "value"), "Home+", "t8 Home+");
+    char pages_of[128] = "";
+    const cJSON *row = NULL;
+    cJSON_ArrayForEach(row, rows) {
+        if (strcmp(str_of(row, "kind"), "home") != 0) continue;
+        size_t n = strlen(pages_of);
+        snprintf(pages_of + n, sizeof pages_of - n, "%s%s", n ? "," : "", str_of(row, "page"));
+    }
+    CHECK_STR(pages_of, "homeButton,remoteGuide,remoteAdvanced", "t8 what opens Home+");
     cJSON_Delete(res);
 
-    CHECK(do_act(st, "homeButton", 1).has_err, "t8 homeButton reject");
-    CHECK(do_act(st, "noFlash", 1).has_err, "t8 noFlash reject");
-    CHECK(do_act(st, "defaultHome", 1).has_err, "t8 defaultHome reject");
+    CHECK(not_offered(st, "homeButton", 1), "t8 homeButton reject");
+    CHECK(not_offered(st, "noFlash", 1), "t8 noFlash reject");
+    CHECK(not_offered(st, "defaultHome", 1), "t8 defaultHome reject");
 
     CHECK(!do_act(st, "settingsButton", 1).has_err, "t8 settingsButton");
     CHECK(!do_act(st, "inputButton", 1).has_err, "t8 inputButton");
     CHECK(cJSON_GetArraySize(e.home_asked) == 2, "t8 2 home calls");
-    CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(e.home_asked, 0), "settingsKey")), "t8 sk false");
-    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(e.home_asked, 1), "inputKey")), "t8 ik true");
+    CHECK(asked_is(e.home_asked, "[{\"settingsKey\":false},{\"inputKey\":true}]"), "t8 what's asked of Home");
     settings_free(st);
     env_free(&e);
 
@@ -551,7 +587,7 @@ static void test_08_remote_and_startup(void)
     res = get_state(st);
     CHECK_STR(str_of(find_row(res, "remote", "homeButton"), "value"), "LG Home", "t8 LG Home");
     cJSON_Delete(res);
-    CHECK(do_act(st, "homeButton", 1).has_err, "t8 homeButton off reject");
+    CHECK(not_offered(st, "homeButton", 1), "t8 homeButton off reject");
     CHECK(cJSON_GetArraySize(e.home_asked) == 0, "t8 no home calls");
     settings_free(st);
     env_free(&e);
@@ -567,9 +603,12 @@ static void test_09_unavailable_keys_open_advanced(void)
     CHECK_STR(str_of(find_row(res, "remote", "settingsButton"), "page"), "remoteAdvanced", "t9 sk page");
     CHECK_STR(str_of(find_row(res, "remote", "inputButton"), "value"), "LG Input Picker", "t9 ik val");
     CHECK_STR(str_of(find_row(res, "remote", "inputButton"), "page"), "remoteAdvanced", "t9 ik page");
+    const cJSON *rows = cJSON_GetObjectItemCaseSensitive(find_id(cJSON_GetObjectItemCaseSensitive(res, "pages"), "remote"), "rows");
+    CHECK_STR(str_of(cJSON_GetArrayItem(rows, 2), "id"), "settingsButton", "t9 third");
+    CHECK_STR(str_of(cJSON_GetArrayItem(rows, 3), "id"), "inputButton", "t9 fourth");
     cJSON_Delete(res);
-    CHECK(do_act(st, "settingsButton", 1).has_err, "t9 sk reject");
-    CHECK(do_act(st, "inputButton", 1).has_err, "t9 ik reject");
+    CHECK(not_offered(st, "settingsButton", 1), "t9 sk reject");
+    CHECK(not_offered(st, "inputButton", 1), "t9 ik reject");
     settings_free(st);
     env_free(&e);
 }
@@ -591,9 +630,8 @@ static void test_10_home_chooser_mode(void)
     cJSON_Delete(res);
 
     CHECK(!do_act(st, "homeButton", 1).has_err, "t10 act homeButton");
-    CHECK(cJSON_GetArraySize(e.home_asked) == 1, "t10 1 call");
-    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(e.home_asked, 0), "chooser")), "t10 chooser true");
-    CHECK(do_act(st, "startupHome", 1).has_err, "t10 startupHome reject");
+    CHECK(asked_is(e.home_asked, "[{\"chooser\":true}]"), "t10 asks Home Chooser");
+    CHECK(not_offered(st, "startupHome", 1), "t10 startupHome reject");
     settings_free(st);
     env_free(&e);
 }
@@ -607,7 +645,7 @@ static void test_11_startup_independent(void)
     CHECK(find_row(res, "remote", "defaultHome") == NULL, "t11 no defaultHome");
     cJSON_Delete(res);
     CHECK(!do_act(st, "startupHome", 1).has_err, "t11 startup on");
-    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(e.home_asked, 0), "startupEnabled")), "t11 true");
+    CHECK(asked_is(e.home_asked, "[{\"startupEnabled\":true}]"), "t11 true");
     settings_free(st);
     env_free(&e);
 
@@ -619,7 +657,7 @@ static void test_11_startup_independent(void)
     CHECK_STR(str_of(find_row(res, "remote", "homeButton"), "value"), "Home+", "t11 Home+");
     cJSON_Delete(res);
     CHECK(!do_act(st, "startupHome", -1).has_err, "t11 startup off");
-    CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(e.home_asked, 0), "startupEnabled")), "t11 false");
+    CHECK(asked_is(e.home_asked, "[{\"startupEnabled\":false}]"), "t11 false");
     settings_free(st);
     env_free(&e);
 }
@@ -631,8 +669,13 @@ static void test_12_app_tiles_and_tint_row(void)
     cJSON *res = get_state(st);
     const cJSON *rows = cJSON_GetObjectItemCaseSensitive(find_id(cJSON_GetObjectItemCaseSensitive(res, "pages"), "tiles"), "rows");
     CHECK(cJSON_GetArraySize(rows) == 4, "t12 4 looks");
-    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(rows, 0), "on")), "t12 default on");
-    CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(rows, 1), "on")), "t12 dark off");
+    const char *looks[] = { "Default", "Dark", "Clear", "Tinted" };
+    for (int i = 0; i < 4; i++) {
+        const cJSON *r = cJSON_GetArrayItem(rows, i);
+        CHECK_STR(str_of(r, "label"), looks[i], "t12 look %d", i);
+        CHECK(i ? cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "on"))
+                : cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "on")), "t12 only the default is on: %d", i);
+    }
     cJSON_Delete(res);
 
     do_act(st, "look-tinted", 1);
@@ -718,6 +761,8 @@ static void test_15_language_row(void)
     st = make_settings(&e, NULL);
     res = get_state(st);
     CHECK(find_row(res, "general", "language") == NULL, "t15 english alone");
+    CHECK_STR(str_of(find_id(cJSON_GetObjectItemCaseSensitive(res, "pages"), "general"), "about"),
+              "Sounds, the clock and hidden apps.", "t15 about with English alone");
     cJSON_Delete(res);
     settings_free(st);
 
@@ -730,6 +775,9 @@ static void test_15_language_row(void)
     CHECK_STR(str_of(gen, "about"), "Language, sounds, the clock and hidden apps.", "t15 about with lang");
     const cJSON *lr = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(gen, "rows"), 0);
     CHECK_STR(str_of(lr, "id"), "language", "t15 first row");
+    CHECK_STR(str_of(lr, "kind"), "home", "t15 kind");
+    CHECK_STR(str_of(lr, "label"), "Language", "t15 label");
+    CHECK(cJSON_GetArraySize(lr) == 6, "t15 and nothing else: %d fields", cJSON_GetArraySize(lr));
     CHECK_STR(str_of(lr, "value"), "Automatic", "t15 Automatic");
     CHECK_STR(str_of(lr, "desc"), "Follows the TV’s language. Now: English.", "t15 desc auto");
     CHECK_STR(str_of(lr, "page"), "general", "t15 page general");
@@ -780,7 +828,9 @@ static void test_16_accounts_detection_and_labels(void)
     patch_obj(e.accounts_obj, "{\"jellyfin\":{\"connected\":true}}");
     st = make_settings(&e, NULL);
     res = get_state(st);
-    CHECK(find_row(res, "accounts", "jellyfin") != NULL, "t16 jellyfin connected");
+    char ids[128];
+    row_ids(res, "accounts", ids, sizeof ids);
+    CHECK_STR(ids, "trakt,jellyfin,tmdb", "t16 jellyfin connected");
     cJSON_Delete(res);
     settings_free(st);
     patch_obj(e.accounts_obj, "{\"jellyfin\":{\"connected\":false}}");
@@ -790,7 +840,8 @@ static void test_16_accounts_detection_and_labels(void)
     e.apps_arr = cJSON_Parse("[{\"id\":\"tv.example\",\"title\":\"Emby Theater\"}]");
     st = make_settings(&e, NULL);
     res = get_state(st);
-    CHECK(find_row(res, "accounts", "emby") != NULL, "t16 emby by title");
+    row_ids(res, "accounts", ids, sizeof ids);
+    CHECK_STR(ids, "trakt,emby,tmdb", "t16 emby by title");
     cJSON_Delete(res);
     settings_free(st);
 
@@ -799,12 +850,30 @@ static void test_16_accounts_detection_and_labels(void)
     e.apps_arr = cJSON_Parse("[{\"id\":\"com.google.youtube.kids\",\"title\":\"YouTube Kids\"}]");
     st = make_settings(&e, NULL);
     res = get_state(st);
-    CHECK(find_row(res, "accounts", "youtube") == NULL, "t16 yt kids excluded");
+    row_ids(res, "accounts", ids, sizeof ids);
+    CHECK_STR(ids, "trakt,tmdb", "t16 yt kids excluded");
     cJSON_Delete(res);
     settings_free(st);
 
+    /* YouTube signed in stays with no app of its own */
+    cJSON_Delete(e.apps_arr); e.apps_arr = cJSON_CreateArray();
+    patch_obj(e.accounts_obj, "{\"youtube\":{\"connected\":true}}");
+    st = make_settings(&e, NULL);
+    res = get_state(st);
+    row_ids(res, "accounts", ids, sizeof ids);
+    CHECK_STR(ids, "trakt,youtube,tmdb", "t16 yt signed in");
+    cJSON_Delete(res);
+    settings_free(st);
+    cJSON_DeleteItemFromObjectCaseSensitive(e.accounts_obj, "youtube");
+
     cJSON_Delete(e.apps_arr);
     e.apps_arr = cJSON_Parse("[{\"id\":\"youtube.leanback.v4\",\"title\":\"YouTube\"}]");
+    st = make_settings(&e, NULL);
+    res = get_state(st);
+    row_ids(res, "accounts", ids, sizeof ids);
+    CHECK_STR(ids, "trakt,youtube,tmdb", "t16 yt with its app");
+    cJSON_Delete(res);
+    settings_free(st);
     const char *yt_states[][2] = {
         { "{}", "Not Set Up" },
         { "{\"configured\":true}", "Not Connected" },
@@ -833,6 +902,11 @@ static void test_16_accounts_detection_and_labels(void)
     CHECK_STR(str_of(cJSON_GetArrayItem(rows, 0), "value"), "Signed In", "t16 stremio signed in");
     CHECK_STR(str_of(cJSON_GetArrayItem(rows, 1), "value"), "Not Connected", "t16 trakt");
     CHECK_STR(str_of(cJSON_GetArrayItem(rows, 2), "value"), "Set Up", "t16 tmdb");
+    const cJSON *each = NULL;
+    cJSON_ArrayForEach(each, rows) {
+        CHECK_STR(str_of(each, "kind"), "home", "t16 kind");
+        CHECK_STR(str_of(each, "page"), "accounts", "t16 opens in Home+");
+    }
     CHECK(str_of(acc, "body") && str_of(acc, "body")[0], "t16 body");
     cJSON_Delete(res);
     settings_free(st);
@@ -922,9 +996,9 @@ static void test_20_only_offered_can_be_changed(void)
 {
     MockEnv e; env_init(&e);
     Settings *st = make_settings(&e, NULL);
-    CHECK(do_act(st, "nothing", 1).has_err, "t20 nothing");
-    CHECK(do_act(st, "remove", 1).has_err, "t20 remove");
-    CHECK(do_act(st, "tv-com.palm.app.settings", 1).has_err, "t20 tv app");
+    CHECK(not_offered(st, "nothing", 1), "t20 nothing");
+    CHECK(not_offered(st, "remove", 1), "t20 remove: what opens Home+ changes nothing here");
+    CHECK(not_offered(st, "tv-com.palm.app.settings", 1), "t20 tv app");
     settings_free(st);
     env_free(&e);
 }
@@ -943,10 +1017,7 @@ static void test_21_updates_rows_in_about(void)
     cJSON_Delete(res);
 
     CHECK(!do_act(st, "automaticUpdates", 1).has_err, "t21 act auto");
-    CHECK(cJSON_GetArraySize(e.updates_asked) == 1, "t21 1 update act");
-    const cJSON *a = cJSON_GetArrayItem(e.updates_asked, 0);
-    CHECK_STR(str_of(a, "action"), "automatic", "t21 action automatic");
-    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(a, "enabled")), "t21 enabled true");
+    CHECK(asked_is(e.updates_asked, "[{\"action\":\"automatic\",\"enabled\":true}]"), "t21 one act, to turn it on");
 
     res = get_state(st);
     CHECK_STR(str_of(find_row(res, "about", "automaticUpdates"), "value"), "On", "t21 auto On");
@@ -1111,6 +1182,113 @@ static void test_23_why_a_change_failed(void)
     rm_rf(dir);
 }
 
+/* A language with every text Home+ has, each between ‹ and ›, so a word without them was never looked up. The
+ * texts are the language files' keys: whole, where the C's literals come in pieces. */
+static int every_text(const char *dir)
+{
+    char *de = read_file_all("../native/assets/locales/de.json", 1 << 20, NULL);
+    if (!de) de = read_file_all("native/assets/locales/de.json", 1 << 20, NULL);
+    cJSON *german = de ? cJSON_Parse(de) : NULL;
+    cJSON *strings = cJSON_CreateObject(), *file = cJSON_CreateObject();
+    const cJSON *s;
+    cJSON_ArrayForEach(s, cJSON_GetObjectItemCaseSensitive(german, "strings")) {
+        char *marked = lang_fmt_dup("‹%s›", s->string);
+        if (marked) cJSON_AddStringToObject(strings, s->string, marked);
+        free(marked);
+    }
+    int n = cJSON_GetArraySize(strings);
+    cJSON_AddStringToObject(file, "name", "Every text");
+    cJSON_AddStringToObject(file, "status", "draft");
+    cJSON_AddItemToObject(file, "strings", strings);
+    char *json = cJSON_PrintUnformatted(file);
+    char path[256];
+    snprintf(path, sizeof path, "%s/qps.json", dir);
+    if (!json || write_file_atomic(path, json, strlen(json), 0600) != 0) n = 0;
+    free(json);
+    free(de);
+    cJSON_Delete(file);
+    cJSON_Delete(german);
+    return n;
+}
+
+/* Every word of an answer that a screen shows: how many, how many between ‹ and ›, and those never looked up
+ * (what's another's name, and what the stand-in TV calls its own things, aside). */
+static void words_of(const cJSON *o, int *said, int *marked, StrBuf *out)
+{
+    static const char *const shown[] = { "title", "name", "value", "group", "label", "about", "body", "desc",
+                                         "summary", "message" };
+    static const char *const own[] = { "", "Home+", "HDMI ARC", "Stremio", "Trakt", "TMDB", "Jellyfin", "Plex",
+                                       "Emby", "YouTube" };
+    const cJSON *v;
+    cJSON_ArrayForEach(v, o) {
+        if (!cJSON_IsString(v)) {
+            words_of(v, said, marked, out);
+            continue;
+        }
+        int word = 0, elsewhere = 0;
+        for (size_t i = 0; i < sizeof shown / sizeof *shown; i++) word |= v->string && !strcmp(v->string, shown[i]);
+        if (!word) continue;
+        const char *t = v->valuestring;
+        for (size_t i = 0; i < sizeof own / sizeof *own; i++) elsewhere |= !strcmp(t, own[i]);
+        elsewhere |= !strncmp(t, "tv:", 3) || (!strncmp(t, "Home+ ", 6) && t[6] >= '0' && t[6] <= '9') ||
+                     (*t && !t[strspn(t, "0123456789")]);
+        size_t n = strlen(t), mark = strlen("‹");
+        int ours = n >= 2 * mark && !strncmp(t, "‹", mark) && !strcmp(t + n - mark, "›");
+        (*said)++;
+        *marked += ours;
+        if (!ours && !elsewhere) sb_printf(out, "[%s=%s] ", v->string, t);
+    }
+}
+
+/* what's sent to be shown is in the language in use, and in English again after */
+static void test_24_in_a_language(void)
+{
+    MockEnv e; env_init(&e);
+    e.has_updates = 1;
+    e.wallpaper = 1;
+    cJSON_Delete(e.tv_arr);
+    e.tv_arr = cJSON_Parse("[{\"id\":\"com.palm.app.settings\",\"label\":\"tv:All Settings\"}]");
+    cJSON_Delete(e.apps_arr);
+    e.apps_arr = cJSON_Parse("[{\"id\":\"io.strem.tv\",\"title\":\"tv:Stremio\"}]");
+    cJSON_AddItemToObject(e.cfg, "prefs", cJSON_Parse("{\"iconLook\":\"tinted\"}"));
+    Settings *st = make_settings(&e, NULL);
+    char dir[] = "/tmp/homeplus-st-words-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "t24 mkdtemp");
+
+    SyncSt english = { 0 };
+    settings_state(st, on_st, &english);
+    char *was = cJSON_PrintUnformatted(english.res);
+    int said = 0, marked = 0, other_said = 0;
+    StrBuf left;
+    sb_init(&left);
+    words_of(english.res, &said, &marked, &left);
+    CHECK(marked == 0, "t24 English has none of the marks");
+    sb_clear(&left);
+
+    CHECK(every_text(dir) > 250, "t24 every text of Home+'s");
+    CHECK(lang_use("qps", dir) == 1, "t24 language");
+    SyncSt other = { 0 };
+    settings_state(st, on_st, &other);
+    words_of(other.res, &other_said, &marked, &left);
+    CHECK(left.len == 0, "t24 never looked up: %s", left.data ? left.data : "");
+    CHECK(other_said == said && marked > 100, "t24 %d words as in English's %d, %d of them Home+'s", other_said, said, marked);
+
+    lang_clear();
+    SyncSt again = { 0 };
+    settings_state(st, on_st, &again);
+    char *back = cJSON_PrintUnformatted(again.res);
+    CHECK_STR(back, was, "t24 English again, to the byte");
+    free(back);
+    free(was);
+    sb_free(&left);
+    cJSON_Delete(english.res);
+    cJSON_Delete(other.res);
+    cJSON_Delete(again.res);
+    settings_free(st);
+    env_free(&e);
+    rm_rf(dir);
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-settings-test-XXXXXX";
@@ -1143,6 +1321,7 @@ int main(void)
     test_21_updates_rows_in_about();
     test_22_wallpaper_and_apps_without_artwork();
     test_23_why_a_change_failed();
+    test_24_in_a_language();
 
     rm_rf(logdir);
     if (failures) {

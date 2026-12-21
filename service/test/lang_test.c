@@ -1,4 +1,4 @@
-/* Unit tests for service/src/lang.c: the cases of test/lang.test.js, and placeholders.json */
+/* Unit tests for service/src/lang.c: the languages' files, the texts, the TV's language, and placeholders.json */
 #include "lang.h"
 #include "util.h"
 
@@ -68,6 +68,15 @@ static void test_use_tr_problem(void)
     SAME(tn("Picture Mode"), "Picture Mode", "tn");
     const char *one[] = { "Home Button" };
     CHECK(lang_words_json(one, 1) == NULL, "words NULL in English");
+    char *en = lang_fmt_dup(tr("%s  ·  %d min left"), "Dune", 42);
+    SAME(en, "Dune  ·  42 min left", "placeholders filled in English");
+    free(en);
+    en = lang_fmt_dup(tr("%d%% of %s"), 50, "it");
+    SAME(en, "50% of it", "a percent sign of its own");
+    free(en);
+    SAME(tr("100% yours"), "100% yours", "a text with nothing to fill");
+    CHECK(tr(NULL) == NULL, "no text");
+    SAME(tr("toString"), "toString", "a text named as something every JS object has");
 
     char big[2005];
     memset(big, 'a', 2001);
@@ -83,6 +92,7 @@ static void test_use_tr_problem(void)
              "\"Clock\":7,"
              "\"\":\"nothing\","
              "\"About\":\"%s\","
+             "\"constructor\":\"Konstruktor\","
              "\"Off\":\"Aus\"}}",
              big);
     write_f(dir, "de.json", de);
@@ -95,6 +105,16 @@ static void test_use_tr_problem(void)
     SAME(tr("Clock"), "Clock", "number skipped");
     SAME(tr("About"), "About", "over 2000B skipped");
     SAME(tr("On"), "On", "missing key");
+    SAME(tr("constructor"), "Konstruktor", "a key like any other");
+    SAME(tr("hasOwnProperty"), "hasOwnProperty", "and one the file lacks");
+    SAME(tr(""), "", "the empty key is skipped");
+    char read_path[512];
+    snprintf(read_path, sizeof read_path, "%s/de.json", dir);
+    LangInfo read;
+    CHECK(lang_read_meta(read_path, &read) == 0, "de read");
+    SAME(read.tag, "de", "its tag");
+    SAME(read.name, "Deutsch", "its name");
+    SAME(read.status, "draft", "its status");
 
     char *fmt = lang_fmt_dup(tr("%s  ·  %d min left"), "Dune", 42);
     SAME(fmt, "noch 42 Min.  ·  Dune", "numbered printf format");
@@ -139,6 +159,9 @@ static void test_use_tr_problem(void)
     problem_free(p3);
     problem_free(pr);
     problem_free(pr2);
+    CHECK(lang_shown(NULL) == NULL, "no problem, nothing shown");
+    CHECK(lang_use("de", dir) == 1 && lang_use(NULL, dir) == 1, "no language named");
+    SAME(lang_tag(), "en", "is English");
 
     /* words_json */
     CHECK(lang_use("de", dir) == 1, "re-enable de");
@@ -160,12 +183,24 @@ static void test_use_tr_problem(void)
     memcpy(huge, "{\"strings\":{\"On\":\"Aan\"}}", 24);
     write_f(dir, "nl.json", huge);
     free(huge);
+    char sub[512];
+    snprintf(sub, sizeof sub, "%s/inner", dir);
+    CHECK(mkdir_p(sub, 0755) == 0, "mkdir inner");
+    write_f(sub, "pl.json", "{\"strings\":{\"On\":\"Wł.\"}}");
+    const char *unreadable[] = { "nl", "it" };
+    for (size_t i = 0; i < 2; i++) {
+        LangInfo info;
+        snprintf(read_path, sizeof read_path, "%s/%s.json", dir, unreadable[i]);
+        CHECK(lang_read_meta(read_path, &info) != 0, "%s can't be read", unreadable[i]);
+    }
 
-    const char *bad_tags[] = { "fr", "it", "es", "ca", "nl", "hu", "../de", "de.json", "d", "a-very-long-tag-nobody", "de-" };
+    const char *bad_tags[] = { "fr", "it", "es", "ca", "nl", "hu", "inner/pl", "../de", "de.json", "d",
+                               "a-very-long-tag-nobody", "a-very-long-tag-nobody-uses", "de-" };
     for (size_t i = 0; i < sizeof bad_tags / sizeof bad_tags[0]; i++) {
         lang_use("de", dir);
         CHECK(lang_use(bad_tags[i], dir) == 0, "refused tag %s", bad_tags[i]);
         SAME(lang_tag(), "en", "reset to en after bad tag");
+        SAME(tr("Home Button"), "Home Button", "English after it");
     }
 
     rm_rf(dir);
@@ -193,6 +228,10 @@ static void test_choose_and_offer(void)
     SAME(lang_choose("auto", "zh-Hans-TW", HAS, N), "zh-Hans", "hans before tw");
     SAME(lang_choose("auto", "zh", HAS, N), "zh-Hans", "zh -> zh-Hans");
     SAME(lang_choose("auto", "DE_de", HAS, N), "de", "underscore case");
+    SAME(lang_choose("auto", "de", HAS, N), "de", "de alone");
+    SAME(lang_choose("auto", "pt-BR", HAS, N), "pt-BR", "its own region");
+    SAME(lang_choose("auto", "en-US", HAS, N), "en", "English");
+    SAME(lang_choose("de", "nb-NO", HAS, N), "de", "picked, whatever the TV says");
     SAME(lang_choose("auto", "nb-NO", HAS, N), "en", "unknown -> en");
     SAME(lang_choose("auto", "it-IT", HAS, N), "en", "draft never auto");
     SAME(lang_choose("it", "de-DE", HAS, N), "it", "picked draft stays");
@@ -218,6 +257,8 @@ static void test_list_and_texts(void)
     write_f(dir, "zh-Hant.json", "{\"name\":\"\\u7e41\\u9ad4\\u4e2d\\u6587\",\"strings\":{}}");
     write_f(dir, "fr.json", "{ broken");
     write_f(dir, "en.json", "{\"name\":\"Other\",\"strings\":{}}");
+    write_f(dir, "x.json", "{\"name\":\"X\",\"strings\":{}}");
+    write_f(dir, "notes.txt", "not a language");
 
     LangInfo *list = NULL;
     int count = 0;
@@ -230,28 +271,52 @@ static void test_list_and_texts(void)
         SAME(list[2].tag, "de", "sort 2 de");
         SAME(list[3].tag, "en", "sort 3 en");
         SAME(list[4].tag, "zh-Hant", "sort 4 zh-Hant");
+        char got[512] = "";
+        for (int i = 0; i < count; i++) {
+            snprintf(got + strlen(got), sizeof got - strlen(got), "%s%s %s %s", i ? "; " : "", list[i].name,
+                     list[i].status, list[i].tmdb);
+        }
+        SAME(got, "Català draft en-US; Čeština checked cs-CZ; Deutsch draft de-DE; English checked en-US; "
+                  "繁體中文 draft en-US", "by their own names, English's as its own");
+        SAME(lang_choose("auto", "cs-CZ", list, count), "cs", "of these, a checked one");
+        SAME(lang_choose("auto", "en-GB", list, count), "en", "English from the list");
+        SAME(lang_choose("en", "cs-CZ", list, count), "en", "picked");
     }
     free(list);
+    CHECK(lang_use("de", dir) == 1, "use de");
+    SAME(lang_tmdb(), "de-DE", "its TMDB tag");
+    CHECK(lang_use("ca", dir) == 1, "use ca");
+    SAME(lang_tmdb(), "en-US", "a tag that's none: English");
+    CHECK(lang_use("de", dir) == 1 && lang_use("en", dir) == 1, "use en");
+    SAME(lang_tmdb(), "en-US", "English");
+    lang_clear();
 
-    /* JS and QML sources read as test/lang.test.js reads them */
+    /* JS and QML sources: the texts they ask for, and none from comments, strings or regular expressions */
     const char *src =
         "const a = tr('Home Button');\n"
         "row(tr(\"Clock\"), tr(on ? 'On' : \"Off\"), tr(e.title));\n"
+        "toast(tr('“%s” is in %s’s Continue Watching', name, 'Stremio'));\n"
         "const b = { title: tn('Picture Mode'), text: view.tr(\"Can\\'t do that\\nyet \\u00b7 sorry\") };\n"
         "const c = tr('One text ' +\n  \"over two lines\");\n"
         "const d = str('not a text') + tr(names['key']);\n"
         "// tr('Commented')\n"
-        "/* tr(\"Block\") */ const e = s.replace(/https?:\\/\\//, '') + tr('After regex');\n";
+        "/* tr(\"Block\") */ const e = s.replace(/https?:\\/\\//, '') + tr('After regex');\n"
+        "const d = str('not a text') + filter('nor this') + tr(names['key']);\n"
+        "function tr(english) { return english; }\n"
+        "tr('Home Button');\n";
     const char *funcs[] = { "tr", "tn" };
     char **texts = NULL;
     int ntexts = 0;
     CHECK(lang_texts_in(src, funcs, 2, &texts, &ntexts) == 0, "texts_in");
     const char *want[] = {
-        "Home Button", "Clock", "On", "Off", "Picture Mode",
+        "Home Button", "Clock", "On", "Off", "“%s” is in %s’s Continue Watching", "Picture Mode",
         "Can't do that\nyet \xC2\xB7 sorry", "One text over two lines", "After regex"
     };
-    CHECK(ntexts == 8, "ntexts=%d (want 8)", ntexts);
-    for (int i = 0; i < ntexts && i < 8; i++) SAME(texts[i], want[i], "textsIn item");
+    CHECK(ntexts == 9, "ntexts=%d (want 9)", ntexts);
+    for (int i = 0; i < ntexts && i < 9; i++) SAME(texts[i], want[i], "textsIn item");
+    lang_free_texts(texts, ntexts);
+    CHECK(lang_texts_in(src, funcs + 1, 1, &texts, &ntexts) == 0 && ntexts == 1, "tn alone: %d", ntexts);
+    if (ntexts == 1) SAME(texts[0], "Picture Mode", "tn's own");
     lang_free_texts(texts, ntexts);
 
     /* QML texts on real native/qml */
@@ -259,6 +324,9 @@ static void test_list_and_texts(void)
     int qrc = -1;
     for (int i = 0; i < 2 && qrc < 0; i++) qrc = lang_qml_texts(qmldirs[i], &texts, &ntexts);
     CHECK(qrc == 0 && ntexts > 20, "real native/qml texts count=%d", ntexts);
+    for (int i = 0; i < ntexts; i++) {
+        for (int j = i + 1; j < ntexts; j++) CHECK(strcmp(texts[i], texts[j]), "each once: %s", texts[i]);
+    }
     lang_free_texts(texts, ntexts);
 
     lang_reset_list_cache();
@@ -348,7 +416,7 @@ static void test_list_follows_the_files(void)
     rm_rf(dir);
 }
 
-/* the shipped languages, in the order the JS lists them by their own names */
+/* the shipped languages, in the order they're listed: by their own names */
 static void test_shipped_order(void)
 {
     const char *dirs[] = { "../native/assets/locales", "native/assets/locales" };
@@ -415,6 +483,7 @@ static void test_texts_a_source_asks_for(void)
     lang_free_texts(texts, n);
 
     CHECK(lang_texts_in("tr(\"Open\") /* tr(\"never closed\")", funcs, 1, &texts, &n) == 0 && n == 1, "unclosed comment");
+    if (n == 1) SAME(texts[0], "Open", "the one before it");
     lang_free_texts(texts, n);
     CHECK(lang_texts_in("tr(\"\\ud83d\\ude00 ok\")", funcs, 1, &texts, &n) == 0 && n == 1, "surrogates");
     if (n == 1) SAME(texts[0], "\xF0\x9F\x98\x80 ok", "one character");

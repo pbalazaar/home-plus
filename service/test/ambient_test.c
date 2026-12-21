@@ -1,4 +1,4 @@
-/* Unit tests for service/src/ambient.c — all 10 cases from test/ambient.test.js. */
+/* Unit tests for service/src/ambient.c: HyperHDR's LEDs, PicCap's capture, and its pause for Blur Over Video. */
 #include "ambient.h"
 #include "http_client.h"
 #include "http_server.h"

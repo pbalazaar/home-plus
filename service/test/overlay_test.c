@@ -1,5 +1,5 @@
 /* Unit tests for service/src/overlay.c:
- * - All 5 launch-event race cases from test/overlay-lifecycle.test.js
+ * - 5 lifecycle cases: the panel's events before the launch resolves, and when frames are synced
  * - 7 key state-machine cases covering qml-<mtime36> symlink & QML words,
  *   opened-timeout fallback, 96x54 PNG capture + Rec.601 dark filter + frame
  *   long-poll waiters + dedupe, capture timeout serialization, Blur Over Video
@@ -467,7 +467,7 @@ static EvRes send_event_sync(Overlay *ov, const char *json_str)
     return r;
 }
 
-/* ------------------------------------------------------------------ 5 lifecycle tests (overlay-lifecycle.test.js) */
+/* ------------------------------------------------------------------ 5 lifecycle tests */
 
 static void test_01_early_opened_before_launch_resolves(Loop *loop)
 {

@@ -1,4 +1,4 @@
-/* Unit tests for qr.{c,h} (port of test/keys-page.test.js QR checks + version/PNG checks). */
+/* Unit tests for qr.{c,h}: the keys page's link, several versions, and the PNG. */
 #include "qr.h"
 
 #include <stdio.h>
@@ -78,9 +78,48 @@ static void verify_qr_png(const uint8_t *png, size_t len, const QrGrid *grid, in
     free(idat);
 }
 
+/* FNV-1a over a code's modules, row by row */
+static uint32_t modules_hash(const QrGrid *g)
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < g->size * g->size; i++) h = (h ^ (g->modules[i] ? 1u : 0u)) * 16777619u;
+    return h;
+}
+
+/* A code of each version, module for module: the data, the error correction and the mask chosen are all in the hash.
+ * `repeat` letters of `fill`, or `text` as it is. */
+static void test_every_module(void)
+{
+    static const struct { const char *text; char fill; int repeat, size; uint32_t hash; } codes[] = {
+        { "hi", 0, 0, 21, 0x0eebef6fu },
+        { NULL, 'b', 20, 25, 0x891be091u },
+        { "https://github.com/pbalazaar/home-plus", 0, 0, 29, 0x841ecc5cu },
+        { "http://192.168.1.23:40000/0123456789abcdef0123456789abcdef", 0, 0, 33, 0x8de1eec2u },
+        { NULL, 'b', 70, 37, 0xf33f00b1u },
+        { "https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml&version=1.2.3", 0, 0, 41,
+          0x1c790668u },
+        { NULL, 'b', 100, 41, 0x279601e4u },
+        { NULL, 'a', 122, 45, 0x2ef033dcu },
+        { NULL, 'a', 124, 49, 0x1d3d9b08u },
+        { NULL, 'b', 170, 53, 0xe80b9a97u },
+        { NULL, 'x', 213, 57, 0x71ace1a3u },
+    };
+    for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) {
+        char text[214];
+        if (codes[i].text) snprintf(text, sizeof text, "%s", codes[i].text);
+        else {
+            memset(text, codes[i].fill, (size_t)codes[i].repeat);
+            text[codes[i].repeat] = '\0';
+        }
+        QrGrid g;
+        CHECK(qr_encode_str(text, &g) == 0 && g.size == codes[i].size, "the version");
+        CHECK(modules_hash(&g) == codes[i].hash, text);
+    }
+}
+
 int main(void)
 {
-    /* Keys link (version 4: 33x33, test/keys-page.test.js:56-65) */
+    /* Keys link (version 4: 33x33) */
     const char *link = "http://192.168.1.23:40000/0123456789abcdef0123456789abcdef";
     QrGrid g;
     CHECK(qr_encode_str(link, &g) == 0, "encode keys link");
@@ -131,6 +170,7 @@ int main(void)
 
     /* Empty string succeeds (version 1) */
     CHECK(qr_encode("", 0, &g) == 0 && g.size == 21, "empty string encodes as version 1");
+    test_every_module();
 
     if (failures) {
         fprintf(stderr, "qr_test: %d failures\n", failures);

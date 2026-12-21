@@ -1,4 +1,4 @@
-/* service/src/youtube.c: the unit cases of test/youtube.test.js, and what JavaScript did by itself */
+/* service/src/youtube.c: sign-in and the subscriptions' videos, and what JavaScript did by itself */
 #include "youtube.h"
 #include "http_client.h"
 #include "http_server.h"
@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static int failures;
 
@@ -478,6 +479,74 @@ static void env_log(const char *line, void *ctx)
     if (e->nlogs < 64) snprintf(e->logs[e->nlogs++], 256, "%s", line);
 }
 
+/* The config, whole: these keys and no others */
+static int cfg_is(const YtEnv *e, const char *want)
+{
+    cJSON *w = cJSON_Parse(want);
+    int same = cJSON_Compare(e->cfg, w, 1);
+    cJSON_Delete(w);
+    return same;
+}
+
+#define CLIENT_ONLY "{\"youtubeClientId\":\"" YT_CLIENT "\",\"youtubeClientSecret\":\"GOCSPX-secret\"}"
+
+/* A form (a body or a query) with these fields, and no others */
+static int form_is(const char *form, const char *const (*want)[2], size_t n)
+{
+    size_t fields = *form ? 1 : 0;
+    for (const char *p = form; (p = strchr(p, '&')); p++) fields++;
+    int same = fields == n;
+    for (size_t i = 0; i < n && same; i++) {
+        char *v = form_get(form, want[i][0]);
+        same = v && !strcmp(v, want[i][1]);
+        free(v);
+    }
+    return same;
+}
+
+static int form_has(const char *form, const char *name, const char *want)
+{
+    char *v = form_get(form, name);
+    int same = want ? v && !strcmp(v, want) : !v;
+    free(v);
+    return same;
+}
+
+static int by_string(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* The playlists asked for since a hit, sorted and joined */
+static void lists_since(const MockGoogle *w, size_t start, char *out, size_t size)
+{
+    char *ids[256];
+    size_t n = 0;
+    for (size_t i = start; i < w->nhits && n < 256; i++) {
+        if (strcmp(w->hits[i].path, "/youtube/v3/playlistItems") == 0) ids[n++] = form_get(w->hits[i].query, "playlistId");
+    }
+    qsort(ids, n, sizeof ids[0], by_string);
+    out[0] = '\0';
+    for (size_t i = 0; i < n; i++) {
+        size_t len = strlen(out);
+        snprintf(out + len, size - len, "%s%s", i ? "," : "", ids[i] ? ids[i] : "");
+        free(ids[i]);
+    }
+}
+
+/* A shelf's ids, in order, joined */
+static const char *ids_of(const cJSON *shelf)
+{
+    static char out[1024];
+    const cJSON *it;
+    out[0] = '\0';
+    cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(shelf, "items")) {
+        size_t len = strlen(out);
+        snprintf(out + len, sizeof out - len, "%s%s", len ? "," : "", jstr(it, "id"));
+    }
+    return out;
+}
+
 static int has_log(const YtEnv *e, const char *exact)
 {
     for (size_t i = 0; i < e->nlogs; i++) {
@@ -583,6 +652,8 @@ int main(void)
         cJSON *pend = cJSON_GetObjectItemCaseSensitive(st, "pending");
         SAME(jstr(pend, "code"), "WXYZ-ABCD", "user_code");
         SAME(jstr(pend, "url"), "google.com/device", "stripped url");
+        CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")) && !*jstr(st, "error"),
+              "not connected yet, and nothing wrong");
         cJSON_Delete(st);
 
         int64_t end = monotonic_ms() + 3000;
@@ -600,6 +671,20 @@ int main(void)
 
         CHECK(count_since(&w, start, "/device/code") == 1, "1 device/code");
         CHECK(count_since(&w, start, "/token") == 3, "3 token polls");
+        static const char *const code_form[][2] = { { "client_id", YT_CLIENT }, { "scope", YT_SCOPE } };
+        static const char *const poll_form[][2] = {
+            { "client_id", YT_CLIENT }, { "client_secret", "GOCSPX-secret" }, { "device_code", "device-1" },
+            { "grant_type", "urn:ietf:params:oauth:grant-type:device_code" } };
+        for (size_t i = start; i < w.nhits; i++) {
+            if (strcmp(w.hits[i].path, "/device/code") == 0) {
+                CHECK(form_is(w.hits[i].body, code_form, 2), "asks only to read: %s", w.hits[i].body);
+            } else if (strcmp(w.hits[i].path, "/token") == 0) {
+                CHECK(form_is(w.hits[i].body, poll_form, 4), "the poll: %s", w.hits[i].body);
+            }
+        }
+        double expires = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(e.cfg, "youtubeExpires"));
+        double late = expires - (double)(clock_now_ms() + 3599 * 1000);
+        CHECK(late > -5000 && late < 5000, "expires in 3599 s (%.0f ms off)", late);
         SAME(jstr(e.cfg, "youtubeAccess"), "access-1", "access saved");
         SAME(jstr(e.cfg, "youtubeRefresh"), "refresh-1", "refresh saved");
 
@@ -678,6 +763,7 @@ int main(void)
             CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")), "case %d not connected", i);
             CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")), "case %d pending null", i);
             SAME(jstr(st, "error"), cases[i].want_err, "refusal error message");
+            CHECK(!cJSON_GetObjectItemCaseSensitive(e.cfg, "youtubeAccess"), "case %d no token", i);
             cJSON_Delete(st);
             youtube_free(yt);
             cJSON_Delete(e.cfg);
@@ -692,6 +778,9 @@ int main(void)
         size_t start = w.nhits;
         cJSON *st = start_device_sync(loop, yt);
         SAME(jstr(st, "error"), "YouTube isn\xE2\x80\x99t set up: add its client on the keys page first", "unconfigured error");
+        CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "configured")) &&
+              cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")) &&
+              cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")), "nothing under way");
         cJSON_Delete(st);
         CHECK(featured_sync(loop, yt, YT_APP_ID) == NULL, "featured NULL");
         CHECK(w.nhits == start, "no requests without client");
@@ -783,6 +872,36 @@ int main(void)
         CHECK(count_since(&w, start, "/youtube/v3/subscriptions") == 3, "3 sub pages");
         CHECK(count_since(&w, start, "/youtube/v3/playlistItems") == 4, "UULF a, UULF b, UU b, UULF c");
         CHECK(count_since(&w, start, "/youtube/v3/videos") == 1, "1 videos batch");
+        cJSON *whole = cJSON_Parse("{\"id\":\"yt:aaaaaaaaaa1\",\"name\":\"How Stars Die\",\"type\":\"\","
+            "\"genre\":\"Channel A\",\"year\":0,\"rating\":0,\"overview\":\"Every star ends. Here is how.\","
+            "\"note\":\"13 min  \xC2\xB7  3 hours ago\","
+            "\"background\":\"https://i.ytimg.com/vi/aaaaaaaaaa1/maxresdefault.jpg\",\"logo\":\"\"}");
+        CHECK(cJSON_Compare(it1, whole, 1), "a title, with these fields and no others");
+        cJSON_Delete(whole);
+        char asked_lists[1024], pages[64] = "";
+        lists_since(&w, start, asked_lists, sizeof asked_lists);
+        SAME(asked_lists, "UULFaaaaaaaaaaaaaaaaaaaaaa,UULFbbbbbbbbbbbbbbbbbbbbbb,UULFcccccccccccccccccccccc,"
+             "UUbbbbbbbbbbbbbbbbbbbbbb", "the lists asked for");
+        for (size_t i = start; i < w.nhits; i++) {
+            const Hit *h = &w.hits[i];
+            SAME(h->auth, "Bearer access-1", "every request with the token");
+            if (strcmp(h->path, "/youtube/v3/subscriptions") == 0) {
+                char *token = form_get(h->query, "pageToken");
+                snprintf(pages + strlen(pages), sizeof pages - strlen(pages), "[%s]", token ? token : "none");
+                free(token);
+                CHECK(form_has(h->query, "part", "snippet") && form_has(h->query, "mine", "true") &&
+                      form_has(h->query, "maxResults", "50"), "the subscriptions' query: %s", h->query);
+            } else if (strcmp(h->path, "/youtube/v3/playlistItems") == 0) {
+                CHECK(form_has(h->query, "part", "contentDetails") && form_has(h->query, "maxResults", "3"),
+                      "a list's query: %s", h->query);
+            } else if (strcmp(h->path, "/youtube/v3/videos") == 0) {
+                CHECK(form_has(h->query, "part", "snippet,contentDetails") &&
+                      form_has(h->query, "id", "cccccccccc1,bbbbbbbbbb1,bbbbbbbbbb2,bbbbbbbbbb3,aaaaaaaaaa1,"
+                               "cccccccccc2,cccccccccc3,aaaaaaaaaa2,aaaaaaaaaa3"),
+                      "the videos' query, newest first: %s", h->query);
+            }
+        }
+        SAME(pages, "[none][2][4]", "the pages of subscriptions");
         CHECK(featured_sync(loop, yt, "netflix") == NULL, "only YouTube app");
         cJSON_Delete(shelf);
         youtube_free(yt);
@@ -816,6 +935,20 @@ int main(void)
         CHECK(cJSON_GetArraySize(items) == 15, "capped at 15 videos");
         SAME(jstr(cJSON_GetArrayItem(items, 0), "id"), "yt:v0000000000", "newest first");
         SAME(jstr(cJSON_GetArrayItem(items, 14), "id"), "yt:v0000000014", "15th video");
+        char fifteen[512] = "";
+        for (int i = 0; i < 15; i++) {
+            snprintf(fifteen + strlen(fifteen), sizeof fifteen - strlen(fifteen), "%syt:v%010d", i ? "," : "", i);
+        }
+        SAME(ids_of(shelf), fifteen, "the 15 newest, in order");
+        for (size_t i = start; i < w.nhits; i++) {
+            if (strcmp(w.hits[i].path, "/youtube/v3/videos") != 0) continue;
+            char *asked = form_get(w.hits[i].query, "id");
+            size_t n = asked && *asked ? 1 : 0;
+            for (const char *c = asked; c && (c = strchr(c, ',')); c++) n++;
+            CHECK(n == 50, "the 50 newest asked about (%zu)", n);
+            free(asked);
+            break;
+        }
         cJSON_Delete(shelf);
         CHECK(count_since(&w, start, "/youtube/v3/subscriptions") == 4, "4 sub pages for 200 cap");
         CHECK(count_since(&w, start, "/youtube/v3/playlistItems") == 200, "200 channels fetched");
@@ -852,6 +985,9 @@ int main(void)
         CHECK(cJSON_GetArraySize(items) == 1, "only readable channel");
         SAME(jstr(cJSON_GetArrayItem(items, 0), "id"), "yt:aaaaaaaaaa1", "Channel A kept");
         CHECK(count_since(&w, start, "/youtube/v3/playlistItems") == 3, "UULF a, UULF b, UU b");
+        char asked_lists[256];
+        lists_since(&w, start, asked_lists, sizeof asked_lists);
+        SAME(asked_lists, "UULFaaaaaaaaaaaaaaaaaaaaaa,UULFbbbbbbbbbbbbbbbbbbbbbb,UUbbbbbbbbbbbbbbbbbbbbbb", "those three");
         cJSON_Delete(shelf);
         youtube_free(yt);
         cJSON_Delete(e.cfg);
@@ -928,7 +1064,9 @@ int main(void)
         size_t first = count_yt_since(&w, start);
 
         g_clock_offset_ms = 29 * MIN_MS;
-        cJSON_Delete(featured_sync(loop, yt, YT_APP_ID));
+        s = featured_sync(loop, yt, YT_APP_ID);
+        SAME(ids_of(s), "yt:aaaaaaaaaa1", "the same list at 29m");
+        cJSON_Delete(s);
         pump_ms(loop, 150);
         CHECK(count_yt_since(&w, start) == first, "under 30m kept");
 
@@ -941,12 +1079,14 @@ int main(void)
         g_clock_offset_ms = 31 * MIN_MS;
         s = featured_sync(loop, yt, YT_APP_ID);
         CHECK(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s, "items")) == 1, "old list served while refreshing");
+        SAME(ids_of(s), "yt:aaaaaaaaaa1", "the old one");
         cJSON_Delete(s);
         int64_t end = monotonic_ms() + 3000;
         while (e.nemitted < 2 && monotonic_ms() < end) loop_step(loop, 15);
         CHECK(e.nemitted == 2, "new list announced");
         s = featured_sync(loop, yt, YT_APP_ID);
         CHECK(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s, "items")) == 2, "new list now served");
+        SAME(ids_of(s), "yt:aaaaaaaaaa0,yt:aaaaaaaaaa1", "the new one, newest first");
         cJSON_Delete(s);
         CHECK(count_since(&w, start, "/youtube/v3/subscriptions") == 1, "subs kept for 6h");
 
@@ -954,6 +1094,7 @@ int main(void)
         g_clock_offset_ms = 62 * MIN_MS;
         s = featured_sync(loop, yt, YT_APP_ID);
         CHECK(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s, "items")) == 2, "old list kept on refusal");
+        SAME(ids_of(s), "yt:aaaaaaaaaa0,yt:aaaaaaaaaa1", "the last one");
         cJSON_Delete(s);
         end = monotonic_ms() + 3000;
         while (!has_log(&e, "youtube: list not updated: YouTube playlistItems: 403 quotaExceeded") &&
@@ -962,7 +1103,9 @@ int main(void)
         size_t refused = count_yt_since(&w, start);
 
         g_clock_offset_ms = 70 * MIN_MS;
-        cJSON_Delete(featured_sync(loop, yt, YT_APP_ID));
+        s = featured_sync(loop, yt, YT_APP_ID);
+        SAME(ids_of(s), "yt:aaaaaaaaaa0,yt:aaaaaaaaaa1", "still the last one");
+        cJSON_Delete(s);
         pump_ms(loop, 150);
         CHECK(count_yt_since(&w, start) == refused, "no retry within 10m of refusal");
 
@@ -974,6 +1117,8 @@ int main(void)
         CHECK(count_yt_since(&w, start) > refused, "retried after 10m");
         pump_ms(loop, 150);
         CHECK(e.nemitted == 2, "unchanged list does not re-emit");
+        SAME(e.emitted[0], "featured", "the first announcement");
+        SAME(e.emitted[1], "featured", "the second");
 
         util_set_clock_fn(NULL);
         g_clock_offset_ms = 0;
@@ -1005,6 +1150,14 @@ int main(void)
         CHECK(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(shelf, "items")) == 6, "all 6 videos fetched");
         cJSON_Delete(shelf);
         CHECK(count_since(&w, start, "/token") == 2, "exactly 2 renewals (expired + 401 burst)");
+        static const char *const renewal[][2] = {
+            { "client_id", YT_CLIENT }, { "client_secret", "GOCSPX-secret" }, { "refresh_token", "refresh-1" },
+            { "grant_type", "refresh_token" } };
+        for (size_t i = start; i < w.nhits; i++) {
+            if (strcmp(w.hits[i].path, "/token") == 0) {
+                CHECK(form_is(w.hits[i].body, renewal, 4), "a renewal: %s", w.hits[i].body);
+            }
+        }
         SAME(jstr(e.cfg, "youtubeAccess"), "access-3", "access-3 saved");
         SAME(jstr(e.cfg, "youtubeRefresh"), "refresh-1", "refresh token preserved");
 
@@ -1034,12 +1187,14 @@ int main(void)
         cJSON *st = youtube_status(yt);
         CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "configured")), "client kept");
         CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")), "disconnected");
+        CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")), "no code on show");
         SAME(jstr(st, "error"),
              "Google ended the YouTube sign-in. Sign in again in Settings \xE2\x86\x92 Accounts", "revoked msg");
         cJSON_Delete(st);
         CHECK(cJSON_GetObjectItemCaseSensitive(e.cfg, "youtubeAccess") == NULL, "access deleted");
         CHECK(cJSON_GetObjectItemCaseSensitive(e.cfg, "youtubeRefresh") == NULL, "refresh deleted");
         SAME(jstr(e.cfg, "youtubeClientId"), YT_CLIENT, "client id kept");
+        CHECK(cfg_is(&e, CLIENT_ONLY), "only the client is left");
         CHECK(e.nemitted == 1 && strcmp(e.emitted[0], "featured") == 0, "featured emitted");
         youtube_free(yt);
         cJSON_Delete(e.cfg);
@@ -1072,6 +1227,7 @@ int main(void)
         cJSON *st = youtube_disconnect(yt);
         CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "configured")), "configured");
         CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")), "disconnected");
+        CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")), "no code on show");
         SAME(jstr(st, "error"), "", "error cleared");
         cJSON_Delete(st);
 
@@ -1084,7 +1240,10 @@ int main(void)
         SAME(btok, "refresh-1", "token in POST body");
         CHECK(qtok == NULL, "token not in URL query");
         free(btok); free(qtok);
-        CHECK(e.nemitted == 1, "featured emitted");
+        static const char *const revoked[][2] = { { "token", "refresh-1" } };
+        CHECK(form_is(rh->body, revoked, 1), "nothing else sent with it: %s", rh->body);
+        CHECK(cfg_is(&e, CLIENT_ONLY), "only the client is left");
+        CHECK(e.nemitted == 1 && strcmp(e.emitted[0], "featured") == 0, "featured emitted");
         CHECK(featured_sync(loop, yt, YT_APP_ID) == NULL, "featured NULL after disconnect");
         cJSON_Delete(youtube_disconnect(yt));
         CHECK(e.nemitted == 1, "second disconnect doesn't re-emit");
@@ -1111,6 +1270,8 @@ int main(void)
         cJSON *st = youtube_setup(yt, " " YT_CLIENT, "GOCSPX-new ", &err);
         CHECK(st != NULL && err == NULL, "same client updated");
         CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "connected")), "same client stays connected");
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "configured")) &&
+              cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")) && !*jstr(st, "error"), "and nothing else");
         cJSON_Delete(st);
         SAME(jstr(e.cfg, "youtubeClientSecret"), "GOCSPX-new", "secret trimmed");
         SAME(jstr(e.cfg, "youtubeRefresh"), "refresh-1", "refresh kept");
@@ -1119,8 +1280,12 @@ int main(void)
         st = youtube_setup(yt, "456-def.apps.googleusercontent.com", "GOCSPX-other", &err);
         CHECK(st != NULL && err == NULL, "new client saved");
         CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")), "new client forgets sign-in");
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "configured")) &&
+              cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")) && !*jstr(st, "error"), "and nothing else");
         cJSON_Delete(st);
         CHECK(cJSON_GetObjectItemCaseSensitive(e.cfg, "youtubeAccess") == NULL, "old access removed");
+        CHECK(cfg_is(&e, "{\"youtubeClientId\":\"456-def.apps.googleusercontent.com\","
+                         "\"youtubeClientSecret\":\"GOCSPX-other\"}"), "the new client, and nothing of the old");
         CHECK(e.nemitted == 1 && strcmp(e.emitted[0], "featured") == 0, "featured emitted");
         youtube_free(yt);
         cJSON_Delete(e.cfg);
@@ -1170,7 +1335,13 @@ int main(void)
             CHECK(cJSON_GetObjectItemCaseSensitive(e.cfg, "youtubeAccess") == NULL, "sub %d: no token kept", sub);
             cJSON *st = youtube_status(yt);
             CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")), "sub %d: not connected", sub);
+            CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "configured")) &&
+                  cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")), "sub %d: the client kept", sub);
             CHECK(strcmp(jstr(st, "error"), "") == 0, "sub %d: no error shown, got '%s'", sub, jstr(st, "error"));
+            CHECK(cfg_is(&e, sub < 2 ? CLIENT_ONLY
+                             : "{\"youtubeClientId\":\"456-def.apps.googleusercontent.com\","
+                               "\"youtubeClientSecret\":\"GOCSPX-other\"}"),
+                  "sub %d: nothing of the old sign-in comes back", sub);
             cJSON_Delete(st);
             CHECK(e.nemitted == 1, "sub %d: emitted once", sub);
             CHECK(count_since(&w, start, "/youtube/v3/subscriptions") == 0, "sub %d: no subs fetched", sub);
@@ -1229,8 +1400,7 @@ int main(void)
             CHECK(e.nemitted == 2, "hp %d: new sign-in list emitted", hp);
             cJSON *s2 = featured_sync(loop, yt, YT_APP_ID);
             CHECK(s2 != NULL, "hp %d: new shelf returned", hp);
-            SAME(jstr(cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(s2, "items"), 0), "id"),
-                 "yt:videoB00000", "new account subscriptions");
+            SAME(ids_of(s2), "yt:videoB00000", "new account subscriptions");
             cJSON_Delete(s2);
             youtube_free(yt);
             cJSON_Delete(e.cfg);
@@ -1265,6 +1435,22 @@ int main(void)
         s = yt_age(30 * 24 * HOUR_MS); SAME(s, "4 weeks ago", "4w"); free(s);
         s = yt_age(45 * 24 * HOUR_MS); SAME(s, "1 month ago", "1mo"); free(s);
         s = yt_age(400 * 24 * HOUR_MS); SAME(s, "1 year ago", "1y"); free(s);
+
+        /* in the language in use, and in English again after */
+        char ldir[] = "/tmp/homeplus-yt-words-XXXXXX", zz[128];
+        CHECK(mkdtemp(ldir) != NULL, "mkdtemp");
+        snprintf(zz, sizeof zz, "%s/zz.json", ldir);
+        const char *marked = "{\"name\":\"Z\",\"strings\":{\"%d hr %d min\":\"‹%d hr %d min›\","
+                             "\"%d hours ago\":\"‹%d hours ago›\",\"%d minute ago\":\"‹%d minute ago›\","
+                             "\"Just now\":\"‹Just now›\"}}";
+        CHECK(write_file_atomic(zz, marked, strlen(marked), 0600) == 0 && lang_use("zz", ldir) == 1, "a language");
+        s = yt_play_time(3720); SAME(s, "‹1 hr 2 min›", "a length in it"); free(s);
+        s = yt_age(2 * HOUR_MS); SAME(s, "‹2 hours ago›", "an age in it"); free(s);
+        s = yt_age(MIN_MS); SAME(s, "‹1 minute ago›", "one of them"); free(s);
+        s = yt_age(0); SAME(s, "‹Just now›", "now in it"); free(s);
+        lang_clear();
+        s = yt_play_time(3720); SAME(s, "1 hr 2 min", "English again"); free(s);
+        rm_rf(ldir);
 
         s = yt_blurb("Subscribe!\nhttps://x.y/z\nwww.shop.example\n#a #b\n0:00 Intro\n(1:23) Part two\nThe end.");
         SAME(s, "Subscribe! The end.", "blurb filters links/hashtags/chapters"); free(s);

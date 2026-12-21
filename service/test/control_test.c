@@ -1,4 +1,4 @@
-/* Unit tests for service/src/control.c — the cases of test/control.test.js, and values of other types. */
+/* Unit tests for service/src/control.c: its state, controls, layout and inputs, and values of other types. */
 #include "control.h"
 #include "lang.h"
 #include "loop.h"
@@ -405,6 +405,15 @@ static void lamp_run(void *ctx, ControlDoneCb cb, void *cb_ctx)
 
 /* ------------------------------------------------------------------ 20 tests */
 
+/* The same value, whatever the order of its keys */
+static int same_json(const cJSON *got, const char *want)
+{
+    cJSON *w = cJSON_Parse(want);
+    int same = got && w && cJSON_Compare(got, w, 1);
+    cJSON_Delete(w);
+    return same;
+}
+
 static void test_01_panel_state(void)
 {
     FakeTv tv; fake_tv_init(&tv);
@@ -437,6 +446,10 @@ static void test_01_panel_state(void)
     CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(inp, 2), "label")), "HW-Q990F", "t1 inp2 lbl");
     CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(inp, 2), "device")), "PS5", "t1 inp2 dev");
     CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(inp, 2), "plugged")), "t1 inp2 plug");
+    CHECK(same_json(inp, "[{\"appId\":\"com.webos.app.livetv\",\"label\":\"Live TV\",\"device\":\"\",\"plugged\":true},"
+                         "{\"appId\":\"com.webos.app.hdmi1\",\"label\":\"HDMI 1\",\"device\":\"\",\"plugged\":false},"
+                         "{\"appId\":\"com.webos.app.hdmi2\",\"label\":\"HW-Q990F\",\"device\":\"PS5\",\"plugged\":true}]"),
+          "t1 the inputs, with these fields and no others");
 
     cJSON_Delete(s.res);
     control_free(c);
@@ -476,7 +489,7 @@ static void test_03_sound_offers_arc_when_asleep(void)
 
     SyncRes s = sync_state(c);
     const cJSON *outs = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(s.res, "sound"), "outputs");
-    CHECK(cJSON_GetArraySize(outs) == 2, "t3 2 outputs");
+    CHECK(same_json(outs, "[\"tv_speaker\",\"external_arc\"]"), "t3 2 outputs");
     cJSON_Delete(s.res);
 
     s = sync_act(c, "sound", "next", NULL);
@@ -502,8 +515,7 @@ static void test_04_sound_remembers_other_outputs(void)
 
     SyncRes s = sync_state(c);
     const cJSON *outs = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(s.res, "sound"), "outputs");
-    CHECK(cJSON_GetArraySize(outs) == 3, "t4 3 outputs");
-    CHECK_STR(cJSON_GetStringValue(cJSON_GetArrayItem(outs, 2)), "bt_soundbar", "t4 bt_soundbar");
+    CHECK(same_json(outs, "[\"tv_speaker\",\"external_arc\",\"bt_soundbar\"]"), "t4 3 outputs");
     cJSON_Delete(s.res);
 
     const cJSON *saved = cJSON_GetObjectItemCaseSensitive(mem.cfg, "soundOutputs");
@@ -516,8 +528,7 @@ static void test_04_sound_remembers_other_outputs(void)
     c = make_ctrl(&tv, &mem, NULL, 0);
     s = sync_state(c);
     outs = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(s.res, "sound"), "outputs");
-    CHECK(cJSON_GetArraySize(outs) == 3, "t4 after restart 3 outputs");
-    CHECK_STR(cJSON_GetStringValue(cJSON_GetArrayItem(outs, 2)), "bt_soundbar", "t4 after restart bt");
+    CHECK(same_json(outs, "[\"tv_speaker\",\"external_arc\",\"bt_soundbar\"]"), "t4 after restart 3 outputs");
     cJSON_Delete(s.res);
 
     control_free(c);
@@ -532,7 +543,7 @@ static void test_05_sound_steps_and_rejects(void)
     Control *c = make_ctrl(&tv, &mem, NULL, 0);
 
     SyncRes s = sync_act(c, "sound", "next", NULL);
-    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(s.res, "soundOutput")), "external_arc", "t5 res");
+    CHECK(same_json(s.res, "{\"soundOutput\":\"external_arc\"}"), "t5 res: the output, and no more");
     CHECK_STR(tv.soundOutput, "external_arc", "t5 tv");
     cJSON_Delete(s.res);
 
@@ -627,8 +638,7 @@ static void test_09_input_validation(void)
     SyncRes s = sync_act(c, "input", "com.webos.app.hdmi2", NULL);
     CHECK(!s.has_err, "t9 hdmi2 ok");
     CHECK_STR(tv.calls[tv.ncalls - 1].uri, "luna://com.webos.applicationManager/launch", "t9 launch uri");
-    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tv.calls[tv.ncalls - 1].params, "id")),
-              "com.webos.app.hdmi2", "t9 launch id");
+    CHECK(same_json(tv.calls[tv.ncalls - 1].params, "{\"id\":\"com.webos.app.hdmi2\"}"), "t9 launch id, alone");
     cJSON_Delete(s.res);
 
     s = sync_act(c, "input", "com.evil.app", NULL);
@@ -648,15 +658,13 @@ static void test_10_power_and_screen_off(void)
     SyncRes s = sync_act(c, "powerOff", NULL, NULL);
     CHECK(!s.has_err, "t10 powerOff ok");
     CHECK_STR(tv.calls[tv.ncalls - 1].uri, "luna://com.webos.service.tvpower/power/powerOff", "t10 power uri");
-    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tv.calls[tv.ncalls - 1].params, "reason")),
-              "remoteKey", "t10 reason");
+    CHECK(same_json(tv.calls[tv.ncalls - 1].params, "{\"reason\":\"remoteKey\"}"), "t10 reason");
     cJSON_Delete(s.res);
 
     s = sync_act(c, "screenOff", NULL, NULL);
     CHECK(!s.has_err, "t10 screenOff ok");
     CHECK_STR(tv.calls[tv.ncalls - 1].uri, "luna://com.webos.service.tvpower/power/turnOffScreen", "t10 screen uri");
-    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tv.calls[tv.ncalls - 1].params, "standbyMode")),
-              "active", "t10 active");
+    CHECK(same_json(tv.calls[tv.ncalls - 1].params, "{\"standbyMode\":\"active\"}"), "t10 active");
     cJSON_Delete(s.res);
 
     s = sync_act(c, "reboot", NULL, NULL);
@@ -681,6 +689,11 @@ static void test_11_picture_mode(void)
     CHECK(cJSON_GetArraySize(modes) == 5, "t11 5 modes");
     CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(modes, 1), "label")), "Standard", "t11 normal->Standard");
     CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(modes, 3), "label")), "Filmmaker Mode", "t11 filmMaker");
+    CHECK(same_json(pic, "{\"mode\":\"expert1\",\"label\":\"Expert (Bright)\",\"modes\":["
+                         "{\"id\":\"vivid\",\"label\":\"Vivid\"},{\"id\":\"normal\",\"label\":\"Standard\"},"
+                         "{\"id\":\"cinema\",\"label\":\"Cinema\"},{\"id\":\"filmMaker\",\"label\":\"Filmmaker Mode\"},"
+                         "{\"id\":\"expert1\",\"label\":\"Expert (Bright)\"}]}"),
+          "t11 the modes, in LG's order and names");
     cJSON_Delete(s.res);
 
     s = sync_act(c, "pictureMode", "cinema", NULL);
@@ -774,6 +787,8 @@ static void test_14_clean_saved_list(void)
     CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(out, 1), "size")), "small", "t14 1 size");
     CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(out, 2), "id")), "settings", "t14 2 id");
     CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(out, 2), "size")), "small", "t14 2 size");
+    CHECK(same_json(out, "[{\"id\":\"sound\",\"size\":\"wide\"},{\"id\":\"recents\",\"size\":\"small\"},"
+                         "{\"id\":\"settings\",\"size\":\"small\"}]"), "t14 ids and sizes, no more");
     cJSON_Delete(in);
     cJSON_Delete(out);
 
@@ -829,7 +844,8 @@ static void test_15_layout_save_read_reset(void)
 
     const cJSON *saved = cJSON_GetObjectItemCaseSensitive(mem.cfg, "controlCenter");
     CHECK(cJSON_GetArraySize(saved) == 3, "t15 saved 3");
-    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(saved, 2), "id")), "settings", "t15 pinned settings");
+    CHECK(same_json(saved, "[{\"id\":\"soundMode\",\"size\":\"small\"},{\"id\":\"power\",\"size\":\"small\"},"
+                           "{\"id\":\"settings\",\"size\":\"small\"}]"), "t15 saved, with Settings pinned");
 
     s = sync_state(c);
     const cJSON *ctrls = cJSON_GetObjectItemCaseSensitive(s.res, "controls");
@@ -945,6 +961,7 @@ static void test_18_on_tristate_glyphs(void)
     CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(find_by_id(ctrls, "brightness"), "on")), "t18 brightness null");
     CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(find_by_id(ctrls, "power"), "on")), "t18 power null");
     CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(find_by_id(ctrls, "settings"), "on")), "t18 settings null");
+    CHECK(cJSON_GetArraySize(ctrls) == 10, "t18 those ten controls");
     cJSON_Delete(s.res);
     control_free(c);
 
@@ -1317,7 +1334,6 @@ static void test_26_in_a_language(void)
     CHECK(mkdtemp(dir) != NULL, "t26 dir");
     snprintf(path, sizeof path, "%s/qps.json", dir);
     write_file_atomic(path, json, strlen(json), 0600);
-    CHECK(lang_use("qps", dir) == 1, "t26 language");
 
     FakeTv tv; fake_tv_init(&tv);
     MemCfg mem = { cJSON_Parse("{\"controlCenter\":[{\"id\":\"power\"},{\"id\":\"screenOff\"},{\"id\":\"network\"},"
@@ -1326,6 +1342,11 @@ static void test_26_in_a_language(void)
         "{\"id\":\"toneMapping\"},{\"id\":\"recents\"},{\"id\":\"accessibility\"},{\"id\":\"settings\"}]}") };
     Control *c = make_ctrl(&tv, &mem, NULL, 0);
     SyncRes s = sync_state(c);
+    char *english = cJSON_PrintUnformatted(s.res);
+    int catalog = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(s.res, "catalog"));
+    cJSON_Delete(s.res);
+    CHECK(lang_use("qps", dir) == 1, "t26 language");
+    s = sync_state(c);
     StrBuf left;
     sb_init(&left);
     unmarked(s.res, &left);
@@ -1333,12 +1354,26 @@ static void test_26_in_a_language(void)
     CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(
                   find_by_id(cJSON_GetObjectItemCaseSensitive(s.res, "controls"), "power"), "title")),
               "‹Power Off›", "t26 a title");
+    cJSON *entries = cJSON_GetObjectItemCaseSensitive(s.res, "catalog"), *entry;
+    CHECK(cJSON_GetArraySize(entries) == catalog, "t26 as many in the catalog");
+    int own_group = 0;
+    cJSON_ArrayForEach(entry, entries) {
+        const char *group = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry, "group"));
+        own_group |= group && !strcmp(group, "Home+");
+    }
+    CHECK(own_group, "t26 a group named for Home+ is a name");
     sb_free(&left);
+    cJSON_Delete(s.res);
+    lang_clear();
+    s = sync_state(c);
+    char *back = cJSON_PrintUnformatted(s.res);
+    CHECK_STR(back, english, "t26 English again, to the byte");
+    free(back);
+    free(english);
     cJSON_Delete(s.res);
     control_free(c);
     cJSON_Delete(mem.cfg);
     fake_tv_free(&tv);
-    lang_clear();
     lang_free_texts(texts, n);
     free(src);
     free(json);

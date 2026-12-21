@@ -1,4 +1,4 @@
-/* Unit tests for png.{c,h} (port of all 4 test cases from test/png.test.js). */
+/* Unit tests for png.{c,h}: how bright part of a captured frame is, and what it refuses. */
 #include "png.h"
 #include "util.h"
 
@@ -212,7 +212,7 @@ int main(void)
         CHECK(strcmp(err, "unexpected end of file") == 0, "truncated error message, as Node's zlib");
     }
 
-    /* 5. As service/png.js reads it: no IEND is needed, and a last chunk that says more than is there
+    /* 5. As png.c reads it: no IEND is needed, and a last chunk that says more than is there
      * gives what there is */
     {
         size_t len = 0;

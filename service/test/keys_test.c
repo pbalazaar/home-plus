@@ -1,5 +1,5 @@
-/* Home+ native service: unit tests for keys.{c,h}: the keys page as test/keys-page.test.js, test/wallpaper.test.js and
- * test/lang-words.test.js have it. */
+/* Home+ native service: unit tests for keys.{c,h}: the keys page for TMDB, Trakt, Emby and a wallpaper, and its
+ * words in the language in use. */
 #include "keys.h"
 
 #include <arpa/inet.h>
@@ -998,6 +998,160 @@ static void test_form_as_browsers_write_it(Loop *loop, WorkPool *pool)
     keys_free(kp);
 }
 
+/* A language with every text Home+ has, each between ‹ and ›, so a word without them was never looked up. The
+ * texts are the language files' keys: whole, where the C's literals come in pieces and escapes. */
+static int every_text(const char *dir)
+{
+    char *de = read_file_all("../native/assets/locales/de.json", 1 << 20, NULL);
+    if (!de) de = read_file_all("native/assets/locales/de.json", 1 << 20, NULL);
+    cJSON *german = de ? cJSON_Parse(de) : NULL;
+    cJSON *strings = cJSON_CreateObject(), *file = cJSON_CreateObject();
+    const cJSON *s;
+    cJSON_ArrayForEach(s, cJSON_GetObjectItemCaseSensitive(german, "strings")) {
+        char *marked = lang_fmt_dup("‹%s›", s->string);
+        if (marked) cJSON_AddStringToObject(strings, s->string, marked);
+        free(marked);
+    }
+    int n = cJSON_GetArraySize(strings);
+    cJSON_AddStringToObject(file, "name", "Every text");
+    cJSON_AddStringToObject(file, "status", "draft");
+    cJSON_AddItemToObject(file, "strings", strings);
+    char *json = cJSON_PrintUnformatted(file);
+    char path[256];
+    snprintf(path, sizeof path, "%s/qps.json", dir);
+    if (!json || write_file_atomic(path, json, strlen(json), 0600) != 0) n = 0;
+    free(json);
+    free(de);
+    cJSON_Delete(file);
+    cJSON_Delete(german);
+    return n;
+}
+
+/* A page's words as a reader sees them: its pieces, each on a line of its own between two newlines. */
+static char *seen(const char *html)
+{
+    StrBuf pieces, piece;
+    sb_init(&pieces);
+    sb_init(&piece);
+    sb_putc(&pieces, '\n');
+    for (const char *p = html ? html : "";; ) {
+        if (strncmp(p, "<style>", 7) == 0 && strstr(p, "</style>")) p = strstr(p, "</style>") + 8;
+        if (*p == '<' || *p == '\n' || !*p) {
+            const char *from = piece.data ? piece.data : "";
+            size_t n = piece.len;
+            while (n > 0 && from[n - 1] == ' ') n--;
+            while (n > 0 && *from == ' ') from++, n--;
+            if (n > 0) {
+                sb_append(&pieces, from, n);
+                sb_putc(&pieces, '\n');
+            }
+            sb_clear(&piece);
+            if (!*p) break;
+            if (*p == '<' && strchr(p, '>')) p = strchr(p, '>');
+            p++;
+        } else if (strncmp(p, "&#39;", 5) == 0) {
+            sb_putc(&piece, '\'');
+            p += 5;
+        } else if (strncmp(p, "&amp;", 5) == 0) {
+            sb_putc(&piece, '&');
+            p += 5;
+        } else {
+            sb_putc(&piece, *p++);
+        }
+    }
+    sb_free(&piece);
+    return sb_take(&pieces);
+}
+
+static int has_piece(const char *pieces, const char *want)
+{
+    char line[512];
+    snprintf(line, sizeof line, "\n%s\n", want);
+    return pieces && strstr(pieces, line) != NULL;
+}
+
+/* The pieces that no language file's text made: not ‹marked›, and not another's name. */
+static void never_looked_up(const char *pieces, StrBuf *out)
+{
+    static const char *const own[] = { "Home+", "TMDB", "Trakt", "YouTube", "Jellyfin", "developer.trakt.tv/apps",
+                                       "http://localhost", "http://192.168.1.10:8096" };
+    for (const char *p = pieces; p && *p == '\n' && p[1]; p = strchr(p + 1, '\n')) {
+        const char *s = p + 1, *end = strchr(s, '\n');
+        if (!end) break;
+        size_t n = (size_t)(end - s), mark = strlen("‹");
+        int ok = (n >= mark && (strncmp(s, "‹", mark) == 0 || strncmp(end - mark, "›", mark) == 0));
+        for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) ok |= strlen(own[i]) == n && strncmp(s, own[i], n) == 0;
+        /* (a sentence with a link in it comes in pieces) */
+        ok |= strncmp(s, "with", 4) == 0 || strncmp(s, "as its reply URI, then copy its Client ID.›", strlen("as its reply URI, then copy its Client ID.›")) == 0;
+        if (!ok) sb_printf(out, "[%.*s] ", (int)n, s);
+    }
+}
+
+static void test_every_word_in_a_language(Loop *loop, WorkPool *pool)
+{
+    char dir[] = "/tmp/homeplus-keys-all-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp for every text");
+
+    MockState m;
+    memset(&m, 0, sizeof m);
+    m.force_lang_errors = 1;
+    snprintf(m.suggest_value, sizeof m.suggest_value, "http://den:8096");
+    KeysOpts o = make_opts(loop, &m);
+    KeysPage *kp = keys_new(&o);
+    LangProblem *err = NULL;
+    CHECK(keys_open(kp, NULL, &err) == 0, "open the keys page");
+
+    lang_clear();
+    HttpClientResp r;
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    char *words = seen(r.body);
+    CHECK(has_piece(words, "Make a free account at themoviedb.org, then under") && has_piece(words, "Settings → API"),
+          "the page in English");
+    free(words);
+    http_client_resp_free(&r);
+
+    CHECK(every_text(dir) > 250, "every text of Home+'s");
+    CHECK(lang_use("qps", dir) == 1, "lang_use('qps')");
+    StrBuf left;
+    sb_init(&left);
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    words = seen(r.body);
+    never_looked_up(words, &left);
+    CHECK(left.len == 0, left.data ? left.data : "");
+    CHECK(has_piece(words, "‹Settings → API›") && has_piece(words, "‹Google Cloud console›"), "a link's words are a text of their own");
+    CHECK(has_piece(words, "‹Save›") && has_piece(words, "‹not set up›"), "the button and the states");
+    free(words);
+    http_client_resp_free(&r);
+
+    fetch_sync_on_loop(loop, pool, keys_url(kp), "tmdbKey=x&youtubeClientId=y&jellyfinServer=bad", &r);
+    words = seen(r.body);
+    CHECK(has_piece(words, "TMDB: ‹TMDB didn't answer (500)›"), "TMDB's reason");
+    CHECK(has_piece(words, "YouTube: ‹YouTube needs the client\xE2\x80\x99s secret too›."), "YouTube's reason");
+    CHECK(has_piece(words, "Jellyfin: ‹The server URL must start with http:// or https://›."), "Jellyfin's reason");
+    free(words);
+    http_client_resp_free(&r);
+
+    CHECK(keys_open(kp, "emby", &err) == 0, "its sign-in, on the same page");
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    words = seen(r.body);
+    sb_clear(&left);
+    never_looked_up(words, &left);
+    CHECK(left.len == 0, left.data ? left.data : "");
+    CHECK(has_piece(words, "‹Sign In to Emby›") && has_piece(words, "‹Password›") && has_piece(words, "‹Sign In›"), "the sign-in");
+    free(words);
+    http_client_resp_free(&r);
+    fetch_sync_on_loop(loop, pool, keys_url(kp), "embyUser=x", &r);
+    words = seen(r.body);
+    CHECK(has_piece(words, "‹Wrong user name or password›"), "a sign-in's reason");
+    free(words);
+    http_client_resp_free(&r);
+
+    sb_free(&left);
+    keys_free(kp);
+    lang_clear();
+    rm_rf(dir);
+}
+
 static void test_translations_and_xss_and_ttl(Loop *loop, WorkPool *pool)
 {
     char dir[] = "/tmp/homeplus-keys-lang-XXXXXX";
@@ -1078,6 +1232,7 @@ int main(void)
     test_wallpaper_page(loop, pool);
     test_wallpaper_words(loop, pool);
     test_form_as_browsers_write_it(loop, pool);
+    test_every_word_in_a_language(loop, pool);
     test_translations_and_xss_and_ttl(loop, pool);
 
     work_pool_free(pool);

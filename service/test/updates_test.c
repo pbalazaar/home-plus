@@ -1,5 +1,5 @@
 /* Home+ native service: unit tests for updates.{c,h}
- * (test/updates-release.test.js, test/updates.test.js and HOMEPLUS_PREVIEW_UPDATE_LOG). */
+ * (the release check, its notice, and HOMEPLUS_PREVIEW_UPDATE_LOG). */
 #include "updates.h"
 
 #include <pthread.h>
@@ -141,6 +141,9 @@ static void test_fetch_release_sync(void)
 
     pthread_t tid;
     pthread_create(&tid, NULL, srv_thread, sloop);
+
+    CHECK(strcmp(UPDATES_DEFAULT_URL, "https://repo.webosbrew.org" LATEST_PATH) == 0,
+          "asks the Homebrew Channel's list, not GitHub");
 
     /* Test via HOMEPLUS_PREVIEW_HTTPS (exact production URL rewritten to local mock server!) */
     char preview_base[64];
@@ -466,8 +469,8 @@ static void test_moving_clock_errors_legacy_actions_and_disk_full(Loop *loop)
     CHECK(diff == 86400000.0, "moving clock still gives exact 24h delta");
     const cJSON *cached = cJSON_GetObjectItem(saved, "cached");
     CHECK(cached && strcmp(cJSON_GetObjectItem(cached, "id")->valuestring, NATIVE_ID) == 0 &&
-          strcmp(cJSON_GetObjectItem(cached, "version")->valuestring, "0.27.0") == 0,
-          "cached {id, version} persisted");
+          strcmp(cJSON_GetObjectItem(cached, "version")->valuestring, "0.27.0") == 0 &&
+          cJSON_GetArraySize(cached) == 2, "cached {id, version} persisted");
 
     /* Action validation */
     LangProblem *err = NULL;
@@ -537,6 +540,10 @@ static void test_moving_clock_errors_legacy_actions_and_disk_full(Loop *loop)
     st = do_check(u, loop);
     CHECK(cJSON_IsTrue(cJSON_GetObjectItem(st, "prompt")), "check replaces legacy cache");
     cJSON_Delete(st);
+    cJSON *listed = cJSON_Parse("{\"id\":\"com.github.pbalazaar.homeplus\",\"version\":\"0.27.0\"}");
+    CHECK(cJSON_Compare(cJSON_GetObjectItem(cJSON_GetObjectItem(f.cfg, "updates"), "cached"), listed, 1),
+          "the old cache is gone, whole");
+    cJSON_Delete(listed);
     updates_free(u);
     fixture_free(&f);
 
@@ -633,6 +640,8 @@ static void test_dynamic_translation_and_preview_log(Loop *loop)
     st = updates_state_json(u);
     CHECK(strcmp(cJSON_GetObjectItem(st, "message")->valuestring, "Release check returned HTTP 503") == 0,
           "reverts to English on lang_clear()");
+    CHECK(strcmp(cJSON_GetObjectItem(st, "title")->valuestring, "Home+ Update Status") == 0 &&
+          strcmp(cJSON_GetObjectItem(st, "summary")->valuestring, "") == 0, "no word kept from the other language");
     cJSON_Delete(st);
 
     /* Preview action log when HOMEPLUS_LUNA_MOCK is set */

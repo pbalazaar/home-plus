@@ -221,7 +221,7 @@ static void test_stable_sort(void)
 
 static void test_on_this_tv_and_callers(void)
 {
-    /* Exact parity with test/net.test.js */
+    /* Which addresses are this TV's own */
     const char *yes[] = {
         "localhost", "a.localhost", "127.0.0.1", "127.1", "0x7f.1", "0",
         "0.0.0.0", "[::]", "::", "[::1]", "::1", "[::ffff:127.0.0.1]",
@@ -255,7 +255,7 @@ static void test_on_this_tv_and_callers(void)
     inet_pton(AF_INET6, "::ffff:192.168.1.5", &sa6.sin6_addr);
     CHECK(on_this_tv_sockaddr((struct sockaddr *)&sa6) == 0, "sockaddr6 mapped lan");
 
-    /* Callers parity with test/net.test.js */
+    /* Only luna-send and Home+ itself are trusted callers */
     CHECK(callers_trusted("com.webos.lunasend-14802") == 1, "lunasend trusted");
     CHECK(callers_trusted("com.github.pbalazaar.homeplus") == 1, "own app trusted");
     const char *bad_callers[] = {
@@ -265,6 +265,69 @@ static void test_on_this_tv_and_callers(void)
     for (size_t i = 0; i < sizeof bad_callers / sizeof bad_callers[0]; i++) {
         CHECK(callers_trusted(bad_callers[i]) == 0, "untrusted caller #%zu", i);
     }
+}
+
+/* rm_rf() and mkdir_p(): links are removed, not followed, and what can't be removed is an error */
+static void test_remove_and_mkdir(void)
+{
+    char dir[] = "/tmp/homeplus-remove-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+    char regular[128], missing[128], tree[128], nested[128], plain[128], below[128], data[160];
+    char outside[128], keep[160], inner_link[160], absent[128], dangling[128], linked[128];
+    snprintf(regular, sizeof regular, "%s/regular", dir);
+    snprintf(missing, sizeof missing, "%s/missing-tree/file", dir);
+    snprintf(tree, sizeof tree, "%s/tree", dir);
+    snprintf(nested, sizeof nested, "%s/tree/nested", dir);
+    snprintf(data, sizeof data, "%s/data", nested);
+    snprintf(plain, sizeof plain, "%s/plain", dir);
+    snprintf(below, sizeof below, "%s/plain/below", dir);
+    snprintf(outside, sizeof outside, "%s/outside", dir);
+    snprintf(keep, sizeof keep, "%s/keep", outside);
+    snprintf(inner_link, sizeof inner_link, "%s/link", tree);
+    snprintf(absent, sizeof absent, "%s/absent", dir);
+    snprintf(dangling, sizeof dangling, "%s/dangling", dir);
+    snprintf(linked, sizeof linked, "%s/linked-tree", dir);
+    struct stat st;
+
+    /* a file goes, and what isn't there is no error */
+    CHECK(write_file_atomic(regular, "remove this", 11, 0600) == 0, "a file to remove");
+    CHECK(rm_rf(regular) == 0 && lstat(regular, &st) < 0 && errno == ENOENT, "a file is removed");
+    CHECK(rm_rf(regular) == 0 && rm_rf(missing) == 0, "a missing file or tree is fine");
+
+    /* a folder that's there is fine, a file in the way isn't */
+    CHECK(mkdir_p(nested, 0755) == 0 && mkdir_p(nested, 0755) == 0, "mkdir_p, and again");
+    CHECK(write_file_atomic(plain, "", 0, 0600) == 0, "a plain file");
+    CHECK(mkdir_p(plain, 0755) != 0, "mkdir_p on a file fails");
+    CHECK(mkdir_p(below, 0755) != 0, "mkdir_p under a file fails");
+
+    /* a link is removed itself, and what it points to stays */
+    CHECK(write_file_atomic(data, "remove this too", 15, 0600) == 0, "a file in the tree");
+    CHECK(mkdir_p(outside, 0755) == 0 && write_file_atomic(keep, "keep this", 9, 0600) == 0, "a folder outside it");
+    CHECK(symlink(outside, inner_link) == 0 && symlink(absent, dangling) == 0 && symlink(outside, linked) == 0, "links");
+    CHECK(rm_rf(dangling) == 0 && lstat(dangling, &st) < 0 && errno == ENOENT, "a dangling link is removed");
+    CHECK(rm_rf(linked) == 0 && lstat(linked, &st) < 0 && errno == ENOENT, "a link to a folder is removed as a link");
+    char *kept = read_file_all(keep, 1024, NULL);
+    CHECK(kept && !strcmp(kept, "keep this"), "what it points to stays");
+    free(kept);
+    CHECK(rm_rf(tree) == 0 && lstat(tree, &st) < 0 && errno == ENOENT, "a tree is removed");
+    kept = read_file_all(keep, 1024, NULL);
+    CHECK(kept && !strcmp(kept, "keep this"), "a link inside it doesn't take what it points to");
+    free(kept);
+
+    /* a folder that can't be emptied: an error, and its file stays (root can empty any folder) */
+    if (getuid() != 0) {
+        char locked[128], held[160];
+        snprintf(locked, sizeof locked, "%s/locked", dir);
+        snprintf(held, sizeof held, "%s/keep", locked);
+        CHECK(mkdir_p(locked, 0700) == 0 && write_file_atomic(held, "permission denied", 17, 0600) == 0 &&
+              chmod(locked, 0500) == 0, "a locked folder");
+        CHECK(rm_rf(dir) != 0, "rm_rf says it couldn't, and comes back");
+        kept = read_file_all(held, 1024, NULL);
+        CHECK(kept && !strcmp(kept, "permission denied"), "the file is still there");
+        free(kept);
+        CHECK(chmod(locked, 0700) == 0, "unlocked");
+    }
+    CHECK(rm_rf(dir) == 0, "cleanup");
 }
 
 static void test_fs_tmp_log_config(void)
@@ -386,6 +449,7 @@ int main(void)
     test_crypto_encoding();
     test_stable_sort();
     test_on_this_tv_and_callers();
+    test_remove_and_mkdir();
     test_fs_tmp_log_config();
     if (failures) {
         printf("util_test: %d failure(s)\n", failures);
