@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -1081,7 +1082,7 @@ const char *exe_dir(void)
     ssize_t n = readlink("/proc/self/exe", raw, sizeof raw - 1);
     if (n > 0) raw[n] = '\0';
 #endif
-    char resolved[1024] = "";
+    char resolved[PATH_MAX] = ""; /* (what realpath() may write) */
     if (raw[0] && realpath(raw, resolved)) {
         char *slash = strrchr(resolved, '/');
         if (slash) {

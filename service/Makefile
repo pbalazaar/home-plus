@@ -27,7 +27,8 @@ ifeq ($(SANITIZE),1)
   OPT := -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
   RUN_ENV := UBSAN_OPTIONS=print_stacktrace=1
 else
-  OPT := -g -O2
+  # (the TV build's guards, so the tests meet what they stop)
+  OPT := -g -O2 -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2
   RUN_ENV :=
 endif
 
