@@ -60,7 +60,6 @@ typedef struct {
     int max_redirects;             /* 0 -> do not follow redirects */
     int block_local;               /* 1 -> SSRF guard: reject on_this_tv() host & resolved IPs on every hop */
     int allow_initial_local;       /* 1 -> permit hop 0 loopback (e.g. HOMEPLUS_PREVIEW_ART) while still blocking redirects */
-    int insecure_skip_verify;      /* 0 -> verify TLS cert + hostname (default) */
     /* Optional streaming mode: when on_chunk != NULL, body bytes are passed to on_chunk
      * and HttpClientResp.body stays NULL. */
     HttpOnHeadersCb on_headers;

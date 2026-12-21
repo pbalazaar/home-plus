@@ -70,6 +70,32 @@ static void test_timers(void)
     loop_free(loop);
 }
 
+static void on_letter(Loop *loop, void *ctx)
+{
+    (void)loop;
+    static char *const word[] = { "a", "b", "c" };
+    char **out = ctx;
+    /* (each timer has its own letter: which one is in its ctx's second place) */
+    strcat(out[0], word[(size_t)(uintptr_t)out[1]]);
+}
+
+/* Two timers due at the same time run in the order they were added, as JavaScript's do, though the second has taken
+ * the place of an older one */
+static void test_same_time(void)
+{
+    Loop *loop = loop_new();
+    char said[8] = "";
+    char *a[] = { said, (char *)(uintptr_t)0 }, *b[] = { said, (char *)(uintptr_t)1 }, *c[] = { said, (char *)(uintptr_t)2 };
+    LoopTimerId old = loop_timer_add(loop, 5, 0, on_letter, a);
+    loop_timer_add(loop, 5, 0, on_letter, b);
+    loop_timer_cancel(loop, old);
+    loop_timer_add(loop, 5, 0, on_letter, c);
+    int64_t until = monotonic_ms() + 1000;
+    while (strlen(said) < 2 && monotonic_ms() < until) loop_step(loop, 50);
+    CHECK(!strcmp(said, "bc"), "in the order they were added: '%s'", said);
+    loop_free(loop);
+}
+
 typedef struct {
     int got;
     char buf[16];
@@ -221,11 +247,91 @@ static void test_work_pool(void)
     loop_free(loop);
 }
 
+static pthread_mutex_t busy_mu = PTHREAD_MUTEX_INITIALIZER;
+static int busy, busiest;
+
+static void job_counted(WorkTask *task, void *arg)
+{
+    (void)task;
+    JobCtx *j = arg;
+    pthread_mutex_lock(&busy_mu);
+    if (++busy > busiest) busiest = busy;
+    pthread_mutex_unlock(&busy_mu);
+    usleep(5000);
+    j->val = 1;
+    pthread_mutex_lock(&busy_mu);
+    busy--;
+    pthread_mutex_unlock(&busy_mu);
+}
+
+/* Threads come as they're needed: a job doesn't wait behind ones that block, there are never more than the pool's
+ * most, and they go when there's nothing to do */
+static void test_work_threads(void)
+{
+    Loop *loop = loop_new();
+    WorkPool *pool = work_pool_new(loop, 3);
+    CHECK(work_pool_threads(pool) == 0, "none before there's a job");
+
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    int blocked = 2, quick = 1;
+    JobCtx slow[2] = { { .sock_fd = sv[0], .remaining = &blocked }, { .sock_fd = sv[0], .remaining = &blocked } };
+    JobCtx fast = { .val = 21, .remaining = &quick };
+    WorkId ids[2];
+    for (int i = 0; i < 2; i++) ids[i] = work_submit(pool, job_blocking_recv, job_done, &slow[i]);
+    CHECK(work_submit(pool, job_compute, job_done, &fast) > 0, "a third job");
+    int64_t until = monotonic_ms() + 2000;
+    while (!fast.done_called && monotonic_ms() < until) loop_step(loop, 50);
+    CHECK(fast.done_called && fast.val == 42, "done while two others wait");
+    CHECK(!slow[0].done_called && !slow[1].done_called, "(they still wait)");
+    CHECK(work_pool_threads(pool) == 3, "%d threads", work_pool_threads(pool));
+    for (int i = 0; i < 2; i++) work_cancel(pool, ids[i]);
+    while (blocked && monotonic_ms() < until) loop_step(loop, 50);
+    CHECK(slow[0].cancelled && slow[1].cancelled, "both cancelled");
+
+    int rem = 20;
+    JobCtx many[20];
+    memset(many, 0, sizeof many);
+    for (int i = 0; i < 20; i++) {
+        many[i].remaining = &rem;
+        CHECK(work_submit(pool, job_counted, job_done, &many[i]) > 0, "job %d", i);
+    }
+    until = monotonic_ms() + 5000;
+    while (rem && monotonic_ms() < until) loop_step(loop, 50);
+    CHECK(rem == 0, "%d left undone", rem);
+    CHECK(busiest <= 3, "%d at once", busiest);
+
+    work_pool_set_idle_ms(pool, 20);
+    JobCtx last = { .val = 1, .remaining = &quick };
+    quick = 1;
+    work_submit(pool, job_compute, job_done, &last); /* (those waiting now do so for ten seconds) */
+    work_pool_free(pool);
+    CHECK(last.done_called, "one under way as the pool goes still says so");
+
+    pool = work_pool_new(loop, 3);
+    work_pool_set_idle_ms(pool, 20);
+    for (int round = 0; round < 2; round++) {
+        JobCtx j = { .val = 4, .remaining = &quick };
+        quick = 1;
+        CHECK(work_submit(pool, job_compute, job_done, &j) > 0, "round %d", round);
+        until = monotonic_ms() + 2000;
+        while ((!j.done_called || work_pool_threads(pool)) && monotonic_ms() < until) loop_step(loop, 10);
+        CHECK(j.done_called && j.val == 8, "round %d done", round);
+        CHECK(work_pool_threads(pool) == 0, "its thread has gone");
+    }
+    work_pool_free(pool);
+    close(sv[0]);
+    close(sv[1]);
+    loop_free(loop);
+}
+
 int main(void)
 {
     test_timers();
+    test_same_time();
     test_fd_and_async();
     test_work_pool();
+    test_work_threads();
     if (failures) {
         printf("loop_test: %d failure(s)\n", failures);
         return 1;

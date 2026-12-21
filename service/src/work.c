@@ -1,9 +1,14 @@
-/* Home+ native service: bounded worker thread pool. See work.h. */
+/* Threads for what blocks (a request, a tree of files, a command). See work.h. */
 #include "work.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <time.h>
+
+#define STACK_BYTES (1024 * 1024) /* (the TV's own default is 8 MB a thread, out of a 32-bit program's room) */
+#define IDLE_MS     10000
 
 struct WorkTask {
     WorkId id;
@@ -16,134 +21,112 @@ struct WorkTask {
     struct WorkTask *next;
 };
 
-typedef struct {
-    WorkDoneCb done;
-    void *ctx;
-    int cancelled;
-} WorkComp;
-
 struct WorkPool {
     Loop *loop;
-    int nthreads;
-    pthread_t *threads;
+    int max_threads;
+    int idle_ms;
 
     pthread_mutex_t mu;
-    pthread_cond_t cv;
+    pthread_cond_t wake; /* there's a job, or the pool is going */
+    pthread_cond_t gone; /* a thread has ended */
+    int nthreads, nidle;
     int stopping;
     WorkId next_id;
 
     WorkTask *q_head, *q_tail;
-    WorkTask *active; /* linked list of currently running tasks */
+    int nqueued;
+    WorkTask *active; /* what the threads are doing */
 };
 
-static void run_comp(Loop *loop, void *arg)
+static void run_done(Loop *loop, void *arg)
 {
-    WorkComp *c = arg;
-    WorkDoneCb done = c->done;
-    void *ctx = c->ctx;
-    int cancelled = c->cancelled;
-    free(c);
+    WorkTask *t = arg;
+    WorkDoneCb done = t->done;
+    void *ctx = t->ctx;
+    int cancelled = t->cancelled;
+    free(t);
     if (done) done(loop, ctx, cancelled);
-}
-
-static void post_completion(WorkPool *pool, WorkDoneCb done, void *ctx, int cancelled)
-{
-    if (!done) return;
-    WorkComp *c = malloc(sizeof *c);
-    if (!c) {
-        /* Last resort if OOM; shouldn't happen on normal systems */
-        return;
-    }
-    c->done = done;
-    c->ctx = ctx;
-    c->cancelled = cancelled;
-    if (loop_post(pool->loop, run_comp, c) < 0) {
-        free(c);
-    }
 }
 
 static void active_remove(WorkPool *pool, WorkTask *t)
 {
     WorkTask **pp = &pool->active;
-    while (*pp) {
-        if (*pp == t) {
-            *pp = t->next;
-            t->next = NULL;
-            return;
-        }
-        pp = &(*pp)->next;
+    while (*pp && *pp != t) pp = &(*pp)->next;
+    if (*pp) *pp = t->next;
+    t->next = NULL;
+}
+
+/* 0: nothing came in all that while, and the thread can go */
+static int wait_for_job(WorkPool *pool)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += pool->idle_ms / 1000;
+    until.tv_nsec += (long)(pool->idle_ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
     }
+    pool->nidle++;
+    int r = pthread_cond_timedwait(&pool->wake, &pool->mu, &until);
+    pool->nidle--;
+    return r != ETIMEDOUT || pool->q_head || pool->stopping;
 }
 
 static void *worker_main(void *arg)
 {
     WorkPool *pool = arg;
+    pthread_mutex_lock(&pool->mu);
     for (;;) {
-        pthread_mutex_lock(&pool->mu);
-        while (!pool->stopping && !pool->q_head) {
-            pthread_cond_wait(&pool->cv, &pool->mu);
-        }
-        if (pool->stopping && !pool->q_head) {
-            pthread_mutex_unlock(&pool->mu);
-            return NULL;
-        }
         WorkTask *t = pool->q_head;
-        pool->q_head = t->next;
-        if (!pool->q_head) pool->q_tail = NULL;
-
-        if (t->cancelled || pool->stopping) {
-            WorkDoneCb done = t->done;
-            void *ctx = t->ctx;
-            pthread_mutex_unlock(&pool->mu);
-            free(t);
-            post_completion(pool, done, ctx, 1);
+        if (!t) {
+            if (pool->stopping || !wait_for_job(pool)) break;
             continue;
         }
-
-        t->next = pool->active;
-        pool->active = t;
-        pthread_mutex_unlock(&pool->mu);
-
-        t->fn(t, t->ctx);
-
-        pthread_mutex_lock(&pool->mu);
-        active_remove(pool, t);
-        t->fd = -1;
-        int cancelled = t->cancelled;
-        WorkDoneCb done = t->done;
-        void *ctx = t->ctx;
-        pthread_mutex_unlock(&pool->mu);
-
-        free(t);
-        post_completion(pool, done, ctx, cancelled);
+        pool->q_head = t->next;
+        if (!pool->q_head) pool->q_tail = NULL;
+        pool->nqueued--;
+        if (!t->cancelled) {
+            t->next = pool->active;
+            pool->active = t;
+            pthread_mutex_unlock(&pool->mu);
+            t->fn(t, t->ctx);
+            pthread_mutex_lock(&pool->mu);
+            active_remove(pool, t);
+        }
+        if (loop_post(pool->loop, run_done, t) < 0) free(t); /* (out of memory) */
     }
+    pool->nthreads--;
+    pthread_cond_signal(&pool->gone);
+    pthread_mutex_unlock(&pool->mu);
+    return NULL;
 }
 
-WorkPool *work_pool_new(Loop *loop, int num_threads)
+static int start_thread(WorkPool *pool)
+{
+    pthread_t th;
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) != 0) return 0;
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, STACK_BYTES);
+    int ok = pthread_create(&th, &attr, worker_main, pool) == 0;
+    pthread_attr_destroy(&attr);
+    if (ok) pool->nthreads++;
+    return ok;
+}
+
+WorkPool *work_pool_new(Loop *loop, int max_threads)
 {
     if (!loop) return NULL;
-    if (num_threads <= 0) num_threads = 8;
     WorkPool *pool = calloc(1, sizeof *pool);
     if (!pool) return NULL;
     pool->loop = loop;
-    pool->nthreads = num_threads;
+    pool->max_threads = max_threads > 0 ? max_threads : 8;
+    pool->idle_ms = IDLE_MS;
     pool->next_id = 1;
     pthread_mutex_init(&pool->mu, NULL);
-    pthread_cond_init(&pool->cv, NULL);
-    pool->threads = calloc((size_t)num_threads, sizeof *pool->threads);
-    if (!pool->threads) {
-        pthread_cond_destroy(&pool->cv);
-        pthread_mutex_destroy(&pool->mu);
-        free(pool);
-        return NULL;
-    }
-    for (int i = 0; i < num_threads; i++) {
-        if (pthread_create(&pool->threads[i], NULL, worker_main, pool) != 0) {
-            pool->nthreads = i;
-            work_pool_free(pool);
-            return NULL;
-        }
-    }
+    pthread_cond_init(&pool->wake, NULL);
+    pthread_cond_init(&pool->gone, NULL);
     return pool;
 }
 
@@ -157,18 +140,15 @@ void work_pool_free(WorkPool *pool)
         t->cancelled = 1;
         if (t->fd >= 0) shutdown(t->fd, SHUT_RDWR);
     }
-    pthread_cond_broadcast(&pool->cv);
+    pthread_cond_broadcast(&pool->wake);
+    while (pool->nthreads > 0) pthread_cond_wait(&pool->gone, &pool->mu);
     pthread_mutex_unlock(&pool->mu);
 
-    for (int i = 0; i < pool->nthreads; i++) {
-        pthread_join(pool->threads[i], NULL);
-    }
-    /* Ensure every completion posted by workers runs and frees its ctx before pool vanishes. */
-    loop_drain_async(pool->loop);
+    loop_drain_async(pool->loop); /* every done() before the pool is gone */
 
-    pthread_cond_destroy(&pool->cv);
+    pthread_cond_destroy(&pool->wake);
+    pthread_cond_destroy(&pool->gone);
     pthread_mutex_destroy(&pool->mu);
-    free(pool->threads);
     free(pool);
 }
 
@@ -184,18 +164,20 @@ WorkId work_submit(WorkPool *pool, WorkFn fn, WorkDoneCb done, void *ctx)
     t->pool = pool;
 
     pthread_mutex_lock(&pool->mu);
-    if (pool->stopping) {
+    /* A thread for it, unless one is free. (Without any, nothing would ever run it.) */
+    int free_one = pool->nqueued < pool->nidle;
+    int started = !pool->stopping && !free_one && pool->nthreads < pool->max_threads && start_thread(pool);
+    if (pool->stopping || (!started && pool->nthreads == 0)) {
         pthread_mutex_unlock(&pool->mu);
         free(t);
         return 0;
     }
-    WorkId id = pool->next_id++;
-    if (id == 0) id = pool->next_id++;
-    t->id = id;
+    WorkId id = t->id = pool->next_id++;
     if (pool->q_tail) pool->q_tail->next = t;
     else pool->q_head = t;
     pool->q_tail = t;
-    pthread_cond_signal(&pool->cv);
+    pool->nqueued++;
+    pthread_cond_signal(&pool->wake);
     pthread_mutex_unlock(&pool->mu);
     return id;
 }
@@ -234,4 +216,19 @@ void work_set_fd(WorkTask *task, int fd)
     int c = task->cancelled;
     pthread_mutex_unlock(&task->pool->mu);
     if (c && fd >= 0) shutdown(fd, SHUT_RDWR);
+}
+
+void work_pool_set_idle_ms(WorkPool *pool, int ms)
+{
+    pthread_mutex_lock(&pool->mu);
+    pool->idle_ms = ms;
+    pthread_mutex_unlock(&pool->mu);
+}
+
+int work_pool_threads(WorkPool *pool)
+{
+    pthread_mutex_lock(&pool->mu);
+    int n = pool->nthreads;
+    pthread_mutex_unlock(&pool->mu);
+    return n;
 }

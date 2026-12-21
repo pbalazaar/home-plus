@@ -1,10 +1,12 @@
-/* Home+ native service: real webOS libluna-service2 + GLib backend (webOS ARM target).
- * GLib is kept strictly isolated on one dedicated thread; all public luna_bus.h callbacks
- * run on the main Loop thread via loop_post(). See luna_bus.h. */
+/* The TV's luna bus: libluna-service2, with GLib's loop on a thread of its own. What it hears is handed to the
+ * service's loop (loop_post), what the service asks is handed to it (g_main_context_invoke). See luna_bus.h.
+ * It reads answers as Node's luna library did (nodejs-module-webos-service), which the rest was written against. */
+#define _GNU_SOURCE /* RTLD_DEFAULT */
 #include "luna_bus.h"
 #include "callers.h"
 #include "util.h"
 
+#include <dlfcn.h>
 #include <glib.h>
 #include <luna-service2/lunaservice.h>
 #include <pthread.h>
@@ -50,7 +52,9 @@ static struct {
     Loop *loop;
     char service_id[128];
 
-    LSHandle *sh;
+    LSHandle *sh[2]; /* one, or the old private and public buses' (register_handles) */
+    int nsh;
+    LSHandle *out;   /* the one calls go out on */
     GMainContext *gctx;
     GMainLoop *gloop;
     pthread_t gthread;
@@ -131,12 +135,26 @@ typedef struct {
     char *payload;
 } BusDelivery;
 
+/* An answer that isn't JSON is a failure whose words are the answer */
+static cJSON *answer_json(const char *raw)
+{
+    cJSON *json = cJSON_Parse(raw ? raw : "{}");
+    if (json) return json;
+    json = cJSON_CreateObject();
+    cJSON_AddFalseToObject(json, "subscribed");
+    cJSON_AddFalseToObject(json, "returnValue");
+    cJSON_AddStringToObject(json, "errorText", raw);
+    cJSON_AddStringToObject(json, "badPayload", raw);
+    return json;
+}
+
+static void cancel_token(LSMessageToken token);
+
 static void deliver_on_loop(Loop *loop, void *arg)
 {
     (void)loop;
     BusDelivery *d = arg;
-    cJSON *json = d->payload ? cJSON_Parse(d->payload) : NULL;
-    if (!json) json = cJSON_CreateObject();
+    cJSON *json = answer_json(d->payload);
 
     if (!d->is_sub) {
         PendingCall *c = pop_call(d->id);
@@ -148,11 +166,13 @@ static void deliver_on_loop(Loop *loop, void *arg)
             free(c);
             if (cb) cb(json, ctx);
         }
-    } else if (d->is_cancel) {
+    } else if (d->is_cancel || cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(json, "subscribed"))) {
+        /* (the other service has ended it, or never took it up) */
         ActiveSub *s = pop_sub(d->id);
         if (s) {
             LunaSubCancelCb on_cancel = s->on_cancel;
             void *ctx = s->ctx;
+            cancel_token(s->ls_token);
             free(s);
             if (on_cancel) on_cancel(ctx);
         }
@@ -192,7 +212,6 @@ static bool ls_sub_cb(LSHandle *sh, LSMessage *reply, void *ctx)
     if (!d) return true;
     d->id = id;
     d->is_sub = 1;
-    /* LS2 delivers hub disconnect/error with returnValue:false & errorCode -1 or category error */
     d->payload = strdup(raw ? raw : "{}");
     if (loop_post(B.loop, deliver_on_loop, d) < 0) {
         free(d->payload);
@@ -214,7 +233,7 @@ static void deliver_method_on_loop(Loop *loop, void *arg)
     MethodDelivery *d = arg;
     LunaReq *req = d->req;
     cJSON *json = d->payload ? cJSON_Parse(d->payload) : NULL;
-    if (!json) json = cJSON_CreateObject();
+    if (!json) json = cJSON_CreateObject(); /* (a caller's payload that isn't JSON is none) */
     free(d->payload);
     free(d);
 
@@ -238,9 +257,9 @@ static bool ls_method_trampoline(LSHandle *sh, LSMessage *msg, void *ctx)
     (void)sh;
     (void)ctx;
     const char *method = LSMessageGetMethod(msg);
-    const char *sender = LSMessageGetSenderServiceName(msg);
-    if (!sender || !*sender) sender = LSMessageGetApplicationID(msg);
-    if (!sender || !*sender) sender = LSMessageGetSender(msg);
+    /* An app is "<id> <pid>", a service its name on the bus, and one without either (the launcher's handle) "" */
+    const char *app = LSMessageGetApplicationID(msg);
+    const char *service = LSMessageGetSenderServiceName(msg);
     const char *raw = LSMessageGetPayload(msg);
 
     LunaReq *req = calloc(1, sizeof *req);
@@ -252,7 +271,7 @@ static bool ls_method_trampoline(LSHandle *sh, LSMessage *msg, void *ctx)
     }
     LSMessageRef(msg);
     req->lsmsg = msg;
-    req->sender = strdup(sender ? sender : "");
+    req->sender = app && *app ? strndup(app, strcspn(app, " ")) : strdup(service ? service : "");
     req->method = strdup(method ? method : "");
     d->req = req;
     d->payload = strdup(raw ? raw : "{}");
@@ -287,13 +306,11 @@ static void record_token_on_loop(Loop *loop, void *arg)
 {
     (void)loop;
     TokenAck *a = arg;
-    if (!a->is_sub) {
-        PendingCall *c = find_call(a->id);
-        if (c) c->ls_token = a->token;
-    } else {
-        ActiveSub *s = find_sub(a->id);
-        if (s) s->ls_token = a->token;
-    }
+    PendingCall *c = a->is_sub ? NULL : find_call(a->id);
+    ActiveSub *s = a->is_sub ? find_sub(a->id) : NULL;
+    if (c) c->ls_token = a->token;
+    else if (s) s->ls_token = a->token;
+    else cancel_token(a->token); /* given up (luna_cancel, or no answer in time) before it had gone out */
     free(a);
 }
 
@@ -304,8 +321,8 @@ static gboolean g_do_call(gpointer data)
     LSErrorInit(&err);
     LSMessageToken tok = LSMESSAGE_TOKEN_INVALID;
     bool ok = cmd->is_sub
-        ? LSCall(B.sh, cmd->uri, cmd->params, ls_sub_cb, (void *)(uintptr_t)cmd->id, &tok, &err)
-        : LSCallOneReply(B.sh, cmd->uri, cmd->params, ls_call_cb, (void *)(uintptr_t)cmd->id, &tok, &err);
+        ? LSCall(B.out, cmd->uri, cmd->params, ls_sub_cb, (void *)(uintptr_t)cmd->id, &tok, &err)
+        : LSCallOneReply(B.out, cmd->uri, cmd->params, ls_call_cb, (void *)(uintptr_t)cmd->id, &tok, &err);
     if (!ok) {
         BusDelivery *d = calloc(1, sizeof *d);
         if (d) {
@@ -345,13 +362,20 @@ typedef struct {
 static gboolean g_do_cancel(gpointer data)
 {
     CancelCmd *cmd = data;
-    if (B.sh && cmd->token != LSMESSAGE_TOKEN_INVALID) {
-        LSError err;
-        LSErrorInit(&err);
-        if (!LSCallCancel(B.sh, cmd->token, &err)) LSErrorFree(&err);
-    }
+    LSError err;
+    LSErrorInit(&err);
+    if (B.out && !LSCallCancel(B.out, cmd->token, &err)) LSErrorFree(&err);
     free(cmd);
     return G_SOURCE_REMOVE;
+}
+
+static void cancel_token(LSMessageToken token)
+{
+    if (!B.started || token == LSMESSAGE_TOKEN_INVALID) return;
+    CancelCmd *cmd = malloc(sizeof *cmd);
+    if (!cmd) return;
+    cmd->token = token;
+    g_main_context_invoke(B.gctx, g_do_cancel, cmd);
 }
 
 typedef struct {
@@ -362,10 +386,10 @@ typedef struct {
 static gboolean g_do_reply(gpointer data)
 {
     ReplyCmd *cmd = data;
-    if (B.sh && cmd->lsmsg) {
+    if (B.out && cmd->lsmsg) {
         LSError err;
         LSErrorInit(&err);
-        if (!LSMessageReply(B.sh, cmd->lsmsg, cmd->payload, &err)) {
+        if (!LSMessageReply(LSMessageGetConnection(cmd->lsmsg), cmd->lsmsg, cmd->payload, &err)) {
             log_msg("luna: LSMessageReply failed: %s", err.message ? err.message : "?");
             LSErrorFree(&err);
         }
@@ -376,15 +400,20 @@ static gboolean g_do_reply(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
+static void unregister_handles(void)
+{
+    while (B.nsh > 0) {
+        LSError err;
+        LSErrorInit(&err);
+        if (!LSUnregister(B.sh[--B.nsh], &err)) LSErrorFree(&err);
+    }
+    B.out = NULL;
+}
+
 static gboolean g_do_quit(gpointer data)
 {
     (void)data;
-    if (B.sh) {
-        LSError err;
-        LSErrorInit(&err);
-        if (!LSUnregister(B.sh, &err)) LSErrorFree(&err);
-        B.sh = NULL;
-    }
+    unregister_handles();
     if (B.gloop) g_main_loop_quit(B.gloop);
     return G_SOURCE_REMOVE;
 }
@@ -430,66 +459,67 @@ int luna_register(const char *method, int trusted_only, LunaMethodCb cb, void *c
     return 0;
 }
 
-int luna_start(void)
+/* webOS 10 and older can also register on the public and the private bus there were before access groups. Node's
+ * library did where the bus refused the plain name, and sent an app's service's calls over the public one. Asked for
+ * by name: webOS 11's library, and the toolchain's, haven't got it. */
+typedef bool (*RegisterPubPriv)(const char *name, LSHandle **sh, bool public_bus, LSError *err);
+
+static int register_handles(void)
 {
     LSError err;
     LSErrorInit(&err);
-
-    if (!LSRegister(B.service_id, &B.sh, &err)) {
-        log_msg("luna: LSRegister(%s) failed: %s", B.service_id, err.message ? err.message : "?");
-        LSErrorFree(&err);
-        return -1;
+    if (LSRegister(B.service_id, &B.sh[0], &err)) {
+        B.nsh = 1;
+        B.out = B.sh[0];
+        return 0;
     }
+    log_msg("luna: LSRegister(%s) failed: %s", B.service_id, err.message ? err.message : "?");
+    LSErrorFree(&err);
+    RegisterPubPriv register_old = (RegisterPubPriv)dlsym(RTLD_DEFAULT, "LSRegisterPubPriv");
+    for (int public_bus = 0; register_old && public_bus < 2; public_bus++) {
+        LSErrorInit(&err);
+        if (!register_old(B.service_id, &B.sh[B.nsh], public_bus, &err)) {
+            log_msg("luna: LSRegisterPubPriv(%s, %d) failed: %s", B.service_id, public_bus,
+                    err.message ? err.message : "?");
+            LSErrorFree(&err);
+            break;
+        }
+        B.out = B.sh[B.nsh++];
+    }
+    if (B.nsh == 2) return 0;
+    unregister_handles();
+    return -1;
+}
+
+int luna_start(void)
+{
+    if (register_handles() < 0) return -1;
 
     B.ls_methods = calloc(B.nmethods + 1, sizeof *B.ls_methods);
-    if (!B.ls_methods) {
-        LSUnregister(B.sh, &err);
-        LSErrorFree(&err);
-        B.sh = NULL;
-        return -1;
-    }
-    for (size_t i = 0; i < B.nmethods; i++) {
+    B.gctx = g_main_context_new();
+    B.gloop = g_main_loop_new(B.gctx, FALSE);
+    int ok = B.ls_methods != NULL;
+    for (size_t i = 0; ok && i < B.nmethods; i++) {
         B.ls_methods[i].name = B.methods[i].name;
         B.ls_methods[i].function = ls_method_trampoline;
         B.ls_methods[i].flags = LUNA_METHOD_FLAGS_NONE;
     }
-
-    if (!LSRegisterCategory(B.sh, "/", B.ls_methods, NULL, NULL, &err)) {
-        log_msg("luna: LSRegisterCategory failed: %s", err.message ? err.message : "?");
-        LSErrorFree(&err);
-        LSUnregister(B.sh, &err);
-        LSErrorFree(&err);
-        B.sh = NULL;
-        return -1;
+    for (int i = 0; ok && i < B.nsh; i++) {
+        LSError err;
+        LSErrorInit(&err);
+        ok = LSRegisterCategory(B.sh[i], "/", B.ls_methods, NULL, NULL, &err) &&
+             LSGmainContextAttach(B.sh[i], B.gctx, &err);
+        if (!ok) {
+            log_msg("luna: couldn't take calls: %s", err.message ? err.message : "?");
+            LSErrorFree(&err);
+        }
     }
-
-    B.gctx = g_main_context_new();
-    B.gloop = g_main_loop_new(B.gctx, FALSE);
-    if (!LSGmainContextAttach(B.sh, B.gctx, &err)) {
-        log_msg("luna: LSGmainContextAttach failed: %s", err.message ? err.message : "?");
-        LSErrorFree(&err);
-        LSUnregister(B.sh, &err);
-        LSErrorFree(&err);
-        B.sh = NULL;
-        g_main_loop_unref(B.gloop);
-        g_main_context_unref(B.gctx);
-        B.gloop = NULL;
-        B.gctx = NULL;
-        return -1;
+    if (ok && pthread_create(&B.gthread, NULL, glib_thread_main, NULL) == 0) {
+        B.started = 1;
+        return 0;
     }
-
-    if (pthread_create(&B.gthread, NULL, glib_thread_main, NULL) != 0) {
-        LSUnregister(B.sh, &err);
-        LSErrorFree(&err);
-        B.sh = NULL;
-        g_main_loop_unref(B.gloop);
-        g_main_context_unref(B.gctx);
-        B.gloop = NULL;
-        B.gctx = NULL;
-        return -1;
-    }
-    B.started = 1;
-    return 0;
+    unregister_handles();
+    return -1; /* (what's left is luna_shutdown's) */
 }
 
 void luna_ready(void)
@@ -535,13 +565,7 @@ static void on_call_timeout(Loop *loop, void *ctx)
     if (!c) return;
     log_msg("luna: no answer from %s", c->uri);
 
-    if (B.started && c->ls_token != LSMESSAGE_TOKEN_INVALID) {
-        CancelCmd *cmd = malloc(sizeof *cmd);
-        if (cmd) {
-            cmd->token = c->ls_token;
-            g_main_context_invoke(B.gctx, g_do_cancel, cmd);
-        }
-    }
+    cancel_token(c->ls_token);
 
     cJSON *err = cJSON_CreateObject();
     cJSON_AddFalseToObject(err, "returnValue");
@@ -657,13 +681,7 @@ void luna_cancel(uint64_t handle)
         tok = s->ls_token;
         free(s);
     }
-    if (B.started && tok != LSMESSAGE_TOKEN_INVALID) {
-        CancelCmd *cmd = malloc(sizeof *cmd);
-        if (cmd) {
-            cmd->token = tok;
-            g_main_context_invoke(B.gctx, g_do_cancel, cmd);
-        }
-    }
+    cancel_token(tok);
 }
 
 void luna_reply(LunaReq *req, const char *payload_json)

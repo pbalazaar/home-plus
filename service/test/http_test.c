@@ -1415,6 +1415,89 @@ static int make_self_signed_cert(const char *ca_path, const char *san, EVP_PKEY 
     return 0;
 }
 
+/* A listener on one address that says which family it is to whoever connects */
+typedef struct {
+    int fd;
+    const char *reply;
+    pthread_t th;
+} Says;
+
+static void *says_main(void *arg)
+{
+    Says *sy = arg;
+    for (;;) {
+        int c = accept(sy->fd, NULL, NULL);
+        if (c < 0) return NULL;
+        char buf[1024];
+        (void)recv(c, buf, sizeof buf, 0);
+        (void)send(c, sy->reply, strlen(sy->reply), MSG_NOSIGNAL);
+        close(c);
+    }
+}
+
+static int says_start(Says *sy, int family, int port, const char *reply)
+{
+    sy->reply = reply;
+    sy->fd = socket(family, SOCK_STREAM, 0);
+    if (sy->fd < 0) return -1;
+    int one = 1;
+    setsockopt(sy->fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a4 = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
+    struct sockaddr_in6 a6 = { .sin6_family = AF_INET6, .sin6_port = htons((uint16_t)port), .sin6_addr = IN6ADDR_LOOPBACK_INIT };
+    a4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (family == AF_INET6) setsockopt(sy->fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof one);
+    int r = family == AF_INET ? bind(sy->fd, (struct sockaddr *)&a4, sizeof a4) : bind(sy->fd, (struct sockaddr *)&a6, sizeof a6);
+    if (r != 0 || listen(sy->fd, 4) != 0 || pthread_create(&sy->th, NULL, says_main, sy) != 0) {
+        close(sy->fd);
+        return -1;
+    }
+    struct sockaddr_storage got;
+    socklen_t len = sizeof got;
+    getsockname(sy->fd, (struct sockaddr *)&got, &len);
+    return ntohs(family == AF_INET ? ((struct sockaddr_in *)&got)->sin_port : ((struct sockaddr_in6 *)&got)->sin6_port);
+}
+
+static void says_stop(Says *sy)
+{
+    shutdown(sy->fd, SHUT_RDWR);
+    close(sy->fd);
+    pthread_join(sy->th, NULL);
+}
+
+static void test_addresses(void)
+{
+    puts("http_client: IPv4 before IPv6, an address too long refused whole");
+
+    char *url = malloc(5001);
+    memset(url, 'a', 5000);
+    memcpy(url, "http://127.0.0.1/", 17);
+    url[5000] = '\0';
+    HttpJsonResp jr;
+    CHECK(http_request_json("GET", url, NULL, 0, NULL, 0, 2000, NULL, &jr) < 0 && jr.err == HTTP_ERR_BAD_URL,
+          "5000 bytes: %s", jr.error);
+    http_json_resp_free(&jr);
+    free(url);
+
+    Says four, six;
+    int port = says_start(&four, AF_INET, 0, "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n4");
+    CHECK(port > 0, "an IPv4 listener");
+    int both = says_start(&six, AF_INET6, port, "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n6") == port;
+    char name[64];
+    snprintf(name, sizeof name, "http://localhost:%d/", port);
+    CHECK(http_request_json("GET", name, NULL, 0, NULL, 0, 2000, NULL, &jr) == 0 && jr.json && jr.json->valueint == 4,
+          "localhost is asked at 127.0.0.1 first: %s", jr.error);
+    http_json_resp_free(&jr);
+    says_stop(&four);
+    if (both) { /* (where there's IPv6) */
+        CHECK(http_request_json("GET", name, NULL, 0, NULL, 0, 2000, NULL, &jr) == 0 && jr.json && jr.json->valueint == 6,
+              "and at ::1 when that doesn't answer: %s", jr.error);
+        http_json_resp_free(&jr);
+        says_stop(&six);
+    } else {
+        puts("  (no IPv6 here)");
+    }
+}
+
 static void test_https_tls(void)
 {
     puts("http_client: OpenSSL 3 TLS 1.2+, HOMEPLUS_CA_FILE, SNI, hostname & IP verification");
@@ -1603,6 +1686,7 @@ int main(void)
     signal(SIGPIPE, SIG_IGN);
     test_http_server();
     test_http_client();
+    test_addresses();
     test_https_tls();
     http_client_global_cleanup();
     printf(failures ? "http_test: %d failed\n" : "http_test: all passed\n", failures);

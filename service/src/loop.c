@@ -312,7 +312,9 @@ static int fire_due_timers(Loop *loop)
         for (size_t i = 0; i < loop->ntimers; i++) {
             TimerEntry *t = &loop->timers[i];
             if (!t->active || t->id >= limit_id || t->due_ms > now) continue;
-            if (best == (size_t)-1 || t->due_ms < loop->timers[best].due_ms) best = i;
+            /* (due at the same time: in the order they were added, whichever slots they have) */
+            if (best == (size_t)-1 || t->due_ms < loop->timers[best].due_ms ||
+                (t->due_ms == loop->timers[best].due_ms && t->id < loop->timers[best].id)) best = i;
         }
         if (best == (size_t)-1) break;
         TimerEntry *t = &loop->timers[best];

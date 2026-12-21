@@ -38,7 +38,6 @@
 
 static pthread_mutex_t g_ssl_mu = PTHREAD_MUTEX_INITIALIZER;
 static SSL_CTX *g_ssl_ctx = NULL;
-static SSL_CTX *g_ssl_ctx_insecure = NULL;
 static char g_ssl_ca_path[1024] = "";
 
 static int resolve_ca_file(char *out, size_t cap, int *explicit_env)
@@ -63,27 +62,9 @@ static int resolve_ca_file(char *out, size_t cap, int *explicit_env)
     return 0;
 }
 
-static SSL_CTX *acquire_ssl_ctx(int insecure, char *err_buf, size_t err_cap)
+static SSL_CTX *acquire_ssl_ctx(char *err_buf, size_t err_cap)
 {
     pthread_mutex_lock(&g_ssl_mu);
-
-    if (insecure) {
-        if (!g_ssl_ctx_insecure) {
-            SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
-            if (!ctx) {
-                pthread_mutex_unlock(&g_ssl_mu);
-                snprintf(err_buf, err_cap, "SSL_CTX_new failed");
-                return NULL;
-            }
-            SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
-            SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
-            g_ssl_ctx_insecure = ctx;
-        }
-        SSL_CTX *ret = g_ssl_ctx_insecure;
-        SSL_CTX_up_ref(ret);
-        pthread_mutex_unlock(&g_ssl_mu);
-        return ret;
-    }
 
     char ca_file[1024];
     int explicit_env = 0;
@@ -104,21 +85,20 @@ static SSL_CTX *acquire_ssl_ctx(int insecure, char *err_buf, size_t err_cap)
         }
         SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
-        SSL_CTX_set_default_verify_paths(ctx);
-        if (ca_file[0]) {
-            if (SSL_CTX_load_verify_locations(ctx, ca_file, NULL) != 1) {
-                if (explicit_env) {
-                    unsigned long e = ERR_get_error();
-                    char eb[128] = "";
-                    ERR_error_string_n(e, eb, sizeof eb);
-                    SSL_CTX_free(ctx);
-                    pthread_mutex_unlock(&g_ssl_mu);
-                    snprintf(err_buf, err_cap, "failed to load CA file %s: %s", ca_file, eb);
-                    return NULL;
-                }
-                ERR_clear_error();
-            }
+        /* The certificates shipped beside the program, and no others: as Node's own were, they're the same on every
+         * TV. (The system's are for a build that has none beside it.) */
+        int loaded = ca_file[0] && SSL_CTX_load_verify_locations(ctx, ca_file, NULL) == 1;
+        if (!loaded && explicit_env) {
+            unsigned long e = ERR_get_error();
+            char eb[128] = "";
+            ERR_error_string_n(e, eb, sizeof eb);
+            SSL_CTX_free(ctx);
+            pthread_mutex_unlock(&g_ssl_mu);
+            snprintf(err_buf, err_cap, "failed to load CA file %s: %s", ca_file, eb);
+            return NULL;
         }
+        if (!loaded) SSL_CTX_set_default_verify_paths(ctx);
+        ERR_clear_error();
         g_ssl_ctx = ctx;
         snprintf(g_ssl_ca_path, sizeof g_ssl_ca_path, "%s", ca_file);
     }
@@ -135,10 +115,6 @@ void http_client_global_cleanup(void)
     if (g_ssl_ctx) {
         SSL_CTX_free(g_ssl_ctx);
         g_ssl_ctx = NULL;
-    }
-    if (g_ssl_ctx_insecure) {
-        SSL_CTX_free(g_ssl_ctx_insecure);
-        g_ssl_ctx_insecure = NULL;
     }
     g_ssl_ca_path[0] = '\0';
     pthread_mutex_unlock(&g_ssl_mu);
@@ -361,8 +337,18 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
         }
     }
 
+    /* IPv4 addresses first, as Node 16 and older had them: many a home's IPv6 leads nowhere, and is given first */
+    struct addrinfo *order[32];
+    int naddr = 0;
+    for (int v6 = 0; v6 < 2; v6++) {
+        for (struct addrinfo *ai = res; ai && naddr < 32; ai = ai->ai_next) {
+            if ((ai->ai_family == AF_INET6) == v6) order[naddr++] = ai;
+        }
+    }
+
     int connected = 0;
-    for (struct addrinfo *ai = res; ai && !connected; ai = ai->ai_next) {
+    for (int i = 0; i < naddr && !connected; i++) {
+        struct addrinfo *ai = order[i];
         if (c->task && work_is_cancelled(c->task)) {
             c->cancelled = 1;
             break;
@@ -407,9 +393,9 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
     return connected ? 0 : -1;
 }
 
-static int client_tls_handshake(ClientConn *c, const char *host, int insecure)
+static int client_tls_handshake(ClientConn *c, const char *host)
 {
-    c->ssl_ctx = acquire_ssl_ctx(insecure, c->tls_err, sizeof c->tls_err);
+    c->ssl_ctx = acquire_ssl_ctx(c->tls_err, sizeof c->tls_err);
     if (!c->ssl_ctx) return -1;
 
     c->ssl = SSL_new(c->ssl_ctx);
@@ -423,7 +409,7 @@ static int client_tls_handshake(ClientConn *c, const char *host, int insecure)
     if (!ip && host && host[0]) {
         SSL_set_tlsext_host_name(c->ssl, host);
     }
-    if (!insecure && host && host[0]) {
+    if (host && host[0]) {
         if (ip) {
             if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(c->ssl), host) != 1) {
                 snprintf(c->tls_err, sizeof c->tls_err, "invalid IP for TLS verify: %.160s", host);
@@ -456,7 +442,7 @@ static int client_tls_handshake(ClientConn *c, const char *host, int insecure)
             continue;
         }
         long vr = SSL_get_verify_result(c->ssl);
-        if (!insecure && vr != X509_V_OK) {
+        if (vr != X509_V_OK) {
             snprintf(c->tls_err, sizeof c->tls_err, "TLS certificate error: %s",
                      X509_verify_cert_error_string(vr));
         } else {
@@ -999,6 +985,10 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
     int max_redirects = req->max_redirects > 0 ? req->max_redirects : 0;
 
     char cur_url[MAX_URL_LEN];
+    if (strlen(req->url) >= sizeof cur_url) {
+        set_err(out, HTTP_ERR_BAD_URL, "bad URL: %.100s... (%zu bytes)", req->url, strlen(req->url));
+        return -1;
+    }
     snprintf(cur_url, sizeof cur_url, "%s", req->url);
 
     char cur_method[16];
@@ -1084,7 +1074,7 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
         }
 
         if (use_tls) {
-            if (client_tls_handshake(&conn, conn_u.host, req->insecure_skip_verify) != 0) {
+            if (client_tls_handshake(&conn, conn_u.host) != 0) {
                 if (conn.cancelled) {
                     set_err(out, HTTP_ERR_CANCELLED, "request cancelled");
                 } else if (conn.timed_out) {

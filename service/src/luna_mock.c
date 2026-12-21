@@ -267,15 +267,7 @@ static void on_sock_event(Loop *loop, int fd, int events, void *ctx)
                 loop_del_fd(M.loop, M.sock);
                 close(M.sock);
                 M.sock = -1;
-                /* Cancel any active subscriptions on disconnect */
-                while (M.subs) {
-                    ActiveSub *s = M.subs;
-                    M.subs = s->next;
-                    LunaSubCancelCb on_cancel = s->on_cancel;
-                    void *sctx = s->ctx;
-                    free(s);
-                    if (on_cancel) on_cancel(sctx);
-                }
+                loop_stop(M.loop); /* the TV is gone: the service ends with it (a harness that was killed) */
                 return;
             }
             sb_append(&M.inbuf, buf, (size_t)r);

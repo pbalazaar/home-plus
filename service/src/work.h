@@ -1,5 +1,6 @@
-/* Home+ native service: bounded worker thread pool for blocking I/O (HTTP/HTTPS,
- * DNS, UDP discovery, subprocesses) with cooperative cancellation and fd shutdown. */
+/* Home+'s service: threads for what blocks (a request, DNS, a tree of files, a command). A thread starts when a job
+ * comes and none is free, up to the pool's most, and ends once it's had nothing to do for ten seconds. A job can be
+ * cancelled, which also cuts the connection it says it's waiting on. */
 #ifndef HOMEPLUS_SVC_WORK_H
 #define HOMEPLUS_SVC_WORK_H
 
@@ -17,8 +18,8 @@ typedef void (*WorkFn)(WorkTask *task, void *ctx);
  * Guaranteed to be called exactly once for every work_submit() that returns >0. */
 typedef void (*WorkDoneCb)(Loop *loop, void *ctx, int cancelled);
 
-WorkPool *work_pool_new(Loop *loop, int num_threads);
-/* Cancels pending/running tasks, joins all workers, and invokes remaining done()
+WorkPool *work_pool_new(Loop *loop, int max_threads);
+/* Cancels pending/running tasks, waits for the threads, and invokes remaining done()
  * callbacks with cancelled=1 before freeing the pool so ctx never leaks. */
 void work_pool_free(WorkPool *pool);
 
@@ -32,5 +33,9 @@ void work_cancel(WorkPool *pool, WorkId id);
 int work_is_cancelled(const WorkTask *task);
 /* Registers/clears (-1) the active socket fd so work_cancel() can interrupt blocking I/O. */
 void work_set_fd(WorkTask *task, int fd);
+
+/* For the tests: how long a thread stays with nothing to do, and how many there are */
+void work_pool_set_idle_ms(WorkPool *pool, int ms);
+int work_pool_threads(WorkPool *pool);
 
 #endif /* HOMEPLUS_SVC_WORK_H */
