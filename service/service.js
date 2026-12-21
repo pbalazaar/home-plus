@@ -1672,6 +1672,7 @@ const wallpaper = require('./wallpaper')({ dir: () => path.dirname(findConfigPat
 const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, emby: media.emby, wallpaper, log, emit });
 const about = require('./about')({ version: pkg.version, language: lang.tag });
 const ambient = require('./ambient')({ luna, log });
+const inputLaunch = require('./control').inputLaunch;
 const control = require('./control')({ luna, log, readConfig, writeConfig, extra: ambient }); /* the Control Center's TV controls, and ambient light (HyperHDR, PicCap) */
 const picCapture = ambient.find((c) => c.id === 'screenCapture'); /* Blur Over Video pauses it */
 
@@ -2238,7 +2239,8 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/launch' && req.method === 'POST') {
       const { id, params, toast, recommendationId } = await readBody(req);
       if (!id) return sendJSON(res, 400, { returnValue: false, errorText: 'id is required' });
-      return sendJSON(res, 200, await openApp(id, params, toast, recommendationId));
+      const input = inputLaunch(id); /* (an input behind an AV receiver: its port, told which device) */
+      return sendJSON(res, 200, await openApp(input.id, input.params || params, toast, recommendationId));
     }
     if (url.pathname === '/api/resume' && req.method === 'POST') { /* OK on a Jellyfin or Stremio card: { app, source, id, fromStart } */
       const { app, source, id, fromStart } = await readBody(req);

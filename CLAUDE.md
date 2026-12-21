@@ -576,6 +576,12 @@ appears in your own SSH command line** — it kills the session. Use:
   (the `inputs` event) or over the app in front (the overlay with `{list: "inputs"}`); pressed again
   over an open panel, the service asks that panel (`{again: "input"}`) rather than open a new one, so
   its frames go on.
+- A device behind an AV receiver isn't in eim's `getAllInputStatus` as an entry of its own but in its port's `subList`
+  (`id` "SIMPLINK", CEC `depth` 2 or more, `osdName`, `cecPower`, `uniqueId`, `physicalAddress` as a number), as an
+  LG G4 on webOS 10.3.1 gives it (its owner's reports, issue 126 and PR 125; not seen on the C3). The Control
+  Center lists those turned on after their port, with the id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which
+  goes through both panels as an app's id does; `inputLaunch()` (`control.js`) makes LG's own launch of it: the
+  port's app with `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`.
 - In Home+ either key opens the Control Center from the clock (`settings_key()`, `input_key()`, `cc.c`, on the
   service's `controlCenter` and `inputs` events), and closed, the clock has the focus. Below the first row the home
   screen has scrolled the clock away (till 0.31.0 the focus was left on it there: on nothing on screen, Up doing
