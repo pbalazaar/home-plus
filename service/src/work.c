@@ -1,11 +1,10 @@
 /* Threads for what blocks (a request, a tree of files, a command). See work.h. */
 #include "work.h"
+#include "util.h"
 
-#include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/socket.h>
-#include <time.h>
 
 #define STACK_BYTES (1024 * 1024) /* (the TV's own default is 8 MB a thread, out of a 32-bit program's room) */
 #define IDLE_MS     10000
@@ -59,18 +58,10 @@ static void active_remove(WorkPool *pool, WorkTask *t)
 /* 0: nothing came in all that while, and the thread can go */
 static int wait_for_job(WorkPool *pool)
 {
-    struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += pool->idle_ms / 1000;
-    until.tv_nsec += (long)(pool->idle_ms % 1000) * 1000000L;
-    if (until.tv_nsec >= 1000000000L) {
-        until.tv_sec++;
-        until.tv_nsec -= 1000000000L;
-    }
     pool->nidle++;
-    int r = pthread_cond_timedwait(&pool->wake, &pool->mu, &until);
+    int woken = cond_wait_ms(&pool->wake, &pool->mu, pool->idle_ms);
     pool->nidle--;
-    return r != ETIMEDOUT || pool->q_head || pool->stopping;
+    return woken || pool->q_head || pool->stopping;
 }
 
 static void *worker_main(void *arg)
@@ -125,7 +116,7 @@ WorkPool *work_pool_new(Loop *loop, int max_threads)
     pool->idle_ms = IDLE_MS;
     pool->next_id = 1;
     pthread_mutex_init(&pool->mu, NULL);
-    pthread_cond_init(&pool->wake, NULL);
+    cond_init(&pool->wake);
     pthread_cond_init(&pool->gone, NULL);
     return pool;
 }

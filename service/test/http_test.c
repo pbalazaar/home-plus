@@ -776,6 +776,7 @@ typedef struct {
     int port;
     pthread_t tid;
     atomic_int running;
+    atomic_int clients; /* threads that answer one */
     atomic_int secret_hits;
     atomic_int preview_hits;
 } RawMock;
@@ -929,6 +930,7 @@ static void *raw_mock_client(void *arg)
     }
 
     close(fd);
+    atomic_fetch_sub(&m->clients, 1);
     return NULL;
 }
 
@@ -942,8 +944,9 @@ static void *raw_mock_accept(void *arg)
         p->m = m;
         p->fd = fd;
         pthread_t t;
+        atomic_fetch_add(&m->clients, 1);
         if (pthread_create(&t, NULL, raw_mock_client, p) == 0) pthread_detach(t);
-        else { close(fd); free(p); }
+        else { close(fd); free(p); atomic_fetch_sub(&m->clients, 1); }
     }
     return NULL;
 }
@@ -978,6 +981,7 @@ static void raw_mock_stop(RawMock *m)
     shutdown(m->listen_fd, SHUT_RDWR);
     close(m->listen_fd);
     pthread_join(m->tid, NULL);
+    while (atomic_load(&m->clients)) usleep(1000); /* (m is on a test's stack) */
 }
 
 typedef struct {
@@ -1223,6 +1227,14 @@ static void test_http_client(void)
         dt = monotonic_ms() - t0;
         CHECK(dt >= 200 && dt < 1500, "total deadline took %lld ms", (long long)dt);
         http_client_resp_free(&resp);
+
+        /* One for JSON has a limit in all without saying so: four times the other */
+        t0 = monotonic_ms();
+        CHECK(http_request_json("GET", url, NULL, 0, NULL, 0, 100, NULL, &jr) < 0 && jr.err == HTTP_ERR_TIMEOUT,
+              "JSON a byte at a time: %d", jr.err);
+        dt = monotonic_ms() - t0;
+        CHECK(dt >= 350 && dt < 1500, "it took %lld ms", (long long)dt);
+        http_json_resp_free(&jr);
     }
 
     /* A redirect is a reply like any other: nobody is asked on */

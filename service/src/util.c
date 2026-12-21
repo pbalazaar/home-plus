@@ -619,6 +619,45 @@ void iso_utc_now(char *out, size_t cap, int with_ms)
     }
 }
 
+#ifdef __APPLE__ /* (it has no clock to choose, but a wait that counts from now) */
+
+void cond_init(pthread_cond_t *c)
+{
+    pthread_cond_init(c, NULL);
+}
+
+int cond_wait_ms(pthread_cond_t *c, pthread_mutex_t *mu, int ms)
+{
+    struct timespec left = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    return pthread_cond_timedwait_relative_np(c, mu, &left) != ETIMEDOUT;
+}
+
+#else
+
+void cond_init(pthread_cond_t *c)
+{
+    pthread_condattr_t attr;
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    pthread_cond_init(c, &attr);
+    pthread_condattr_destroy(&attr);
+}
+
+int cond_wait_ms(pthread_cond_t *c, pthread_mutex_t *mu, int ms)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    until.tv_sec += ms / 1000;
+    until.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+    return pthread_cond_timedwait(c, mu, &until) != ETIMEDOUT;
+}
+
+#endif
+
 /* ------------------------------------------------------------------ SSRF / loopback */
 
 static int is_ipv4_on_tv(uint32_t host_order_ip)

@@ -3,6 +3,7 @@
 #ifndef HOMEPLUS_SVC_UTIL_H
 #define HOMEPLUS_SVC_UTIL_H
 
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/socket.h>
@@ -100,6 +101,10 @@ int64_t clock_now_ms(void);
 void util_set_clock_fn(int64_t (*fn)(void));
 /* Formats current UTC time as ISO-8601 ("...SS.mmmZ" if with_ms, else "...SSZ"). */
 void iso_utc_now(char *out, size_t cap, int with_ms);
+/* A condition whose wait isn't touched when the TV sets its clock (it does once it's on the network). The wait's answer
+ * is 0 once ms are over. */
+void cond_init(pthread_cond_t *c);
+int cond_wait_ms(pthread_cond_t *c, pthread_mutex_t *mu, int ms);
 
 /* ------------------------------------------------------------------ SSRF / loopback */
 

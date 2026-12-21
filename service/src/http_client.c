@@ -1,13 +1,13 @@
 /* Home+ native service: blocking HTTP/HTTPS client + WorkPool async wrapper. */
 #include "http_client.h"
 #include "js.h"
+#include "lookup.h"
 #include "util.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
-#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -28,6 +28,7 @@
 #endif
 
 #define DEFAULT_TIMEOUT_MS    10000
+#define JSON_IN_ALL           4 /* times its idle timeout: a server that sends a byte now and then would never be done */
 #define DEFAULT_MAX_BODY      (4 * 1024 * 1024)
 #define MAX_RESP_HEADER_BYTES 65536
 #define MAX_RESP_HEADERS      128
@@ -252,6 +253,21 @@ static int client_wait_io(ClientConn *c, int want_write, int64_t last_io)
     }
 }
 
+typedef struct {
+    ClientConn *conn;
+    int64_t since;
+} LookupWait;
+
+static int lookup_left_ms(void *ctx)
+{
+    LookupWait *w = ctx;
+    if (w->conn->task && work_is_cancelled(w->conn->task)) {
+        w->conn->cancelled = 1;
+        return 0;
+    }
+    return client_remaining_ms(w->conn, w->since);
+}
+
 static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_resolved_local,
                                int *blocked_local)
 {
@@ -261,24 +277,14 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
         return -1;
     }
 
-    char port_str[16];
-    snprintf(port_str, sizeof port_str, "%d", url_effective_port(u));
-
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-
-    struct addrinfo *res = NULL;
-    int gai = getaddrinfo(u->host, port_str, &hints, &res);
-    if (gai != 0 || !res) {
-        return -1;
-    }
+    Lookup *found = lookup_host(u->host, lookup_left_ms, &(LookupWait){ c, monotonic_ms() });
+    if (!found) return -1;
+    const struct addrinfo *res = lookup_addresses(found);
 
     if (check_resolved_local) {
-        for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        for (const struct addrinfo *ai = res; ai; ai = ai->ai_next) {
             if (on_this_tv_sockaddr(ai->ai_addr)) {
-                freeaddrinfo(res);
+                lookup_free(found);
                 *blocked_local = 1;
                 return -1;
             }
@@ -286,17 +292,22 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
     }
 
     /* IPv4 addresses first, as Node 16 and older had them: many a home's IPv6 leads nowhere, and is given first */
-    struct addrinfo *order[32];
+    const struct addrinfo *order[32];
     int naddr = 0;
     for (int v6 = 0; v6 < 2; v6++) {
-        for (struct addrinfo *ai = res; ai && naddr < 32; ai = ai->ai_next) {
+        for (const struct addrinfo *ai = res; ai && naddr < 32; ai = ai->ai_next) {
             if ((ai->ai_family == AF_INET6) == v6) order[naddr++] = ai;
         }
     }
 
     int connected = 0;
     for (int i = 0; i < naddr && !connected; i++) {
-        struct addrinfo *ai = order[i];
+        const struct addrinfo *ai = order[i];
+        struct sockaddr_storage to;
+        if (ai->ai_addrlen > sizeof to) continue;
+        memcpy(&to, ai->ai_addr, ai->ai_addrlen);
+        if (to.ss_family == AF_INET6) ((struct sockaddr_in6 *)&to)->sin6_port = htons((uint16_t)url_effective_port(u));
+        else ((struct sockaddr_in *)&to)->sin_port = htons((uint16_t)url_effective_port(u));
         if (c->task && work_is_cancelled(c->task)) {
             c->cancelled = 1;
             break;
@@ -318,7 +329,7 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
             break;
         }
 
-        int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
+        int rc = connect(fd, (struct sockaddr *)&to, ai->ai_addrlen);
         if (rc == 0) {
             connected = 1;
             break;
@@ -337,7 +348,7 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
         if (c->cancelled || c->timed_out) break;
     }
 
-    freeaddrinfo(res);
+    lookup_free(found);
     return connected ? 0 : -1;
 }
 
@@ -1047,6 +1058,7 @@ static int json_request(HttpClientReq *req, HttpClientHeader all[HTTP_JSON_HEADE
     *req = (HttpClientReq){
         .method = method, .url = url, .headers = all, .nheaders = n, .body = body, .body_len = body_len,
         .content_type = body && body_len > 0 ? "application/json" : NULL, .timeout_ms = timeout_ms,
+        .deadline_ms = JSON_IN_ALL * (timeout_ms > 0 ? timeout_ms : DEFAULT_TIMEOUT_MS),
     };
     return 0;
 }

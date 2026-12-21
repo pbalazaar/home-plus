@@ -96,8 +96,8 @@ void http_client_resp_free(HttpClientResp *resp);
 const char *http_resp_header(const HttpClientResp *resp, const char *name);
 const char *http_headers_get(const HttpRespHeader *headers, size_t nheaders, const char *name);
 
-/* Convenience JSON request (4 MiB cap, 10s default timeout, strict Content-Length truncation
- * rejection, non-JSON reply -> json=NULL). At most HTTP_JSON_HEADERS headers. */
+/* Convenience JSON request (4 MiB cap, 10s default timeout and four times it in all, strict Content-Length
+ * truncation rejection, non-JSON reply -> json=NULL). At most HTTP_JSON_HEADERS headers. */
 #define HTTP_JSON_HEADERS 15
 int http_request_json(const char *method, const char *url,
                       const HttpClientHeader *headers, size_t nheaders,
