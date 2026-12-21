@@ -20,6 +20,9 @@ typedef struct {
     size_t max_header_bytes; /* 0 -> default 16384 (16 KB) */
     int headers_timeout_ms;  /* 0 -> default 10000 ms (10 s) */
     int request_timeout_ms;  /* 0 -> default 30000 ms (30 s) */
+    /* May be NULL. Called once a request's headers are in, before any of its body is read: one it answers there ends
+     * with that answer, and the handler never hears of it. */
+    HttpHandler on_headers;
 } HttpServerOpts;
 
 /* Starts listening on bind_ip:port (port 0 chooses an ephemeral port).
@@ -66,6 +69,9 @@ cJSON *http_req_json(const HttpReq *req);
 /* 1 if the client connection is still open, 0 if disconnected/aborted. */
 int http_req_is_open(const HttpReq *req);
 Loop *http_req_loop(const HttpReq *req);
+/* A number on_headers leaves with a request for its handler (0 until then) */
+void http_req_set_mark(HttpReq *req, int mark);
+int http_req_mark(const HttpReq *req);
 
 /* ------------------------------------------------------------------ responses & hold */
 

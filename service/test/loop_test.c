@@ -162,6 +162,53 @@ static void test_fd_and_async(void)
 }
 
 typedef struct {
+    int at[2]; /* both ready at once */
+    int pipe[2]; /* what takes the number of the one that's closed */
+    int first, fresh;
+} Reused;
+
+static void on_fresh(Loop *loop, int fd, int events, void *ctx)
+{
+    ((Reused *)ctx)->fresh++;
+}
+
+static void on_first(Loop *loop, int fd, int events, void *ctx)
+{
+    Reused *r = ctx;
+    int other = fd == r->at[0] ? r->at[1] : r->at[0];
+    r->first++;
+    loop_del_fd(loop, fd);
+    loop_del_fd(loop, other);
+    CHECK(dup2(r->pipe[0], other) == other, "dup2 (it closes the old one)");
+    loop_add_fd(loop, other, LOOP_READ, on_fresh, r);
+}
+
+/* What one callback closes isn't called any more, and neither is what gets its number, until it's ready itself */
+static void test_reused_fd(void)
+{
+    Loop *loop = loop_new();
+    Reused r = { 0 };
+    int a[2], b[2];
+    CHECK(pipe(a) == 0 && pipe(b) == 0 && pipe(r.pipe) == 0, "pipes");
+    CHECK(write(a[1], "a", 1) == 1 && write(b[1], "b", 1) == 1, "both ready");
+    r.at[0] = a[0];
+    r.at[1] = b[0];
+    for (int i = 0; i < 2; i++) loop_add_fd(loop, r.at[i], LOOP_READ, on_first, &r);
+    loop_step(loop, 100);
+    CHECK(r.first == 1, "called %d times", r.first);
+    CHECK(r.fresh == 0, "the new one, with nothing to read, was given the old one's events");
+    CHECK(write(r.pipe[1], "c", 1) == 1, "write");
+    loop_step(loop, 100);
+    CHECK(r.fresh == 1, "the new one is watched (%d)", r.fresh);
+    loop_free(loop);
+    for (int i = 0; i < 2; i++) {
+        close(a[i]);
+        close(b[i]);
+        close(r.pipe[i]);
+    }
+}
+
+typedef struct {
     int val;
     int done_called;
     int cancelled;
@@ -330,6 +377,7 @@ int main(void)
     test_timers();
     test_same_time();
     test_fd_and_async();
+    test_reused_fd();
     test_work_pool();
     test_work_threads();
     if (failures) {

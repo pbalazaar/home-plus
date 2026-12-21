@@ -27,6 +27,8 @@
 #define MAX_HEADER_COUNT      64
 #define MAX_CONNS             128
 #define MAX_WRITE_BUF         (16 * 1024 * 1024)
+#define READS_AT_ONCE         32  /* from one connection, before the others and the timers have their turn */
+#define ACCEPT_AGAIN_MS       250
 
 typedef enum {
     CONN_READ_HEADERS = 0,
@@ -62,7 +64,7 @@ struct HttpReq {
     LoopTimerId write_timer;
 
     StrBuf read_buf;
-    size_t read_off;
+    size_t read_off; /* done with; while the headers come, looked through for their end */
 
     /* parsed request */
     char method[16];
@@ -85,6 +87,7 @@ struct HttpReq {
     StrBuf body;
     size_t body_read; /* its bytes so far, kept or not */
     int body_large;   /* over max_body_bytes: read to its end, and none of it kept */
+    int mark;
 
     /* response & hold */
     int headers_sent;
@@ -108,6 +111,7 @@ struct HttpServer {
     void *handler_ctx;
     HttpReq *conns;
     int nconns;
+    LoopTimerId accept_timer; /* no connection is taken until it's over */
     int in_cb;
     int stopping;
 };
@@ -418,17 +422,17 @@ static int parse_request_headers(HttpReq *req, size_t hdr_end)
 
     if (req->chunked_in && req->has_content_length) return 400;
     if (!req->chunked_in && req->content_length > req->srv->opts.max_body_bytes) req->body_large = 1;
-
-    /* Support Expect: 100-continue for clients like curl */
-    const char *expect = http_req_header(req, "Expect");
-    if (expect && strcasecmp(expect, "100-continue") == 0 &&
-        req->http_minor >= 1 && (req->chunked_in || req->content_length > 0)) {
-        const char *cont = "HTTP/1.1 100 Continue\r\n\r\n";
-        sb_append(&req->write_buf, cont, strlen(cont));
-        conn_flush(req);
-    }
-
     return 0;
+}
+
+/* Some clients (curl) ask before they send a body */
+static void say_continue(HttpReq *req)
+{
+    const char *expect = http_req_header(req, "Expect");
+    if (!expect || strcasecmp(expect, "100-continue") != 0 || req->http_minor < 1) return;
+    if (!req->chunked_in && req->content_length == 0) return;
+    sb_puts(&req->write_buf, "HTTP/1.1 100 Continue\r\n\r\n");
+    conn_flush(req);
 }
 
 /* Consumes chunked body bytes from read_buf[read_off..len].
@@ -555,23 +559,15 @@ static void conn_dispatch(HttpReq *req)
 static void conn_process_read(HttpReq *req)
 {
     if (req->state == CONN_READ_HEADERS) {
-        const char *sep = NULL;
-        if (req->read_buf.len >= 4) {
-            for (size_t i = 0; i + 3 < req->read_buf.len; i++) {
-                if (req->read_buf.data[i] == '\r' && req->read_buf.data[i + 1] == '\n' &&
-                    req->read_buf.data[i + 2] == '\r' && req->read_buf.data[i + 3] == '\n') {
-                    sep = req->read_buf.data + i;
-                    break;
-                }
-            }
-        }
-        if (!sep) {
+        size_t hdr_end = req->read_off;
+        while (hdr_end + 3 < req->read_buf.len && memcmp(req->read_buf.data + hdr_end, "\r\n\r\n", 4) != 0) hdr_end++;
+        if (hdr_end + 3 >= req->read_buf.len) {
+            req->read_off = hdr_end;
             if (req->read_buf.len > req->srv->opts.max_header_bytes) {
                 send_error_and_close(req, 431, "Request Header Fields Too Large");
             }
             return;
         }
-        size_t hdr_end = (size_t)(sep - req->read_buf.data);
         if (hdr_end > req->srv->opts.max_header_bytes) {
             send_error_and_close(req, 431, "Request Header Fields Too Large");
             return;
@@ -587,9 +583,11 @@ static void conn_process_read(HttpReq *req)
         }
         req->read_off = hdr_end + 4;
         req->state = CONN_READ_BODY;
+        if (req->srv->opts.on_headers) req->srv->opts.on_headers(req, req->srv->handler_ctx);
+        if (!req->closed && req->state == CONN_READ_BODY) say_continue(req);
     }
 
-    if (req->state == CONN_READ_BODY) {
+    if (!req->closed && req->state == CONN_READ_BODY) {
         if (req->chunked_in) {
             int r = feed_chunked_body(req);
             if (r == 1) {
@@ -665,9 +663,9 @@ static void on_conn_fd(Loop *loop, int fd, int events, void *ctx)
     }
 
     if ((events & LOOP_READ) && !req->closed) {
+        char buf[8192];
         if (req->state == CONN_READ_HEADERS || req->state == CONN_READ_BODY) {
-            char buf[8192];
-            for (;;) {
+            for (int n = 0; n < READS_AT_ONCE; n++) {
                 ssize_t k = recv(req->fd, buf, sizeof buf, 0);
                 if (k > 0) {
                     if (sb_append(&req->read_buf, buf, (size_t)k) != 0) {
@@ -690,9 +688,8 @@ static void on_conn_fd(Loop *loop, int fd, int events, void *ctx)
             }
         } else if (req->state == CONN_HELD) {
             /* Held / streaming request: detect client disconnect immediately */
-            char tmp[64];
-            for (;;) {
-                ssize_t k = recv(req->fd, tmp, sizeof tmp, 0);
+            for (int n = 0; n < READS_AT_ONCE; n++) {
+                ssize_t k = recv(req->fd, buf, sizeof buf, 0);
                 if (k == 0) {
                     conn_close(req, 1);
                     goto out;
@@ -719,6 +716,13 @@ out:
     if (srv->stopping && srv->in_cb == 0) free(srv);
 }
 
+static void on_accept_again(Loop *loop, void *ctx)
+{
+    HttpServer *srv = ctx;
+    srv->accept_timer = 0;
+    loop_mod_fd(loop, srv->listen_fd, LOOP_READ);
+}
+
 static void on_accept(Loop *loop, int listen_fd, int events, void *ctx)
 {
     (void)events;
@@ -726,7 +730,11 @@ static void on_accept(Loop *loop, int listen_fd, int events, void *ctx)
     for (;;) {
         int fd = accept(listen_fd, NULL, NULL);
         if (fd < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR || errno == ECONNABORTED) continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK) { /* none left to give it: it waits, and would be ready all the while */
+                loop_mod_fd(loop, listen_fd, 0);
+                srv->accept_timer = loop_timer_add(loop, ACCEPT_AGAIN_MS, 0, on_accept_again, srv);
+            }
             break;
         }
         if (srv->stopping || srv->nconns >= MAX_CONNS || sock_setup(fd) != 0) {
@@ -829,6 +837,7 @@ HttpServer *http_server_start_opts(Loop *loop, const char *bind_ip, int port,
     srv->opts.max_header_bytes = (opts && opts->max_header_bytes) ? opts->max_header_bytes : DEFAULT_MAX_HEADERS;
     srv->opts.headers_timeout_ms = (opts && opts->headers_timeout_ms) ? opts->headers_timeout_ms : DEFAULT_HEADERS_TO_MS;
     srv->opts.request_timeout_ms = (opts && opts->request_timeout_ms) ? opts->request_timeout_ms : DEFAULT_REQUEST_TO_MS;
+    srv->opts.on_headers = opts ? opts->on_headers : NULL;
 
     if (loop_add_fd(loop, fd, LOOP_READ, on_accept, srv) != 0) {
         close(fd);
@@ -862,6 +871,7 @@ void http_server_stop(HttpServer *srv)
 {
     if (!srv) return;
     srv->stopping = 1;
+    if (srv->accept_timer) loop_timer_cancel(srv->loop, srv->accept_timer);
     if (srv->listen_fd >= 0) {
         loop_del_fd(srv->loop, srv->listen_fd);
         close(srv->listen_fd);
@@ -979,6 +989,16 @@ int http_req_is_open(const HttpReq *req)
 Loop *http_req_loop(const HttpReq *req)
 {
     return (req && req->srv) ? req->srv->loop : NULL;
+}
+
+void http_req_set_mark(HttpReq *req, int mark)
+{
+    req->mark = mark;
+}
+
+int http_req_mark(const HttpReq *req)
+{
+    return req->mark;
 }
 
 /* ------------------------------------------------------------------ responses & hold */

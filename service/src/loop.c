@@ -373,27 +373,18 @@ int loop_step(Loop *loop, int timeout_ms)
     }
     loop_drain_async(loop);
 
-    /* Snapshot ready fds (cb may mutate loop->fds!) */
+    /* Callbacks add and remove watches, but the i-th stays the one that was polled until compact_fds(): a number closed
+     * and given out again meanwhile is another watch, further on, and these events aren't its own. */
     for (size_t i = 0; i < n; i++) {
         short rev = pfds[i + 1].revents;
-        if (!rev) continue;
-        int fd = pfds[i + 1].fd;
-        LoopFdCb cb = NULL;
-        void *ctx = NULL;
-        for (size_t j = 0; j < loop->nfds; j++) {
-            if (!loop->fds[j].deleted && loop->fds[j].fd == fd) {
-                cb = loop->fds[j].cb;
-                ctx = loop->fds[j].ctx;
-                break;
-            }
-        }
-        if (!cb) continue;
+        FdWatch w = loop->fds[i];
+        if (!rev || w.deleted) continue;
         int ev = 0;
         if (rev & (POLLIN | POLLHUP)) ev |= LOOP_READ;
         if (rev & POLLOUT) ev |= LOOP_WRITE;
         if (rev & (POLLERR | POLLNVAL)) ev |= LOOP_ERR;
         processed++;
-        cb(loop, fd, ev, ctx);
+        w.cb(loop, w.fd, ev, w.ctx);
     }
 
     if (pfds != stack_pfds) free(pfds);

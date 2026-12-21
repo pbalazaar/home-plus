@@ -7,6 +7,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -15,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -631,6 +633,139 @@ static void test_http_server(void)
         close(fd);
     }
 
+    loop_free(loop);
+}
+
+/* ------------------------------------------------------------------ what's looked at before a body is read */
+
+typedef struct {
+    int handled, mark, large;
+    size_t body_len;
+} Seen;
+
+static void look_first(HttpReq *req, void *ctx)
+{
+    (void)ctx;
+    if (!strcmp(http_req_path(req), "/no")) http_reply_text(req, 403, "text/plain", "not you");
+    else http_req_set_mark(req, 7);
+}
+
+static void then_handle(HttpReq *req, void *ctx)
+{
+    Seen *seen = ctx;
+    seen->handled++;
+    seen->mark = http_req_mark(req);
+    seen->large = http_req_body_large(req);
+    http_req_body(req, &seen->body_len);
+    http_reply_text(req, 200, "text/plain", "yes");
+}
+
+/* What the server says to these bytes, sent step at a time (0: all at once); the test's thread runs its loop */
+static char *say(Loop *loop, int port, const char *bytes, size_t step)
+{
+    size_t len = strlen(bytes), at = 0;
+    int fd = tcp_connect_local(port);
+    StrBuf got;
+    sb_init(&got);
+    if (fd < 0) return sb_take(&got);
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    int64_t until = monotonic_ms() + 3000;
+    while (monotonic_ms() < until) {
+        if (at < len) {
+            size_t n = step && step < len - at ? step : len - at;
+            if (send(fd, bytes + at, n, MSG_NOSIGNAL) == (ssize_t)n) at += n;
+        }
+        loop_step(loop, 1);
+        char buf[512];
+        ssize_t k = recv(fd, buf, sizeof buf, 0);
+        if (k > 0) sb_append(&got, buf, (size_t)k);
+        else if (k == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) break;
+    }
+    if (monotonic_ms() >= until) sb_puts(&got, " (and nothing more in three seconds)");
+    close(fd);
+    return sb_take(&got);
+}
+
+typedef struct {
+    int port;
+    size_t len;
+    char *answer;
+} Flood;
+
+static void *flood_main(void *arg)
+{
+    Flood *f = arg;
+    int fd = tcp_connect_local(f->port);
+    char head[128];
+    snprintf(head, sizeof head, "POST /yes HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %zu\r\n\r\n", f->len);
+    send_all_raw(fd, head, strlen(head));
+    static const char some[65536];
+    for (size_t left = f->len; left;) {
+        size_t n = left < sizeof some ? left : sizeof some;
+        if (send_all_raw(fd, some, n) != 0) break;
+        left -= n;
+    }
+    f->answer = recv_all_raw(fd, NULL);
+    close(fd);
+    return NULL;
+}
+
+static void test_before_the_body(void)
+{
+    puts("http_server: a look at the headers, one connection among others, no descriptors left");
+    Loop *loop = loop_new();
+    Seen seen = { 0 };
+    HttpServerOpts opts = { .max_body_bytes = 1000, .on_headers = look_first };
+    HttpServer *srv = http_server_start_opts(loop, "127.0.0.1", 0, &opts, then_handle, &seen);
+    int port = http_server_port(srv);
+
+    char *got = say(loop, port, "POST /no HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 900\r\n\r\n", 0);
+    CHECK(strstr(got, "HTTP/1.1 403 ") == got && strstr(got, "\r\n\r\nnot you") && !strstr(got, "nothing more"),
+          "turned away before a body: %s", got);
+    CHECK(seen.handled == 0, "and not handed on");
+    free(got);
+
+    got = say(loop, port, "POST /yes HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello", 1);
+    CHECK(strstr(got, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 ") == got, "a byte at a time: %s", got);
+    CHECK(seen.handled == 1 && seen.mark == 7 && seen.body_len == 5, "handled %d, mark %d, %zu bytes", seen.handled,
+          seen.mark, seen.body_len);
+    free(got);
+
+    /* However fast one sends, the others and the timers have their turn */
+    Flood f = { .port = port, .len = 64u << 20 };
+    pthread_t th;
+    CHECK(pthread_create(&th, NULL, flood_main, &f) == 0, "pthread_create");
+    size_t turns = 0;
+    int64_t until = monotonic_ms() + 20000;
+    while (seen.handled < 2 && monotonic_ms() < until) {
+        loop_step(loop, 50);
+        turns++;
+    }
+    for (int i = 0; i < 10; i++) loop_step(loop, 5);
+    pthread_join(th, NULL);
+    CHECK(seen.handled == 2 && seen.large && f.answer && strstr(f.answer, " 200 "), "64 MB read, and none kept");
+    CHECK(turns >= 256, "a turn read %zu KB", (f.len >> 10) / (turns ? turns : 1));
+    free(f.answer);
+
+    /* No descriptor to take a connection with: the loop waits, and takes the next once there are some again (Linux keeps
+     * the first one too, a Mac drops it) */
+    int fd = tcp_connect_local(port), next = dup(fd);
+    close(next);
+    struct rlimit was, none;
+    CHECK(getrlimit(RLIMIT_NOFILE, &was) == 0, "getrlimit");
+    none = was;
+    none.rlim_cur = (rlim_t)next;
+    CHECK(setrlimit(RLIMIT_NOFILE, &none) == 0, "setrlimit");
+    turns = 0;
+    for (until = monotonic_ms() + 150; monotonic_ms() < until; turns++) loop_step(loop, 25);
+    CHECK(turns < 20, "%zu turns in 150 ms", turns);
+    CHECK(setrlimit(RLIMIT_NOFILE, &was) == 0, "setrlimit back");
+    got = say(loop, port, "GET /yes HTTP/1.1\r\nHost: a\r\n\r\n", 0);
+    CHECK(strstr(got, "HTTP/1.1 200 ") == got, "taken again: %s", got);
+    free(got);
+    close(fd);
+
+    http_server_stop(srv);
     loop_free(loop);
 }
 
@@ -1594,6 +1729,7 @@ int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
     test_http_server();
+    test_before_the_body();
     test_http_client();
     test_addresses();
     test_https_tls();

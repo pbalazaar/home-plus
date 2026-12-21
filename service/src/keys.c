@@ -66,7 +66,6 @@ struct KeysPage {
     char secret[33]; /* 16 random bytes as 32 lowercase hex chars */
     char url[320]; /* http://<host>:<port>/<secret> */
     PageMode mode;
-    int had_wallpaper; /* this server has been the wallpaper's (see on_http_req) */
     int emby_suggest_done;
     uint64_t emby_suggest_gen;
     char *emby_suggested; /* NULL until one is found */
@@ -906,7 +905,7 @@ static KeysWaiter *waiter_new(KeysPage *kp, HttpReq *req, uint64_t suggest_gen)
     w->kp = kp;
     w->req = req;
     snprintf(w->mine_secret, sizeof w->mine_secret, "%s", kp->secret);
-    w->mode = kp->mode;
+    w->mode = (PageMode)http_req_mark(req);
     w->suggest_gen = suggest_gen;
     w->next = kp->waiters;
     kp->waiters = w;
@@ -939,6 +938,10 @@ static void send_answer(HttpReq *req, int status, const char *error)
  * looks), and the launcher hears of it from there. The script reads the answer, so it's JSON. */
 static void handle_picture(KeysPage *kp, HttpReq *req, int is_post)
 {
+    if (kp->mode != PAGE_WALLPAPER) {
+        send_html(req, 404, "Not found");
+        return;
+    }
     if (!is_post) {
         char *form_html = render_wallpaper_form();
         char *html = render_page(tr("Home+ Wallpaper"), NULL, 0, form_html);
@@ -970,35 +973,30 @@ static void handle_picture(KeysPage *kp, HttpReq *req, int is_post)
     close_soon(kp);
 }
 
+/* Whoever hasn't the page's link is told so before anything they send is read. The rest of a request may be seconds on
+ * its way (a picture), and the TV may open the page for something else meanwhile: it keeps which one it was sent to. */
+static void on_http_headers(HttpReq *req, void *ctx)
+{
+    KeysPage *kp = ctx;
+    const char *path = http_req_raw_pathname(req);
+    char want[40];
+    snprintf(want, sizeof want, "/%s", kp->secret);
+    if (kp->secret[0] && const_time_eq(path, strlen(path), want, strlen(want))) http_req_set_mark(req, kp->mode);
+    else send_html(req, 404, "Not found");
+}
+
 static void on_http_req(HttpReq *req, void *ctx)
 {
     KeysPage *kp = ctx;
-    const char *raw_path = http_req_raw_pathname(req);
-    char want_path[40];
-    snprintf(want_path, sizeof want_path, "/%s", kp->secret);
+    PageMode sent_to = (PageMode)http_req_mark(req);
+    int is_post = strcmp(http_req_method(req), "POST") == 0;
 
-    if (!kp->secret[0] || !const_time_eq(raw_path, strlen(raw_path), want_path, strlen(want_path))) {
-        send_html(req, 404, "Not found");
-        return;
-    }
-
-    const char *method = http_req_method(req);
-    int is_post = strcmp(method, "POST") == 0;
-
-    /* A picture sent from the wallpaper's page that arrives after the TV opened this one for something else: that page
-     * has gone. A request is handed over only once all of it is in, so it can't be asked what it was sent to. */
-    if (is_post && kp->mode != PAGE_WALLPAPER && kp->had_wallpaper &&
-        is_jpeg_type(http_req_header(req, "Content-Type"))) {
-        send_html(req, 404, "Not found");
-        return;
-    }
-
-    if (kp->mode == PAGE_WALLPAPER) {
+    if (sent_to == PAGE_WALLPAPER) {
         handle_picture(kp, req, is_post);
         return;
     }
 
-    if (kp->mode == PAGE_EMBY) {
+    if (sent_to == PAGE_EMBY) {
         if (!is_post) {
             if (!kp->emby_suggest_done) {
                 if (!waiter_new(kp, req, kp->emby_suggest_gen)) send_html(req, 500, "Error");
@@ -1078,7 +1076,6 @@ void keys_close(KeysPage *kp)
         log_msg("keys page closed");
     }
     kp->mode = PAGE_KEYS;
-    kp->had_wallpaper = 0;
     kp->emby_suggest_done = 0;
     kp->emby_suggest_gen++;
     free(kp->emby_suggested);
@@ -1130,7 +1127,6 @@ int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err)
              : strcmp(wanted, "emby") == 0 ? PAGE_EMBY
              : strcmp(wanted, "wallpaper") == 0 && kp->opts.wallpaper_save ? PAGE_WALLPAPER
              : PAGE_KEYS;
-    if (kp->mode == PAGE_WALLPAPER) kp->had_wallpaper = 1;
     size_t max_body = kp->mode == PAGE_WALLPAPER ? WALLPAPER_MAX_BYTES : KEYS_MAX_BODY;
     kp->emby_suggest_gen++;
     free(kp->emby_suggested);
@@ -1171,7 +1167,8 @@ int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err)
         .max_body_bytes = max_body,
         .max_header_bytes = 16384,
         .headers_timeout_ms = 10000,
-        .request_timeout_ms = KEYS_REQUEST_MS
+        .request_timeout_ms = KEYS_REQUEST_MS,
+        .on_headers = on_http_headers
     };
     int port = env_int("HOMEPLUS_KEYS_PORT", 0);
     kp->server = http_server_start_opts(kp->opts.loop, "0.0.0.0", port, &sopts, on_http_req, kp);

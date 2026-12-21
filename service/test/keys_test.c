@@ -745,6 +745,29 @@ static void check_turned_down(const HttpClientResp *r, int status, const char *w
     CHECK(r->status == status && r->body && strcmp(r->body, want) == 0, what);
 }
 
+/* Someone without the link hears so from the headers alone: nothing they'd send is read, let alone kept */
+static void check_wrong_link(Loop *loop, KeysPage *kp)
+{
+    char path[64], head[256], got[256];
+    snprintf(path, sizeof path, "%s", strrchr(keys_url(kp), '/'));
+    path[1] = path[1] == 'a' ? 'b' : 'a';
+    int hn = snprintf(head, sizeof head, "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: image/jpeg\r\n"
+                      "Content-Length: %d\r\n\r\n", path, WALLPAPER_MAX_BYTES);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)parse_port_from_url(keys_url(kp)));
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    CHECK(fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof a) == 0 && write(fd, head, (size_t)hn) == hn, "asked");
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    ssize_t n = -1;
+    for (int64_t end = monotonic_ms() + 3000; n < 0 && monotonic_ms() < end; n = read(fd, got, sizeof got - 1)) loop_step(loop, 10);
+    got[n > 0 ? n : 0] = '\0';
+    CHECK(strncmp(got, "HTTP/1.1 404 ", 13) == 0, "404 before the picture");
+    close(fd);
+}
+
 /* The picture's first bytes, then the TV asks for the keys' page, then the rest: what the phone is told (0: nothing). */
 static int picture_across_a_change(Loop *loop, KeysPage *kp, const uint8_t *pic, size_t len)
 {
@@ -821,6 +844,8 @@ static void test_wallpaper_page(Loop *loop, WorkPool *pool)
     const char *end = r.body ? strstr(r.body, "</script>") : NULL;
     CHECK(end && strncmp(end, "</script></body></html>", 23) == 0, "the script ends once, at its end");
     http_client_resp_free(&r);
+
+    check_wrong_link(loop, kp);
 
     /* What isn't the script's picture is turned down, and the page stays for another try */
     size_t glen = 0, big_len = 0, huge_len = 0;
