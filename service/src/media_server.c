@@ -457,6 +457,8 @@ typedef struct {
     char default_name[64];
 } DiscoverList;
 
+#define DISCOVER_MAX 32 /* more servers than a home has: anyone on the network can answer, as often as they like */
+
 static void discover_list_add_msg(const char *msg, size_t len, void *feed_ctx)
 {
     DiscoverList *dl = feed_ctx;
@@ -500,6 +502,7 @@ static void discover_list_add_msg(const char *msg, size_t len, void *feed_ctx)
             return;
         }
     }
+    if (dl->count == DISCOVER_MAX) return;
     if (dl->count >= dl->cap) {
         int ncap = dl->cap ? dl->cap * 2 : 8;
         MediaDiscovered *ni = realloc(dl->items, (size_t)ncap * sizeof *ni);

@@ -274,7 +274,7 @@ static int url_parse_host(const char *p, const char *end, ParsedUrl *out)
     if (!n || n >= sizeof out->host) return -1;
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)p[i];
-        if (c <= 0x20 || c == 0x7F || strchr("%<>[]^|", c)) return -1;
+        if (c <= 0x20 || c >= 0x7F || strchr("%<>[]^|", c)) return -1;
         out->host[i] = (char)tolower(c);
     }
     struct in6_addr a6;

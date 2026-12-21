@@ -101,6 +101,7 @@ typedef struct {
     int port;
     char got_payload[128];
     int got_packet;
+    int many; /* answers as this many servers instead */
 } UdpResponder;
 
 static void *udp_responder_thread(void *arg)
@@ -124,9 +125,14 @@ static void *udp_responder_thread(void *arg)
                 "{\"Id\":\"a\",\"Address\":\"http://192.168.1.20:8096/\",\"Name\":\"Den Updated\"}",
                 "{\"Address\":\"https://192.168.1.30:8920/\"}"
             };
-            for (size_t i = 0; i < sizeof replies / sizeof replies[0]; i++) {
+            for (size_t i = 0; !u->many && i < sizeof replies / sizeof replies[0]; i++) {
                 (void)sendto(u->fd, replies[i], strlen(replies[i]), 0,
                              (struct sockaddr *)&peer, plen);
+            }
+            for (int i = 0; i < u->many; i++) {
+                char reply[128];
+                int len = snprintf(reply, sizeof reply, "{\"Id\":\"s%d\",\"Address\":\"http://192.168.1.40:%d\"}", i, 8000 + i);
+                (void)sendto(u->fd, reply, (size_t)len, 0, (struct sockaddr *)&peer, plen);
             }
         }
     }
@@ -148,7 +154,7 @@ static void on_discover(Loop *loop, const MediaDiscovered *servers, int count, v
     for (int i = 0; i < count && i < 8; i++) r->items[i] = servers[i];
 }
 
-static void test_udp_discovery_loopback(void)
+static void test_udp_discovery_loopback(int many)
 {
     Loop *loop = loop_new();
     WorkPool *work = work_pool_new(loop, 2);
@@ -169,6 +175,7 @@ static void test_udp_discovery_loopback(void)
     UdpResponder resp;
     memset(&resp, 0, sizeof resp);
     resp.fd = ufd;
+    resp.many = many;
     resp.port = ntohs(sa.sin_port);
     pthread_t th;
     CHECK(pthread_create(&th, NULL, udp_responder_thread, &resp) == 0, "udp thread");
@@ -194,8 +201,10 @@ static void test_udp_discovery_loopback(void)
     CHECK(strcmp(resp.got_payload, "who is JellyfinServer?") == 0,
           "payload='%s'", resp.got_payload);
     CHECK(dr.done == 1, "discover callback ran");
-    CHECK(dr.count == 2, "filtered to 2 valid servers (got %d)", dr.count);
-    if (dr.count >= 2) {
+    CHECK(dr.count == (many ? 32 : 2), "the valid servers, and no more than 32 (got %d)", dr.count);
+    if (many) {
+        CHECK(!strcmp(dr.items[0].id, "s0") && !strcmp(dr.items[7].id, "s7"), "the first ones");
+    } else if (dr.count >= 2) {
         CHECK(strcmp(dr.items[0].id, "a") == 0, "first id");
         CHECK(strcmp(dr.items[0].url, "http://192.168.1.20:8096") == 0, "first url '%s'", dr.items[0].url);
         CHECK(strcmp(dr.items[0].name, "Den Updated") == 0, "dedup updated name '%s'", dr.items[0].name);
@@ -506,7 +515,8 @@ static void test_cap_cache_and_cancel_on_free(void)
 
 int main(void)
 {
-    test_udp_discovery_loopback();
+    test_udp_discovery_loopback(0);
+    test_udp_discovery_loopback(40);
     test_url_and_auth_helpers();
     test_to_item_fallbacks();
     test_cap_cache_and_cancel_on_free();

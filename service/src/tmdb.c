@@ -1334,6 +1334,13 @@ typedef struct {
     cJSON *media; /* owned clone */
 } FoundItem;
 
+#define LIST_TOP 10
+
+typedef struct {
+    ListBuild *lb;
+    size_t idx;
+} ListLogoCtx;
+
 struct ListBuild {
     Tmdb *t;
     char *cache_id;
@@ -1352,7 +1359,8 @@ struct ListBuild {
     size_t top_count;
     GenreMap g_tv;
     GenreMap g_movie;
-    char **logos;
+    char *logos[LIST_TOP];
+    ListLogoCtx logo_ctx[LIST_TOP];
     size_t logos_done;
 
     ListWaiter *waiters;
@@ -1409,10 +1417,7 @@ static void list_build_free(ListBuild *lb)
     list_build_clear_found(lb);
     genre_map_free(&lb->g_tv);
     genre_map_free(&lb->g_movie);
-    if (lb->logos) {
-        for (size_t i = 0; i < lb->top_count; i++) free(lb->logos[i]);
-        free(lb->logos);
-    }
+    for (size_t i = 0; i < lb->top_count; i++) free(lb->logos[i]);
     if (lb->fallback_items) cJSON_Delete(lb->fallback_items);
     free(lb->cache_id);
     free(lb->asks);
@@ -1475,19 +1480,12 @@ static void list_build_finish(ListBuild *lb, cJSON *items, const char *err_msg)
     tmdb_release(t);
 }
 
-typedef struct {
-    ListBuild *lb;
-    size_t idx;
-} ListLogoCtx;
-
 static void on_list_logo_done(const char *url, void *ctx)
 {
-    ListLogoCtx *lc = ctx;
+    const ListLogoCtx *lc = ctx;
     ListBuild *lb = lc->lb;
-    size_t idx = lc->idx;
-    free(lc);
 
-    lb->logos[idx] = strdup(url ? url : "");
+    lb->logos[lc->idx] = strdup(url ? url : "");
     lb->logos_done++;
     if (lb->logos_done < lb->top_count) return;
 
@@ -1537,20 +1535,18 @@ static void on_list_genres_done(const GenreMap *tv, const GenreMap *movie, void 
     lb->g_tv = genre_map_clone(tv);
     lb->g_movie = genre_map_clone(movie);
 
-    lb->top_count = lb->found_count < 10 ? lb->found_count : 10;
+    lb->top_count = lb->found_count < LIST_TOP ? lb->found_count : LIST_TOP;
     if (lb->top_count == 0) {
         list_build_finish(lb, cJSON_CreateArray(), NULL);
         return;
     }
     size_t n = lb->top_count;
-    lb->logos = calloc(n, sizeof *lb->logos);
     lb->logos_done = 0;
 
     /* (the last one's answer may come at once, and ends the build: lb is gone then) */
     for (size_t i = 0; i < n; i++) {
-        ListLogoCtx *lc = calloc(1, sizeof *lc);
-        lc->lb = lb;
-        lc->idx = i;
+        ListLogoCtx *lc = &lb->logo_ctx[i];
+        *lc = (ListLogoCtx){ lb, i };
         const FoundItem *fi = &lb->found[i];
         long long mid = js_to_int64(js_number_or_0(cJSON_GetObjectItemCaseSensitive(fi->media, "id")));
         fetch_logo(lb->t, fi->is_tv ? "tv" : "movie", mid, lb->asks, 10000, on_list_logo_done, lc);
@@ -2199,6 +2195,13 @@ static int plausible_alias(const cJSON *m, char *const *variants, size_t nvar)
     return hit;
 }
 
+#define MATCHES_MAX 8 /* titles that could be the one: more, and none is taken for it */
+
+typedef struct {
+    TitleBuild *tb;
+    size_t idx;
+} AvailCtx;
+
 struct TitleBuild {
     Tmdb *t;
     char *cache_id;
@@ -2212,10 +2215,11 @@ struct TitleBuild {
     cJSON *old_value;
 
     /* providerMatch state */
-    cJSON **pm_cands;
+    cJSON *pm_cands[MATCHES_MAX];
+    AvailCtx pm_ctx[MATCHES_MAX];
+    int pm_avail[MATCHES_MAX];
     size_t pm_count;
     int pm_provider_id;
-    int *pm_avail;
     size_t pm_done;
     int pm_failed;
     char pm_err[256];
@@ -2247,13 +2251,7 @@ static void title_build_unlink(Tmdb *t, TitleBuild *tb)
 
 static void title_build_clear_pm(TitleBuild *tb)
 {
-    if (tb->pm_cands) {
-        for (size_t i = 0; i < tb->pm_count; i++) cJSON_Delete(tb->pm_cands[i]);
-        free(tb->pm_cands);
-        tb->pm_cands = NULL;
-    }
-    free(tb->pm_avail);
-    tb->pm_avail = NULL;
+    for (size_t i = 0; i < tb->pm_count; i++) cJSON_Delete(tb->pm_cands[i]);
     tb->pm_count = 0;
 }
 
@@ -2382,11 +2380,6 @@ static void title_build_got_media(TitleBuild *tb, cJSON *chosen_owned)
     fetch_genres(tb->t, tb->asks, on_title_genres_done, tb);
 }
 
-typedef struct {
-    TitleBuild *tb;
-    size_t idx;
-} AvailCtx;
-
 static int offers_include_provider(const cJSON *offers, int provider_id)
 {
     if (!cJSON_IsObject(offers)) return 0;
@@ -2406,10 +2399,8 @@ static int offers_include_provider(const cJSON *offers, int provider_id)
 static void on_watch_providers_done(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
-    AvailCtx *ac = ctx;
+    const AvailCtx *ac = ctx;
     TitleBuild *tb = ac->tb;
-    size_t idx = ac->idx;
-    free(ac);
 
     if (resp->err != HTTP_OK) {
         if (!tb->pm_failed) {
@@ -2425,7 +2416,7 @@ static void on_watch_providers_done(Loop *loop, HttpJsonResp *resp, void *ctx)
         const cJSON *results = cJSON_GetObjectItemCaseSensitive(resp->json, "results");
         const cJSON *offers = cJSON_IsObject(results)
             ? cJSON_GetObjectItemCaseSensitive(results, tb->reg) : NULL;
-        tb->pm_avail[idx] = offers_include_provider(offers, tb->pm_provider_id);
+        tb->pm_avail[ac->idx] = offers_include_provider(offers, tb->pm_provider_id);
     }
 
     if (++tb->pm_done < tb->pm_count) return;
@@ -2481,7 +2472,7 @@ static void on_pm_providers_done(int ok, const char *err, void *ctx)
     }
 
     tb->pm_provider_id = pid;
-    tb->pm_avail = calloc(tb->pm_count, sizeof *tb->pm_avail);
+    memset(tb->pm_avail, 0, sizeof tb->pm_avail);
     tb->pm_done = 0;
     tb->pm_failed = 0;
 
@@ -2491,11 +2482,8 @@ static void on_pm_providers_done(int ok, const char *err, void *ctx)
         long long mid = js_to_int64(js_number_or_0(cJSON_GetObjectItemCaseSensitive(m, "id")));
         char path[128];
         snprintf(path, sizeof path, "/%s/%lld/watch/providers", mt ? mt : "movie", mid);
-        AvailCtx *ac = calloc(1, sizeof *ac);
-        ac->tb = tb;
-        ac->idx = i;
-        if (!tmdb_http_get(tb->t, path, NULL, 0, NULL, 2000, on_watch_providers_done, ac)) {
-            free(ac);
+        tb->pm_ctx[i] = (AvailCtx){ tb, i };
+        if (!tmdb_http_get(tb->t, path, NULL, 0, NULL, 2000, on_watch_providers_done, &tb->pm_ctx[i])) {
             tb->pm_failed = 1;
             snprintf(tb->pm_err, sizeof tb->pm_err, "request failed");
             if (++tb->pm_done == tb->pm_count) {
@@ -2509,13 +2497,8 @@ static void on_pm_providers_done(int ok, const char *err, void *ctx)
 
 static void start_provider_match(TitleBuild *tb, const cJSON *const *list, size_t count)
 {
-    if (!tb->provider_title[0] || count == 0 || count > 8) {
+    if (!tb->provider_title[0] || count == 0 || count > MATCHES_MAX) {
         title_build_got_media(tb, NULL);
-        return;
-    }
-    tb->pm_cands = calloc(count, sizeof *tb->pm_cands);
-    if (!tb->pm_cands) {
-        title_build_finish(tb, NULL, 1, "out of memory");
         return;
     }
     tb->pm_count = count;

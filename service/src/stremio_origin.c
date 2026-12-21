@@ -275,6 +275,7 @@ static int ws_flush_out(WsConn *c)
 static int ws_send_frame(WsConn *c, uint8_t opcode, const void *payload, size_t len)
 {
     if (!c || c->state != WS_OPEN || len > MAX_FRAME_PAYLOAD) return -1;
+    if (c->outbuf.len > MAX_FRAME_PAYLOAD) return -1; /* (pings whose answers it doesn't read: no more of them) */
 
     uint8_t head[4];
     size_t hlen = 0;

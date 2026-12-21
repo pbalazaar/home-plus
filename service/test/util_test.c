@@ -107,6 +107,7 @@ static void test_urls(void)
         { "http://[::1/x", "" }, { "http://[::1]x/", "" }, { "http://[localhost]/", "" }, { "http://[::1%25lo0]/", "" },
         { "http://example.com:99999/", "" }, { "http://example.com:8o/", "" }, { "http://:80/", "" },
         { "http://ex ample.com/", "" }, { "http://%6cocalhost/", "" }, { "http://a|b/", "" }, { "http://a]/", "" }, { "http://user@/", "" },
+        { "http://caf\xC3\xA9.example/", "" }, { "http://\x80/", "" },
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         const char *got = parsed(cases[i].url);

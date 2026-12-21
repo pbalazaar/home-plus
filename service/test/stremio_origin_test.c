@@ -80,6 +80,7 @@ typedef struct {
     const char *glued_id;    /* "ready" and a "playing" state of this title, in one write */
     int long_frame;          /* answers hello with a frame that says it's longer than 65535 */
     int close_frame;         /* answers playbest with a close frame */
+    int flood;               /* after "ready", so many pings of 65535 bytes, before it reads again */
     int mute;                /* takes connections and says nothing */
 
     cJSON *got; /* JSON array of all received messages */
@@ -224,6 +225,8 @@ static int rx_handle_msg(MockRx *rx, int idx, cJSON *m)
         }
         rx_say(c, "{\"t\":\"ready\",\"name\":\"LG C3\",\"caps\":[\"best\"]}");
         rx_say(c, "{\"t\":\"state\",\"s\":\"idle\",\"pos\":0,\"dur\":0,\"title\":\"\"}");
+        static const char filler[65535];
+        for (int i = 0; i < rx->flood; i++) rx_send_frame(c->fd, 9, filler, sizeof filler);
         return 0;
     }
 
@@ -1735,6 +1738,36 @@ static void test_20_not_saved(void)
     rx_destroy(&rx);
 }
 
+/* 21. pings it reads no answers to: those that don't fit aren't kept, and the connection goes on */
+static void test_21_ping_flood(void)
+{
+    tests_run++;
+    enum { PINGS = 300 }; /* (19 MB: more than the sockets' own buffers take) */
+    const char *tok = "abababababababababababababababab";
+    reset_config(tok);
+    MockRx rx;
+    rx_init(&rx, tok, 0);
+    rx.flood = PINGS;
+    int port = rx_listen(&rx, 0);
+    int small = 65536;
+    setsockopt(rx.listen_fd, SOL_SOCKET, SO_RCVBUF, &small, sizeof small);
+    set_origin_env(port, 10000);
+    Loop *loop = loop_new();
+    StremioOrigin *so = stremio_origin_new(loop);
+
+    PlayRes r = {0};
+    stremio_origin_play(so, &MOVIE, 0, NULL, NULL, on_play_cb, &r);
+    spin_until(loop, &r.done, 20000);
+    CHECK(r.done && r.played, "played after the pings");
+    pthread_mutex_lock(&rx.mu);
+    CHECK(rx.pongs > 0 && rx.pongs < PINGS / 2, "%d of %d pings answered", rx.pongs, PINGS);
+    pthread_mutex_unlock(&rx.mu);
+
+    stremio_origin_free(so);
+    loop_free(loop);
+    rx_destroy(&rx);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/homeplus-so-cfg-XXXXXX";
@@ -1767,6 +1800,7 @@ int main(void)
     test_18_frames();
     test_19_time_limits();
     test_20_not_saved();
+    test_21_ping_flood();
 
     rm_rf(g_cfg_dir);
     unlink(g_log);
