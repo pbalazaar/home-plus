@@ -8,6 +8,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "js.h"
 #include "lang.h"
 #include "service.h"
 #include "util.h"
@@ -156,14 +157,10 @@ static char *fmt_minutes(int v, int dflt)
     return lang_fmt_dup(tr("%d min"), v > 0 ? v : dflt);
 }
 
-static int json_bool(const cJSON *obj, const char *key, int dflt)
+static int json_bool(const cJSON *obj, const char *key, int dflt) /* obj.key !== false, or !!obj.key */
 {
-    if (!obj) return dflt;
-    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
-    if (!v) return dflt;
-    if (cJSON_IsTrue(v)) return 1;
-    if (cJSON_IsFalse(v)) return 0;
-    return dflt;
+    const cJSON *v = js_get(obj, key);
+    return dflt ? !cJSON_IsFalse(v) : js_yes(v);
 }
 
 static int json_int(const cJSON *obj, const char *key, int dflt)
