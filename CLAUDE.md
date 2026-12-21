@@ -375,7 +375,9 @@ appears in your own SSH command line** — it kills the session. Use:
   launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
   first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
   the owner. Its window opens under the Control Center: Home Button there `closes` the panel once the service has
-  asked (`settings.js`), but on the C3 the panel stayed open over it all the same (see Open items). On webOS 4 and
+  asked (`settings.js`); on the C3 the panel stayed open over it all the same (2026-11-29), so since 0.30.0 Home
+  Chooser is asked only once the panel's `closed` event has come, or after 1.2 s without one (`deferHomeChooser()`,
+  `overlay.js`; not yet confirmed on the C3, see Open items). On webOS 4 and
   6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it snapshots it and refuses to
   change one that changed since ("keyFilters changed externally"), so Home+'s key filter stays out
   (`ownsKeyFilters()`; Settings and Input then need LG Input Hook).
@@ -624,8 +626,6 @@ appears in your own SSH command line** — it kills the session. Use:
 - Confirm the colour keys on a remote that has them.
 - Whether LG's Input picker comes up after a rebuild as Quick Settings does (the guard closes either; only Quick
   Settings was seen), and whether Home Chooser changes the list at each start-up.
-- The Control Center's Home Button with Home Chooser: on the C3 the panel stayed open over Home Chooser's notice
-  (2026-11-29), though the panel gets the row's `closes` and the request reaches Home Chooser (what the panel does
-  after that isn't logged). Home Chooser is a web app in a transparent overlay window of its
-  own. Next to try: close the panel first, and ask Home Chooser once the panel's `closed` event has come, as the Home
-  and app rows close it without waiting. Not a release blocker (the owner's call).
+- The Control Center's Home Button with Home Chooser: confirm on the C3 that the panel is gone when Home Chooser's
+  notice shows. Up to 0.29.0 it stayed open over it; 0.30.0 closes the panel first, then asks Home Chooser
+  (`deferHomeChooser()`, `overlay.js`, tested in `test/overlay.test.js` with a stand-in for the TV).
