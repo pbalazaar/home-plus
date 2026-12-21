@@ -210,6 +210,19 @@ test('overlay: the Input key opens it on its inputs alone; again, the open panel
   await call('POST', '/api/overlay', { body: { event: 'closed' } });
 });
 
+test('overlay: a player behind an AV receiver, picked from its inputs, opens on its port', async () => {
+  await call('POST', '/api/key', { body: { key: 'input' } });
+  const player = calls(LAUNCH).at(-1).params.params.state.inputs.find((i) => i.label === 'Blu-ray');
+  try {
+    assert.equal((await call('POST', '/api/overlay', { body: { event: 'open', app: player.appId } })).status, 200);
+    assert.deepEqual(calls('luna://com.webos.applicationManager/launch').at(-1).params,
+      { id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } });
+    assert.equal((await call('POST', '/api/overlay', { body: { event: 'open', app: 'com.webos.app.hdmi3#12#2400' } })).status, 500, 'only one it offered');
+  } finally {
+    await call('POST', '/api/overlay', { body: { event: 'closed' } });
+  }
+});
+
 test('overlay: when it can\'t open, or fails to load, the Input key gives LG\'s Input picker', async () => {
   await call('POST', '/api/key', { body: { key: 'input' } });
   await call('POST', '/api/overlay', { body: { event: 'failed', error: 'a mistake in the QML' } });

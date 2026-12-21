@@ -75,6 +75,7 @@ test('api: everything else needs the token', async () => {
   assert.deepEqual(inputs.map((a) => a.id), ['com.webos.app.livetv', 'com.webos.app.hdmi2', 'com.webos.app.hdmi3', 'com.webos.app.hdmi3#11#2300']);
   assert.deepEqual(inputs.slice(2).map((a) => a.title), ['Receiver', 'Blu-ray'], 'the receiver by its own name, the player by its own');
   assert.equal(inputs[3].listed, false);
+  assert.equal(inputs[3].place, -1);
   assert.equal(r.json.apps[0].id, 'com.webos.app.livetv');
   assert.equal(inputs[1].removable, false);
   assert.equal(inputs[1].title, 'PS5', 'one name: what\'s plugged in, not the port\'s with it');
@@ -132,18 +133,35 @@ test('api: what\'s popular on a streaming app, and what\'s trending for an app w
   assert.equal((await call('GET', '/api/featured?app=nothing.installed')).json.items.length, 0);
 });
 
-test('api: a device behind another on a port opens that port as LG\'s own launch point for it does', async () => {
+test('api: an HDMI input webOS lists as an app says where in the list it is, for the launcher to keep it there', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-input-place-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix,com.webos.app.hdmi2|HDMI 2,youtube|YouTube');
+  const s = await startService(d);
+  try {
+    const ids = (await s.call('GET', '/api/apps')).json.apps.map((a) => a.id); /* the row off: as webOS lists them */
+    await s.call('POST', '/api/prefs', { body: { inputsRow: true } });
+    const apps = (await s.call('GET', '/api/apps')).json.apps, hdmi = apps.filter((a) => a.id === 'com.webos.app.hdmi2');
+    assert.equal(hdmi.length, 1);
+    assert.ok(hdmi[0].input && hdmi[0].listed);
+    assert.ok(ids.includes('com.webos.app.hdmi2'));
+    assert.equal(hdmi[0].place, ids.indexOf('com.webos.app.hdmi2'));
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('api: the launcher opens a player behind an AV receiver by the id the Control Center gives it', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-input-behind-'));
   fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
   const log = path.join(d, 'luna.log');
   const s = await startService(d, { HOMEPLUS_PREVIEW_LUNA_LOG: log });
   try {
-    const r = await s.call('POST', '/api/launch', { body: { id: 'com.webos.app.hdmi3#11#2300' } });
-    assert.equal(r.json.returnValue, true);
-    const launches = fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
-      .filter((l) => l.uri === 'luna://com.webos.applicationManager/launch');
-    /* (as an LG G4's eim names the Z9X 8K behind its receiver: uniqueId 11, physical address 8960 = 0x2300) */
-    assert.deepEqual(launches.map((l) => l.params), [{ id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } }]);
+    const player = (await s.call('GET', '/api/control')).json.inputs.find((i) => i.label === 'Blu-ray');
+    assert.equal((await s.call('POST', '/api/launch', { body: { id: player.appId } })).json.returnValue, true);
+    const launches = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+      .filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params);
+    assert.deepEqual(launches, [{ id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } }]);
   } finally {
     await s.stop();
     fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });

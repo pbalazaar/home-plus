@@ -1202,7 +1202,7 @@ watchForeground();
 // A device turned on or off (an input plugged in or out, or what's plugged in renamed by CEC) while Home+ is up:
 // with the inputs' row on, the launcher asks for its apps again (the event "apps"), so the row follows. eim says
 // so to a subscriber; the first answer is how things are, so it says nothing.
-const inputDevice = require('./control').inputDevice, inputsBehind = require('./control').inputsBehind;
+const inputsBehind = require('./control').inputsBehind;
 let inputsSeen = null;
 function watchInputs() {
   try {
@@ -1212,7 +1212,7 @@ function watchInputs() {
       if (!Array.isArray(p.devices)) return;
       /* (what's behind a port changes there, not in hdmiPlugIn: a player behind an AV receiver turned on) */
       const now = p.devices.filter((d) => d.appId && d.hdmiPlugIn)
-        .map((d) => [d.appId, d.label || '', inputDevice(d)].concat(inputsBehind(d).map((b) => b.uniqueId + ':' + b.name)).join('\t')).join('\n');
+        .map((d) => [d.appId, d.label || '', d.spdProductDescription || ''].concat(inputsBehind(d).map((b) => b.appId + ':' + b.label)).join('\t')).join('\n');
       const changed = inputsSeen !== null && now !== inputsSeen;
       inputsSeen = now;
       if (changed && (readConfig().prefs || {}).inputsRow === true) { log('inputs changed'); emit('apps'); }
@@ -1656,34 +1656,31 @@ async function deleteApp(id) {
 // Settings -> Display -> Inputs Row (prefs.inputsRow, off unless true) shows the row in the launcher; while it's off,
 // an input webOS lists as an app to show (`listed`: an HDMI input, not Live TV) is a tile, as before the row.
 // Its icon is the app's, for Recents (apiRunning lists what's open from this list).
-function inputEntries(list, apps) {
-  const shown = (a) => a.visible !== false && !HIDDEN_APPS.includes(a.id);
-  let active = '', at = 0;
-  for (const d of list) if ((lastUsed.get(d.appId) || 0) > at) { active = d.appId; at = lastUsed.get(d.appId); }
-  const entry = (d, id, title, on) => {
-    const e = images[d.appId] || {}, app = apps.find((a) => a.id === d.appId);
+// apps: those the launcher is given
+function inputEntries(list, last, apps) {
+  const port = (id) => String(id).split('#')[0];
+  let active = '', at = 0; /* the port used last (a device behind one opens its port's app) */
+  for (const d of list) if ((lastUsed.get(port(d.appId)) || 0) > at) { active = port(d.appId); at = lastUsed.get(active); }
+  const inUse = (d) => d.appId.indexOf('#') > 0 && d.appId.split('#')[1] === String(last[port(d.appId)]);
+  /* a device behind another on the port (a player behind an AV receiver) is a capsule of its own, after the port's
+   * (the Control Center's list: "<port's app>#<CEC uniqueId>#<physical address>", which /api/launch opens on that device) */
+  return list.map((d) => {
+    const p = port(d.appId), e = images[p] || {}, place = apps.findIndex((a) => a.id === d.appId), app = apps[place];
+    const behind = d.appId !== p, used = list.some((b) => port(b.appId) === p && inUse(b));
     return {
-      id,
-      title, /* one name a capsule, never the port's and the device's together */
+      id: d.appId,
+      title: (!behind && d.device) || d.label, /* one name a capsule: what's plugged in, else LG's name for the port */
       device: '',
-      icon: e.icon && e.icon.length ? `/icon/${encodeURIComponent(d.appId)}` : '',
-      art: '',
-      color: '',
+      icon: e.icon && e.icon.length ? `/icon/${encodeURIComponent(p)}` : '',
+      art: app && e.art && e.art.length ? `/art/${encodeURIComponent(p)}` : '',
+      color: app ? hexColor(app.iconColor) || hexColor(app.bgColor) : '',
       removable: false,
       input: true,
-      listed: id === d.appId && !!app && shown(app),
-      active: on
+      listed: place >= 0,
+      place, /* where its app is in the list while nothing's plugged in: the launcher keeps it there, and its pictures */
+      active: p === active && (behind ? inUse(d) : !used) /* the green dot: on the device behind, while it's the one in use */
     };
-  };
-  /* a device behind another on the port (a player behind an AV receiver) is a capsule of its own, after the port's:
-   * "<port's app>#<CEC uniqueId>#<physical address>", which opens the port on that device; the green dot on it while it's the one in use there */
-  return list.reduce((out, d) => {
-    const behind = d.behind || [], inUse = behind.filter((b) => b.uniqueId === d.last)[0];
-    /* (the port's own name: what's plugged into it, by its CEC name, else the port's; not the one behind with its own) */
-    out.push(entry(d, d.appId, inUse ? d.label : d.device || d.label, d.appId === active && !inUse));
-    for (const b of behind) out.push(entry(d, d.appId + '#' + b.uniqueId + '#' + b.address, b.name, d.appId === active && b === inUse));
-    return out;
-  }, []);
+  });
 }
 
 // eim's answer is waited for this long at most: the apps don't wait on the inputs (an input missing from the row
@@ -1710,9 +1707,9 @@ async function apiApps() {
   clearTimeout(wait);
   if (!r || !Array.isArray(r.apps)) throw new Error(`the TV didn't list its apps: ${(r && r.errorText) || 'no answer'}`); /* (not an empty list) */
   /* (no apps listed is no list: the launcher keeps asking, inputs or not) */
-  const entries = r.apps.length && inp ? inputEntries(((inp && inp.list) || []).filter((d) => d.plugged), r.apps) : [];
-  return entries.concat(r.apps
-    .filter((a) => a.visible !== false && !HIDDEN_APPS.includes(a.id) && !a.id.startsWith('com.atvlauncher.')) // and the pre-1.0 Home+ packages
+  const apps = r.apps.filter((a) => a.visible !== false && !HIDDEN_APPS.includes(a.id) && !a.id.startsWith('com.atvlauncher.')); // and the pre-1.0 Home+ packages
+  const entries = r.apps.length && inp ? inputEntries(inp.list.filter((d) => d.plugged), inp.last, apps) : [];
+  return entries.concat(apps
     .filter((a) => !entries.some((d) => d.id === a.id)) /* (in their own row) */
     .map((a) => {
       const e = images[a.id] || {};
@@ -1757,6 +1754,7 @@ const wallpaper = require('./wallpaper')({ dir: () => path.dirname(findConfigPat
 const keysPage = require('./keys')({ tmdb, trakt, youtube, jellyfin: media.jellyfin, emby: media.emby, wallpaper, log, emit });
 const about = require('./about')({ version: pkg.version, language: lang.tag });
 const ambient = require('./ambient')({ luna, log });
+const inputLaunch = require('./control').inputLaunch;
 const control = require('./control')({ luna, log, readConfig, writeConfig, extra: ambient }); /* the Control Center's TV controls, and ambient light (HyperHDR, PicCap) */
 const picCapture = ambient.find((c) => c.id === 'screenCapture'); /* Blur Over Video pauses it */
 
@@ -1872,14 +1870,6 @@ const showToast = (message) => luna('luna://com.webos.notification/createToast',
 let hint = null; /* the toast waiting for its app to open: { message, timer } */
 
 // Opens an app. toast: a hint shown by the system, so it appears over the app that just opened.
-// An inputs row capsule's id for a device behind another on a port: "<port's app>#<uniqueId>#<physical address>". It
-// opens as LG's own launch points for those devices do (seen on an LG G4, webOS 10.3.1): the port's app with
-// {"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}
-function inputLaunch(id) {
-  const m = /^(com\.webos\.app\.[a-z0-9]+)#(\d+)#([0-9a-f]*)$/.exec(String(id || ''));
-  return m ? { id: m[1], params: Object.assign({ id: 'uniqueId', value: m[2] }, m[3] ? { PhysicalAddress: m[3] } : {}) } : null;
-}
-
 async function openApp(id, params, toast, recommendationId) {
   clearWake();
   const video = youtube.contentId(id, recommendationId); /* one from the owner's YouTube subscriptions */
@@ -2332,9 +2322,8 @@ async function handleApi(req, res) {
     if (url.pathname === '/api/launch' && req.method === 'POST') {
       const { id, params, toast, recommendationId } = await readBody(req);
       if (!id) return sendJSON(res, 400, { returnValue: false, errorText: 'id is required' });
-      const behind = inputLaunch(id); /* (a device behind another on a port: the port, told which device) */
-      if (behind) return sendJSON(res, 200, await openApp(behind.id, behind.params, toast));
-      return sendJSON(res, 200, await openApp(id, params, toast, recommendationId));
+      const input = inputLaunch(id); /* (an input behind an AV receiver: its port, told which device) */
+      return sendJSON(res, 200, await openApp(input.id, input.params || params, toast, recommendationId));
     }
     if (url.pathname === '/api/resume' && req.method === 'POST') { /* OK on a Jellyfin or Stremio card: { app, source, id, fromStart } */
       const { app, source, id, fromStart } = await readBody(req);

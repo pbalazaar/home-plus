@@ -127,24 +127,28 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   The inputs' row (`inputs.c`, `ZONE_INPUTS`; Settings → Display & OLED → Inputs Row, prefs `inputsRow`, off unless
   `true`): Live TV and the inputs with something plugged in, as glass capsules between the Top Shelf and the dock.
   With the row on, the service lists them first in `/api/apps` (`input: true`, `device`, `active`, `listed`; from the Control Center's
-  `inputs()`, eim's `getAllInputStatus`, waited for 2 s at most: later, the event `apps`); with it off, none, so the
-  list and the dock are as before the row (a change of `inputsRow` emits `apps`). The launcher keeps the apps first in
-  `S.apps` and the inputs after them, out of the grid (`save_layout()` puts an HDMI input webOS lists, `listed`, back
-  after the id it followed, so it's a tile in its old place once the row is off; Live TV, `visible: false` on the C3,
-  never is; one hidden as a tile stays out of the row). An answer whose apps are the same (`apps_sig` counts only
-  them) changes the inputs in place, no rebuild and no icon asked again. Capsules that don't fit scroll
+  `inputs()`, eim's `getAllInputStatus`, waited for 2 s at most); with it off, none, so the
+  list and the dock are as before the row (a change of `inputsRow` emits `apps`). An answer of eim's that comes later is
+  kept (`inputsKept`) and the event `apps` sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would
+  have the launcher ask forever; after a timeout (which `luna()` answers with `returnValue: false`) nothing is sent.
+  In `S.apps` the launcher has what webOS lists first, in its order, an HDMI input among them (`listed`, at `place`)
+  whether it's plugged in (a capsule, out of the grid) or not (a tile), and after them the inputs it doesn't list (Live
+  TV, `visible: false` on the C3; a player behind a receiver). While the first are the same (`apps_sig`), an answer
+  changes all of it in place (`update_app()`): no rebuild and no icon asked again. `row` is an input's place in the row.
+  `save_layout()` puts a listed input that's in the row back after the id it followed, so it's a tile in its old place
+  once the row is off; one hidden as a tile stays out of the row. Capsules that don't fit scroll
   (`S.input_first`, `input_show()`), with ‹ › where there are more. Up from the
   top row goes to the capsule above, Up again to the Top Shelf's carousel (or the clock), Down back; OK opens the
   input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). A device turned on or off while Home+ is up
   changes the row at once: the service subscribes to `getAllInputStatus` and, with the row on, sends the event `apps`
   for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
-  and the device's together) is the CEC device in use behind its port (`lastUniqueId` in eim's `subList`: `inputDevice()`,
-  `control.js`), else the port's `spdProductDescription`. A device turned on behind another on the port (CEC depth 2
-  or more in `subList`, not `cecPower` "Off": `inputsBehind()`), a player behind an AV receiver, is a capsule of its
+  and the device's together) is what's plugged into its port (`spdProductDescription`), else LG's name for the port. A
+  device behind another on the port (`inputsBehind()`, `control.js`: the Control Center's list has them too, see Known
+  TV quirks), a player behind an AV receiver, is a capsule of its
   own after the port's (id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which `/api/launch` opens as LG's own
   launch points for those devices do, eim's `updateLaunchPoint` seen in `ls-monitor`: the port's app with
   `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`; the green dot on it while
-  it's the port's `lastUniqueId`), and the port's then keeps the port's own name. Seen on an LG G4 (webOS 10.3.1):
+  it's the port's `lastUniqueId`). Seen on an LG G4 (webOS 10.3.1):
   HDMI 2 "SR6010" (a Marantz receiver) with "Z9X 8K" at depth 2, which LG's Source list shows as an input of its own;
   turning it on changes `subList`, not `hdmiPlugIn`. Tried there on 2026-12-20: the capsule came and went with the
   player at the same moment as in LG's Source list, and OK on it switched the receiver to it. Preview:
@@ -400,7 +404,11 @@ appears in your own SSH command line** — it kills the session. Use:
   launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
   first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
   the owner. Its window opens under the Control Center: Home Button there `closes` the panel once the service has
-  asked (`settings.js`), but on the C3 the panel stayed open over it all the same (see Open items). On webOS 4 and
+  asked (`settings.js`); on the C3 the panel stayed open over it all the same (2026-11-29), so since 0.30.0 Home
+  Chooser is asked only once the panel's `closed` event has come, or after 1.2 s without one (`deferHomeChooser()`,
+  `overlay.js`). On the C3 (2026-12-21, 0.30.0 over YouTube, one run) the panel closed 417 ms after OK and Home
+  Chooser was launched at 463 ms; its window took 3.3 s to come (a cold start), only the video on screen until then.
+  Home+ was its choice already, so it said so: its question wasn't seen. On webOS 4 and
   6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it snapshots it and refuses to
   change one that changed since ("keyFilters changed externally"), so Home+'s key filter stays out
   (`ownsKeyFilters()`; Settings and Input then need LG Input Hook).
@@ -599,6 +607,17 @@ appears in your own SSH command line** — it kills the session. Use:
   (the `inputs` event) or over the app in front (the overlay with `{list: "inputs"}`); pressed again
   over an open panel, the service asks that panel (`{again: "input"}`) rather than open a new one, so
   its frames go on.
+- A device behind an AV receiver isn't in eim's `getAllInputStatus` as an entry of its own but in its port's `subList`
+  (`id` "SIMPLINK", CEC `depth` 2 or more, `osdName`, `uniqueId`, `physicalAddress` as a number; on an
+  LG G4 with webOS 10.3.1 `cecPower` too: its owner's reports, issue 126 and PR 125). The C3 (webOS 9.2.1) gives no
+  `cecPower`, so nothing there says that a device is off. The Control
+  Center lists them after their port, but one whose `cecPower` is "Off" (so on the C3 one that's off is listed too,
+  as in LG's Input picker), with the id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which
+  goes through both panels as an app's id does; `inputLaunch()` (`control.js`) makes LG's own launch of it: the
+  port's app with `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`. Tried on the C3 on
+  2026-12-21 with a PlayStation 5 behind a soundbar on HDMI 2: listed over YouTube and in Home+, and OK on it switched
+  to it from both, waking it the first time. Its port's row names it too while it's on ("HW-Q990F · PS5", from the
+  HDMI signal's label). Not tried there: OK on a port's own row or on Live TV.
 - In Home+ either key opens the Control Center from the clock (`settings_key()`, `input_key()`, `cc.c`, on the
   service's `controlCenter` and `inputs` events), and closed, the clock has the focus. Below the first row the home
   screen has scrolled the clock away (till 0.31.0 the focus was left on it there: on nothing on screen, Up doing
@@ -649,8 +668,3 @@ appears in your own SSH command line** — it kills the session. Use:
 - Confirm the colour keys on a remote that has them.
 - Whether LG's Input picker comes up after a rebuild as Quick Settings does (the guard closes either; only Quick
   Settings was seen), and whether Home Chooser changes the list at each start-up.
-- The Control Center's Home Button with Home Chooser: on the C3 the panel stayed open over Home Chooser's notice
-  (2026-11-29), though the panel gets the row's `closes` and the request reaches Home Chooser (what the panel does
-  after that isn't logged). Home Chooser is a web app in a transparent overlay window of its
-  own. Next to try: close the panel first, and ask Home Chooser once the panel's `closed` event has come, as the Home
-  and app rows close it without waiting. Not a release blocker (the owner's call).

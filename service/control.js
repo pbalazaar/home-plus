@@ -53,22 +53,23 @@ const DEFAULT_LAYOUT = [['power', 'large'], ['network', 'wide'], ['screenOff', '
   ['pictureMode', 'wide'], ['eyeComfort', 'wide'], ['inputs', 'small'], ['recents', 'small'], ['accessibility', 'small'],
   ['settings', 'small']].map(([id, size]) => ({ id, size }));
 
-// What's plugged into an input, by its CEC name: the device in use behind the port (its lastUniqueId in subList,
-// one behind an AV receiver too, as LG's own list of inputs names it; not once CEC says it's off), else the port's own
-// (spdProductDescription)
-function inputDevice(d) {
-  const sub = (Array.isArray(d.subList) ? d.subList : [])
-    .filter((s) => s && s.uniqueId === d.lastUniqueId && s.osdName && s.cecPower !== 'Off')[0];
-  return (sub && String(sub.osdName)) || d.spdProductDescription || '';
+// The devices behind another on a port (a player behind an AV receiver: CEC depth 2 or more in eim's subList), less
+// those the TV says are off (webOS 9 gives no cecPower, so there they're listed too), as LG's own list of inputs
+// shows them, each an input of its own: [{ appId, label }]. appId is
+// "<the port's app>#<CEC uniqueId>#<CEC physical address, in hex>", which inputLaunch() opens.
+function inputsBehind(d) {
+  if (!d.hdmiPlugIn || !Array.isArray(d.subList)) return [];
+  return d.subList
+    .filter((s) => s && s.id === 'SIMPLINK' && s.depth >= 2 && s.osdName && s.cecPower !== 'Off' && Number.isInteger(s.uniqueId) && s.uniqueId >= 0)
+    .map((s) => ({ appId: `${d.appId}#${s.uniqueId}#${s.physicalAddress > 0 ? s.physicalAddress.toString(16) : ''}`, label: String(s.osdName) }));
 }
 
-// The devices turned on behind another on a port (a player behind an AV receiver: CEC depth 2 or more in subList,
-// not once CEC says it's off), each its own capsule in the inputs row: [{ uniqueId, name, address }] (address: its CEC
-// physical address in hex, as LG's own launch points for these devices give it)
-function inputsBehind(d) {
-  return (Array.isArray(d.subList) ? d.subList : [])
-    .filter((s) => s && s.id === 'SIMPLINK' && s.depth >= 2 && s.osdName && s.cecPower !== 'Off' && s.uniqueId !== undefined)
-    .map((s) => ({ uniqueId: s.uniqueId, name: String(s.osdName), address: typeof s.physicalAddress === 'number' ? s.physicalAddress.toString(16) : '' }));
+// What webOS's launch takes to open an input: a device behind another opens as LG's own launch point for it does
+// (seen on a G4, webOS 10.3.1), its port's app told which device; anything else is an app's id
+function inputLaunch(id) {
+  const m = /^([\w.-]+)#(\d+)#([0-9a-f]*)$/.exec(String(id || ''));
+  if (!m) return { id };
+  return { id: m[1], params: Object.assign({ id: 'uniqueId', value: m[2] }, m[3] ? { PhysicalAddress: m[3] } : {}) };
 }
 
 /* extra: more catalogue entries ({ id, title, short, kind, icon, group, sizes, available(), read(), run() }),
@@ -116,17 +117,20 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
   const sleepStep = (left) => (left > 0 ? SLEEP.find((m) => m !== 'off' && left <= Number(m)) || '240' : 'off');
 
   // the inputs: Live TV, then LG's names for the HDMI ports (a CEC device's, like
-  // "HW-Q990F") and what's behind them ("PS5"). listed: the app list, when the caller is asking for it anyway
+  // "HW-Q990F") and what's behind them ("PS5"), each port followed by the devices behind its receiver
+  // listed: the app list, when the caller is asking for it anyway (the launcher's /api/apps). last: each port's CEC
+  // device in use (eim's lastUniqueId), which says which of the devices behind it is the one on screen
   async function inputs(listed) {
     const [r, apps] = await Promise.all([luna('luna://com.webos.service.eim/getAllInputStatus', {}),
       listed || luna('luna://com.webos.applicationManager/listApps', {})]);
     const live = ((apps && apps.apps) || []).some((a) => a.id === 'com.webos.app.livetv');
     return {
       list: (live ? [{ appId: 'com.webos.app.livetv', label: tr('Live TV'), device: '', plugged: true }] : []).concat(
-        ((r && r.devices) || []).filter((d) => d.appId).map((d) => ({
-          appId: d.appId, label: d.label || d.id, device: inputDevice(d), plugged: !!d.hdmiPlugIn,
-          behind: inputsBehind(d), last: d.lastUniqueId
-        })))
+        ...((r && r.devices) || []).filter((d) => d.appId).map((d) => [{
+          appId: d.appId, label: d.label || d.id, device: (d.spdProductDescription !== d.label && d.spdProductDescription) || '', plugged: !!d.hdmiPlugIn
+        }].concat(inputsBehind(d).map((b) => ({ appId: b.appId, label: b.label, device: '', plugged: true }))))),
+      answered: !!(r && r.returnValue !== false), /* (luna answers a timeout too, with returnValue false) */
+      last: ((r && r.devices) || []).reduce((m, d) => { if (d.appId) m[d.appId] = d.lastUniqueId; return m; }, {})
     };
   }
 
@@ -307,7 +311,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
       case 'input': {
         const inp = await inputs();
         if (!inp.list.some((d) => d.appId === value)) throw new Error(`not an input: ${value}`);
-        return ok(await luna('luna://com.webos.applicationManager/launch', { id: value }));
+        return ok(await luna('luna://com.webos.applicationManager/launch', inputLaunch(value)));
       }
       case 'run': {
         const e = byId.get(String(value || ''));
@@ -336,5 +340,5 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
 
   return { state, act, layout, clean, inputs };
 };
-module.exports.inputDevice = inputDevice;
+module.exports.inputLaunch = inputLaunch;
 module.exports.inputsBehind = inputsBehind;
