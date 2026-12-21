@@ -9,13 +9,13 @@ const byKey = (pairs) => pairs.reduce((o, [k, v]) => Object.assign(o, { [k]: v }
 
 /* A stand-in TV: answers the luna calls the Control Center makes, and records them. */
 function fakeTv({ arc = true, livetv = true, wifi = 'Home Wi-Fi', wired = false, output = 'external_arc', earc = 'off', sleep = 0,
-  readConfig, writeConfig, extra, has = Object.keys(DESC), sdr = true } = {}) {
+  readConfig, writeConfig, extra, has = Object.keys(DESC), sdr = true, devices } = {}) {
   const tv = { soundOutput: output, eArcSupport: earc, sleepMinutes: sleep, pictureMode: 'expert1', eyeComfortMode: 'off',
     soundMode: 'standard', backlight: 47, energySaving: 'off', gameOptimization: 'off', hdrDynamicToneMapping: 'on' }, calls = [];
   const luna = async (uri, params) => {
     calls.push({ uri, params });
     if (uri.endsWith('/getAllInputStatus')) {
-      return { returnValue: true, arcDevice: arc, devices: [
+      return { returnValue: true, arcDevice: arc, devices: devices || [
         { id: 'HDMI_1', appId: 'com.webos.app.hdmi1', label: 'HDMI 1', hdmiPlugIn: false },
         { id: 'HDMI_2', appId: 'com.webos.app.hdmi2', label: 'HW-Q990F', spdProductDescription: 'PS5', hdmiPlugIn: true },
         { id: 'BROKEN' }] };
@@ -63,6 +63,33 @@ test('control: what the panel shows: network, sound output, sleep timer and inpu
     { appId: 'com.webos.app.livetv', label: 'Live TV', device: '', plugged: true },
     { appId: 'com.webos.app.hdmi1', label: 'HDMI 1', device: '', plugged: false },
     { appId: 'com.webos.app.hdmi2', label: 'HW-Q990F', device: 'PS5', plugged: true }]);
+});
+
+// HDMI 2 as an LG G4 (webOS 10.3.1) says it: a Marantz receiver, and a player behind it
+const receiver = (player, port) => [Object.assign({ id: 'HDMI_2', appId: 'com.webos.app.hdmi2', label: 'SR6010', spdProductDescription: 'SR6010', hdmiPlugIn: true,
+  subList: [{ id: 'SIMPLINK', uniqueId: 3, depth: 1, osdName: 'AV Receiver', cecPower: 'On' },
+    { id: 'SIMPLINK', uniqueId: 5, depth: 1, osdName: 'SR6010', cecPower: 'On' },
+    Object.assign({ id: 'SIMPLINK', uniqueId: 11, depth: 2, osdName: 'Z9X 8K', cecPower: 'On', physicalAddress: 0x2300 }, player),
+    { id: 'URCU', brandName: 'Z9X' }] }, port)];
+
+test('control: a device turned on behind an AV receiver is an input of its own, opened as LG opens it', async () => {
+  const { control, calls } = fakeTv({ devices: receiver() });
+  assert.deepEqual((await control.state()).inputs.slice(1), [
+    { appId: 'com.webos.app.hdmi2', label: 'SR6010', device: '', plugged: true },
+    { appId: 'com.webos.app.hdmi2#11#2300', label: 'Z9X 8K', device: '', plugged: true }]);
+  await control.act('input', 'com.webos.app.hdmi2#11#2300');
+  assert.deepEqual(last(calls), { uri: 'luna://com.webos.applicationManager/launch',
+    params: { id: 'com.webos.app.hdmi2', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } } });
+  await assert.rejects(control.act('input', 'com.webos.app.hdmi2#12#2400'), /not an input/, 'only one it lists');
+});
+
+test('control: a device behind a receiver that\'s off, has no name or no id, or whose port is unplugged, isn\'t listed', async () => {
+  const ids = async (...a) => (await fakeTv({ devices: receiver(...a) }).control.state()).inputs.slice(1).map((i) => i.appId);
+  assert.deepEqual(await ids({ cecPower: 'Off' }), ['com.webos.app.hdmi2']);
+  assert.deepEqual(await ids({ osdName: '' }), ['com.webos.app.hdmi2']);
+  assert.deepEqual(await ids({ uniqueId: undefined }), ['com.webos.app.hdmi2']);
+  assert.deepEqual(await ids({}, { hdmiPlugIn: false }), ['com.webos.app.hdmi2']);
+  assert.deepEqual(await ids({ physicalAddress: undefined }), ['com.webos.app.hdmi2', 'com.webos.app.hdmi2#11#'], 'no address: its id alone');
 });
 
 test('control: no Wi-Fi: Ethernet (the tile says so; its line says "Connected"), or not connected', async () => {

@@ -414,7 +414,10 @@ global.__stubLuna = (uri, params) => {
     return { returnValue: true, arcDevice: true, devices: [
       { id: 'HDMI_1', appId: 'com.webos.app.hdmi1', label: 'HDMI 1', hdmiPlugIn: false },
       { id: 'HDMI_2', appId: 'com.webos.app.hdmi2', label: 'Soundbar', spdProductDescription: 'PS5', hdmiPlugIn: true },
-      { id: 'HDMI_3', appId: 'com.webos.app.hdmi3', label: 'HDMI 3', hdmiPlugIn: false }] };
+      /* an AV receiver with a player behind it, in use (as an LG G4's HDMI 2): the player is an input of its own */
+      { id: 'HDMI_3', appId: 'com.webos.app.hdmi3', label: 'Receiver', spdProductDescription: 'Receiver', hdmiPlugIn: true, lastUniqueId: 11,
+        subList: [{ id: 'SIMPLINK', uniqueId: 5, depth: 1, osdName: 'Receiver', cecPower: 'On' },
+          { id: 'SIMPLINK', uniqueId: 11, depth: 2, osdName: 'Blu-ray', cecPower: 'On', physicalAddress: 8960 }] }] };
   }
   if (uri.endsWith('/getSystemSettingDesc')) {
     const key = params.keys[0], d = DESC[key];

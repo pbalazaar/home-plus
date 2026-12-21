@@ -6,6 +6,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const inputLaunch = require('./control').inputLaunch;
 
 const SYSUI = 'luna://com.webos.service.systemUIManager';
 const OVERLAY_ID = 'com.github.pbalazaar.homeplus.cc';
@@ -470,7 +471,7 @@ module.exports = function createOverlay(opts) {
     } else if (p.event === 'open' && p.app) {
       if (!(await overlayOffers(p.app))) throw new Error(`not an app it offered: ${p.app}`);
       clearWake();
-      await luna(appMgr + '/launch', { id: p.app });
+      await luna(appMgr + '/launch', inputLaunch(p.app));
     } else if (p.event === 'open' && p.target === 'network') { /* as LG's Quick Settings open it */
       await luna(appMgr + '/launch', { id: 'com.webos.app.firstuse-overlay', params: { target: 'network' } });
     } else if (p.event === 'open' && homeTargets.includes(p.target)) {
