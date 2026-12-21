@@ -115,6 +115,23 @@ test('api: what\'s popular on a streaming app, and what\'s trending for an app w
   assert.equal((await call('GET', '/api/featured?app=nothing.installed')).json.items.length, 0);
 });
 
+test('api: the launcher opens a player behind an AV receiver by the id the Control Center gives it', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-input-behind-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  const log = path.join(d, 'luna.log');
+  const s = await startService(d, { HOMEPLUS_PREVIEW_LUNA_LOG: log });
+  try {
+    const player = (await s.call('GET', '/api/control')).json.inputs.find((i) => i.label === 'Blu-ray');
+    assert.equal((await s.call('POST', '/api/launch', { body: { id: player.appId } })).json.returnValue, true);
+    const launches = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+      .filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params);
+    assert.deepEqual(launches, [{ id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } }]);
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('api: recommendation launches open the title without a search hint, or fall back to the app with its hint', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-recommendation-api-'));
   fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
