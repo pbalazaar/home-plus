@@ -1,5 +1,5 @@
 /* Home+ native service: Stremio Origin (tv.stremioorigin.app) launcher links & WebSocket
- * receiver client (service/stremio-origin.js). */
+ * receiver client. */
 #ifndef HOMEPLUS_SVC_STREMIO_ORIGIN_H
 #define HOMEPLUS_SVC_STREMIO_ORIGIN_H
 
@@ -83,7 +83,7 @@ void stremio_origin_takes_links(StremioOrigin *so, StremioOriginBoolCb cb, void 
 void stremio_origin_closed(StremioOrigin *so, StremioOriginWantedFn wanted, void *wanted_ctx,
                            StremioOriginBoolCb cb, void *ctx);
 
-/* Localized user-facing toast strings, as service/service.js has them. */
+/* The toasts about pairing, in the language in use. */
 const char *stremio_origin_unpaired_toast(void);
 const char *stremio_origin_pair_hint(void);
 const char *stremio_origin_pair_failed_toast(const char *error);

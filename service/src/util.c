@@ -860,7 +860,7 @@ int write_file_nofollow(const char *path, const void *data, size_t len, mode_t m
     return write_atomic_impl(path, data, len, mode, "part", 1, 0);
 }
 
-/* ------------------------------------------------------------------ safe /tmp (tmp.js) */
+/* ------------------------------------------------------------------ safe /tmp */
 
 static int tmp_fd_is_ours(int fd)
 {
@@ -932,10 +932,9 @@ int tmp_append(const char *path, const void *data, size_t len, size_t max_size)
     int fd = tmp_open(path, O_WRONLY | O_CREAT | O_APPEND);
     if (fd < 0) return -1;
     struct stat st;
-    if (max_size > 0 && fstat(fd, &st) == 0 && (size_t)st.st_size > max_size) {
-        (void)ftruncate(fd, 0);
-    }
-    int rc = (len > 0 && write_all_fd(fd, data, len) < 0) ? -1 : 0;
+    int rc = 0;
+    if (max_size > 0 && fstat(fd, &st) == 0 && (size_t)st.st_size > max_size) rc = ftruncate(fd, 0);
+    if (len > 0 && write_all_fd(fd, data, len) < 0) rc = -1;
     close(fd);
     return rc;
 }

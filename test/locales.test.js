@@ -1,5 +1,4 @@
-/* tools/locales.mjs: the texts Home+ looks up, the check of a language's file, and the made-up language.
- * (The tool runs on the Node that builds Home+, never on the TV's: so does this file.) */
+/* tools/locales.mjs: the texts Home+ looks up, the check of a language's file, and the made-up language. */
 'use strict';
 
 const test = require('node:test');
@@ -12,8 +11,10 @@ const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const TOOL = path.join(ROOT, 'tools', 'locales.mjs');
-const lang = require(path.join(ROOT, 'service', 'lang')); /* (by path: this file isn't one of those that run on the TV's Node) */
-const tool = () => import(url.pathToFileURL(TOOL).href); /* (as an address: Windows' loader takes no bare path, "D:" would be its scheme) */
+const module_ = (file) => import(url.pathToFileURL(file).href); /* (as an address: Windows' loader takes no bare path, "D:" would be its scheme) */
+const tool = () => module_(TOOL);
+let lang; /* what a language's file and its placeholders are, to the tool */
+test.before(async () => { lang = await module_(path.join(ROOT, 'tools', 'locale-lib.mjs')); });
 
 function language(t, name, data) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-locales-'));
@@ -64,6 +65,12 @@ test('locales: every text Home+ looks up is found, and none goes to the screen w
   for (const name of ['Home+', 'Stremio', 'Jellyfin', 'Plex', 'Emby', 'YouTube', 'TMDB']) assert.ok(!texts.has(name), `${name} is a name, the same in every language`);
   for (const [text] of texts) assert.ok(lang.specs(text), `"${text}" could have a translation`);
   assert.match(texts.get('Cancel').where[0], /^native\/src\/\w+\.c:\d+$/, 'and where each is');
+});
+
+test('locales: the tool takes a translation when the launcher and the service would', () => {
+  for (const c of JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'placeholders.json'), 'utf8'))) {
+    assert.equal(lang.sameFormat(c.english, c.translation), c.ok, `"${c.english}" / "${c.translation}": ${c.why}`);
+  }
 });
 
 test('locales: a language\'s file that Home+ can use', async (t) => {

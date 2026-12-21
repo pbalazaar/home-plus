@@ -46,8 +46,8 @@
 
 ## Requirements
 
-- A **rooted** LG TV running **webOS 5 (2020) or later**, with the **[Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)** installed. Whether yours can be rooted depends on its firmware: [CanI.RootMy.TV](https://cani.rootmy.tv/) says. webOS 4 and older can be rooted too, but their Node.js (0.12 or older) can't run Home+'s service.
-- **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli), and runs the service's tests on each one's Node. If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not: on the TV, **Settings → About → Compatibility Report** shows a QR code for the form.
+- A **rooted** LG TV running **webOS 5 (2020) or later**, with the **[Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)** installed. Whether yours can be rooted depends on its firmware: [CanI.RootMy.TV](https://cani.rootmy.tv/) says.
+- **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli). If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not: on the TV, **Settings → About → Compatibility Report** shows a QR code for the form.
 - **Optional:**
   - for Continue Watching, any of: a [Stremio](https://www.stremio.com) account and a Stremio app (in [Stremio Origin](#stremio-origin), **OK** plays a title from where you left off); a [Jellyfin](https://jellyfin.org) server and the Jellyfin app; a [Plex](https://www.plex.tv) server and the Plex app; an [Emby](https://emby.media) server and the Emby app;
   - a [Trakt](https://trakt.tv) account;
@@ -406,7 +406,7 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 ## Building from source
 
-The launcher is built with the webOS TV toolchain ([openlgtv/buildroot-nc4](https://github.com/openlgtv/buildroot-nc4)), which runs on Linux. The easiest route is Docker, which works on Linux and macOS, Intel or Apple Silicon. On Windows, use WSL 2 ([how](CONTRIBUTING.md#building)).
+The launcher and the service are built with the webOS TV toolchain ([openlgtv/buildroot-nc4](https://github.com/openlgtv/buildroot-nc4)), which runs on Linux. The easiest route is Docker, which works on Linux and macOS, Intel or Apple Silicon. On Windows, use WSL 2 ([how](CONTRIBUTING.md#building)).
 
 ```sh
 tools/docker-build.sh                  # -> dist/com.github.pbalazaar.homeplus_<version>_all.ipk
@@ -424,11 +424,11 @@ Thanks to [MoBluey](https://github.com/MoBluey) for contributing code and testin
 
 ## How Home+ is built and tested
 
-Home+ is designed by its author, who makes every decision about what it does and how it does it. Claude, an AI assistant, helps write its code and its documentation. Development checks have been run on the author's LG C3 (webOS 9.2.1, firmware 23.20.59); the individual pull requests record what was tried and what is still pending. The launcher is a native app, written in C. On every change CI runs the service's tests against the Node versions in webOS 5–26, drives the Control Center's QML, and builds and checks the package. The launcher's screens are rendered and checked locally.
+Home+ is designed by its author, who makes every decision about what it does and how it does it. Claude, an AI assistant, helps write its code and its documentation. Development checks have been run on the author's LG C3 (webOS 9.2.1, firmware 23.20.59); the individual pull requests record what was tried and what is still pending. The launcher is a native app and the service a native program, both written in C. On every change CI runs the service's tests, drives the Control Center's QML, and builds and checks the package. The launcher's screens are rendered and checked locally.
 
 ## How it works
 
-One package holds three things: the launcher (C, SDL2 and OpenGL ES 2), a Node.js service that runs as root, and a boot script. The launcher talks to the service over a local HTTP API. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details: the pieces, the API and the folders.
+One package holds three things: the launcher (C, SDL2 and OpenGL ES 2), a service in C that runs as root, and a boot script. The launcher talks to the service over a local HTTP API. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details: the pieces, the API and the folders.
 
 `CLAUDE.md` holds development notes, including the webOS quirks found along the way. Who makes Home+, and how: [How Home+ is built and tested](#how-home-is-built-and-tested).
 
@@ -438,4 +438,6 @@ Home+ is released under the [MIT License](LICENSE). The third-party code it incl
 - the SDL 2.0.14 and Khronos/SGI/Mesa OpenGL headers;
 - cJSON;
 - stb;
+- OpenSSL 3;
+- Mozilla's list of certificate authorities, as curl's maintainers extract it;
 - the Inter font.

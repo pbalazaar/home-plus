@@ -1,5 +1,5 @@
-/* Unit tests for service/src/emby.c — ports ALL 11 cases from test/emby.test.js
- * plus stillWanted=false race and localized problem formatting checks. */
+/* Unit tests for service/src/emby.c: sign-in and sign-out, Continue Watching and the address it suggests,
+ * the stillWanted=false race and localized problem formatting. */
 #include "emby.h"
 #include "http_server.h"
 #include "lang.h"
@@ -354,6 +354,7 @@ int main(void)
         cJSON *sent_body = cJSON_Parse(mode.hits[0].body);
         CHECK(strcmp(jstr(sent_body, "Username"), "ann") == 0 &&
               strcmp(jstr(sent_body, "Pw"), PASSWORD) == 0, "1: JSON body matches");
+        CHECK(cJSON_GetArraySize(sent_body) == 2, "1: and nothing else in the body");
         cJSON_Delete(sent_body);
 
         const char *xa = mode.hits[0].auth;
@@ -371,6 +372,7 @@ int main(void)
               strcmp(jstr(saved, "userId"), "u1") == 0 &&
               strcmp(jstr(saved, "user"), "Ann") == 0 &&
               strcmp(jstr(saved, "token"), "tok") == 0, "1: saved account matches");
+        CHECK(cJSON_GetArraySize(saved) == 5, "1: and nothing else kept");
         CHECK(jbool(r.status, "connected") == 1 && strcmp(jstr(r.status, "user"), "Ann") == 0, "1: status connected");
 
         char *cfg_s = cJSON_PrintUnformatted(st.cfg);
@@ -398,7 +400,9 @@ int main(void)
         SignInRes r1 = run_sign_in(loop, emby, base, "guest", "", NULL, NULL);
         CHECK(!r1.err && r1.status != NULL, "2: empty pw ok");
         cJSON *b1 = cJSON_Parse(mode.hits[mode.nhits - 1].body);
-        CHECK(strcmp(jstr(b1, "Username"), "guest") == 0 && strcmp(jstr(b1, "Pw"), "") == 0, "2: Pw empty");
+        cJSON *want1 = cJSON_Parse("{\"Username\":\"guest\",\"Pw\":\"\"}");
+        CHECK(cJSON_Compare(b1, want1, 1), "2: Pw empty, and nothing else in the body");
+        cJSON_Delete(want1);
         cJSON_Delete(b1);
         CHECK(strcmp(jstr(cJSON_GetObjectItemCaseSensitive(st.cfg, "emby"), "user"), "Guest") == 0, "2: Guest");
         cJSON_Delete(r1.status);
@@ -501,8 +505,9 @@ int main(void)
         CHECK(r.err != NULL, "4: wrong pw rejected");
         problem_free(r.err);
         const cJSON *saved = cJSON_GetObjectItemCaseSensitive(st.cfg, "emby");
-        CHECK(strcmp(jstr(saved, "token"), "tok") == 0 && strcmp(jstr(saved, "user"), "Ann") == 0,
-              "4: existing sign-in untouched");
+        cJSON *was = signed_in_cfg(base);
+        CHECK(cJSON_Compare(saved, cJSON_GetObjectItemCaseSensitive(was, "emby"), 1), "4: existing sign-in untouched");
+        cJSON_Delete(was);
 
         /* stillWanted returning 0 discards late sign-in */
         Store st2 = { .cfg = cJSON_CreateObject() };

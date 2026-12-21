@@ -1,4 +1,4 @@
-/* service/src/recommendations.c: test/recommendations.test.js, and what JavaScript did by itself */
+/* service/src/recommendations.c: apps' own recommendations, and what JavaScript did by itself */
 #include "recommendations.h"
 #include "loop.h"
 #include "luna_bus.h"
@@ -416,6 +416,10 @@ int main(void)
         SAME(jstr(last->params, "id"), "stan.webos2", "launch id");
         SAME(jstr(dp, "target"), "$CONTENTID", "launch target");
         SAME(jstr(dp, "value"), "186547", "launch value");
+        cJSON *want = cJSON_Parse("{\"id\":\"stan.webos2\",\"replaceParams\":{\"deeplinkingParams\":"
+                                  "{\"target\":\"$CONTENTID\",\"value\":\"186547\"}}}");
+        CHECK(cJSON_Compare(last->params, want, 1), "launch params, and no others");
+        cJSON_Delete(want);
 
         /* Update contentId in rows to verify launch rereads fresh rows */
         cJSON *contents = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(ml.rows, 0), "contents");
@@ -597,6 +601,7 @@ int main(void)
         Recommendations *rec = recommendations_new(&opts);
         cJSON *shelf = featured_sync(loop, rec, "netflix", "Netflix", 1);
         cJSON *items = cJSON_GetObjectItemCaseSensitive(shelf, "items");
+        CHECK(cJSON_GetArraySize(items) == 4, "4 cards");
         SAME(jstr(cJSON_GetArrayItem(items, 0), "background"), "https://example.com/large.jpg", "4k preferred");
         SAME(jstr(cJSON_GetArrayItem(items, 1), "background"), "https://example.com/only.jpg", "standard fallback");
         SAME(jstr(cJSON_GetArrayItem(items, 2), "background"), "https://example.com/big-image.jpg", "larger dims win");
@@ -639,6 +644,7 @@ int main(void)
         Recommendations *rec = recommendations_new(&opts);
         cJSON *shelf = featured_sync(loop, rec, "amazon", "Prime Video", 1);
         cJSON *items = cJSON_GetObjectItemCaseSensitive(shelf, "items");
+        CHECK(cJSON_GetArraySize(items) == 5, "5 cards");
         SAME(jstr(cJSON_GetArrayItem(items, 0), "background"), w0, "Prime season 1080p");
         SAME(jstr(cJSON_GetArrayItem(items, 0), "backgroundFallback"), u0, "Prime season fallback");
         SAME(jstr(cJSON_GetArrayItem(items, 1), "background"), w1, "Prime sports 1080p");
@@ -772,8 +778,10 @@ int main(void)
         SAME(mm.tmdb_provs[0], "Prime Video", "prov 0");
         CHECK(mm.tmdb_years[0] == 0, "season 4 suppresses year");
         SAME(mm.tmdb_titles[1], "The Terminal List", "catalog title 1");
+        SAME(mm.tmdb_provs[1], "Prime Video", "prov 1");
         CHECK(mm.tmdb_years[1] == 2022, "season 1 supplies year");
         SAME(mm.tmdb_titles[2], "Stargate", "movie title 2");
+        SAME(mm.tmdb_provs[2], "Prime Video", "prov 2");
         CHECK(mm.tmdb_years[2] == 1994, "movie supplies year");
         recommendations_free(rec);
         mock_luna_reset(&ml);
@@ -814,6 +822,7 @@ int main(void)
         SAME(mm.af_titles[0], "Small Thumb", "fallback title");
         SAME(mm.af_provs[0], "Netflix", "fallback provider");
         cJSON *items = cJSON_GetObjectItemCaseSensitive(shelf, "items");
+        CHECK(cJSON_GetArraySize(items) == 3, "3 cards");
         SAME(jstr(cJSON_GetArrayItem(items, 0), "background"), "https://static.tvmaze.com/hd.jpg", "fallback bg");
         SAME(jstr(cJSON_GetArrayItem(items, 0), "backgroundFallback"), "https://example.com/thumb.jpg", "fallback fb");
         SAME(jstr(cJSON_GetArrayItem(items, 1), "background"), "https://example.com/hd.jpg", "already HD kept");

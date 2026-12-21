@@ -7,7 +7,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
+const { settingsPages } = require('./settings-pages');
+
 const ROOT = path.join(__dirname, '..');
+const windows = process.platform === 'win32' && 'the service is built on Linux and macOS'; /* a reason to skip */
 /* the launcher's own code: main.c, home.h and the files that include it (not the libraries: render.c, net.c, ...) */
 const SRC = path.join(ROOT, 'native/src');
 const C = fs.readdirSync(SRC).filter((f) => /\.[ch]$/.test(f)).sort()
@@ -17,7 +20,7 @@ const C = fs.readdirSync(SRC).filter((f) => /\.[ch]$/.test(f)).sort()
 const QML = fs.readFileSync(path.join(ROOT, 'native/qml/ControlCenterView.qml'), 'utf8');
 const SETTINGS = fs.readFileSync(path.join(ROOT, 'native/qml/SettingsPanel.qml'), 'utf8');
 const RECENTS = fs.readFileSync(path.join(ROOT, 'native/qml/RecentsStrip.qml'), 'utf8');
-const PAGES = fs.readFileSync(path.join(ROOT, 'service/settings.js'), 'utf8');
+const PAGES = fs.readFileSync(path.join(ROOT, 'service/src/settings.c'), 'utf8');
 /* the launcher's words as they show: its UTF-8 written out as bytes (\xE2\x80\x99) */
 const WORDS = C.replace(/(?:\\x[0-9A-F]{2})+/g, (m) => Buffer.from(m.split('\\x').slice(1).map((h) => parseInt(h, 16))).toString('utf8'));
 
@@ -102,17 +105,13 @@ test('qml sizes: the pointer takes over as in Home+', () => {
 });
 
 /* every page, with every row it can have (home: the Remote page's state, Home Chooser's say; language: /api/language's) */
-async function allPages(home = {}, language = undefined) {
-  const settings = require(path.join(ROOT, 'service/settings'))({ /* (by path: this file isn't one of those that run on the TV's Node) */
-    log: () => {}, readConfig: () => ({ prefs: { iconLook: 'tinted' }, layout: { hidden: ['a'] } }), setPrefs: () => {}, setHome: async () => {},
-    home: async () => Object.assign({ mode: 'watch', noFlashActive: false, noFlashAvailable: true, settingsKey: { available: true, on: true }, inputKey: { available: true, on: true }, piccap: true }, home),
-    apps: async () => [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' }, { id: 'emby', title: 'Emby' },
-      { id: 'youtube.leanback.v4', title: 'YouTube' }, { id: 'tv.stremioorigin.app', title: 'Stremio Origin' }], tvApps: async () => [],
-    accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }), version: '1', elevated: () => true,
-    language: language && (() => language)
-  });
-  return (await settings.state()).pages;
-}
+const allPages = (home = {}, language = null) => settingsPages({
+  prefs: { iconLook: 'tinted' }, layout: { hidden: ['a'] },
+  home: Object.assign({ mode: 'watch', noFlashActive: false, noFlashAvailable: true, settingsKey: { available: true, on: true }, inputKey: { available: true, on: true }, piccap: true }, home),
+  apps: [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' }, { id: 'emby', title: 'Emby' },
+    { id: 'youtube.leanback.v4', title: 'YouTube' }, { id: 'tv.stremioorigin.app', title: 'Stremio Origin' }],
+  accounts: { stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }, language
+}).pages;
 
 /* Home+'s words: one of its texts as it is, or one whose %s holds a name from elsewhere ("Now: %s.") */
 const FORMATS = [...WORDS.matchAll(/"([^"\n]*%s[^"\n]*)"/g)]
@@ -120,16 +119,16 @@ const FORMATS = [...WORDS.matchAll(/"([^"\n]*%s[^"\n]*)"/g)]
   .map(([, f]) => new RegExp(`^${f.split('%s').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+')}$`));
 const says = (t) => WORDS.includes(`"${t}"`) || FORMATS.some((f) => f.test(t));
 
-test('copy: Settings over other apps says what Home+ says', async () => {
+test('copy: Settings over other apps says what Home+ says', { skip: windows }, () => {
   let rows = 0;
   /* (and with Home Chooser installed, whose Remote page says other things; and with a language besides English, on Automatic
    * and picked: its own name is the language file's) */
   const languages = [{ tag: 'de', name: 'Deutsch', status: 'draft' }, { tag: 'en', name: 'English', status: 'checked' }];
-  const pages = [].concat(await allPages(), await allPages({ mode: 'chooser', noFlashAvailable: false, settingsKey: { available: false, on: false } }),
-    await allPages({}, { language: 'en', choice: 'auto', languages }), await allPages({}, { language: 'de', choice: 'de', languages }));
+  const pages = [].concat(allPages(), allPages({ mode: 'chooser', noFlashAvailable: false, settingsKey: { available: false, on: false } }),
+    allPages({}, { language: 'en', choice: 'auto', languages }), allPages({}, { language: 'de', choice: 'de', languages }));
   for (const page of pages) {
     for (const t of [page.name, page.about]) assert.ok(says(t), `Home+ says "${t}"`);
-    for (const line of (page.body || '').split('\n').filter((l) => l && !l.startsWith('Home+ 1,'))) assert.ok(WORDS.includes(line), `Home+ says "${line}"`);
+    for (const line of (page.body || '').split('\n').filter((l) => l && !l.startsWith('Home+ 1.0.0,'))) assert.ok(WORDS.includes(line), `Home+ says "${line}"`);
     for (const r of page.rows) {
       rows++;
       assert.ok(says(r.label), `Home+ says "${r.label}"`);
@@ -153,16 +152,16 @@ test('copy: the keys\' hints and Recents\' words are Home+\'s', () => {
 
 test('qml sizes: Settings\' choices are the launcher\'s', () => {
   const list = (src, re) => re.exec(src)[1].split(',').map(Number);
-  assert.deepEqual(list(PAGES, /DIM = \[([^\]]+)\]/), list(C, /dim\[\] = \{ ([^}]+) \}/));
-  assert.deepEqual(list(PAGES, /OFF = \[([^\]]+)\]/), list(C, /off\[\] = \{ ([^}]+) \}/));
-  assert.equal(Number(/DIM_DEFAULT = (\d+)/.exec(PAGES)[1]), Number(/#define IDLE_DIM_MS \((\d+) \*/.exec(C)[1]));
-  assert.equal(Number(/OFF_DEFAULT = (\d+)/.exec(PAGES)[1]), Number(/#define IDLE_OFF_MS \((\d+) \*/.exec(C)[1]));
+  assert.deepEqual(list(PAGES, /DIM\[\] = \{ ([^}]+) \}/), list(C, /dim\[\] = \{ ([^}]+) \}/));
+  assert.deepEqual(list(PAGES, /OFF\[\] = \{ ([^}]+) \}/), list(C, /off\[\] = \{ ([^}]+) \}/));
+  assert.equal(Number(/#define DIM_DEFAULT (\d+)/.exec(PAGES)[1]), Number(/#define IDLE_DIM_MS \((\d+) \*/.exec(C)[1]));
+  assert.equal(Number(/#define OFF_DEFAULT (\d+)/.exec(PAGES)[1]), Number(/#define IDLE_OFF_MS \((\d+) \*/.exec(C)[1]));
   const tints = [...C.matchAll(/\{ TN\("(\w+)"\), \{ (\d+), (\d+), (\d+) \} \}/g)].map((m) => [m[1], '#' + m.slice(2).map((n) => Number(n).toString(16).padStart(2, '0')).join('')]);
   assert.equal(tints.length, 10, 'Home+ has ten');
-  for (const [name, hex] of tints) assert.ok(PAGES.includes(`[tn('${name}'), '${hex}']`), `${name} is ${hex}`);
+  for (const [name, hex] of tints) assert.match(PAGES, new RegExp(`\\{ tn\\("${name}"\\), +"${hex}" \\}`), `${name} is ${hex}`);
   const clients = [...C.matchAll(/\{ "([\w.]+)", SRC_(JELLYFIN|PLEX) \}/g)].map((m) => [m[1], m[2].toLowerCase()]);
   assert.equal(clients.length, 5, 'the other apps it knows');
-  for (const [id, src] of clients) assert.ok(PAGES.includes(`'${id}': '${src}'`), `${id} is ${src}`);
+  for (const [id, src] of clients) assert.match(PAGES, new RegExp(`\\{ "${id.replace(/\./g, '\\.')}", +"${src}" \\}`), `${id} is ${src}`);
 });
 
 test('qml sizes: the editing hints say the same in both', () => {
@@ -253,7 +252,7 @@ function onScreen(src) {
 }
 
 test('copy: apostrophes are curly, and no room is "No room"', () => {
-  for (const [file, src] of [['the launcher', C], ['ControlCenterView.qml', QML], ['SettingsPanel.qml', SETTINGS], ['RecentsStrip.qml', RECENTS], ['settings.js', PAGES]]) {
+  for (const [file, src] of [['the launcher', C], ['ControlCenterView.qml', QML], ['SettingsPanel.qml', SETTINGS], ['RecentsStrip.qml', RECENTS], ['settings.c', PAGES]]) {
     const straight = onScreen(src).filter((t) => /[A-Za-z]'[a-z]/.test(t));
     assert.deepEqual(straight, [], `${file}: straight apostrophes`);
     assert.doesNotMatch(src, /No Room/, `${file}: "No room", as the hints are in sentence case`);

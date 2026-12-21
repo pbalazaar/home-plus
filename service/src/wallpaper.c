@@ -24,8 +24,7 @@ struct Wallpaper {
     int looked;       /* it has been looked for */
 };
 
-/* cut() of service/wallpaper.js, as the keys page writes it into its script: the same text, so the phone's canvas
- * cuts as wallpaper_cut() does. */
+/* cut(), which the keys page writes into its script so that the phone's canvas cuts as wallpaper_cut() does. */
 static const char CUT_JS[] =
     "function cut(w, h) {\n"
     "  var W = 1920, H = 1080, MIN_W = 640, MIN_H = 360;\n"

@@ -3,7 +3,7 @@
  * "its screen" (code: CODE here), and that code, from the same connection, gets a token; three wrong codes lock pairing
  * for a minute; "hello" with a token it gave gets "ready", any other "denied" and the connection closed; after hello it
  * says "state" as the app does (idle, then "choosing" with the title's id when "playbest" names one). Every message is
- * in .got. pingMs: it pings that often (the app: after 20 s of quiet); .pongs counts the answers. Written for Node 8. */
+ * in .got. pingMs: it pings that often (the app: after 20 s of quiet); .pongs counts the answers. */
 'use strict';
 
 const net = require('net');

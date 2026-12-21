@@ -1,7 +1,7 @@
 /* The language the service starts in: `language` in config.json names a file in the app's assets/locales, or
  * it's English; the tag in use is written for the launcher, which reads it before it can ask; and the Control
  * Center over other apps, which can't read a file, is sent its own words with each launch. The real
- * service.js on the preview harness's stand-in webOS. */
+ * service on the preview harness's stand-in webOS. */
 'use strict';
 
 const test = require('node:test');

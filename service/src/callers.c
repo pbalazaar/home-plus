@@ -1,4 +1,4 @@
-/* Home+ native service: Luna caller allowlist (service/callers.js parity). */
+/* Home+ native service: Luna caller allowlist. */
 #include "callers.h"
 
 #include <ctype.h>

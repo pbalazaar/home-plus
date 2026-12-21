@@ -1,7 +1,6 @@
-/* The service's local HTTP API, end to end: the real service.js on the preview harness's
+/* The service's local HTTP API, end to end: the real service on the preview harness's
  * stand-in webOS (tools/native-preview/harness.js), with its mock Stremio library and TMDB.
- * It runs on its own port with its config in a temporary folder, so no root is needed.
- * HOMEPLUS_SERVICE_NODE runs it with another Node, including webOS 22/23's Node 12 (CI does). */
+ * It runs on its own port with its config in a temporary folder, so no root is needed. */
 'use strict';
 
 const test = require('node:test');
@@ -38,7 +37,7 @@ test.after(async () => {
 test('api: /api/status answers without the token (the launcher asks before it has one)', async () => {
   const r = await call('GET', '/api/status', { auth: false });
   assert.equal(r.status, 200);
-  assert.equal(r.json.version, JSON.parse(fs.readFileSync(path.join(ROOT, 'service/package.json'), 'utf8')).version);
+  assert.equal(r.json.version, JSON.parse(fs.readFileSync(path.join(ROOT, 'native/appinfo.json'), 'utf8')).version);
   assert.equal(r.json.token, true, 'the token file was written');
   assert.equal(r.json.id, 'com.github.pbalazaar.homeplus.service', 'which service this is: the old Home+\'s answers on the same port');
   assert.equal(r.json.tmdbConfigured, true, 'the first status response lets the launcher load provider titles immediately');
@@ -322,8 +321,7 @@ test('api: a TV service that never answers doesn\'t keep a request waiting', asy
 });
 
 test('api: a server that hangs up halfway through its reply doesn\'t keep Continue Watching waiting', async () => {
-  /* a second service, whose Stremio, Trakt and Jellyfin all hang up halfway through every reply: on
-   * Node 16 and newer such a reply never ended, and nor did the request for the shelf */
+  /* a second service, whose Stremio, Trakt and Jellyfin all hang up halfway through every reply */
   const cut = await mockServer(() => ({ cut: '{"result": [' }));
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-api-cut-'));
   fs.writeFileSync(path.join(d, 'apps.txt'), 'stremio|Stremio');

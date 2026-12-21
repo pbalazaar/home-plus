@@ -1,5 +1,5 @@
 /* OK on a Jellyfin card, end to end: POST /api/resume on the real service, on the preview's stand-in webOS, with a
- * stand-in Jellyfin. The session rule itself is in jellyfin.test.js; here: what opens, what the toasts say, and who
+ * stand-in Jellyfin. The session rule itself is in service/test/jellyfin_test.c; here: what opens, what the toasts say, and who
  * decides a run is over. Each test has a service of its own, so they run at once. */
 'use strict';
 

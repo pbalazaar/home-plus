@@ -1,4 +1,4 @@
-/* YouTube: new videos from the channels you subscribe to, in YouTube's Top Shelf, as service/youtube.js. */
+/* YouTube: new videos from the channels you subscribe to, in YouTube's Top Shelf. */
 #include "youtube.h"
 
 #include <ctype.h>

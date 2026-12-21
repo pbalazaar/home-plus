@@ -1,4 +1,4 @@
-/* Home+ native service: Control Center quick controls (service/control.js).
+/* Home+ native service: Control Center quick controls.
  * Catalogue, 4-column tile layout (MAX_UNITS=28, pinned settings), TV power,
  * settingsservice, sleep timer, inputs, network, and extra controls (e.g. ambient). */
 #ifndef HOMEPLUS_SVC_CONTROL_H

@@ -1,4 +1,4 @@
-/* Home+ native service: minimal 8-bit RGB/RGBA PNG brightness reader (service/png.js).
+/* Home+ native service: minimal 8-bit RGB/RGBA PNG brightness reader.
  * Used by overlay capture to detect black/DRM video frames behind the Control Center panel. */
 #ifndef HOMEPLUS_SVC_PNG_H
 #define HOMEPLUS_SVC_PNG_H

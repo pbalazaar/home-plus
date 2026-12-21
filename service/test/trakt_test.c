@@ -1,5 +1,5 @@
 /* Unit tests for service/src/trakt.c
- * Ports all cases from test/trakt.test.js plus refresh/cache/401/error/toItem tests. */
+ * Sign-in and sign-out, refresh, the cache, 401 and errors, and toItem. */
 #include "trakt.h"
 
 #include <math.h>
@@ -242,6 +242,7 @@ static void test_01_public_client_signin_and_refresh(Loop *loop, WorkPool *work,
         CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "code")), "device-code") == 0, "code");
         CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "client_id")), "public-id") == 0, "client_id");
         CHECK(cJSON_GetObjectItemCaseSensitive(b, "client_secret") == NULL, "no client_secret for public app");
+        CHECK(cJSON_GetArraySize(b) == 2, "and nothing else in device/token");
         cJSON_Delete(b);
     }
 
@@ -268,6 +269,7 @@ static void test_01_public_client_signin_and_refresh(Loop *loop, WorkPool *work,
         CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "redirect_uri")), "http://localhost") == 0, "localhost redirect");
         CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "grant_type")), "refresh_token") == 0, "grant_type");
         CHECK(cJSON_GetObjectItemCaseSensitive(b, "client_secret") == NULL, "no client_secret on refresh");
+        CHECK(cJSON_GetArraySize(b) == 4, "and nothing else on refresh");
         cJSON_Delete(b);
     }
 
@@ -304,6 +306,9 @@ static void test_02_legacy_secret_and_oob(Loop *loop, WorkPool *work, MockTrakt 
     trakt_start_device(t, on_status_cb, &sr);
     spin_until(loop, &sr.done, 3000);
     CHECK(sr.done && sr.error[0] == '\0', "startDevice ok");
+    const cJSON *pend = cJSON_GetObjectItemCaseSensitive(sr.status, "pending");
+    const char *user_code = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(pend, "code"));
+    CHECK(user_code && strcmp(user_code, "ABCD1234") == 0, "pending user code ABCD1234");
     cJSON_Delete(sr.status);
 
     int64_t end = monotonic_ms() + 2000;
@@ -314,8 +319,10 @@ static void test_02_legacy_secret_and_oob(Loop *loop, WorkPool *work, MockTrakt 
     CHECK(dt != NULL, "hit /oauth/device/token");
     if (dt) {
         cJSON *b = cJSON_Parse(dt->body);
-        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "client_secret")), "old-secret") == 0,
-              "sent client_secret in device/token");
+        cJSON *want = cJSON_Parse("{\"code\":\"device-code\",\"client_id\":\"old-id\","
+                                  "\"client_secret\":\"old-secret\"}");
+        CHECK(cJSON_Compare(b, want, 1), "the client_secret too in device/token, and nothing else: %s", dt->body);
+        cJSON_Delete(want);
         cJSON_Delete(b);
     }
 
@@ -335,10 +342,11 @@ static void test_02_legacy_secret_and_oob(Loop *loop, WorkPool *work, MockTrakt 
     CHECK(rt != NULL, "hit /oauth/token");
     if (rt) {
         cJSON *b = cJSON_Parse(rt->body);
-        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "client_secret")), "old-secret") == 0,
-              "sent client_secret on refresh");
-        CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "redirect_uri")), "urn:ietf:wg:oauth:2.0:oob") == 0,
-              "OOB redirect_uri for secret app");
+        cJSON *want = cJSON_Parse("{\"refresh_token\":\"refresh\",\"client_id\":\"old-id\","
+                                  "\"client_secret\":\"old-secret\",\"grant_type\":\"refresh_token\","
+                                  "\"redirect_uri\":\"urn:ietf:wg:oauth:2.0:oob\"}");
+        CHECK(cJSON_Compare(b, want, 1), "client_secret and the OOB redirect_uri on refresh: %s", rt->body);
+        cJSON_Delete(want);
         cJSON_Delete(b);
     }
 

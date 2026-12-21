@@ -1,6 +1,5 @@
 /* Titles published by installed streaming apps for LG Home. Their content IDs
- * belong to those apps, unlike TMDB IDs, and can open a title directly
- * (service/recommendations.js). */
+ * belong to those apps, unlike TMDB IDs, and can open a title directly. */
 #include "recommendations.h"
 
 #include <ctype.h>
@@ -1157,7 +1156,7 @@ static void on_featured_can_open(int ok, void *ctx)
         CardJob *cj = &fr->jobs[i];
         cj->parent = fr;
         cj->idx = i;
-        snprintf(cj->id, sizeof cj->id, "%s", picked_ids[i]);
+        memcpy(cj->id, picked_ids[i], sizeof cj->id);
         LinkSet *ls = find_link_set(links, nlinks, cj->id);
         cj->unambiguous = (ls && ls->ncids == 1);
         cj->card = cJSON_Duplicate(picked[i], 1);

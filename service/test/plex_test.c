@@ -1,5 +1,5 @@
-/* Unit tests for service/src/plex.c — ports ALL 7 cases from test/plex.test.js
- * plus owned/local/remote/relay ranking, PIN 404 expiry, clearLogo '?', and teardown. */
+/* Unit tests for service/src/plex.c: PIN sign-in, finding the server and Continue Watching, with
+ * owned/local/remote/relay ranking, PIN 404 expiry, clearLogo '?', and teardown. */
 #include "http_server.h"
 #include "loop.h"
 #include "plex.h"
@@ -478,6 +478,7 @@ int main(void)
         CHECK(strcmp(jstr(pend, "code"), "ABCD") == 0 &&
               strcmp(jstr(pend, "url"), "plex.tv/link") == 0 &&
               strcmp(jstr(pend, "qr"), want_qr) == 0, "6: pending fields");
+        CHECK(cJSON_GetArraySize(pend) == 3, "6: and nothing else pending");
         cJSON_Delete(r.status);
 
         mode.approved = 1;
@@ -499,6 +500,7 @@ int main(void)
               strcmp(jstr(saved, "url"), want_url) == 0 &&
               strcmp(jstr(saved, "server"), "Mine") == 0 &&
               strcmp(jstr(saved, "serverToken"), "srv") == 0, "6: saved plex account");
+        CHECK(cJSON_GetArraySize(saved) == 5, "6: and nothing else kept");
         plex_free(px);
         cJSON_Delete(st.cfg);
     }
@@ -609,16 +611,21 @@ int main(void)
             Plex *px = plex_new(loop, work, &h);
             plex_set_link_poll_ms(px, 10);
             StatusRes r = sync_start_link(loop, px);
+            CHECK(strcmp(jstr(cJSON_GetObjectItemCaseSensitive(r.status, "pending"), "code"), "ABCD") == 0,
+                  "10.%d: the code", i);
             cJSON_Delete(r.status);
             CHECK(reached(loop, &mode), "10.%d: asked", i);
             cJSON *out = plex_disconnect(px);
             CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(out, "pending")), "10.%d: the code is gone", i);
             cJSON_Delete(out);
-            int probed = mode.identity_hits;
+            int probed = mode.identity_order_n;
             release(&mode);
             run_for(loop, 300);
             /* (given its servers, Home+ tries their addresses before it looks at the sign-in again) */
-            CHECK(i != 1 || mode.identity_hits > probed, "10.%d: its servers are tried all the same", i);
+            int answered = 0;
+            for (int k = probed; k < mode.identity_order_n; k++)
+                answered |= !strcmp(mode.identity_order[k], "/mine/identity");
+            CHECK(i != 1 || answered, "10.%d: the server that answers is tried", i);
             cJSON *now = plex_status(px);
             CHECK(!jbool(now, "connected"), "10.%d: stays signed out", i);
             cJSON_Delete(now);
@@ -675,10 +682,12 @@ int main(void)
         ItemsRes r = { 0 };
         CHECK(plex_items(px, on_items, &r) == 0, "12.%d: start", again);
         CHECK(reached(loop, &mode), "12.%d: the server is still answering", again);
+        cJSON *signed_again = NULL;
         if (again) {
             cJSON *acct = cJSON_GetObjectItemCaseSensitive(st.cfg, "plex"); /* signed in again meanwhile, as another */
             cJSON_ReplaceItemInObjectCaseSensitive(acct, "serverToken", cJSON_CreateString("srv2"));
             cJSON_ReplaceItemInObjectCaseSensitive(acct, "user", cJSON_CreateString("bea"));
+            signed_again = cJSON_Duplicate(acct, 1);
         } else {
             cJSON_Delete(plex_disconnect(px));
         }
@@ -689,13 +698,13 @@ int main(void)
         cJSON_Delete(r.items);
         if (again) {
             const cJSON *kept = cJSON_GetObjectItemCaseSensitive(st.cfg, "plex");
-            CHECK(strcmp(jstr(kept, "serverToken"), "srv2") == 0 && strcmp(jstr(kept, "user"), "bea") == 0,
-                  "12: the answer was about the sign-in before");
+            CHECK(cJSON_Compare(kept, signed_again, 1), "12: the answer was about the sign-in before");
         } else {
             ItemsRes after = sync_items(loop, px);
             CHECK(cJSON_GetArraySize(after.items) == 0, "12: signed out: nothing of that account's");
             cJSON_Delete(after.items);
         }
+        cJSON_Delete(signed_again);
         plex_free(px);
         cJSON_Delete(st.cfg);
     }

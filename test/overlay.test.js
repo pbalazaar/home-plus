@@ -1,7 +1,7 @@
 /* The Control Center over other apps: the Settings key, with an app in front, opens it as a system
  * UI (systemUIManager/launch) with the controls' state; while it's open the service grabs frames of
  * the video for its glass; and it asks the service, over the API, to open what it can't. The real
- * service.js on the preview harness's stand-in webOS, with an app folder that has the QML. */
+ * service on the preview harness's stand-in webOS, with an app folder that has the QML. */
 'use strict';
 
 const test = require('node:test');

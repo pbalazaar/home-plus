@@ -1,5 +1,5 @@
 /* Stremio's sign-in and sign-out, against stand-ins for its servers: what's saved, signed in or signed out of while
- * one of them is still answering isn't undone by the answer. The whole service: these live in service.js. */
+ * one of them is still answering isn't undone by the answer. On the real service. */
 'use strict';
 
 const test = require('node:test');

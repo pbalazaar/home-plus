@@ -123,7 +123,7 @@ int write_file_durable(const char *path, const void *data, size_t len, mode_t mo
 /* Atomic write that never follows a symlink at <path>.<pid>.part (writeForLauncher). */
 int write_file_nofollow(const char *path, const void *data, size_t len, mode_t mode);
 
-/* Safe /tmp operations (service/tmp.js parity): O_NOFOLLOW|O_NONBLOCK, regular file
+/* Safe /tmp operations: O_NOFOLLOW|O_NONBLOCK, regular file
  * owned by geteuid(), chmod 0600, unlink+O_EXCL replacement on symlink/FIFO/foreign file. */
 char *tmp_read(const char *path, size_t max_bytes, size_t *out_len);
 int tmp_write(const char *path, const void *data, size_t len);

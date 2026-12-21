@@ -1,9 +1,13 @@
 # Home+'s service, in C.
-#   make              -> build/host/homeplus-service  (this computer; a stand-in for the TV's luna bus: src/luna_mock.c)
-#   make webos        -> build/webos/homeplus-service (32-bit ARM, the TV's luna bus: src/luna_ls2.c; OpenSSL linked in)
+#   make              -> build/<linux or darwin>/homeplus-service, for this computer: a stand-in for the TV's luna bus
+#                        (src/luna_mock.c), which tools/native-preview/harness.js speaks for. It's what the tests in
+#                        ../test and the preview run. settings-pages beside it prints Settings' pages for them
+#   make webos        -> build/webos/homeplus-service, for the TV: 32-bit ARM, its luna bus (src/luna_ls2.c), OpenSSL
+#                        linked in
 #   make test         -> its own tests (test/*_test.c), on this computer; T="keys_test qr_test" runs those alone
 #   make sanitize     -> the same tests under AddressSanitizer and UBSan: the first fault fails them
-# -j runs them side by side. BUILD_DIR is where a build goes (two at once each need their own).
+# It needs OpenSSL 3's and zlib's headers (Debian: libssl-dev zlib1g-dev; a Mac: Homebrew's openssl@3).
+# -j runs things side by side. BUILD_DIR is where a build goes (two at once each need their own).
 
 VERSION := $(shell sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' ../native/appinfo.json | head -1)
 ifeq ($(VERSION),)
@@ -12,7 +16,8 @@ endif
 
 CC ?= cc
 AR ?= ar
-BUILD_DIR ?= build/host
+# (a folder shared with Docker on a Mac has a build for each)
+BUILD_DIR ?= build/$(shell uname -s | tr A-Z a-z)
 SANITIZE ?= 0
 
 CFLAGS_ALL := -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -D_REENTRANT \
@@ -64,7 +69,7 @@ RUN := $(addprefix run-,$(T))
 .PHONY: all test sanitize webos clean $(RUN)
 .SECONDARY:
 
-all: $(BUILD_DIR)/homeplus-service
+all: $(BUILD_DIR)/homeplus-service $(BUILD_DIR)/settings-pages
 
 vpath %.c src ../native/third_party test
 
@@ -77,6 +82,9 @@ $(LIB): $(HOST_OBJ)
 	@$(AR) rcs $@ $^
 
 $(BUILD_DIR)/homeplus-service: $(BUILD_DIR)/obj/main.o $(LIB)
+	$(CC) $(OPT) -o $@ $^ $(HOST_LIBS)
+
+$(BUILD_DIR)/settings-pages: $(BUILD_DIR)/obj/settings_pages.o $(LIB)
 	$(CC) $(OPT) -o $@ $^ $(HOST_LIBS)
 
 $(BUILD_DIR)/%_test: $(BUILD_DIR)/obj/%_test.o $(LIB)
@@ -108,4 +116,4 @@ build/webos/homeplus-service: $(WEBOS_OBJ)
 clean:
 	rm -rf build
 
--include $(HOST_OBJ:.o=.d) $(BUILD_DIR)/obj/main.d $(T:%=$(BUILD_DIR)/obj/%.d) $(WEBOS_OBJ:.o=.d)
+-include $(HOST_OBJ:.o=.d) $(BUILD_DIR)/obj/main.d $(BUILD_DIR)/obj/settings_pages.d $(T:%=$(BUILD_DIR)/obj/%.d) $(WEBOS_OBJ:.o=.d)

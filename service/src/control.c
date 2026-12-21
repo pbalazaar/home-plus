@@ -1,4 +1,4 @@
-/* Home+ native service: Control Center quick controls (service/control.js). */
+/* Home+ native service: Control Center quick controls. */
 #include "control.h"
 
 #include <ctype.h>
@@ -754,7 +754,7 @@ Control *control_new(const ControlOpts *opts)
     }
     cJSON_Delete(cfg);
 
-    /* Built-in catalogue (exact order from service/control.js). */
+    /* Built-in catalogue, in the order the state lists it. */
     CatEntry pre[] = {
         make_builtin("power",       tn("Power Off"),   "action",  "power",     tn("TV"),              "large", "small", 0, NULL),
         make_builtin("screenOff",   tn("Screen Off"),  "action",  "screenOff", tn("TV"),              "wide",  "small", 0, NULL),

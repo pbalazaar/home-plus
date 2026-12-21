@@ -7,6 +7,7 @@
 'use strict';
 const http = require('http');
 const path = require('path');
+const { settingsPages } = require('../../test/settings-pages');
 
 const got = [];
 let controls = null;
@@ -16,7 +17,7 @@ const CATALOG = [ /* as check.qml's sample */
   { id: 'brightness', title: 'OLED Brightness', kind: 'stepper', icon: 'brightness', group: 'Picture & Sound', sizes: ['wide', 'small'], available: true, placed: false },
   { id: 'settings', title: 'Settings', kind: 'opens', icon: 'settings', group: 'Home+', sizes: ['small'], available: true, placed: true, pinned: true }
 ];
-// Settings, as the service sends it (settings.js: state()), shorter
+// Settings, as the service sends it (service/src/settings.c), shorter
 const GLYPH = `file://${path.join(__dirname, '../../native/qml/glyphs/settings.png')}`; /* an app's icon, as a file */
 const prefs = { dimMinutes: 5, reduceMotion: false, reduceTransparency: false, sounds: false, clock24: false };
 let look = 'default';
@@ -47,13 +48,12 @@ const pages = () => [
 ];
 // The full two panes for the reflow and handoff checks use the actual rows from the service.
 // Keep the short pages above for the legacy overlay (its two pre-upgrade accessibility toggles).
-const current = require('../../service/settings')({
-  log: () => {}, readConfig: () => ({ prefs: { sounds: false } }),
-  home: async () => ({ mode: 'watch', settingsKey: { available: true, on: true }, inputKey: { available: true, on: false }, piccap: true }),
-  apps: async () => [], tvApps: async () => [{ id: 'com.palm.app.settings', label: 'All Settings' }],
-  accounts: () => ({ stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {} }),
-  version: '1.0.0', elevated: () => true
-});
+const current = JSON.stringify(settingsPages({
+  prefs: { sounds: false },
+  home: { mode: 'watch', settingsKey: { available: true, on: true }, inputKey: { available: true, on: false }, piccap: true },
+  tvApps: [{ id: 'com.palm.app.settings', label: 'All Settings' }],
+  accounts: { stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {} }
+}));
 function changeSetting(row, dir) {
   if (row === 'dimAfter') prefs.dimMinutes += dir === -1 ? -1 : 1;
   if (row === 'reduceMotion' || row === 'reduceTransparency' || row === 'clock24') prefs[row] = !prefs[row];
@@ -80,7 +80,7 @@ http.createServer((req, res) => {
     got.push({ url: req.url, body: b, token: req.headers['x-homeplus-token'] || '' });
     if (req.url === '/api/overlay' && b.event === 'recents') return res.end(JSON.stringify(RECENTS));
     if (req.url === '/api/settings') {
-      if (b.current) return current.state().then((state) => res.end(JSON.stringify(state)));
+      if (b.current) return res.end(current);
       if (b.row === 'refused') { res.statusCode = 500; return res.end('{"returnValue":false,"errorText":"refused"}'); }
       if (b.row) changeSetting(b.row, b.dir);
       const frame = b.row === 'reduceTransparency' && !prefs.reduceTransparency ? GLYPH : ''; /* (frames start, as the service's do) */

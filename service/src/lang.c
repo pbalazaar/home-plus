@@ -1,4 +1,4 @@
-/* Home+ native service: localization (service/lang.js). See lang.h. */
+/* Home+ native service: localization. See lang.h. */
 #include "lang.h"
 #include "js.h"
 #include "util.h"
@@ -689,10 +689,10 @@ const LangInfo *lang_for_tv(const char *tv, const LangInfo *list, int count)
     if (nparts == 0) return NULL;
 
     /* Joined normalized form, e.g. "pt-br" */
-    char joined[128] = "";
+    char joined[sizeof parts] = ""; /* (a part's own end leaves room for its "-") */
     for (int i = 0; i < nparts; i++) {
-        if (i) strncat(joined, "-", sizeof joined - strlen(joined) - 1);
-        strncat(joined, parts[i], sizeof joined - strlen(joined) - 1);
+        if (i) strcat(joined, "-");
+        strcat(joined, parts[i]);
     }
 
     for (int i = 0; i < count; i++) {

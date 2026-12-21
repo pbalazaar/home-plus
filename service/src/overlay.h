@@ -1,5 +1,5 @@
-/* Home+ native service: Control Center QML overlay over other apps
- * (service/overlay.js). Handles systemUIManager launch lifecycle,
+/* Home+ native service: Control Center QML overlay over other apps.
+ * Handles systemUIManager launch lifecycle,
  * cache-busting qml-<mtime36> symlink, QML words, serialized 96x54 PNG
  * backdrop capture with Rec.601 dark-frame filtering & PicCap live pause,
  * event:"frame" long-poll waiters, 20s preload, 3s open-timeout fallback,

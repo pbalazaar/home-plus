@@ -1194,7 +1194,7 @@ int http_reply_empty(HttpReq *req, int status)
 
 /* ------------------------------------------------------------------ auth / origin helpers */
 
-/* Matches /^(127\.0\.0\.1|localhost)(:\d+)?$/ exactly (service.js:1578). */
+/* Matches /^(127\.0\.0\.1|localhost)(:\d+)?$/ exactly. */
 int http_is_local_host(const char *host)
 {
     if (!host) return 0;

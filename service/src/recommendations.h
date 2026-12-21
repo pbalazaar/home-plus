@@ -1,6 +1,5 @@
 /* Home+ native service: LG Home app recommendations (getAllContents, $CONTENTID,
- * 6 CDN upscalers, ambiguity guard, TMDB/artwork-fallback enrichment, deep-link open):
- * service/recommendations.js. */
+ * 6 CDN upscalers, ambiguity guard, TMDB/artwork-fallback enrichment, deep-link open). */
 #ifndef HOMEPLUS_SVC_RECOMMENDATIONS_H
 #define HOMEPLUS_SVC_RECOMMENDATIONS_H
 

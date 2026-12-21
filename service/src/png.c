@@ -1,4 +1,4 @@
-/* Home+ native service: minimal 8-bit RGB/RGBA PNG brightness reader (service/png.js). */
+/* Home+ native service: minimal 8-bit RGB/RGBA PNG brightness reader. */
 #include "png.h"
 
 #include <math.h>

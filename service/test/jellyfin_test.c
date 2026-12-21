@@ -1,5 +1,5 @@
-/* Unit tests for service/src/jellyfin.c — ports ALL 30 cases from test/jellyfin.test.js
- * plus explicit jellyfin_play_cancel() and Quick Connect expiry checks. */
+/* Unit tests for service/src/jellyfin.c: discovery, Quick Connect, Continue Watching and playing on the TV,
+ * with jellyfin_play_cancel() and Quick Connect expiry. */
 #include "http_server.h"
 #include "jellyfin.h"
 #include "lang.h"
@@ -720,6 +720,7 @@ int main(void)
               strcmp(jstr(saved, "userId"), "u1") == 0 &&
               strcmp(jstr(saved, "user"), "Ann") == 0 &&
               strcmp(jstr(saved, "token"), "tok") == 0, "7: saved account");
+        CHECK(cJSON_GetArraySize(saved) == 5, "7: and nothing else");
         jellyfin_free(jf);
         cJSON_Delete(st.cfg);
 
@@ -953,6 +954,7 @@ int main(void)
         CHECK(sync_play(loop, jf, "m1", 0, &FAST) == 1, "17: detected on second session");
         const Hit *play = first_playing_hit(&mode);
         CHECK(play && strcmp(play->path, "/Sessions/tv/Playing") == 0, "17: PlayNow went to remote session");
+        CHECK(count_playing_hits(&mode) == 1, "17: and only once");
         jellyfin_free(jf);
         cJSON_Delete(st.cfg);
     }
@@ -1258,6 +1260,8 @@ int main(void)
             Jellyfin *jf = jellyfin_new(loop, work, &h);
             jellyfin_set_link_poll_ms(jf, 10);
             StatusRes r = sync_start_link(loop, jf);
+            CHECK(strcmp(jstr(cJSON_GetObjectItemCaseSensitive(r.status, "pending"), "code"), "123456") == 0,
+                  "32.%d: the code", i);
             cJSON_Delete(r.status);
             CHECK(reached(loop, &mode), "32.%d: asked", i);
             StatusRes out = sync_disconnect(loop, jf);
@@ -1385,14 +1389,15 @@ int main(void)
         cJSON *acct = cJSON_GetObjectItemCaseSensitive(st.cfg, "jellyfin"); /* signed in again meanwhile, as another */
         cJSON_ReplaceItemInObjectCaseSensitive(acct, "token", cJSON_CreateString("tok2"));
         cJSON_ReplaceItemInObjectCaseSensitive(acct, "user", cJSON_CreateString("Bea"));
+        cJSON *again = cJSON_Duplicate(acct, 1);
         release(&mode, 401, "{}");
         int64_t dl = monotonic_ms() + 3000;
         while (!r.done && monotonic_ms() < dl) loop_step(loop, 10);
         CHECK(r.done && !r.err[0] && cJSON_GetArraySize(r.items) == 0, "36: []");
         cJSON_Delete(r.items);
         const cJSON *kept = cJSON_GetObjectItemCaseSensitive(st.cfg, "jellyfin");
-        CHECK(strcmp(jstr(kept, "token"), "tok2") == 0 && strcmp(jstr(kept, "user"), "Bea") == 0,
-              "36: the answer was about the sign-in before");
+        CHECK(cJSON_Compare(kept, again, 1), "36: the answer was about the sign-in before");
+        cJSON_Delete(again);
         jellyfin_free(jf);
         cJSON_Delete(st.cfg);
     }

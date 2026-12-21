@@ -1,4 +1,4 @@
-/* Home+ native service: YouTube subscriptions Top Shelf + Google TV device OAuth (service/youtube.js). */
+/* Home+ native service: YouTube subscriptions Top Shelf + Google TV device OAuth. */
 #ifndef HOMEPLUS_SVC_YOUTUBE_H
 #define HOMEPLUS_SVC_YOUTUBE_H
 

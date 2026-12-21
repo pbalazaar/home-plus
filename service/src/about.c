@@ -1,4 +1,4 @@
-/* Home+ native service: fixed-allowlist About QR codes (service/about.js). */
+/* Home+ native service: fixed-allowlist About QR codes. */
 #include "about.h"
 
 #include <stdio.h>

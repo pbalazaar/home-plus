@@ -34,9 +34,10 @@ export HOMEPLUS_TEXT_PLACES=${HOMEPLUS_TEXT_PLACES:-${TMPDIR:-/tmp}/homeplus-tex
 : > "$HOMEPLUS_TEXT_PLACES"
 python3 "$HERE/make-assets.py" "$ASSETS" "$ROOT/native/assets/fonts/Inter-Bold.ttf" > "$ASSETS.apps" && mv "$ASSETS.apps" "$ASSETS/apps.txt"
 make -s -C "$ROOT/native"
+make -s -C "$ROOT/service"
 service() { # start the harness service with the given environment
   [ -n "${SVC:-}" ] && kill $SVC 2>/dev/null && sleep 0.5
-  env "$@" NODE_PATH="$HERE/stub" node "$HERE/harness.js" "$ASSETS" "$ROOT/service" & SVC=$!
+  env "$@" node "$HERE/harness.js" "$ASSETS" "$ROOT/service" & SVC=$!
   sleep 1
 }
 chooser() { # the harness service, with Home Chooser installed beside Home+ on a webOS 9 TV

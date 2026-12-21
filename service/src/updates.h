@@ -1,5 +1,4 @@
-/* Home+ native service: Homebrew Channel release checks and notices
- * (combines service/update-release.js and service/updates.js).
+/* Home+ native service: Homebrew Channel release checks and notices.
  * Never downloads or installs packages: notices direct the owner to Homebrew Channel. */
 #ifndef HOMEPLUS_SVC_UPDATES_H
 #define HOMEPLUS_SVC_UPDATES_H

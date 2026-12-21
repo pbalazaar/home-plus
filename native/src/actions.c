@@ -212,7 +212,8 @@ void run_action(Action act, int arg, const char *id)
         net_post("/api/uninstall", "{}", TAG_UNINSTALL);
         break;
     case ACT_ABOUT_CODE: /* About, for a phone: a QR code for Home+'s page on GitHub (0) or the form for a compatibility report
-                          * (1). The service draws those two and no other (service/about.js). Done and Back go back to the row */
+                          * (1). The service draws those two and no other (service/src/about.c). Done and Back go back
+                          * to the row */
         sheet_open(arg ? T("Compatibility Report") : T("Home+ on GitHub"));
         sheet_body(arg ? T("Scan this with your phone to say how Home+ runs on this TV.\n"
                            "The form is on GitHub, with your Home+ version filled in.\n"
@@ -342,7 +343,7 @@ void run_action(Action act, int arg, const char *id)
     case ACT_LANGUAGE_OFFER: /* Use %s (1) or Keep English (0) on the one-time draft offer */
         language_offer_answer(arg);
         break;
-    case ACT_LANGUAGE_REPORT: /* QR code for the translation correction form on GitHub (about.js) */
+    case ACT_LANGUAGE_REPORT: /* QR code for the translation correction form on GitHub (service/src/about.c) */
         sheet_open(T("Report a Wrong Line"));
         sheet_body(T("Scan this with your phone to report a wrong line in this translation.\n"
                      "The form is on GitHub, with the language and your Home+ version filled in.\n"

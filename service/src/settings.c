@@ -1,4 +1,4 @@
-/* Home+ native service: Settings over other apps (service/settings.js).
+/* Home+ native service: Settings over other apps.
  * The pages, rows, choices and wording are native/src/settings.c's. */
 #include "settings.h"
 

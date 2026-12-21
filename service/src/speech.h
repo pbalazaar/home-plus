@@ -1,4 +1,4 @@
-/* Home+ native service: Spoken guidance & webOS Audio Guidance sync (service/service.js).
+/* Home+ native service: Spoken guidance & webOS Audio Guidance sync.
  * Mirrors LG's settingsservice option.audioGuidance setting and drives com.webos.service.tts. */
 #ifndef HOMEPLUS_SVC_SPEECH_H
 #define HOMEPLUS_SVC_SPEECH_H

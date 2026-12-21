@@ -1,5 +1,4 @@
-/* Home+ native service: Control Center QML overlay over other apps
- * (service/overlay.js). */
+/* Home+ native service: Control Center QML overlay over other apps. */
 #include "overlay.h"
 
 #include <ctype.h>

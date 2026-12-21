@@ -1,4 +1,4 @@
-/* Home+ native service: the owner's own picture, behind apps that have no artwork (service/wallpaper.js). One file,
+/* Home+ native service: the owner's own picture, behind apps that have no artwork. One file,
  * wallpaper.jpg beside config.json, sent by a phone through the keys page, which has already cut it to the screen's
  * shape and no larger than it: a JPEG, since the service has nothing to shrink a picture with and the launcher gives
  * a picture 1920x1080 to decode into. Its address carries its version, so a new picture is a new address. */

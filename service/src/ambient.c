@@ -1,5 +1,4 @@
-/* Home+ native service: Ambient light controls — HyperHDR LEDs & PicCap capture
- * (service/ambient.js). */
+/* Home+ native service: Ambient light controls — HyperHDR LEDs & PicCap capture. */
 #include "ambient.h"
 
 #include <stdio.h>

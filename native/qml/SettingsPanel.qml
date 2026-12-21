@@ -4,14 +4,14 @@ import QtGraphicalEffects 1.0
 // Settings over what's playing (opened by ControlCenterView.qml): Home+'s two panes, as it draws them
 // (sheet.c: draw_split, draw_row; the same sizes), its pages on the left and the one on show on the right,
 // with its keys (settings.c: settings_keydown). The service has the pages and changes a row when asked
-// (settings.js): this draws them and says which row. A row that can't be done over an app opens Home+; one
+// (service/src/settings.c): this draws them and says which row. A row that can't be done over an app opens Home+; one
 // that `closes` closes the panel once the service has done it (what it opened is under the panel).
 Item {
     id: panel
     anchors.fill: parent
 
     property var view              // ControlCenterView.qml
-    property var pages: []         // the service's pages (settings.js: state())
+    property var pages: []         // the service's pages (service/src/settings.c: settings_state())
     property int cat: 0            // the page on show
     property bool side: true       // the focus is on the list of pages; else on row `index` of the page
     property int index: 0

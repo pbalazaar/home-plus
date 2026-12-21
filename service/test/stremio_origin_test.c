@@ -1,5 +1,5 @@
 /* Unit tests for service/src/stremio_origin.c
- * Ports all 14 test cases from test/stremio-origin.test.js, including a real
+ * Pairing, playing and launch links (14 cases), with a real
  * loopback RFC 6455 WebSocket receiver stand-in matching tools/native-preview/stremio-origin.js. */
 #include "stremio_origin.h"
 
@@ -539,6 +539,24 @@ static int rx_count_sent(MockRx *rx, const char *type)
     return n;
 }
 
+/* whether the n-th message of a type (0 the first) is exactly want, no more and no less */
+static int rx_sent_is(MockRx *rx, const char *type, int n, const char *want)
+{
+    pthread_mutex_lock(&rx->mu);
+    int same = 0;
+    const cJSON *m = NULL;
+    cJSON_ArrayForEach(m, rx->got) {
+        const char *t = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "t"));
+        if (!t || strcmp(t, type) != 0 || n--) continue;
+        cJSON *w = cJSON_Parse(want);
+        same = cJSON_Compare(m, w, 1);
+        cJSON_Delete(w);
+        break;
+    }
+    pthread_mutex_unlock(&rx->mu);
+    return same;
+}
+
 /* ------------------------------------------------------------------ test helpers */
 
 static char g_cfg_dir[256];
@@ -667,7 +685,7 @@ static const StremioOriginItem MOVIE = {
     .position = 600.0
 };
 
-/* ------------------------------------------------------------------ 14 ported tests */
+/* ------------------------------------------------------------------ the 14 cases */
 
 /* 1. code pairs Home+, token kept in config.json, hello sent on same connection */
 static void test_01_pair_and_token(void)
@@ -691,6 +709,7 @@ static void test_01_pair_and_token(void)
     spin_until(loop, &pr.done, 3000);
     CHECK(pr.done && pr.error[0] == '\0', "pair succeeded (err='%s')", pr.error);
     CHECK(rx_count_sent(&rx, "pair") == 1, "sent pair request");
+    CHECK(rx_sent_is(&rx, "pair", 0, "{\"t\":\"pair\"}"), "and nothing in it but that");
 
     stremio_origin_status(so, &st);
     CHECK(st.pairing == 1, "code is up");
@@ -712,6 +731,9 @@ static void test_01_pair_and_token(void)
     stremio_origin_status(so, &st);
     CHECK(st.paired && !st.pairing && !st.asking, "paired status");
     CHECK(rx_count_sent(&rx, "hello") == 1, "sent 1 hello");
+    char hello[96];
+    snprintf(hello, sizeof hello, "{\"t\":\"hello\",\"token\":\"%s\"}", rx.tokens[0]);
+    CHECK(rx_sent_is(&rx, "hello", 0, hello), "hello says the token, and nothing more");
 
     stremio_origin_free(so);
     loop_free(loop);
@@ -799,6 +821,14 @@ static void test_03_play_persistent_conn(void)
 
     CHECK(rx_count_sent(&rx, "hello") == 1, "only 1 hello across 2 plays");
     CHECK(rx_count_sent(&rx, "playbest") == 2, "2 playbest messages sent");
+    CHECK(rx_sent_is(&rx, "playbest", 0,
+                     "{\"t\":\"playbest\",\"title\":\"Breaking Bad\",\"pos\":1234,\"meta\":{\"type\":\"series\","
+                     "\"id\":\"tt0903747\",\"vid\":\"tt0903747:2:5\","
+                     "\"poster\":\"https://images.metahub.space/poster/medium/tt0903747/img\","
+                     "\"background\":\"https://images.metahub.space/background/large/tt0903747/img\","
+                     "\"logo\":\"https://images.metahub.space/logo/medium/tt0903747/img\","
+                     "\"season\":2,\"episode\":5}}"),
+          "the episode as it's asked for, whole");
 
     pthread_mutex_lock(&rx.mu);
     CHECK(rx.phones == 1, "1 phone connected");
@@ -1292,6 +1322,7 @@ typedef struct {
     char methods[32][32];
     int nmethods;
     char closed_id[64];
+    int closed_keys;
 } AppMgrMock;
 
 static LunaCallId fake_appmgr_call(const char *uri, const char *params, int timeout_ms,
@@ -1328,6 +1359,7 @@ static LunaCallId fake_appmgr_call(const char *uri, const char *params, int time
         cJSON *p = cJSON_Parse(params ? params : "{}");
         const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "id"));
         snprintf(am->closed_id, sizeof am->closed_id, "%s", id ? id : "");
+        am->closed_keys = cJSON_GetArraySize(p);
         cJSON_Delete(p);
         am->closing = 1;
         cJSON_AddTrueToObject(r, "returnValue");
@@ -1373,7 +1405,7 @@ static void test_13_closed_closes_and_polls(void)
     CHECK(br3.done && br3.ok == 1, "closed returns true once stopped");
     CHECK(logged(" stremio origin: closing it, to open it with the title (it reads one only as it starts)\n"),
           "said it closes it");
-    CHECK(strcmp(am.closed_id, STREMIO_ORIGIN_APP) == 0, "closed tv.stremioorigin.app");
+    CHECK(strcmp(am.closed_id, STREMIO_ORIGIN_APP) == 0 && am.closed_keys == 1, "closed tv.stremioorigin.app, only it");
     CHECK(am.nmethods == 4 &&
           strcmp(am.methods[0], "running") == 0 &&
           strcmp(am.methods[1], "closeByAppId") == 0 &&
@@ -1389,7 +1421,7 @@ static void test_13_closed_closes_and_polls(void)
 static void test_14_closed_timeout_and_cancel(void)
 {
     tests_run++;
-    setenv("HOMEPLUS_STREMIO_ORIGIN_CLOSE_MS", "350", 1);
+    setenv("HOMEPLUS_STREMIO_ORIGIN_CLOSE_MS", "400", 1);
 
     Loop *loop = loop_new();
     StremioOrigin *so = stremio_origin_new(loop);
@@ -1404,8 +1436,8 @@ static void test_14_closed_timeout_and_cancel(void)
     spin_until(loop, &br1.done, 2000);
     int64_t el = monotonic_ms() - t0;
     CHECK(br1.done && br1.ok == 1, "stuck app still proceeds after timeout");
-    CHECK(el >= 300, "waited >= CLOSE_MS (%lld ms)", (long long)el);
-    CHECK(logged(" stremio origin: still running 350 ms after it was closed\n"), "said it's still running");
+    CHECK(el >= 400, "waited >= CLOSE_MS (%lld ms)", (long long)el);
+    CHECK(logged(" stremio origin: still running 400 ms after it was closed\n"), "said it's still running");
 
     /* Another OK flips wanted=0 -> stops polling and returns 0 */
     AppMgrMock other = { .has_origin = 1, .polls_before_quit = -1 };

@@ -973,13 +973,12 @@ static void build_img_url(const MediaServer *ms, const MediaAccount *acct,
         out[0] = '\0';
         return;
     }
-    if (tag && tag[0]) {
-        snprintf(out, cap, "%s%s/Items/%s/Images/%s?maxWidth=%d&quality=85&tag=%s&api_key=%s",
-                 acct->url, ms->api, item_id, type, max_w, tag, acct->token);
-    } else {
-        snprintf(out, cap, "%s%s/Items/%s/Images/%s?maxWidth=%d&quality=85&api_key=%s",
-                 acct->url, ms->api, item_id, type, max_w, acct->token);
-    }
+    int n = tag && tag[0]
+        ? snprintf(out, cap, "%s%s/Items/%s/Images/%s?maxWidth=%d&quality=85&tag=%s&api_key=%s",
+                   acct->url, ms->api, item_id, type, max_w, tag, acct->token)
+        : snprintf(out, cap, "%s%s/Items/%s/Images/%s?maxWidth=%d&quality=85&api_key=%s",
+                   acct->url, ms->api, item_id, type, max_w, acct->token);
+    if (n < 0 || (size_t)n >= cap) out[0] = '\0'; /* (an address cut short would show nothing either) */
 }
 
 static const char *first_array_str(const cJSON *obj, const char *key)
@@ -1407,7 +1406,7 @@ int media_server_known(MediaServer *ms, const char *title_id, MediaKnownCb cb, v
     kc->cb = cb;
     kc->user_ctx = ctx;
 
-    /* Return from cached list however old without asking the server (matching media-server.js). */
+    /* Return from cached list however old without asking the server. */
     if (ms->cache_items) {
         kc->immediate_item = find_item_by_id_dup(ms->cache_items, kc->title_id);
         if (loop_post(ms->loop, on_known_immediate, kc) < 0) {

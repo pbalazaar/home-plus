@@ -1,5 +1,4 @@
-/* Home+ native service: Jellyfin Quick Connect sign-in, Continue Watching, and PlayNow.
- * What service/jellyfin.js did, in C. */
+/* Home+ native service: Jellyfin Quick Connect sign-in, Continue Watching, and PlayNow. */
 #ifndef HOMEPLUS_SVC_JELLYFIN_H
 #define HOMEPLUS_SVC_JELLYFIN_H
 

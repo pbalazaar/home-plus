@@ -1,4 +1,4 @@
-/* Home+ native service: the page on the local network that a phone opens from a QR code on the TV (service/keys.js):
+/* Home+ native service: the page on the local network that a phone opens from a QR code on the TV:
  * API keys, Emby's sign-in, or the wallpaper's picture. Served on 0.0.0.0:<ephemeral> at /<128-bit hex> until what it
  * takes is saved, or its time runs out. */
 #ifndef HOMEPLUS_SVC_KEYS_H

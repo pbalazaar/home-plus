@@ -1,4 +1,4 @@
-/* Unit tests for service/src/tmdb.c (all 25 cases from test/tmdb.test.js) */
+/* Unit tests for service/src/tmdb.c: the key, the catalogs, and what TMDB says about a title */
 #include "tmdb.h"
 #include "http_client.h"
 #include "http_server.h"
@@ -516,6 +516,7 @@ int main(void)
         SAME(jstr(f, "kind"), "", "no key kind");
         SAME(jstr(f, "provider"), "", "no key provider");
         CHECK(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(f, "items")) == 0, "no key items empty");
+        CHECK(cJSON_GetArraySize(f) == 3, "kind, provider and items alone");
         CHECK(m.nhits == before, "no HTTP hits without key");
         cJSON *st = tmdb_status(t);
         CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "configured")), "configured false");
@@ -540,6 +541,7 @@ int main(void)
         SAME(jstr(info, "background"), expect_buf, "background");
         snprintf(expect_buf, sizeof expect_buf, "%s/w500/en.png", img_url);
         SAME(jstr(info, "logo"), expect_buf, "logo");
+        CHECK(cJSON_GetArraySize(info) == 7, "and nothing else");
         cJSON_Delete(info);
 
         cJSON *cl = title_sync(loop, t, "Crystal Lake", NULL, 0);
@@ -549,6 +551,11 @@ int main(void)
         CHECK((int)jnum(cl, "year") == 2026, "cl year");
         CHECK(fabs(jnum(cl, "rating") - 7.2) < 0.001, "cl rating");
         SAME(jstr(cl, "overview"), "A series story.", "cl overview");
+        snprintf(expect_buf, sizeof expect_buf, "%s/w1280/lake.jpg", img_url);
+        SAME(jstr(cl, "background"), expect_buf, "cl background");
+        snprintf(expect_buf, sizeof expect_buf, "%s/w500/en.png", img_url);
+        SAME(jstr(cl, "logo"), expect_buf, "cl logo");
+        CHECK(cJSON_GetArraySize(cl) == 7, "cl: and nothing else");
         cJSON_Delete(cl);
 
         CHECK(title_sync(loop, t, "Same Title", NULL, 0) == NULL, "close namesakes stay plain");
@@ -754,23 +761,22 @@ int main(void)
         char bg_pre[256], en_logo[256];
         snprintf(bg_pre, sizeof bg_pre, "%s/w1280/", img_url);
         snprintf(en_logo, sizeof en_logo, "%s/w500/en.png", img_url);
-        int all_bg = 1, all_logo = 1, has_missing = 0, has_nopic = 0, movie_comedy = 0;
+        int all_bg = 1, all_logo = 1, has_missing = 0, has_nopic = 0;
+        const char *movie_genre = NULL;
         for (int i = 0; i < n; i++) {
             cJSON *it = cJSON_GetArrayItem(items, i);
             if (strncmp(jstr(it, "background"), bg_pre, strlen(bg_pre)) != 0) all_bg = 0;
             if (strcmp(jstr(it, "logo"), en_logo) != 0) all_logo = 0;
             if (jnum(it, "rating") == 0.0 && jstr(it, "overview")[0] == '\0' && jstr(it, "genre")[0] == '\0') has_missing = 1;
             if (strcmp(jstr(it, "name"), "no picture") == 0) has_nopic = 1;
-            if (!movie_comedy && strcmp(jstr(it, "type"), "movie") == 0) {
-                movie_comedy = strcmp(jstr(it, "genre"), "Comedy") == 0;
-            }
+            if (!movie_genre && strcmp(jstr(it, "type"), "movie") == 0) movie_genre = jstr(it, "genre");
         }
         CHECK(all_bg, "every title has backdrop");
         CHECK(all_logo, "English logo wins");
         cJSON *it0 = cJSON_GetArrayItem(items, 0);
         SAME(jstr(it0, "type"), "series", "items[0] series");
         SAME(jstr(it0, "genre"), "Drama", "items[0] Drama");
-        CHECK(movie_comedy, "first movie is Comedy");
+        CHECK(movie_genre && strcmp(movie_genre, "Comedy") == 0, "first movie is Comedy");
         CHECK((int)jnum(it0, "year") == 2020, "items[0] year 2020");
         CHECK(fabs(jnum(it0, "rating") - 8.5) < 0.001, "items[0] rating 8.5");
         SAME(jstr(it0, "overview"), "A tv story about people who discover an unexpected world.", "items[0] overview");
@@ -813,6 +819,7 @@ int main(void)
         CHECK((int)jnum(a1.json, "year") == 2024, "movie year");
         CHECK(fabs(jnum(a1.json, "rating") - 7.6) < 0.001, "movie rating");
         SAME(jstr(a1.json, "overview"), "A film about people who discover an unexpected world.", "movie overview");
+        CHECK(cJSON_GetArraySize(a1.json) == 4, "movie: and nothing else");
         CHECK(cJSON_Compare(a1.json, a2.json, 1), "duplicate equals movie");
         CHECK(count_hits_exact(&m, "/3/find/tt1234567") - before == 1, "one lookup for simultaneous requests");
         cJSON_Delete(a1.json);
@@ -823,6 +830,7 @@ int main(void)
         CHECK((int)jnum(ser, "year") == 2012, "series year");
         CHECK(fabs(jnum(ser, "rating") - 8.3) < 0.001, "series rating");
         SAME(jstr(ser, "overview"), "A series about people who discover an unexpected world.", "series overview");
+        CHECK(cJSON_GetArraySize(ser) == 4, "series: and nothing else");
         cJSON_Delete(ser);
 
         CHECK(imdb_sync(loop, t, "tt0000000", "movie") == NULL, "unmatched IMDb NULL");
@@ -1181,6 +1189,8 @@ int main(void)
         SAME(jstr(ms.cfg, "tmdbRegion"), "AL", "the region set meanwhile");
         CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(ms.cfg, "prefs"), "sounds")),
               "and the setting");
+        CHECK(cJSON_GetArraySize(ms.cfg) == 3 &&
+              cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(ms.cfg, "prefs")) == 1, "and nothing else");
         tmdb_free(t);
         cJSON_Delete(ms.cfg);
     }

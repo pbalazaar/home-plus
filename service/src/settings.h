@@ -1,4 +1,4 @@
-/* Home+ native service: Settings over other apps (service/settings.js): the launcher's Settings pages as data, for the
+/* Home+ native service: Settings over other apps: the launcher's Settings pages as data, for the
  * Control Center, and what changes a row. The TV's apps are asked for at most once a minute, or again when the
  * language changes. */
 #ifndef HOMEPLUS_SVC_SETTINGS_H

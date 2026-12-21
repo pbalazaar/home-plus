@@ -1,5 +1,4 @@
-/* Home+ native service: Plex PIN sign-in, server discovery/ranking, and Continue Watching.
- * What service/plex.js did, in C. */
+/* Home+ native service: Plex PIN sign-in, server discovery/ranking, and Continue Watching. */
 #ifndef HOMEPLUS_SVC_PLEX_H
 #define HOMEPLUS_SVC_PLEX_H
 

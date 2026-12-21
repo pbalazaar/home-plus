@@ -1,6 +1,6 @@
-/* Pure locale helpers shared by build/test tooling (tools/locales.mjs) without depending on service/lang.js.
- * Keeps the exact validation and extraction rules of service/lang.js and native/src/lang.c
- * (verified against test/fixtures/placeholders.json). */
+/* A language's file and its placeholders, by the rules Home+ reads them with (native/src/lang.c and service/src/lang.c;
+ * test/fixtures/placeholders.json holds all three to the same answers), and the texts in a QML source. For
+ * tools/locales.mjs and the tests. */
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -154,15 +154,6 @@ export function textsIn(source, functions) {
   source = uncommented(source);
   for (let m = call.exec(source); m; m = call.exec(source)) {
     for (const text of literals(firstArgument(source, call.lastIndex))) if (found.indexOf(text) < 0) found.push(text);
-  }
-  return found;
-}
-
-/* The overlay's own texts: what its QML looks up with tr(). */
-export function qmlTexts(dir) {
-  const found = [];
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.qml')).sort()) {
-    for (const text of textsIn(fs.readFileSync(path.join(dir, file), 'utf8'), ['tr'])) if (found.indexOf(text) < 0) found.push(text);
   }
   return found;
 }

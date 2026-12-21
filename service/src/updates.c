@@ -1,5 +1,4 @@
-/* Home+ native service: Homebrew Channel release checks & update notices
- * (service/update-release.js and service/updates.js). */
+/* Home+ native service: Homebrew Channel release checks & update notices. */
 #include "updates.h"
 
 #include <ctype.h>

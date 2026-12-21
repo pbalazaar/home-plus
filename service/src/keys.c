@@ -1,4 +1,4 @@
-/* Home+ native service: the keys page, served on the local network while the TV shows its QR code (service/keys.js).
+/* Home+ native service: the keys page, served on the local network while the TV shows its QR code.
  * It takes the keys, or Emby's sign-in, or the wallpaper's picture. */
 #include "keys.h"
 
@@ -137,8 +137,8 @@ static void sb_append_esc(StrBuf *sb, const char *s)
     }
 }
 
-/* Escapes `text` first, then splices trusted HTML snippets into %s / %N$s (and %% -> %).
- * Matches service/keys.js links() so translations can never inject markup. */
+/* Escapes `text` first, then splices trusted HTML snippets into %s / %N$s (and %% -> %),
+ * so a translation can never inject markup. */
 static void sb_append_links(StrBuf *sb, const char *text, const char *const *parts, int nparts)
 {
     StrBuf escaped;

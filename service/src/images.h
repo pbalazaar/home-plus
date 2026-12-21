@@ -1,5 +1,5 @@
 /* Home+ native service: remote image proxy (/img/<16-hex>) with bounded LRU registry,
- * 64 MB disk cache, SSRF guard, redirect/size/deadline caps, and fallback (service/service.js). */
+ * 64 MB disk cache, SSRF guard, redirect/size/deadline caps, and fallback. */
 #ifndef HOMEPLUS_SVC_IMAGES_H
 #define HOMEPLUS_SVC_IMAGES_H
 

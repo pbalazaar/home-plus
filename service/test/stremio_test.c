@@ -805,9 +805,9 @@ static void test_12_free_calls_back(Loop *loop, WorkPool *work, MockApi *m)
     m->hold_path = "/api/datastoreGet";
     ItemsRes ir = {0};
     stremio_continue_watching(st, NULL, on_items_cb, &ir);
-    KnownRes kr = {0};
-    stremio_known(st, NULL, "tt1", on_known_cb, &kr);
     CHECK(reached(loop, m), "asked");
+    KnownRes kr = {0};
+    stremio_known(st, NULL, "tt1", on_known_cb, &kr); /* (a second request, on its way) */
     stremio_free(st);
     int64_t end = monotonic_ms() + 3000;
     while ((!ir.done || !kr.done) && monotonic_ms() < end) loop_step(loop, 10);

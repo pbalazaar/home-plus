@@ -1,5 +1,5 @@
 /* Home+ native service: Emby AuthenticateByName sign-in, URL normalization,
- * server suggestion, and Continue Watching. Mirrors service/emby.js. */
+ * server suggestion, and Continue Watching. */
 #ifndef HOMEPLUS_SVC_EMBY_H
 #define HOMEPLUS_SVC_EMBY_H
 

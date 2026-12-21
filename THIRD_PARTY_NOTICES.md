@@ -9,12 +9,17 @@ full texts are in the files listed, and they ship inside the `.ipk` with the app
 | OpenGL ES 2 headers (`SDL_opengles2_gl2*.h`) | `native/third_party/SDL2/` | as shipped with SDL 2.0.14 | SGI Free Software License B 2.0 | below |
 | Khronos platform / EGL / GL extension headers (`SDL_opengles2_khrplatform.h`, `SDL_egl.h`, `SDL_opengl_glext.h`) | `native/third_party/SDL2/` | as shipped with SDL 2.0.14 | Khronos (MIT-style) | below |
 | Mesa OpenGL header (`SDL_opengl.h`) | `native/third_party/SDL2/` | as shipped with SDL 2.0.14 | MIT (Brian Paul, VMware) | in the file's header |
-| cJSON | `native/third_party/cJSON.c`, `cJSON.h` | 1.7.x | MIT | `native/third_party/LICENSE-cJSON` |
+| cJSON (in the launcher and the service) | `native/third_party/cJSON.c`, `cJSON.h` | 1.7.x | MIT | `native/third_party/LICENSE-cJSON` |
 | stb_image, stb_image_write, stb_truetype | `native/third_party/stb_*.h` | 2.30 / 1.16 / 1.26 | MIT or public domain (your choice) | end of each file |
 | Inter typeface | `native/assets/fonts/Inter-*.ttf` | 4.0 | SIL Open Font License 1.1 | `native/assets/fonts/LICENSE-Inter.txt` |
+| OpenSSL | linked into the service (`homeplus-service`) | 3.6 (the webOS toolchain's) | Apache License 2.0 (Copyright The OpenSSL Project Authors) | `service/LICENSE-OpenSSL` |
+| Mozilla's CA certificates, as curl's maintainers extract them | `service/cacert.pem` | 3 December 2026 | Mozilla Public License 2.0 | below |
 
 Home+ doesn't link SDL, EGL or OpenGL ES statically: at run time it uses the copies that
 come with webOS on the TV. Only the headers above are part of this repository.
+
+OpenSSL is linked into the service, from the webOS toolchain's copy: the TVs' own differs from
+one webOS to another. Its code isn't part of this repository.
 
 ## SGI Free Software License B, Version 2.0
 
@@ -69,6 +74,15 @@ The Khronos headers carry this licence:
 > FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE MATERIALS OR THE USE OR OTHER
 > DEALINGS IN THE MATERIALS.
+
+## Mozilla's CA certificates
+
+`service/cacert.pem` holds the certificate authorities Mozilla trusts, which the service trusts
+too, as curl's maintainers extract them from Mozilla's list (https://curl.se/docs/caextract.html).
+It carries Mozilla's licence:
+
+> This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy
+> of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 ## Not included
 

@@ -84,7 +84,7 @@ static void format_since_date(int years, char out[16])
     time_t sec = (time_t)(ms / 1000LL);
     struct tm tm;
     gmtime_r(&sec, &tm);
-    snprintf(out, 16, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    strftime(out, 16, "%Y-%m-%d", &tm);
 }
 
 static cJSON *empty_featured_json(void)

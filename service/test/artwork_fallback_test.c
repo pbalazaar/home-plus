@@ -1,4 +1,4 @@
-/* service/src/artwork_fallback.c: test/artwork-fallback.test.js, and what JavaScript did by itself */
+/* service/src/artwork_fallback.c: the TVmaze and Cinemeta lookups, and what JavaScript did by itself */
 #include "artwork_fallback.h"
 #include "http_client.h"
 #include "http_server.h"

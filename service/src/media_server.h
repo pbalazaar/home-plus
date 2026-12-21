@@ -1,5 +1,5 @@
 /* Home+ native service: shared Jellyfin / Emby media-server foundation.
- * Mirrors service/media-server.js: UDP 7359 broadcast discovery, MediaBrowser
+ * UDP 7359 broadcast discovery, MediaBrowser
  * auth headers, URL validation, Resume + NextUp top-16 Continue Watching merge,
  * 60s cache (stale kept on error, 401 auto-forget), image URLs, and logout. */
 #ifndef HOMEPLUS_SVC_MEDIA_SERVER_H

@@ -8,7 +8,7 @@
 #    screen with Home+ - including at boot.
 # What it did goes to /var/lib/webosbrew/homeplus-boot.log (this boot's; the one before is
 # homeplus-boot.log.1), and a line when it starts and one when it's done to homeplus-boots.log, the
-# start-ups' history the service keeps too (service/boot-history.js): a start-up with no line from
+# start-ups' history the service keeps too (service/src/boot_history.c): a start-up with no line from
 # this script is one Homebrew Channel skipped its init.d in (its failsafe mode).
 
 APP=com.github.pbalazaar.homeplus
@@ -19,7 +19,7 @@ LOG=/var/lib/webosbrew/homeplus-boot.log
 HISTORY=/var/lib/webosbrew/homeplus-boots.log
 
 # Home+'s service isn't installed (any more): stop, and leave the TV alone.
-[ -f "$SVC_DIR/service.js" ] || { echo "homeplus: $SVC_DIR isn't installed; nothing to do" >&2; exit 0; }
+[ -x "$SVC_DIR/homeplus-service" ] || { echo "homeplus: $SVC_DIR isn't installed; nothing to do" >&2; exit 0; }
 
 # A line for the history, as the service writes them: "<UTC time> boot <boot id> up <seconds>s: <what>"
 BOOT=$(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null)

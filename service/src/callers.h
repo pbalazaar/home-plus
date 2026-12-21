@@ -1,4 +1,4 @@
-/* Home+ native service: Luna caller allowlist (service/callers.js parity). */
+/* Home+ native service: Luna caller allowlist. */
 #ifndef HOMEPLUS_SVC_CALLERS_H
 #define HOMEPLUS_SVC_CALLERS_H
 

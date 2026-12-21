@@ -1,28 +1,25 @@
-// Runs the real Home+ service on this machine with a stubbed webOS runtime,
-// fake apps and fake Stremio data, so the native front end can be previewed.
-// usage: NODE_PATH=<dir with webos-service stub> node harness.js <assetsDir> <serviceDir>
+// Runs the real Home+ service on this machine with a stand-in webOS (its luna bus, src/luna_mock.c's other end),
+// fake apps and fake Stremio data, so the launcher can be previewed and the service tested.
+// usage: node harness.js <assetsDir> <serviceDir>
+// The service is <serviceDir>/build/<linux or darwin>/homeplus-service (`make -C service`), or HOMEPLUS_SERVICE_BIN.
 'use strict';
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
 const path = require('path');
-const https = require('https');
 const { spawn } = require('child_process');
 const { URL } = require('url');
-const { EventEmitter } = require('events');
 const { png } = require('./png');
 
 const [assets, serviceDir] = process.argv.slice(2);
-const SERVICE_BIN = process.env.HOMEPLUS_SERVICE_BIN || '';
+const SERVICE_BIN = process.env.HOMEPLUS_SERVICE_BIN || path.join(serviceDir, 'build', process.platform, 'homeplus-service');
+if (!fs.existsSync(SERVICE_BIN)) {
+  process.stderr.write(`harness: no ${SERVICE_BIN}: build it first (make -C service)\n`);
+  process.exit(1);
+}
 if (process.env.HOMEPLUS_TVMAZE === undefined) process.env.HOMEPLUS_TVMAZE = '';
 if (process.env.HOMEPLUS_CINEMETA === undefined) process.env.HOMEPLUS_CINEMETA = '';
-// Self-contained mkdir -p (Node 8 compatible; avoids depending on service/mkdir.js in native mode).
-function mkdirSync(dir, mode) {
-  if (fs.existsSync(dir)) return;
-  mkdirSync(path.dirname(dir), mode);
-  try { fs.mkdirSync(dir, mode); } catch (e) { if (e.code !== 'EEXIST') throw e; }
-}
-// Track mock servers started below so native-supervisor mode can await listen() and shut down cleanly.
+// The stand-in servers started below: the service starts once they listen, and they go when it does
 const closers = [];
 const readyPromises = [];
 const activeTimers = new Set();
@@ -61,7 +58,7 @@ const COLORS = { netflix: '#E50914', prime: '#00A8E1', disney: '#113CCF', hdmi1:
 // when it's set (tests, and run.sh, which need no root), else where the TV keeps it.
 const CONFIG_DIR = process.env.HOMEPLUS_CONFIG_DIR || '/var/lib/homeplus';
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
-mkdirSync(CONFIG_DIR);
+fs.mkdirSync(CONFIG_DIR, { recursive: true });
 // A modeled newer TV for the default-Home scenes and API integration checks. No production switch.
 const HOME_MODEL = process.env.HOMEPLUS_PREVIEW_DEFAULT_HOME;
 const HOME_APP = 'com.github.pbalazaar.homeplus', STOCK_HOME = 'com.webos.app.home';
@@ -70,7 +67,7 @@ if (HOME_MODEL) {
   process.env.HOMEPLUS_DEFAULT_HOME_DIR = process.env.HOMEPLUS_DEFAULT_HOME_DIR || path.join(CONFIG_DIR, 'default-home');
   process.env.HOMEPLUS_INITD_DIR = process.env.HOMEPLUS_INITD_DIR || path.join(CONFIG_DIR, 'init.d');
   process.env.HOMEPLUS_RUNTIME_DIR = process.env.HOMEPLUS_RUNTIME_DIR || path.join(CONFIG_DIR, 'runtime');
-  mkdirSync(process.env.HOMEPLUS_APP_DIR); mkdirSync(process.env.HOMEPLUS_RUNTIME_DIR);
+  fs.mkdirSync(process.env.HOMEPLUS_APP_DIR, { recursive: true }); fs.mkdirSync(process.env.HOMEPLUS_RUNTIME_DIR, { recursive: true });
   fs.writeFileSync(path.join(process.env.HOMEPLUS_APP_DIR, 'appinfo.json'), JSON.stringify({ id: HOME_APP, appCategory: ['home'] }));
   fs.writeFileSync(path.join(process.env.HOMEPLUS_APP_DIR, 'homeplus'), 'preview native app');
 }
@@ -98,15 +95,12 @@ if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
   if (process.env.HOMEPLUS_PREVIEW_WALLPAPER) fs.copyFileSync(path.join(assets, 'wallpaper.jpg'), kept);
   else if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) try { fs.unlinkSync(kept); } catch (e) { /* (none) */ }
 }
-// The service as it runs on the TV: elevated (root), whoever runs the preview.
 // HOMEPLUS_PREVIEW_CC: a Control Center list to start with, as JSON ([{"id":...,"size":...}])
 if (process.env.HOMEPLUS_PREVIEW_CC) {
   const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
   cfg.controlCenter = JSON.parse(process.env.HOMEPLUS_PREVIEW_CC);
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
-// HOMEPLUS_PREVIEW_UNROOTED: as Homebrew Channel installs it, before elevation.
-if (!SERVICE_BIN) process.getuid = () => (process.env.HOMEPLUS_PREVIEW_UNROOTED ? 1000 : 0);
 const SHOWS = ['Severed Signals', 'The Long Orbit', 'Northbound', 'Glass City', 'Midnight Kitchen'];
 const ART = process.env.HOMEPLUS_PREVIEW_ART; // the titles' pictures from this server: <ART>/<i> (tests: the image proxy)
 const library = SHOWS.map((name, i) => Object.assign({
@@ -115,41 +109,11 @@ const library = SHOWS.map((name, i) => Object.assign({
     lastWatched: `2026-10-${20 - i}T10:00:00Z` }
 }, ART ? { background: `${ART}/${i}` } : {}));
 
-// HOMEPLUS_PREVIEW_HTTPS: Stremio's and Trakt's APIs (the service's https requests) are this server
-// instead (tests: one that hangs up halfway through its replies)
-const HTTPS = process.env.HOMEPLUS_PREVIEW_HTTPS;
+// HOMEPLUS_PREVIEW_HTTPS: Stremio's and Trakt's APIs, and the pictures' servers, are this server instead (tests: one
+// that hangs up halfway through its replies); without it, startPreviewHttpServer()'s, below
 // HOMEPLUS_PREVIEW_IMG_MS: pictures take this long to arrive (on the TV: ~250 ms)
 const IMG_MS = Number(process.env.HOMEPLUS_PREVIEW_IMG_MS) || 0;
 const RECOMMENDATION_ART = process.env.HOMEPLUS_PREVIEW_RECOMMENDATIONS === 'artwork';
-if (!SERVICE_BIN) {
-  const { requestOptions } = require(path.join(serviceDir, 'net'));
-  // The service makes its requests as request(options, cb), which webOS 6's Node 8 needs: the URL is its parts
-  const target = (o) => `${o.protocol}//${o.hostname}${o.port ? `:${o.port}` : ''}${o.path}`;
-  https.request = (opts, cb) => {
-    const url = target(opts);
-    if (HTTPS) return http.request(Object.assign({}, opts, requestOptions(HTTPS + opts.path)), cb);
-    const req = new EventEmitter();
-    req.end = () => {
-      const res = new EventEmitter();
-      res.setEncoding = () => {};
-      cb(res);
-      res.emit('data', JSON.stringify({ result: String(url).endsWith('datastoreGet') ? library : {} }));
-      res.emit('end');
-    };
-    req.destroy = () => {};
-    return req;
-  };
-  https.get = (opts, cb) => {
-    if (RECOMMENDATION_ART && HTTPS) return http.get(requestOptions(HTTPS + opts.path, { headers: opts.headers }), cb);
-    const url = target(opts);
-    const m = /tt000000(\d)/.exec(String(url));
-    const res = fs.createReadStream(path.join(assets, `show${m ? m[1] : 0}.jpg`));
-    res.statusCode = /\/logo\//.test(url) ? 404 : 200;
-    res.headers = { 'content-type': 'image/jpeg' };
-    setTimeout(() => cb(res), IMG_MS);
-    return new EventEmitter();
-  };
-}
 
 // HOMEPLUS_PREVIEW_MEDIA: mock Jellyfin, Plex, Emby and Stremio sign-in servers (Jellyfin and Plex
 // first in the dock). "signin": nobody is signed in, and each sign-in is approved on the
@@ -317,7 +281,7 @@ if (process.env.HOMEPLUS_PREVIEW_YOUTUBE) {
   const json = (res, code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
   const CHANNELS = ['Field Notes', 'Kitchen Theory', 'Low Orbit', 'Trail Days'];
   const channelId = (i) => `UC${String(i).repeat(22)}`;
-  /* [channel, title, seconds, hours ago, live]; the pictures are the preview's shows (the stub https.get, above) */
+  /* [channel, title, seconds, hours ago, live]; the pictures are the preview's shows (startPreviewHttpServer(), below) */
   const VIDEOS = [
     [2, 'What Happens to Light Near a Black Hole', 14 * 60 + 12, 3],
     [1, 'The Perfect Loaf, Explained', 18 * 60 + 40, 5],
@@ -389,7 +353,7 @@ const ambient = { leds: true, capture: true };
 if (process.env.HOMEPLUS_PREVIEW_AMBIENT) {
   const http = require('http');
   const PORT = 47902;
-  for (const d of ['hyperhdr', 'piccap']) mkdirSync(path.join(CONFIG_DIR, 'ambient', d));
+  for (const d of ['hyperhdr', 'piccap']) fs.mkdirSync(path.join(CONFIG_DIR, 'ambient', d), { recursive: true });
   process.env.HOMEPLUS_HYPERHDR_DIR = path.join(CONFIG_DIR, 'ambient', 'hyperhdr');
   process.env.HOMEPLUS_PICCAP_DIR = path.join(CONFIG_DIR, 'ambient', 'piccap');
   process.env.HOMEPLUS_HYPERHDR = `http://127.0.0.1:${PORT}/json-rpc`;
@@ -425,7 +389,8 @@ const DESC = {
 let moved = 0; /* frames of moving video so far (capture.json, below) */
 const running = process.env.HOMEPLUS_PREVIEW_RUNNING === undefined ? null : process.env.HOMEPLUS_PREVIEW_RUNNING.split(',').filter(Boolean);
 const versions = JSON.parse(process.env.HOMEPLUS_PREVIEW_APP_VERSIONS || '{}');
-global.__stubLuna = (uri, params) => {
+/* What the stand-in TV answers a call (or a promise of it), or nothing for the plain answer (startMockLunaServer) */
+const tvAnswer = (uri, params) => {
   if (uri.endsWith('/power/getPowerOnReason') && process.env.HOMEPLUS_PREVIEW_POWER_REASON) {
     const answer = { returnValue: true, reason: process.env.HOMEPLUS_PREVIEW_POWER_REASON };
     const delay = Number(process.env.HOMEPLUS_PREVIEW_POWER_REASON_DELAY || 0);
@@ -508,7 +473,7 @@ global.__stubLuna = (uri, params) => {
       let r = { returnValue: false, errorCode: 2, errorText: 'ERROR_NOT_INITIALIZED' };
       if (kind !== 'busy') {
         try {
-          mkdirSync(path.dirname(params.path));
+          fs.mkdirSync(path.dirname(params.path), { recursive: true });
           fs.writeFileSync(params.path, png(params.width, params.height, () => rgb));
           r = { returnValue: true, capturedWidth: params.width, capturedHeight: params.height };
         } catch (e) {
@@ -539,12 +504,13 @@ global.__stubLuna = (uri, params) => {
   if (uri.endsWith('/running')) return { returnValue: true, running: (running || ['netflix', YOUTUBE, 'spotify', 'disney']).map((id) => ({ id })) };
   return null;
 };
+let homeAnswer = () => null; /* ...and what it says about its default Home, asked before tvAnswer */
 if (HOME_MODEL) {
   const home = { defaults: { home: STOCK_HOME, browser: 'browser' }, foreground: HOME_APP };
-  global.__stubHomeCall = (uri, params, service) => {
+  homeAnswer = (uri, params, toFront) => {
     const front = (id) => {
       home.foreground = id;
-      if (service.front) setImmediate(() => service.front.emit('response', { payload: { appId: id } }));
+      toFront(id);
       return { returnValue: true };
     };
     if (uri === 'luna://com.webos.service.systemprofile/getProfiles') return {
@@ -585,41 +551,26 @@ if (!process.env.HOMEPLUS_RECENTS_FILE) { /* (tests may give one of their own) *
 
 const BUILT_IN = ['com.webos.app.hdmi1', 'com.palm.app.settings', 'browser']; /* LG's own: they can't be deleted */
 // HOMEPLUS_PREVIEW_NO_APPS: webOS lists no apps, so the launcher never gets its list
-global.__stubApps = process.env.HOMEPLUS_PREVIEW_NO_APPS ? [] : APPS.map(([id, title]) => ({
+const tvApps = process.env.HOMEPLUS_PREVIEW_NO_APPS ? [] : APPS.map(([id, title]) => ({
   id: ORIGIN && id === 'stremio' ? 'tv.stremioorigin.app' : id, title: ORIGIN && id === 'stremio' ? 'Stremio Origin' : title, /* (Stremio's picture) */
   version: '1.0', folderPath: assets, icon: `${id}.png`, iconColor: COLORS[id] || '',
   removable: !BUILT_IN.includes(id), systemApp: BUILT_IN.includes(id)
 }));
-// Test-only fake web LG Home and mount commands; never mount on the host.
+// Test-only fake web LG Home (its mounts are stand-ins too: mountMocks, below)
 if (process.env.HOMEPLUS_PREVIEW_REDIRECT) {
   const folder = path.join(assets, 'lg-home');
-  mkdirSync(folder);
+  fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'appinfo.json'), JSON.stringify({ type: 'web', main: 'index.html' }));
   fs.writeFileSync(path.join(folder, 'index.html'), 'LG Home');
-  global.__stubApps.push({ id: 'com.webos.app.home', folderPath: folder });
-  if (!SERVICE_BIN) {
-    const read = fs.readFileSync;
-    /* /proc/self/mountinfo: a test's assets/mountinfo (binds an earlier run left, say), or nothing */
-    const mountinfo = path.join(assets, 'mountinfo');
-    fs.readFileSync = (file, ...args) => file === '/proc/mounts' ? ''
-      : file === '/proc/self/mountinfo' ? (fs.existsSync(mountinfo) ? read(mountinfo, ...args) : '') : read(file, ...args);
-    const cp = require('child_process'), exec = cp.execFile;
-    cp.execFile = (cmd, args, cb) => {
-      if (cmd !== 'mount' && cmd !== 'umount') return exec(cmd, args, cb);
-      fs.appendFileSync(path.join(assets, 'mount-calls'), JSON.stringify({ cmd, args }) + '\n');
-      const fail = cmd === 'umount' && fs.existsSync(path.join(assets, 'fail-umount'));
-      if (!fail && cmd === 'umount' && fs.existsSync(mountinfo)) { /* the top bind there goes from the table */
-        const lines = read(mountinfo, 'utf8').split('\n'), at = lines.map((l) => l.split(' ')[4]).lastIndexOf(args[0]);
-        if (at >= 0) fs.writeFileSync(mountinfo, lines.filter((l, i) => i !== at).join('\n'));
-      }
-      setImmediate(() => cb(fail ? new Error('simulated unmount failure') : null, '', ''));
-    };
-  }
+  tvApps.push({ id: 'com.webos.app.home', folderPath: folder });
 }
 
 function shQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
 
-function setupNativeMountMocks() {
+// mount and umount for a redirect: commands that note what they're asked in <assets>/mount-calls, and never mount on
+// this computer. The table of what's mounted is <assets>/mountinfo (binds an earlier run left, say), if a test writes one:
+// an unmount takes the top one there away. While <assets>/fail-umount is there, unmounting fails.
+function mountMocks() {
   const fakeMounts = path.join(assets, 'fake-mounts');
   const mountinfo = path.join(assets, 'mountinfo');
   const helper = path.join(assets, 'mock-mount-helper.js');
@@ -654,6 +605,8 @@ function setupNativeMountMocks() {
   };
 }
 
+// The addresses outside that have no mock of their own: Stremio's API (the five shows), the pictures' servers, and the
+// Homebrew Channel's release list (HOMEPLUS_PREVIEW_UPDATES: "ready", "checking" or "error"; without it, offline)
 function startPreviewHttpServer() {
   const sendJson = (res, code, o) => {
     if (res.finished) return;
@@ -693,8 +646,23 @@ function startPreviewHttpServer() {
   return srv;
 }
 
+// The TV's luna bus, as src/luna_mock.c speaks to it: a line of JSON for each message, over a socket. The service sends
+// "register" (its methods), "subscribe", "call", "cancel" and "reply", and "ready" once it has made the subscriptions it
+// starts with; it gets "response" and "invoke" (someone called a method of its own). For tests:
+// - HOMEPLUS_PREVIEW_LUNA_LOG: a file for every call, and every scripted answer, a JSON line each;
+// - HOMEPLUS_PREVIEW_LUNA_SILENT: calls that match this regular expression are never answered;
+// - HOMEPLUS_PREVIEW_FOREGROUND: the app in front, said as soon as the service asks. HOMEPLUS_PREVIEW_LAUNCH_FRONT: an app
+//   that opens comes to the front (a test can leave one by opening another). HOMEPLUS_PREVIEW_LAUNCH_REFUSED: one that
+//   won't open;
+// - HOMEPLUS_PREVIEW_SUBSCRIPTIONS: what subscriptions say and when, {"<method>": [[ms, payload], ...]}; the system UI
+//   manager's are "systemUIManager/<method>". The ms count from when the service subscribed, or, for those it starts with,
+//   from when it has made them all: a busy machine pausing it between two can't change which answer comes first;
+// - HOMEPLUS_PREVIEW_LUNA_METHOD: this method of the service's is called with the JSON put in the file
+//   HOMEPLUS_PREVIEW_LUNA_REQUEST, and its answer is in <that file>.response;
+// - HOMEPLUS_PREVIEW_AUDIO_GUIDANCE: LG's own Audio Guidance, "on" or "off" ("off" refuses to speak, as
+//   HOMEPLUS_PREVIEW_TTS_OFF does); HOMEPLUS_PREVIEW_AUDIO_GUIDANCE_FAIL: it can't be changed.
 function startMockLunaServer() {
-  let stubAudioGuidance = process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE || '';
+  let audioGuidance = process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE || '';
   const subs = new Map();
   const pendingInvokes = new Map();
   let frontSubId = null;
@@ -704,7 +672,6 @@ function startMockLunaServer() {
   let nextReqId = 1;
   let lunaReqPoller = null;
   let activeSock = null;
-  const mockSvc = { front: null };
 
   const send = (sock, msg) => {
     if (sock && !sock.destroyed && sock.writable) sock.write(JSON.stringify(msg) + '\n');
@@ -758,7 +725,7 @@ function startMockLunaServer() {
     }
     if (msg.op === 'cancel') {
       subs.delete(msg.id);
-      if (frontSubId === msg.id) { frontSubId = null; mockSvc.front = null; }
+      if (frontSubId === msg.id) frontSubId = null;
       if (audioGuidanceSubId === msg.id) audioGuidanceSubId = null;
       return;
     }
@@ -777,15 +744,14 @@ function startMockLunaServer() {
       subs.set(id, { id, uri, params, sysui });
       if (!sysui && uri.endsWith('/getForegroundAppInfo')) {
         frontSubId = id;
-        mockSvc.front = { emit(ev, m) { if (ev === 'response' && m) emitSub(sock, id, m.payload); } };
         if (process.env.HOMEPLUS_PREVIEW_FOREGROUND) {
           setImmediate(() => emitSub(sock, id, { appId: process.env.HOMEPLUS_PREVIEW_FOREGROUND }));
         }
       }
       if (uri.endsWith('/getSystemSettings') && Array.isArray(params.keys) && params.keys.indexOf('audioGuidance') >= 0) {
         audioGuidanceSubId = id;
-        if (stubAudioGuidance) {
-          setImmediate(() => emitSub(sock, id, { returnValue: true, settings: { audioGuidance: stubAudioGuidance } }));
+        if (audioGuidance) {
+          setImmediate(() => emitSub(sock, id, { returnValue: true, settings: { audioGuidance: audioGuidance } }));
         }
         return;
       }
@@ -797,8 +763,8 @@ function startMockLunaServer() {
         else pendingTogether.push.apply(pendingTogether, entries);
         return;
       }
-      if (uri.endsWith('/getSystemSettings') && global.__stubLuna) {
-        setImmediate(() => Promise.resolve(global.__stubLuna(uri, params)).then((payload) => { if (payload) emitSub(sock, id, payload); }).catch(() => {}));
+      if (uri.endsWith('/getSystemSettings')) { /* the TV's settings (its menu language), once */
+        setImmediate(() => Promise.resolve(tvAnswer(uri, params)).then((payload) => { if (payload) emitSub(sock, id, payload); }).catch(() => {}));
       }
       return;
     }
@@ -812,17 +778,22 @@ function startMockLunaServer() {
       if (uri.endsWith('/setSystemSettings') && params.category === 'option' &&
           params.settings && typeof params.settings.audioGuidance === 'string') {
         if (process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE_FAIL) return reply({ returnValue: false, errorText: 'refused' });
-        stubAudioGuidance = params.settings.audioGuidance;
+        audioGuidance = params.settings.audioGuidance;
         if (audioGuidanceSubId !== null) {
-          const val = stubAudioGuidance, subId = audioGuidanceSubId;
+          const val = audioGuidance, subId = audioGuidanceSubId;
           setImmediate(() => emitSub(sock, subId, { returnValue: true, settings: { audioGuidance: val } }));
         }
         return reply({ returnValue: true });
       }
-      if (uri === 'luna://com.webos.service.tts/speak' && (process.env.HOMEPLUS_PREVIEW_TTS_OFF || stubAudioGuidance === 'off')) {
+      if (uri === 'luna://com.webos.service.tts/speak' && (process.env.HOMEPLUS_PREVIEW_TTS_OFF || audioGuidance === 'off')) {
         return reply({ returnValue: false, errorCode: '8101', errorText: 'Audio Guidance is off' });
       }
-      const home = global.__stubHomeCall && global.__stubHomeCall(uri, params, mockSvc);
+      const toFront = (appId) => {
+        if (frontSubId === null) return;
+        const subId = frontSubId;
+        setImmediate(() => emitSub(sock, subId, { appId }));
+      };
+      const home = homeAnswer(uri, params, toFront);
       if (home && typeof home.then === 'function') {
         home.then(reply, (e) => reply({ returnValue: false, errorText: e ? e.message : 'error' }));
         return;
@@ -830,27 +801,25 @@ function startMockLunaServer() {
       if (home) return reply(home);
       if (uri.endsWith('/launch')) {
         if (params.id && params.id === process.env.HOMEPLUS_PREVIEW_LAUNCH_REFUSED) return reply({ returnValue: false, errorText: 'refused' });
-        if (process.env.HOMEPLUS_PREVIEW_LAUNCH_FRONT && frontSubId !== null) {
-          const subId = frontSubId;
-          setImmediate(() => emitSub(sock, subId, { appId: params.id }));
-        }
+        if (process.env.HOMEPLUS_PREVIEW_LAUNCH_FRONT) toFront(params.id);
         return reply({ returnValue: true });
       }
-      const fake = global.__stubLuna && global.__stubLuna(uri, params);
+      const fake = tvAnswer(uri, params);
       if (fake && typeof fake.then === 'function') {
         fake.then(reply, (e) => reply({ returnValue: false, errorText: e ? e.message : 'error' }));
         return;
       }
       if (fake) return reply(fake);
-      reply({ returnValue: true, apps: global.__stubApps || [] });
+      reply({ returnValue: true, apps: tvApps });
     }
   }
 
   const srv = net.createServer((sock) => {
     activeSock = sock;
+    sock.setEncoding('utf8');
     let buf = '';
     sock.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
+      buf += chunk;
       for (;;) {
         const nl = buf.indexOf('\n');
         if (nl < 0) break;
@@ -871,95 +840,64 @@ function startMockLunaServer() {
   return srv;
 }
 
-if (SERVICE_BIN) {
-  const previewSrv = startPreviewHttpServer();
-  const lunaSrv = startMockLunaServer();
-  const mountEnv = process.env.HOMEPLUS_PREVIEW_REDIRECT ? setupNativeMountMocks() : {};
-  let child = null;
-  let cleaned = false;
-  function cleanup() {
-    if (cleaned) return;
-    cleaned = true;
-    activeTimers.forEach((t) => { clearTimeout(t); clearInterval(t); });
-    activeTimers.clear();
-    closers.forEach((fn) => fn());
-  }
-  function shutdown(sig) {
-    if (child && child.exitCode === null && child.signalCode === null) {
-      try { child.kill(sig); } catch (e) { /* exited */ }
-      const force = setTimeout(() => {
-        try { if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); } catch (e) { /* exited */ }
-        cleanup();
-        process.exit(0);
-      }, 2000);
-      if (force.unref) force.unref();
-    } else {
+const previewSrv = startPreviewHttpServer();
+const lunaSrv = startMockLunaServer();
+const mountEnv = process.env.HOMEPLUS_PREVIEW_REDIRECT ? mountMocks() : {};
+let child = null;
+let cleaned = false;
+function cleanup() {
+  if (cleaned) return;
+  cleaned = true;
+  activeTimers.forEach((t) => { clearTimeout(t); clearInterval(t); });
+  activeTimers.clear();
+  closers.forEach((fn) => fn());
+}
+function shutdown(sig) {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    try { child.kill(sig); } catch (e) { /* exited */ }
+    const force = setTimeout(() => {
+      try { if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); } catch (e) { /* exited */ }
       cleanup();
       process.exit(0);
-    }
+    }, 2000);
+    if (force.unref) force.unref();
+  } else {
+    cleanup();
+    process.exit(0);
   }
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
-  Promise.all(readyPromises).then(() => {
-    const lunaPort = lunaSrv.address().port;
-    const previewBase = `http://127.0.0.1:${previewSrv.address().port}`;
-    const mode = process.env.HOMEPLUS_PREVIEW_UPDATES || '';
-    const childEnv = Object.assign({}, process.env, mountEnv, {
-      HOMEPLUS_LUNA_MOCK: `127.0.0.1:${lunaPort}`,
-      HOMEPLUS_SERVICE_DIR: path.resolve(serviceDir),
-      HOMEPLUS_MOCK_UID: process.env.HOMEPLUS_PREVIEW_UNROOTED ? '1000' : '0',
-      HOMEPLUS_UPDATES_URL: `${previewBase}/updates/latest.json`,
-      HOMEPLUS_UPDATES_STARTUP_MS: mode ? String(Number(process.env.HOMEPLUS_PREVIEW_UPDATE_STARTUP || 600000)) : '86400000'
-    });
-    if (process.env.HOMEPLUS_PREVIEW_OLD) childEnv.HOMEPLUS_SERVICE_ID = 'com.github.pmiraka.homeplus.service';
-    if (!process.env.HOMEPLUS_PREVIEW_HTTPS) {
-      childEnv.HOMEPLUS_PREVIEW_HTTPS = previewBase;
-      childEnv.HOMEPLUS_STREMIO_API = `${previewBase}/api/`;
-      childEnv.HOMEPLUS_TRAKT_API = previewBase;
-    }
-    child = spawn(SERVICE_BIN, [], { env: childEnv, stdio: 'inherit' });
-    child.on('error', (err) => {
-      process.stderr.write(`harness: failed to start ${SERVICE_BIN}: ${err.message}\n`);
-      cleanup();
-      process.exit(1);
-    });
-    child.on('exit', (code, signal) => {
-      cleanup();
-      process.exit(code !== null ? code : (signal ? 0 : 1));
-    });
-  }).catch((err) => {
-    process.stderr.write(`harness: startup failed: ${err.message}\n`);
+Promise.all(readyPromises).then(() => {
+  const lunaPort = lunaSrv.address().port;
+  const previewBase = `http://127.0.0.1:${previewSrv.address().port}`;
+  const mode = process.env.HOMEPLUS_PREVIEW_UPDATES || '';
+  const childEnv = Object.assign({}, process.env, mountEnv, {
+    HOMEPLUS_LUNA_MOCK: `127.0.0.1:${lunaPort}`,
+    HOMEPLUS_SERVICE_DIR: path.resolve(serviceDir),
+    HOMEPLUS_MOCK_UID: process.env.HOMEPLUS_PREVIEW_UNROOTED ? '1000' : '0',
+    HOMEPLUS_UPDATES_URL: `${previewBase}/updates/latest.json`,
+    HOMEPLUS_UPDATES_STARTUP_MS: mode ? String(Number(process.env.HOMEPLUS_PREVIEW_UPDATE_STARTUP || 600000)) : '86400000'
+  });
+  if (process.env.HOMEPLUS_PREVIEW_OLD) childEnv.HOMEPLUS_SERVICE_ID = 'com.github.pmiraka.homeplus.service';
+  if (!process.env.HOMEPLUS_PREVIEW_HTTPS) {
+    childEnv.HOMEPLUS_PREVIEW_HTTPS = previewBase;
+    childEnv.HOMEPLUS_STREMIO_API = `${previewBase}/api/`;
+    childEnv.HOMEPLUS_TRAKT_API = previewBase;
+  }
+  child = spawn(SERVICE_BIN, [], { env: childEnv, stdio: 'inherit' });
+  child.on('error', (err) => {
+    process.stderr.write(`harness: failed to start ${SERVICE_BIN}: ${err.message}\n`);
     cleanup();
     process.exit(1);
   });
-} else {
-  // HOMEPLUS_PREVIEW_OLD: the old Home+'s service on Home+'s port (com.github.pmiraka.homeplus, its id up to
-  // 0.14.0, installed beside the new one)
-  if (process.env.HOMEPLUS_PREVIEW_OLD) require(path.join(serviceDir, 'package.json')).name = 'com.github.pmiraka.homeplus.service';
-  // Release checks use the production controller and HTTP route. The preview replaces only the request to the
-  // Homebrew Channel's list.
-  {
-    const mod = require(path.join(serviceDir, 'updates'));
-    const create = mod.createUpdates;
-    const mode = process.env.HOMEPLUS_PREVIEW_UPDATES || '';
-    mod.createUpdates = opts => {
-      const controller = create(Object.assign({}, opts, {
-        startupDelay: mode ? Number(process.env.HOMEPLUS_PREVIEW_UPDATE_STARTUP || 600000) : 86400000,
-        fetchRelease: async () => {
-          if (!mode) throw new Error('Update checks are offline in the default preview.');
-          if (mode === 'checking') await new Promise(resolve => setTimeout(resolve, 10000));
-          if (mode === 'error') throw new Error('Preview release server unavailable');
-          return { id: 'com.github.pbalazaar.homeplus', version: '99.0.0' };
-        }
-      }));
-      const act = controller.act;
-      controller.act = async body => {
-        if (process.env.HOMEPLUS_PREVIEW_UPDATE_LOG) fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_UPDATE_LOG, JSON.stringify(body) + '\n');
-        return act(body);
-      };
-      return controller;
-    };
-  }
-  require(path.join(serviceDir, 'service.js'));
-}
+  child.on('exit', (code, signal) => {
+    cleanup();
+    process.exit(code !== null ? code : (signal ? 0 : 1));
+  });
+}).catch((err) => {
+  process.stderr.write(`harness: startup failed: ${err.message}\n`);
+  cleanup();
+  process.exit(1);
+});

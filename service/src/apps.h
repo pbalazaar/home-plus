@@ -1,5 +1,5 @@
 /* Home+ native service: app indexing, recents, running, close/delete, system settings
- * apps, and local /icon/<id> + /art/<id> file serving (service/service.js). */
+ * apps, and local /icon/<id> + /art/<id> file serving. */
 #ifndef HOMEPLUS_SVC_APPS_H
 #define HOMEPLUS_SVC_APPS_H
 
@@ -63,7 +63,7 @@ void apps_image_file(Apps *apps, AppsImgKind kind, const char *id, AppsFileCb cb
 void apps_serve_icon(Apps *apps, HttpReq *req, const char *encoded_id);
 void apps_serve_art(Apps *apps, HttpReq *req, const char *encoded_id);
 
-/* Pure helper matching service.js hexColor(): returns "#rrggbb" or "". */
+/* "#rrggbb" in lower case for six hex digits, with or without "#"; "" for anything else. */
 void apps_hex_color(const char *in, char out[8]);
 /* Pure helper: MIME type for supported image file extensions, or NULL. */
 const char *apps_mime_for_path(const char *path);

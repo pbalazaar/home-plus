@@ -544,7 +544,6 @@ static void ws_on_fd_event(Loop *loop, int fd, int events, void *ctx)
     }
 
     if (events & (LOOP_READ | LOOP_ERR)) {
-        c->reads++;
         char chunk[4096];
         for (;;) {
             ssize_t r = recv(c->fd, chunk, sizeof chunk, 0);
@@ -555,6 +554,7 @@ static void ws_on_fd_event(Loop *loop, int fd, int events, void *ctx)
                 ws_unref(c);
                 return;
             }
+            c->reads++; /* (each: the app may have answered what the one before made us say) */
             if (sb_append(&c->inbuf, chunk, (size_t)r) != 0) {
                 ws_close(c);
                 ws_unref(c);

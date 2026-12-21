@@ -1,4 +1,4 @@
-/* Unit tests for service/src/stremio_server.c (the cases of test/stremio-server.test.js, and a kill that fails) */
+/* Unit tests for service/src/stremio_server.c: Stremio's server stopped once Stremio closes, and a kill that fails */
 #include "stremio_server.h"
 
 #include <errno.h>
