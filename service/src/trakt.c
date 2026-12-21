@@ -18,7 +18,7 @@
 #define TRAKT_TIMEOUT_MS  15000
 #define TRAKT_CACHE_MS    60000
 #define TRAKT_REFRESH_ADV (3600LL * 1000LL)
-#define TOKEN_MAX         4096 /* (a JWT may be some thousand characters; one longer is no sign-in) */
+#define TOKEN_MAX         4096 /* a key or a token (a JWT may be some thousand characters; one longer is no sign-in) */
 
 typedef struct TraktJob TraktJob;
 
@@ -42,8 +42,8 @@ struct TraktJob {
     void *user_ctx;
 
     /* Carried across refresh -> playback */
-    char client_id[256];
-    char client_secret[256];
+    char client_id[TOKEN_MAX];
+    char client_secret[TOKEN_MAX];
     char access_token[TOKEN_MAX];
     char refresh_token[TOKEN_MAX];
 
@@ -58,8 +58,8 @@ struct Trakt {
     char pending_user_code[64];
     char pending_url[256];
     char pending_device_code[256];
-    char pending_client_id[256];
-    char pending_client_secret[256];
+    char pending_client_id[TOKEN_MAX];
+    char pending_client_secret[TOKEN_MAX];
     int64_t pending_expires_at;
     int64_t poll_interval_ms;
     LoopTimerId poll_timer;
@@ -383,7 +383,7 @@ static void on_device_code_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     Trakt *t = j->t;
     TraktStatusCb cb = j->status_cb;
     void *uctx = j->user_ctx;
-    char cid[256], sec[256];
+    char cid[TOKEN_MAX], sec[TOKEN_MAX];
     snprintf(cid, sizeof cid, "%s", j->client_id);
     snprintf(sec, sizeof sec, "%s", j->client_secret);
     job_unlink(t, j);
@@ -689,7 +689,7 @@ static void on_token_refresh_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     Trakt *t = j->t;
     TraktPlaybackCb cb = j->playback_cb;
     void *uctx = j->user_ctx;
-    char cid[256], tok[TOKEN_MAX];
+    char cid[TOKEN_MAX], tok[TOKEN_MAX];
     snprintf(cid, sizeof cid, "%s", j->client_id);
     snprintf(tok, sizeof tok, "%s", j->access_token);
     uint64_t was = j->was;
@@ -752,7 +752,7 @@ void trakt_playback(Trakt *t, TraktPlaybackCb cb, void *ctx)
         return;
     }
 
-    char cid_copy[256], sec_copy[256], acc_copy[TOKEN_MAX], ref_copy[TOKEN_MAX];
+    char cid_copy[TOKEN_MAX], sec_copy[TOKEN_MAX], acc_copy[TOKEN_MAX], ref_copy[TOKEN_MAX];
     int has_cid = cid != NULL, has_ref = ref != NULL;
     snprintf(cid_copy, sizeof cid_copy, "%s", cid ? cid : "");
     snprintf(sec_copy, sizeof sec_copy, "%s", sec ? sec : "");

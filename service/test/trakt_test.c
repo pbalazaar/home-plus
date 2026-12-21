@@ -299,8 +299,12 @@ static void test_02_legacy_secret_and_oob(Loop *loop, WorkPool *work, MockTrakt 
     m->playback_cut = 0;
     m->playback_json = "[]";
 
+    char id[301], secret[301]; /* (as long as whoever pasted them made them: sent whole) */
+    memset(id, 'i', 300);
+    memset(secret, 's', 300);
+    id[300] = secret[300] = '\0';
     Trakt *t = trakt_new(loop, work);
-    cJSON_Delete(trakt_setup(t, "old-id", "old-secret"));
+    cJSON_Delete(trakt_setup(t, id, secret));
 
     StatusRes sr = {0};
     trakt_start_device(t, on_status_cb, &sr);
@@ -319,8 +323,9 @@ static void test_02_legacy_secret_and_oob(Loop *loop, WorkPool *work, MockTrakt 
     CHECK(dt != NULL, "hit /oauth/device/token");
     if (dt) {
         cJSON *b = cJSON_Parse(dt->body);
-        cJSON *want = cJSON_Parse("{\"code\":\"device-code\",\"client_id\":\"old-id\","
-                                  "\"client_secret\":\"old-secret\"}");
+        cJSON *want = cJSON_Parse("{\"code\":\"device-code\"}");
+        cJSON_AddStringToObject(want, "client_id", id);
+        cJSON_AddStringToObject(want, "client_secret", secret);
         CHECK(cJSON_Compare(b, want, 1), "the client_secret too in device/token, and nothing else: %s", dt->body);
         cJSON_Delete(want);
         cJSON_Delete(b);
@@ -342,9 +347,10 @@ static void test_02_legacy_secret_and_oob(Loop *loop, WorkPool *work, MockTrakt 
     CHECK(rt != NULL, "hit /oauth/token");
     if (rt) {
         cJSON *b = cJSON_Parse(rt->body);
-        cJSON *want = cJSON_Parse("{\"refresh_token\":\"refresh\",\"client_id\":\"old-id\","
-                                  "\"client_secret\":\"old-secret\",\"grant_type\":\"refresh_token\","
+        cJSON *want = cJSON_Parse("{\"refresh_token\":\"refresh\",\"grant_type\":\"refresh_token\","
                                   "\"redirect_uri\":\"urn:ietf:wg:oauth:2.0:oob\"}");
+        cJSON_AddStringToObject(want, "client_id", id);
+        cJSON_AddStringToObject(want, "client_secret", secret);
         CHECK(cJSON_Compare(b, want, 1), "client_secret and the OOB redirect_uri on refresh: %s", rt->body);
         cJSON_Delete(want);
         cJSON_Delete(b);
