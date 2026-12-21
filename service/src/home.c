@@ -425,8 +425,9 @@ typedef struct {
     void *ctx;
 } ExecJob;
 
-static void exec_job_run(void *arg)
+static void exec_job_run(WorkTask *task, void *arg)
 {
+    (void)task;
     ExecJob *j = arg;
     char *argv[6];
     argv[0] = j->cmd;
@@ -435,8 +436,9 @@ static void exec_job_run(void *arg)
     j->rc = run_exec_capture(j->cmd, argv, 10000, &j->out, &j->exit_code);
 }
 
-static void exec_job_done(void *arg)
+static void exec_job_done(Loop *loop, void *arg, int cancelled)
 {
+    (void)loop; (void)cancelled;
     ExecJob *j = arg;
     int ok = (j->rc == 0 && j->exit_code == 0);
     if (j->out) trim_ws_inplace(j->out);
@@ -462,15 +464,9 @@ static void run_cmd_async(Home *h, const char *cmd, const char *a1, const char *
     j->cb = cb;
     j->ctx = ctx;
 
-    if (h->work) {
-        if (work_submit(h->work, exec_job_run, exec_job_done, j) < 0) {
-            exec_job_run(j);
-            exec_job_done(j);
-        }
-    } else {
-        exec_job_run(j);
-        exec_job_done(j);
-    }
+    if (h->work && work_submit(h->work, exec_job_run, exec_job_done, j)) return;
+    exec_job_run(NULL, j);
+    exec_job_done(h->loop, j, 0);
 }
 
 /* ------------------------------------------------------------------ Keybinds & wrapper scripts */
@@ -1183,13 +1179,10 @@ static void on_kf_lg_entry(int redirect_avail, const char *main_path, const char
     ApplyKfOp *op = arg;
     Home *h = op->h;
     cJSON *cfg = h_read_cfg(h);
-    KeyFilterWant want = {
-        .home = (strcmp(home_mode(h, cfg), "redirect") == 0 && !redirect_avail),
-        .settings = key_on(h, HOME_KEY_SETTINGS, cfg),
-        .input = key_on(h, HOME_KEY_INPUT, cfg)
-    };
+    int home = strcmp(home_mode(h, cfg), "redirect") == 0 && !redirect_avail;
+    int settings = key_on(h, HOME_KEY_SETTINGS, cfg), input = key_on(h, HOME_KEY_INPUT, cfg);
     cJSON_Delete(cfg);
-    keyfilter_set(h->keyfilter, &want, on_kf_set_done, op);
+    keyfilter_set(h->keyfilter, home, settings, input, on_kf_set_done, op);
 }
 
 static void apply_key_filter(Home *h, void (*cb)(int ok, const char *err, void *ctx), void *ctx)
@@ -1201,8 +1194,7 @@ static void apply_key_filter(Home *h, void (*cb)(int ok, const char *err, void *
     op->cb = cb;
     op->ctx = ctx;
     if (h->chooser && home_chooser_owns_key_filters(h->chooser)) {
-        KeyFilterWant empty = { 0, 0, 0 };
-        keyfilter_set(h->keyfilter, &empty, on_kf_set_done, op);
+        keyfilter_set(h->keyfilter, 0, 0, 0, on_kf_set_done, op);
         return;
     }
     lg_home_entry_get(h, 0, on_kf_lg_entry, op);
@@ -1844,7 +1836,7 @@ static void binds_watch_close(Home *h)
     if (h->binds_debounce_timer) { loop_timer_cancel(h->loop, h->binds_debounce_timer); h->binds_debounce_timer = 0; }
     if (h->binds_retry_timer) { loop_timer_cancel(h->loop, h->binds_retry_timer); h->binds_retry_timer = 0; }
     if (h->binds_watch_fd >= 0) {
-        loop_fd_del(h->loop, h->binds_watch_fd);
+        loop_del_fd(h->loop, h->binds_watch_fd);
         close(h->binds_watch_fd);
         h->binds_watch_fd = -1;
     }
@@ -1941,7 +1933,7 @@ static void start_binds_watch(Home *h)
                                    IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE | IN_MODIFY | IN_DELETE | IN_MOVED_FROM);
         if (wd >= 0) {
             h->binds_watch_fd = ifd;
-            loop_fd_add(h->loop, ifd, LOOP_READ, on_binds_fd_event, h);
+            loop_add_fd(h->loop, ifd, LOOP_READ, on_binds_fd_event, h);
             ok = 1;
         } else {
             close(ifd);
@@ -1960,7 +1952,7 @@ static void start_binds_watch(Home *h)
                 h->binds_watch_fd = kq;
                 h->binds_dir_fd = dfd;
                 arm_kqueue_binds_file(h);
-                loop_fd_add(h->loop, kq, LOOP_READ, on_binds_fd_event, h);
+                loop_add_fd(h->loop, kq, LOOP_READ, on_binds_fd_event, h);
                 ok = 1;
             } else {
                 close(dfd);
@@ -2229,10 +2221,10 @@ static void run_check_home(SetHomeOp *op)
 
 static void ch_advance(SetHomeOp *op);
 
-static void on_ch_chooser_req(int ok, const char *err, void *arg)
+static void on_ch_chooser_req(int ok, const LangProblem *err, void *arg)
 {
     SetHomeOp *op = arg;
-    if (!ok) { sh_fail_raw(op, err); return; }
+    if (!ok) { sh_finish(op, 0, err); return; }
     op->step = 2;
     ch_advance(op);
 }
@@ -3253,7 +3245,7 @@ Home *home_new(const HomeOpts *opts)
     snprintf(api_url, sizeof api_url, "http://127.0.0.1:%d/api/key", h->port);
     KeyFilterOpts kf_opts = {
         .loop = h->loop,
-        .api_url = api_url,
+        .api = api_url,
         .app_id = HOME_NATIVE_ID,
         .lg_home = HOME_LG_ID,
         .dir_fn = kf_dir_cb,
@@ -3333,8 +3325,6 @@ void home_stop(Home *h)
     if (h->sub_power) { luna_cancel(h->sub_power); h->sub_power = 0; }
     if (h->sub_fg) { luna_cancel(h->sub_fg); h->sub_fg = 0; }
     if (h->chooser) home_chooser_stop(h->chooser);
-    if (h->keyfilter) keyfilter_stop(h->keyfilter);
-    if (h->reload_guard) reload_guard_stop(h->reload_guard);
 }
 
 void home_free(Home *h)

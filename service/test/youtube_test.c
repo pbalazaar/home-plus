@@ -1163,7 +1163,7 @@ int main(void)
             CHECK(cJSON_GetObjectItemCaseSensitive(e.cfg, "youtubeAccess") == NULL, "sub %d: no token kept", sub);
             cJSON *st = youtube_status(yt);
             CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")), "sub %d: not connected", sub);
-            SAME(jstr(st, "error"), "", "sub %d: no Google-ended error", sub);
+            CHECK(strcmp(jstr(st, "error"), "") == 0, "sub %d: no error shown, got '%s'", sub, jstr(st, "error"));
             cJSON_Delete(st);
             CHECK(e.nemitted == 1, "sub %d: emitted once", sub);
             CHECK(count_since(&w, start, "/youtube/v3/subscriptions") == 0, "sub %d: no subs fetched", sub);

@@ -1,129 +1,109 @@
-# Home+ native C service.
-#   make                                  -> build/host/homeplus-service (host + mock Luna)
-#   make webos                            -> build/webos/homeplus-service (32-bit ARM, real LS2 + static OpenSSL)
-#   make webos-foundation                 -> cross-compile foundation + luna_ls2 objects for ARM32 verification
-#   make test                             -> build & run all service C unit tests
-#   make sanitize                         -> run all service C unit tests under ASan + UBSan
-#   make run-test TEST=<name> [SANITIZE=1] [BUILD_DIR=build/t-<x>] [EXTRA_SRC="..."]
+# Home+'s service, in C.
+#   make              -> build/host/homeplus-service  (this computer; a stand-in for the TV's luna bus: src/luna_mock.c)
+#   make webos        -> build/webos/homeplus-service (32-bit ARM, the TV's luna bus: src/luna_ls2.c; OpenSSL linked in)
+#   make test         -> its own tests (test/*_test.c), on this computer; T="keys_test qr_test" runs those alone
+#   make sanitize     -> the same tests under AddressSanitizer and UBSan: the first fault fails them
+# -j runs them side by side. BUILD_DIR is where a build goes (two at once each need their own).
 
 VERSION := $(shell sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' ../native/appinfo.json | head -1)
 ifeq ($(VERSION),)
-  VERSION := 0.0.0
+  $(error no version in ../native/appinfo.json)
 endif
 
 CC ?= cc
+AR ?= ar
 BUILD_DIR ?= build/host
 SANITIZE ?= 0
 
-COMMON_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-                 -D_REENTRANT -Isrc -I../native/third_party -DHOMEPLUS_VERSION=\"$(VERSION)\"
+CFLAGS_ALL := -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -D_REENTRANT \
+              -Isrc -I../native/third_party
 
 ifeq ($(SANITIZE),1)
-  SAN_FLAGS := -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
+  OPT := -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
   RUN_ENV := UBSAN_OPTIONS=print_stacktrace=1
 else
-  SAN_FLAGS :=
+  OPT := -g -O2
   RUN_ENV :=
 endif
 
-# Host OpenSSL 3 detection (Linux pkg-config, macOS Homebrew arm64/x86_64, fallback)
-UNAME_S := $(shell uname -s)
-ifneq ($(shell pkg-config --exists openssl 2>/dev/null && echo yes),)
-  HOST_SSL_CFLAGS := $(shell pkg-config --cflags openssl)
-  HOST_SSL_LIBS   := $(shell pkg-config --libs openssl)
-else ifneq ($(wildcard /opt/homebrew/opt/openssl@3/include/openssl/ssl.h),)
-  HOST_SSL_CFLAGS := -I/opt/homebrew/opt/openssl@3/include
-  HOST_SSL_LIBS   := -L/opt/homebrew/opt/openssl@3/lib -Wl,-rpath,/opt/homebrew/opt/openssl@3/lib -lssl -lcrypto
-else ifneq ($(wildcard /usr/local/opt/openssl@3/include/openssl/ssl.h),)
-  HOST_SSL_CFLAGS := -I/usr/local/opt/openssl@3/include
-  HOST_SSL_LIBS   := -L/usr/local/opt/openssl@3/lib -Wl,-rpath,/usr/local/opt/openssl@3/lib -lssl -lcrypto
+# This computer's OpenSSL 3: pkg-config's (Linux), else Homebrew's
+comma := ,
+ifeq ($(shell pkg-config --exists openssl 2>/dev/null && echo yes),yes)
+  SSL_CFLAGS := $(shell pkg-config --cflags openssl)
+  SSL_LIBS := $(shell pkg-config --libs openssl)
 else
-  HOST_SSL_CFLAGS :=
-  HOST_SSL_LIBS   := -lssl -lcrypto
+  SSL_DIR := $(firstword $(wildcard /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3))
+  SSL_CFLAGS := $(if $(SSL_DIR),-I$(SSL_DIR)/include)
+  SSL_LIBS := $(if $(SSL_DIR),-L$(SSL_DIR)/lib -Wl$(comma)-rpath$(comma)$(SSL_DIR)/lib) -lssl -lcrypto
 endif
 
-HOST_CFLAGS := $(COMMON_CFLAGS) $(HOST_SSL_CFLAGS) $(SAN_FLAGS)
-HOST_LIBS   := $(HOST_SSL_LIBS) -lz -lpthread -lm
+HOST_CFLAGS := $(CFLAGS_ALL) $(OPT) $(SSL_CFLAGS)
+HOST_LIBS = $(SSL_LIBS) -lz -lpthread -lm
 
-# webOS 32-bit ARM toolchain (lazy '=' so macOS/host builds never invoke WEBOS_CC)
+# (its paths are asked for only when it's used: there's no such compiler on a Mac)
 WEBOS_SDK ?= $(HOME)/toolchain/arm-webos-linux-gnueabi_sdk-buildroot
 WEBOS_CC := $(WEBOS_SDK)/bin/arm-webos-linux-gnueabi-gcc
 WEBOS_STRIP := $(WEBOS_SDK)/bin/arm-webos-linux-gnueabi-strip
 WEBOS_SYSROOT = $(shell $(WEBOS_CC) -print-sysroot)
-WEBOS_CFLAGS = $(COMMON_CFLAGS) -ffunction-sections -fdata-sections \
-               -I$(WEBOS_SYSROOT)/usr/include/luna-service2 \
-               -I$(WEBOS_SYSROOT)/usr/include/glib-2.0 \
+WEBOS_CFLAGS = $(CFLAGS_ALL) -O2 -ffunction-sections -fdata-sections \
+               -I$(WEBOS_SYSROOT)/usr/include/luna-service2 -I$(WEBOS_SYSROOT)/usr/include/glib-2.0 \
                -I$(WEBOS_SYSROOT)/usr/lib/glib-2.0/include
-WEBOS_LIBS = -L$(WEBOS_SYSROOT)/usr/lib -Wl,--gc-sections \
-             -lluna-service2 -lglib-2.0 -lz \
-             -Wl,-Bstatic -lssl -lcrypto -Wl,-Bdynamic \
-             -lpthread -ldl -lm -Wl,-rpath-link,$(WEBOS_SYSROOT)/usr/lib
+WEBOS_LIBS = -L$(WEBOS_SYSROOT)/usr/lib -Wl,--gc-sections -lluna-service2 -lglib-2.0 -lz \
+             -Wl,-Bstatic -lssl -lcrypto -Wl,-Bdynamic -lpthread -ldl -lm -Wl,-rpath-link,$(WEBOS_SYSROOT)/usr/lib
 
-FOUNDATION_SRC := src/util.c src/loop.c src/work.c src/callers.c src/lang.c
-HOST_LUNA_SRC  := src/luna_mock.c
-WEBOS_LUNA_SRC := src/luna_ls2.c
-CJSON_OBJ      := $(BUILD_DIR)/cJSON.o
+# Everything but main.c is in a library the tests link; the version is compiled in, so a new one rebuilds it all
+MODULES := $(filter-out main luna_ls2 luna_mock,$(basename $(notdir $(wildcard src/*.c)))) cJSON
+HOST_OBJ := $(MODULES:%=$(BUILD_DIR)/obj/%.o) $(BUILD_DIR)/obj/luna_mock.o
+WEBOS_OBJ := $(MODULES:%=build/webos/obj/%.o) build/webos/obj/luna_ls2.o build/webos/obj/main.o
+LIB := $(BUILD_DIR)/libservice.a
 
-# Per-test source lists (override or extend with EXTRA_SRC="src/foo.c ...")
-TEST_SRCS_util_test      := $(FOUNDATION_SRC)
-TEST_SRCS_loop_test      := $(FOUNDATION_SRC)
-TEST_SRCS_luna_mock_test := $(FOUNDATION_SRC) $(HOST_LUNA_SRC)
-TEST_SRCS_lang_test      := $(FOUNDATION_SRC)
-TEST_SRCS_http_test      := src/http_server.c src/http_client.c $(FOUNDATION_SRC)
+T ?= $(sort $(basename $(notdir $(wildcard test/*_test.c))))
+RUN := $(addprefix run-,$(T))
 
-FOUNDATION_TESTS := util_test loop_test luna_mock_test lang_test
+.PHONY: all test sanitize webos clean $(RUN)
+.SECONDARY:
 
-# Default source set for a test target if not explicitly listed above
-TEST_SRC_LIST = $(if $(TEST_SRCS_$(TEST)),$(TEST_SRCS_$(TEST)),$(FOUNDATION_SRC) $(HOST_LUNA_SRC)) $(EXTRA_SRC)
+all: $(BUILD_DIR)/homeplus-service
 
-.PHONY: all test sanitize run-test webos-foundation webos clean
+vpath %.c src ../native/third_party test
 
-all:
-	@if [ -f src/main.c ]; then \
-	  $(MAKE) $(BUILD_DIR)/homeplus-service; \
-	else \
-	  $(MAKE) test; \
-	fi
-
-$(CJSON_OBJ): ../native/third_party/cJSON.c ../native/third_party/cJSON.h
+$(BUILD_DIR)/obj/%.o: %.c ../native/appinfo.json Makefile
 	@mkdir -p $(@D)
-	$(CC) $(HOST_CFLAGS) -Wno-deprecated-declarations -c $< -o $@
+	$(CC) $(HOST_CFLAGS) -DHOMEPLUS_VERSION='"$(VERSION)"' -MMD -MP -c $< -o $@
 
-$(BUILD_DIR)/homeplus-service: $(wildcard src/*.c) $(wildcard src/*.h) $(CJSON_OBJ)
-	@mkdir -p $(@D)
-	$(CC) $(HOST_CFLAGS) -o $@ $(filter-out src/luna_ls2.c,$(wildcard src/*.c)) $(CJSON_OBJ) $(HOST_LIBS)
+$(LIB): $(HOST_OBJ)
+	@rm -f $@
+	@$(AR) rcs $@ $^
 
-run-test: $(CJSON_OBJ)
-	@if [ -z "$(TEST)" ]; then echo "Usage: make run-test TEST=<name>" >&2; exit 2; fi
-	@mkdir -p $(BUILD_DIR)
-	$(CC) $(HOST_CFLAGS) -o $(BUILD_DIR)/$(TEST) test/$(TEST).c $(TEST_SRC_LIST) $(CJSON_OBJ) $(HOST_LIBS)
-	$(RUN_ENV) $(BUILD_DIR)/$(TEST) $(TEST_ARGS)
+$(BUILD_DIR)/homeplus-service: $(BUILD_DIR)/obj/main.o $(LIB)
+	$(CC) $(OPT) -o $@ $^ $(HOST_LIBS)
 
-test:
-	@set -e; for t in $(FOUNDATION_TESTS); do \
-	  $(MAKE) run-test TEST=$$t BUILD_DIR=$(BUILD_DIR) SANITIZE=$(SANITIZE); \
-	done
+$(BUILD_DIR)/%_test: $(BUILD_DIR)/obj/%_test.o $(LIB)
+	$(CC) $(OPT) -o $@ $^ $(HOST_LIBS)
+
+# A test that hangs is stopped after two minutes (there's no `timeout` on a Mac). What a passing one prints stays in
+# its .log
+test: $(RUN)
+	@echo "$(words $(RUN)) of the service's tests passed"
+
+$(RUN): run-%: $(BUILD_DIR)/%
+	@$(RUN_ENV) perl -e 'alarm shift; exec @ARGV or die' 120 $< > $<.log 2>&1 \
+	  && echo "ok   $*" || { cat $<.log; echo "FAIL $*"; exit 1; }
 
 sanitize:
-	@$(MAKE) test BUILD_DIR=build/sanitize SANITIZE=1
-
-WEBOS_FOUNDATION_SRCS := $(FOUNDATION_SRC) $(WEBOS_LUNA_SRC) ../native/third_party/cJSON.c
-
-webos-foundation:
-	@mkdir -p build/webos/obj
-	@set -e; for src in $(WEBOS_FOUNDATION_SRCS); do \
-	  obj="build/webos/obj/$$(basename $$src .c).o"; \
-	  echo "  ARM-CC $$src"; \
-	  $(WEBOS_CC) $(WEBOS_CFLAGS) -c $$src -o $$obj; \
-	done
-	@echo "webos-foundation: ok"
+	@$(MAKE) test SANITIZE=1 BUILD_DIR=$(BUILD_DIR)-sanitize
 
 webos: build/webos/homeplus-service
 
-build/webos/homeplus-service: $(wildcard src/*.c) $(wildcard src/*.h) ../native/third_party/cJSON.c
+build/webos/obj/%.o: %.c ../native/appinfo.json Makefile
 	@mkdir -p $(@D)
-	$(WEBOS_CC) $(WEBOS_CFLAGS) -o $@ $(filter-out src/luna_mock.c,$(wildcard src/*.c)) ../native/third_party/cJSON.c $(WEBOS_LIBS)
+	$(WEBOS_CC) $(WEBOS_CFLAGS) -DHOMEPLUS_VERSION='"$(VERSION)"' -MMD -MP -c $< -o $@
+
+build/webos/homeplus-service: $(WEBOS_OBJ)
+	$(WEBOS_CC) -o $@ $^ $(WEBOS_LIBS)
 	$(WEBOS_STRIP) $@
 
 clean:
 	rm -rf build
+
+-include $(HOST_OBJ:.o=.d) $(BUILD_DIR)/obj/main.d $(T:%=$(BUILD_DIR)/obj/%.d) $(WEBOS_OBJ:.o=.d)
