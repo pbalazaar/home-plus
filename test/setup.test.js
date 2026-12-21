@@ -242,7 +242,7 @@ test('setup: FIFOs put at those names don\'t hold the service\'s start up', { sk
 
 test('setup: the service adds its start to the start-ups\' history, beside the boot script\'s log', async () => {
   const history = path.join(dir, 'webosbrew', 'homeplus-boots.log');
-  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'service', 'package.json'), 'utf8')).version;
+  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'native', 'appinfo.json'), 'utf8'));
   const said = fs.readFileSync(history, 'utf8'); /* (another test's service, on the same init.d, adds its start too) */
   assert.match(said, /^2026-11-28T14:04:30Z boot 3f2a9c1e up 51s: boot script started\n/, 'added to');
   const v = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); /* (as itself in a regular expression) */
@@ -271,7 +271,7 @@ test('setup: the service\'s log of its start before is kept beside this one\'s',
 test('setup: Remove Home+ takes away its boot script and log, its binds and its settings, and nothing else', async () => {
   const copy = () => { try { return fs.lstatSync(path.join(initd, '50-homeplus')).isFile(); } catch (e) { return false; } };
   await until(() => !copy(), 8000, 'the service to see to the boot script'); /* 2 s after it starts */
-  fs.writeFileSync(path.join(dir, 'config', 'wallpaper.jpg'), 'a picture'); /* (the wallpaper is kept there: wallpaper.js) */
+  fs.writeFileSync(path.join(dir, 'config', 'wallpaper.jpg'), 'a picture'); /* (the wallpaper is kept there: wallpaper.c) */
   const r = await svc.call('POST', '/api/uninstall');
   assert.equal(r.status, 200);
   assert.equal(r.json.bootScript, true);
