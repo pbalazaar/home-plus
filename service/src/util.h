@@ -109,6 +109,12 @@ int on_this_tv(const char *host);
 /* 1 if resolved IPv4/IPv6 sockaddr is loopback or 0.0.0.0/8 or ::, else 0. */
 int on_this_tv_sockaddr(const struct sockaddr *sa);
 
+/* ------------------------------------------------------------------ sockets */
+
+/* A TCP socket as the service uses them: it doesn't block, no program it starts gets it, and a small message goes at
+ * once (left to TCP, one sent right after another waits up to 40 ms for the first to be acknowledged) */
+int sock_setup(int fd);
+
 /* ------------------------------------------------------------------ filesystem */
 
 int mkdir_p(const char *path, mode_t mode);

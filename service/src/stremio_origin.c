@@ -5,11 +5,9 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <math.h>
 #include <netdb.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -670,17 +668,10 @@ static WsConn *ws_open(StremioOrigin *so, WsOpenCb on_open, void *open_ctx)
 
     int fd = socket(family, SOCK_STREAM, 0);
     if (fd < 0) return NULL;
-    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
-    int fl = fcntl(fd, F_GETFL, 0);
-    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) {
+    if (sock_setup(fd) != 0) {
         close(fd);
         return NULL;
     }
-    int one = 1;
-    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-#ifdef SO_NOSIGPIPE
-    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-#endif
 
     int rc = connect(fd, (struct sockaddr *)&ss, sslen);
     if (rc < 0 && errno != EINPROGRESS) {

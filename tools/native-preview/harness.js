@@ -817,6 +817,7 @@ function startMockLunaServer() {
   const srv = net.createServer((sock) => {
     activeSock = sock;
     sock.setEncoding('utf8');
+    sock.setNoDelay(true); /* (webOS's bus isn't TCP, which would hold back an answer that follows another) */
     let buf = '';
     sock.on('data', (chunk) => {
       buf += chunk;

@@ -6,7 +6,6 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -120,19 +119,6 @@ void http_client_global_cleanup(void)
 }
 
 /* ------------------------------------------------------------------ small helpers */
-
-static int set_client_sock_flags(int fd)
-{
-    int fl = fcntl(fd, F_GETFL, 0);
-    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) return -1;
-    int fdfl = fcntl(fd, F_GETFD, 0);
-    if (fdfl >= 0) fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC);
-#ifdef SO_NOSIGPIPE
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-#endif
-    return 0;
-}
 
 static int is_ip_literal(const char *host)
 {
@@ -320,7 +306,7 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
 
         int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) continue;
-        if (set_client_sock_flags(fd) != 0) {
+        if (sock_setup(fd) != 0) {
             close(fd);
             continue;
         }

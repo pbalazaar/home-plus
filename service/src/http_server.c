@@ -6,7 +6,6 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -114,19 +113,6 @@ struct HttpServer {
 };
 
 /* ------------------------------------------------------------------ helpers */
-
-static int set_socket_flags(int fd)
-{
-    int fl = fcntl(fd, F_GETFL, 0);
-    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) return -1;
-    int fdfl = fcntl(fd, F_GETFD, 0);
-    if (fdfl >= 0) fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC);
-#ifdef SO_NOSIGPIPE
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-#endif
-    return 0;
-}
 
 static const char *reason_phrase(int status)
 {
@@ -743,7 +729,7 @@ static void on_accept(Loop *loop, int listen_fd, int events, void *ctx)
             if (errno == EINTR) continue;
             break;
         }
-        if (srv->stopping || srv->nconns >= MAX_CONNS || set_socket_flags(fd) != 0) {
+        if (srv->stopping || srv->nconns >= MAX_CONNS || sock_setup(fd) != 0) {
             close(fd);
             continue;
         }
@@ -795,7 +781,7 @@ HttpServer *http_server_start_opts(Loop *loop, const char *bind_ip, int port,
 
     int on = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-    if (set_socket_flags(fd) != 0) {
+    if (sock_setup(fd) != 0) {
         close(fd);
         return NULL;
     }
