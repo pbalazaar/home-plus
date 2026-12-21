@@ -1,4 +1,5 @@
 /* Home+ native service: core utilities. See util.h. */
+#define _GNU_SOURCE /* pipe2() */
 #include "util.h"
 
 #include <arpa/inet.h>
@@ -814,8 +815,14 @@ char *read_file_all(const char *path, size_t max_bytes, size_t *out_len)
 {
     if (out_len) *out_len = 0;
     if (!path) return NULL;
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return NULL;
+    struct stat st = { 0 };
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) { /* (a pipe would never end, and the loop would wait for it) */
+        close(fd);
+        errno = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
+        return NULL;
+    }
     StrBuf sb;
     sb_init(&sb);
     char chunk[8192];
@@ -1135,16 +1142,11 @@ const char *exe_dir(void)
     if (n > 0) raw[n] = '\0';
 #endif
     char resolved[PATH_MAX] = ""; /* (what realpath() may write) */
-    if (raw[0] && realpath(raw, resolved)) {
-        char *slash = strrchr(resolved, '/');
-        if (slash) {
-            if (slash == resolved) slash[1] = '\0';
-            else *slash = '\0';
-        }
-        snprintf(cached_exe_dir, sizeof cached_exe_dir, "%s", resolved);
-    } else {
-        snprintf(cached_exe_dir, sizeof cached_exe_dir, ".");
-    }
+    /* (Linux writes " (deleted)" after the path of a program an update has replaced: its folder is right all the same) */
+    snprintf(cached_exe_dir, sizeof cached_exe_dir, "%s", realpath(raw, resolved) ? resolved : raw);
+    char *slash = strrchr(cached_exe_dir, '/');
+    if (slash) slash[slash == cached_exe_dir] = '\0';
+    else snprintf(cached_exe_dir, sizeof cached_exe_dir, ".");
     return cached_exe_dir;
 }
 
@@ -1212,6 +1214,26 @@ int config_write(const cJSON *cfg)
 
 /* ------------------------------------------------------------------ subprocess */
 
+void child_signals(void)
+{
+    for (int sig = 1; sig < 32; sig++) (void)signal(sig, SIG_DFL);
+    sigset_t none;
+    sigemptyset(&none);
+    (void)sigprocmask(SIG_SETMASK, &none, NULL);
+}
+
+/* No other program has its ends: from the start on Linux, as another thread may be starting one right now */
+static int own_pipe(int fd[2])
+{
+#ifdef __linux__
+    return pipe2(fd, O_CLOEXEC);
+#else
+    if (pipe(fd) < 0) return -1;
+    for (int i = 0; i < 2; i++) (void)fcntl(fd[i], F_SETFD, FD_CLOEXEC);
+    return 0;
+#endif
+}
+
 int run_exec_capture(const char *cmd, char *const argv[], int timeout_ms,
                      char **out_buf, int *exit_code)
 {
@@ -1220,9 +1242,7 @@ int run_exec_capture(const char *cmd, char *const argv[], int timeout_ms,
     if (!cmd || !argv) return -1;
 
     int pfd[2];
-    if (pipe(pfd) < 0) return -1;
-    (void)fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    if (own_pipe(pfd) < 0) return -1;
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -1231,6 +1251,7 @@ int run_exec_capture(const char *cmd, char *const argv[], int timeout_ms,
         return -1;
     }
     if (pid == 0) {
+        child_signals();
         close(pfd[0]);
         dup2(pfd[1], STDOUT_FILENO);
         dup2(pfd[1], STDERR_FILENO);
@@ -1276,11 +1297,17 @@ int run_exec_capture(const char *cmd, char *const argv[], int timeout_ms,
     }
     close(pfd[0]);
 
-    if (timed_out) {
-        kill(pid, SIGKILL);
-    }
     int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+    for (;;) {
+        if (timed_out) kill(pid, SIGKILL);
+        pid_t ended = waitpid(pid, &st, deadline > 0 && !timed_out ? WNOHANG : 0);
+        if (ended == pid) break;
+        if (ended < 0 && errno != EINTR) { /* (how it went can't be known) */
+            sb_free(&sb);
+            return -1;
+        }
+        if (ended == 0 && monotonic_ms() >= deadline) timed_out = 1; /* it has closed its output, and goes on */
+        else if (ended == 0) usleep(2000);
     }
     if (timed_out) {
         sb_free(&sb);

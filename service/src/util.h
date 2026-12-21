@@ -125,7 +125,8 @@ int sock_setup(int fd);
 int mkdir_p(const char *path, mode_t mode);
 /* Recursive removal using lstat (never follows symlinks); ENOENT is success. */
 int rm_rf(const char *path);
-/* Reads whole file up to max_bytes into malloc'd NUL-terminated buffer (NULL on error/too big). */
+/* Reads whole file up to max_bytes into malloc'd NUL-terminated buffer (NULL on error/too big, or if it's no plain
+ * file). */
 char *read_file_all(const char *path, size_t max_bytes, size_t *out_len);
 /* Atomic write: write <path>.<pid>.tmp, fchmod, fsync, close, rename. */
 int write_file_atomic(const char *path, const void *data, size_t len, mode_t mode);
@@ -175,9 +176,12 @@ int config_write(const cJSON *cfg);
 
 /* ------------------------------------------------------------------ subprocess */
 
+/* For a child about to become another program: every signal as it is for a new one. (What's ignored, as SIGPIPE is
+ * here, would stay ignored.) */
+void child_signals(void);
 /* Blocking fork/execvp without shell (call on worker thread). Captures stdout+stderr
- * into *out_buf (malloc'd, may be NULL if caller passes NULL). Returns 0 if spawned,
- * -1 on fork/pipe error or timeout (kills child on timeout). */
+ * into *out_buf (malloc'd, may be NULL if caller passes NULL). Returns 0 once it has ended,
+ * -1 if it couldn't be run or how it ended can't be known, or on timeout (kills child on timeout). */
 int run_exec_capture(const char *cmd, char *const argv[], int timeout_ms,
                      char **out_buf, int *exit_code);
 

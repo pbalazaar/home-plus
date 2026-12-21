@@ -587,6 +587,10 @@ static void dh_start_guard(DefaultHome *dh, const cJSON *s, StepCb done, void *d
         return;
     }
     GuardKind kind = guard_watching(dh, s);
+    int staged = guard_staged(dh);
+    /* (after an update the copy is still the last Home+'s, and so is a guard that runs: the next start-up's is this one) */
+    if (staged && dhg_copy_self_durable(dh->helper_bin) < 0)
+        log_msg("default Home recovery: the last Home+'s copy stays: %s", strerror(errno));
     if (kind == GUARD_OURS) {
         done(1, NULL, dctx);
         return;
@@ -594,7 +598,6 @@ static void dh_start_guard(DefaultHome *dh, const cJSON *s, StepCb done, void *d
     const char *failed = NULL;
     GuardStart *op = calloc(1, sizeof *op);
     cJSON *state = cJSON_Duplicate(s, 1);
-    int staged = guard_staged(dh);
     char ready[1120];
     snprintf(ready, sizeof ready, "%s.ready", dh->state_file);
     errno = ENOMEM;

@@ -1,6 +1,7 @@
 /* A crash of the service starts it again, up to a limit (service/src/crash.c). This program is its own stand-in: run
  * with a folder, it's a service that crashes at once. */
 #include "crash.h"
+#include "util.h"
 
 #include <assert.h>
 #include <signal.h>
@@ -31,6 +32,12 @@ static int service(char **argv)
     crash_init(argv, log);
     snprintf(line, sizeof line, "%d %d\n", crash_count(), (int)getpid());
     add(runs, line);
+    if (!strcmp(argv[2], "updated")) { /* an update has put another program in its place, before it crashed */
+        add(runs, exe_dir());
+        add(runs, "\n");
+        remove(argv[0]);
+        add(argv[0], "another program");
+    }
     if (!strcmp(argv[2], "settles") && crash_count() == 2) {
         crash_settled(); /* it ran on for a while: the next crash counts as the first */
         add(runs, "settled\n");
@@ -100,6 +107,19 @@ int main(int argc, char **argv)
     assert(!strcmp(runs, want));
 
     char file[512];
+#ifdef __linux__
+    /* An update in its place: the same program goes on, and knows its folder (the certificates are there) */
+    char copy[600];
+    path(file, sizeof file, dir, "program");
+    snprintf(copy, sizeof copy, "cp '%s' '%s'", argv[0], file);
+    assert(system(copy) == 0);
+    st = run(file, dir, "updated", &pid);
+    assert(WIFSIGNALED(st));
+    read_file(dir, "runs", runs, sizeof runs);
+    snprintf(want, sizeof want, "0 %d\n%s\n1 %d\n%s\n2 %d\n%s\n3 %d\n%s\n", pid, dir, pid, dir, pid, dir, pid, dir);
+    assert(!strcmp(runs, want));
+    remove(file);
+#endif
     path(file, sizeof file, dir, "runs");
     remove(file);
     path(file, sizeof file, dir, "log");

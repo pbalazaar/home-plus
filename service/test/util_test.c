@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -381,6 +382,9 @@ static void test_fs_tmp_log_config(void)
     CHECK(mkfifo(fifo, 0600) == 0, "mkfifo");
     CHECK(tmp_write(fifo, "ok", 2) == 0, "tmp_write replaces FIFO without blocking");
     CHECK(lstat(fifo, &st) == 0 && S_ISREG(st.st_mode), "fifo replaced by reg file");
+    CHECK(unlink(fifo) == 0 && mkfifo(fifo, 0600) == 0, "mkfifo again");
+    CHECK(!read_file_all(fifo, 0, NULL) && errno == EINVAL, "a pipe isn't read (nor waited for)");
+    CHECK(!read_file_all(dir, 0, NULL) && errno == EISDIR, "nor a folder");
 
     /* tmp_claim */
     char claimp[256];
@@ -437,6 +441,19 @@ static void test_fs_tmp_log_config(void)
     free(out);
     char *argv_slow[] = { "sh", "-c", "sleep 5", NULL };
     CHECK(run_exec_capture("sh", argv_slow, 120, &out, &rc) < 0 && errno == ETIMEDOUT, "exec timeout");
+    char *argv_quiet[] = { "sh", "-c", "exec >/dev/null 2>&1; exec sleep 5", NULL };
+    int64_t t0 = monotonic_ms();
+    CHECK(run_exec_capture("sh", argv_quiet, 120, &out, &rc) < 0 && errno == ETIMEDOUT && monotonic_ms() - t0 < 2000,
+          "exec timeout of one that has closed its output (%d ms)", (int)(monotonic_ms() - t0));
+    /* What's ignored here isn't in what's started */
+    signal(SIGPIPE, SIG_IGN);
+    char *argv_pipe[] = { "sh", "-c", "kill -PIPE $$; echo still here", NULL };
+    CHECK(run_exec_capture("sh", argv_pipe, 2000, &out, &rc) == 0 && rc == 128 + SIGPIPE && !*out, "a signal as new: %d %s", rc, out);
+    free(out);
+    /* With SIGCHLD ignored nobody can say how it ended: that's no success */
+    signal(SIGCHLD, SIG_IGN);
+    CHECK(run_exec_capture("sh", argv_ok, 2000, &out, &rc) < 0 && rc == -1 && !out, "not known how it ended: %d", rc);
+    signal(SIGCHLD, SIG_DFL);
 
     CHECK(rm_rf(dir) == 0, "cleanup temp dir");
 }

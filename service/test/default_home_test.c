@@ -2025,6 +2025,33 @@ static void test_guard_of_an_older_version(void)
 #endif
 }
 
+/* The guard is a copy of the program, and Home+ has been updated since it was made. One that runs goes on, and the next
+ * start-up has this version's; one that can't run is this version's at once. */
+static void test_guard_after_an_update(void)
+{
+    char boot[512], self[200];
+    for (int runs = 1; runs >= 0; runs--) {
+        Kept *k = kept_new(0);
+        write_text(k->boot, boot_script_of(k, "", "guard", boot, sizeof boot), 0700);
+        snprintf(self, sizeof self, "%s/this version's", k->dir);
+        CHECK(dhg_copy_self_durable(self) == 0, "this program");
+        size_t len = 0, now_len = 0;
+        char *bin = read_file_all(self, 0, &len);
+        CHECK(bin && write_file_atomic(k->helper, runs ? bin : "no program", runs ? len + 1 : 10, 0755) == 0, "another program's copy");
+        pid_t old = runs ? guard_start(k, "--watch") : 0;
+        if (runs) UNTIL(ready_pid(k) == old, LONG_MS);
+        Service *sv = service_new(k, 1);
+        CallResult r = service_recover(sv);
+        CHECK(r.done == 1 && r.ok && ready_pid(k) > 0 && (!runs || ready_pid(k) == old), "a guard that runs (%d): %s", runs, r.err);
+        char *now = read_file_all(k->helper, 0, &now_len);
+        CHECK(now && now_len == len && !memcmp(now, bin, len) && access(k->helper, X_OK) == 0, "and this version's for the next start-up (%d)", runs);
+        free(now);
+        free(bin);
+        service_free(sv);
+        kept_free(k);
+    }
+}
+
 /* These wait for 5 s without Home+, or 4 s for a guard that never comes: beside the rest, in a process of their own */
 static void test_slow_ones(void)
 {
@@ -2061,6 +2088,7 @@ int main(int argc, char **argv)
     test_paused_restore();
     test_guard_lets_go_of_sockets();
     test_guard_of_an_older_version();
+    test_guard_after_an_update();
 
     int status = 0;
     CHECK(waitpid(slow, &status, 0) == slow && WIFEXITED(status) && WEXITSTATUS(status) == 0, "the slow ones");

@@ -49,6 +49,7 @@ static int launcher_dir(char *out, size_t cap, const char *service_dir)
 
 int main(int argc, char **argv)
 {
+    signal(SIGCHLD, SIG_DFL); /* (whoever starts it may have it ignored: how a command ended couldn't be known then) */
     if (argc > 1 && !strcmp(argv[1], "--default-home-guard")) return default_home_guard_main(argc, argv);
 
     signal(SIGPIPE, SIG_IGN); /* (whoever hung up is found out by the write) */

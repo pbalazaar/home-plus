@@ -121,25 +121,34 @@ cJSON *dhg_load(const char *file, int *out_errno)
     return s;
 }
 
-int dhg_copy_self_durable(const char *dst_path)
+/* The program that's running */
+static char *read_self(size_t *len)
 {
-    if (!dst_path || !*dst_path) { errno = EINVAL; return -1; }
 #ifdef __APPLE__
     char self[1024] = "";
     uint32_t sz = (uint32_t)sizeof self;
-    if (_NSGetExecutablePath(self, &sz) != 0) { errno = ENAMETOOLONG; return -1; }
+    if (_NSGetExecutablePath(self, &sz) != 0) { errno = ENAMETOOLONG; return NULL; }
 #else
     /* The link itself, not where it says it leads: an update may have taken that file away since the start */
     static const char self[] = "/proc/self/exe";
 #endif
-    size_t len = 0;
-    char *bin = read_file_all(self, 0, &len);
-    if (!bin || len == 0) {
-        free(bin);
-        return -1;
+    return read_file_all(self, 0, len);
+}
+
+int dhg_copy_self_durable(const char *dst_path)
+{
+    if (!dst_path || !*dst_path) { errno = EINVAL; return -1; }
+    size_t len = 0, had_len = 0;
+    char *bin = read_self(&len), *had = NULL;
+    int rc = -1;
+    if (bin && len) {
+        had = access(dst_path, X_OK) == 0 ? read_file_all(dst_path, len, &had_len) : NULL;
+        rc = had && had_len == len && memcmp(had, bin, len) == 0 ? 0 : write_file_durable(dst_path, bin, len, 0755);
     }
-    int rc = write_file_durable(dst_path, bin, len, 0755);
+    int saved = errno;
+    free(had);
     free(bin);
+    errno = saved;
     return rc;
 }
 
@@ -225,10 +234,7 @@ pid_t dhg_spawn(const char *helper_bin, const char *mode, const char *state_file
     if (pid == 0) {
         /* Another thread may have held malloc's lock at the fork: only plain system calls here */
         (void)setsid();
-        for (int sig = 1; sig < 32; sig++) (void)signal(sig, SIG_DFL); /* (what's ignored stays ignored over an exec) */
-        sigset_t none;
-        sigemptyset(&none);
-        (void)sigprocmask(SIG_SETMASK, &none, NULL);
+        child_signals();
         int nothing = open("/dev/null", O_RDONLY);
         if (nothing >= 0) dup2(nothing, STDIN_FILENO);
         else close(STDIN_FILENO);

@@ -25,7 +25,8 @@ int dhg_same_transaction(const cJSON *a, const cJSON *b);
 cJSON *dhg_load(const char *file, int *out_errno);
 /* Writes a JSON file (0600) so that a power cut leaves the old one or the new one. 0 ok, else -1 and errno. */
 int dhg_atomic(const char *file, const cJSON *value);
-/* Copies the program that's running to dst_path (0755), as durably. 0 ok, else -1 and errno. */
+/* Copies the program that's running to dst_path (0755), as durably, unless that's what is there. 0 ok, else -1 and
+ * errno. */
 int dhg_copy_self_durable(const char *dst_path);
 /* Puts back in Home+'s config.json what state.previous says it had, and leaves the rest. 0 ok (also with no
  * config.json), else -1 and why in err. */
