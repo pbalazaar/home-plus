@@ -336,7 +336,7 @@ static void test_fs_tmp_log_config(void)
     CHECK(mkdtemp(dir) != NULL, "mkdtemp");
 
     /* mkdir_p + rm_rf with symlink-to-dir safety */
-    char victim[256], nested[256], linkp[256], vfile[256];
+    char victim[256], nested[256], linkp[256], vfile[sizeof victim + 16];
     snprintf(victim, sizeof victim, "%s/victim", dir);
     snprintf(vfile, sizeof vfile, "%s/keep.txt", victim);
     snprintf(nested, sizeof nested, "%s/a/b/c", dir);

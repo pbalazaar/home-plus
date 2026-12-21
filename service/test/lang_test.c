@@ -19,8 +19,12 @@ static int failures;
         }                                                   \
     } while (0)
 
-#define SAME(got, want, msg) \
-    CHECK((got) != NULL && strcmp((got), (want)) == 0, "%s: got '%s', want '%s'", (msg), (got) ? (got) : "(null)", (want))
+#define SAME(got, want, msg) same((got), (want), (msg), __LINE__)
+
+static void same(const char *got, const char *want, const char *msg, int line)
+{
+    CHECK(got != NULL && strcmp(got, want) == 0, "line %d: %s: got '%s', want '%s'", line, msg, got ? got : "(null)", want);
+}
 
 static void write_f(const char *dir, const char *name, const char *text)
 {

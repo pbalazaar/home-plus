@@ -243,7 +243,7 @@ static void ws_close(WsConn *c)
         if (cb) cb(NULL, wctx);
     }
 
-    if (drop_link_ref) ws_unref(c);
+    if (drop_link_ref) c->refcount--; /* (this function's own still holds it) */
     ws_unref(c);
 }
 

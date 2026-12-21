@@ -25,9 +25,12 @@ static int failures;
         }                                                   \
     } while (0)
 
-#define SAME(got, want, msg) \
-    CHECK((got) != NULL && strcmp((got), (want)) == 0, "%s: got '%s', want '%s'", \
-          (msg), (got) ? (got) : "(null)", (want))
+#define SAME(got, want, msg) same((got), (want), (msg), __LINE__)
+
+static void same(const char *got, const char *want, const char *msg, int line)
+{
+    CHECK(got != NULL && strcmp(got, want) == 0, "line %d: %s: got '%s', want '%s'", line, msg, got ? got : "(null)", want);
+}
 
 #define YT_APP_ID "youtube.leanback.v4"
 #define YT_CLIENT "123-abc.apps.googleusercontent.com"
@@ -79,9 +82,8 @@ static void format_iso_utc(int64_t ms, char out[32])
     if (rem < 0) { sec--; rem += 1000; }
     struct tm tm;
     gmtime_r(&sec, &tm);
-    snprintf(out, 32, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ",
-             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-             tm.tm_hour, tm.tm_min, tm.tm_sec, rem);
+    size_t n = strftime(out, 32, "%Y-%m-%dT%H:%M:%S", &tm);
+    snprintf(out + n, 32 - n, ".%03dZ", rem);
 }
 
 /* ------------------------------------------------------------------ Mock Google / YouTube World */

@@ -496,10 +496,9 @@ int main(void)
     CHECK(srv != NULL, "mock server started");
 
     int port = http_server_port(srv);
-    char base[128], api_url[128], img_url[128];
-    snprintf(base, sizeof base, "http://127.0.0.1:%d", port);
-    snprintf(api_url, sizeof api_url, "%s/3", base);
-    snprintf(img_url, sizeof img_url, "%s/img", base);
+    char api_url[128], img_url[128];
+    snprintf(api_url, sizeof api_url, "http://127.0.0.1:%d/3", port);
+    snprintf(img_url, sizeof img_url, "http://127.0.0.1:%d/img", port);
     setenv("HOMEPLUS_TMDB", api_url, 1);
     setenv("HOMEPLUS_TMDB_IMAGES", img_url, 1);
     unsetenv("HOMEPLUS_TMDB_DETAILS_MAX");

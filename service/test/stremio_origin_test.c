@@ -405,8 +405,8 @@ static void *rx_thread(void *arg)
         }
         if (pfds[0].revents & POLLIN) {
             char drain[32];
-            (void)read(rx->stop_pipe[0], drain, sizeof drain);
-            if (!rx->running) {
+            ssize_t told = read(rx->stop_pipe[0], drain, sizeof drain);
+            if (told < 0 || !rx->running) {
                 pthread_mutex_unlock(&rx->mu);
                 break;
             }
@@ -506,7 +506,7 @@ static void rx_close(MockRx *rx)
     pthread_mutex_lock(&rx->mu);
     int was_running = rx->running;
     rx->running = 0;
-    if (rx->stop_pipe[1] >= 0) (void)write(rx->stop_pipe[1], "x", 1);
+    if (rx->stop_pipe[1] >= 0 && write(rx->stop_pipe[1], "x", 1) != 1) printf("the receiver wasn't told to stop\n");
     pthread_mutex_unlock(&rx->mu);
 
     if (was_running) pthread_join(rx->th, NULL);
