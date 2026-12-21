@@ -1,6 +1,6 @@
-/* Home+ native service: ephemeral LAN HTTP page for API keys and Emby sign-in
- * (service/keys.js parity). Served on 0.0.0.0:<ephemeral> at /<128-bit hex> until
- * saved or TTL expires. */
+/* Home+ native service: the page on the local network that a phone opens from a QR code on the TV (service/keys.js):
+ * API keys, Emby's sign-in, or the wallpaper's picture. Served on 0.0.0.0:<ephemeral> at /<128-bit hex> until what it
+ * takes is saved, or its time runs out. */
 #ifndef HOMEPLUS_SVC_KEYS_H
 #define HOMEPLUS_SVC_KEYS_H
 
@@ -41,6 +41,9 @@ typedef struct {
     void (*emby_sign_in)(const char *url, const char *user, const char *password,
                          KeysStillOpenFn still_open, void *still_open_ctx,
                          KeysDoneCb done, void *done_ctx, void *ctx);
+    /* The wallpaper's picture, as wallpaper_save(): NULL once kept, else why not (the page frees it). NULL here: the
+     * page has no wallpaper mode. */
+    LangProblem *(*wallpaper_save)(const void *data, size_t len, void *ctx);
 
     void (*emit)(const char *event_name, void *ctx);
     void *ctx;
@@ -50,7 +53,7 @@ KeysPage *keys_new(const KeysOpts *opts);
 void keys_free(KeysPage *kp);
 
 /* Opens the LAN keys page (or keeps it open, resetting its TTL).
- * `wanted`: "emby" for Emby sign-in mode, NULL or anything else for API keys mode.
+ * `wanted`: "emby" for Emby sign-in, "wallpaper" for a picture, NULL or anything else for the API keys.
  * Returns 0 on success, -1 on failure (setting *out_err if non-NULL; caller frees). */
 int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err);
 

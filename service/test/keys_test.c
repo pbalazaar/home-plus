@@ -1,14 +1,18 @@
-/* Home+ native service: unit tests for keys.{c,h} (service/keys.js + test/keys-page.test.js +
- * test/lang-words.test.js keys-page parity). */
+/* Home+ native service: unit tests for keys.{c,h}: the keys page as test/keys-page.test.js, test/wallpaper.test.js and
+ * test/lang-words.test.js have it. */
 #include "keys.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -16,6 +20,7 @@
 #include "lang.h"
 #include "loop.h"
 #include "util.h"
+#include "wallpaper.h"
 #include "work.h"
 
 static int checks = 0;
@@ -118,7 +123,7 @@ typedef struct {
     char saved_emby_user[128];
     char saved_emby_pass[128];
 
-    char suggest_value[256];
+    char suggest_value[400];
     int suggest_defer;
     KeysStrCb pending_suggest_cb;
     void *pending_suggest_ctx;
@@ -670,6 +675,329 @@ static void test_slow_async_races(Loop *loop, WorkPool *pool)
     keys_free(kp);
 }
 
+/* ------------------------------------------------------------------ the wallpaper's page */
+
+static void post_on_loop(Loop *loop, WorkPool *pool, const char *url, const char *type, const void *data, size_t len,
+                         HttpClientResp *out)
+{
+    memset(out, 0, sizeof *out);
+    HttpClientReq req;
+    memset(&req, 0, sizeof req);
+    req.method = "POST";
+    req.url = url;
+    req.body = data ? data : "";
+    req.body_len = len;
+    req.content_type = type;
+    req.timeout_ms = 10000;
+    req.deadline_ms = 10000;
+
+    FetchWait fw;
+    memset(&fw, 0, sizeof fw);
+    if (!http_fetch_async(pool, loop, &req, on_fetch_done, &fw)) return;
+    pump_until(loop, &fw.done, 10000);
+    *out = fw.resp;
+}
+
+/* A JPEG as far as its header goes: w x h, baseline, three parts of 8 bits, and fill bytes of picture data. */
+static uint8_t *a_jpeg(int w, int h, size_t fill, size_t *len)
+{
+    static const uint8_t head[] = { 0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0 };
+    static const uint8_t scan[] = { 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00 };
+    uint8_t frame[19] = { 0xff, 0xc0, 0x00, 0x11, 8, (uint8_t)(h >> 8), (uint8_t)h, (uint8_t)(w >> 8), (uint8_t)w, 3 };
+    size_t n = sizeof head + sizeof frame + sizeof scan + fill + 2;
+    uint8_t *b = malloc(n);
+    if (!b) return NULL;
+    uint8_t *q = b;
+    memcpy(q, head, sizeof head);
+    q += sizeof head;
+    memcpy(q, frame, sizeof frame);
+    q += sizeof frame;
+    memcpy(q, scan, sizeof scan);
+    q += sizeof scan;
+    memset(q, 0x55, fill);
+    q += fill;
+    q[0] = 0xff;
+    q[1] = 0xd9;
+    *len = n;
+    return b;
+}
+
+static int w_changes;
+static void on_wall_changed(void *ctx)
+{
+    (void)ctx;
+    w_changes++;
+}
+
+static Wallpaper *the_wallpaper;
+static int w_saves;
+static LangProblem *save_wallpaper(const void *data, size_t len, void *ctx)
+{
+    (void)ctx;
+    w_saves++;
+    return wallpaper_save(the_wallpaper, data, len);
+}
+
+static void check_turned_down(const HttpClientResp *r, int status, const char *words, const char *what)
+{
+    char want[256];
+    snprintf(want, sizeof want, "{\"ok\":false,\"error\":\"%s\"}", words);
+    CHECK(r->status == status && r->body && strcmp(r->body, want) == 0, what);
+}
+
+/* The picture's first bytes, then the TV asks for the keys' page, then the rest: what the phone is told (0: nothing). */
+static int picture_across_a_change(Loop *loop, KeysPage *kp, const uint8_t *pic, size_t len)
+{
+    int port = parse_port_from_url(keys_url(kp));
+    const char *path = strrchr(keys_url(kp), '/');
+    char head[256];
+    int hn = snprintf(head, sizeof head,
+                      "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: image/jpeg\r\nContent-Length: %zu\r\n"
+                      "Connection: close\r\n\r\n", path, len);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) return 0;
+    size_t half = len / 2;
+    if (write(fd, head, (size_t)hn) != hn || write(fd, pic, half) != (ssize_t)half) {
+        close(fd);
+        return 0;
+    }
+    pump_ms(loop, 100);
+    LangProblem *err = NULL;
+    CHECK(keys_open(kp, NULL, &err) == 0, "the TV asks for the keys' page");
+    if (write(fd, pic + half, len - half) != (ssize_t)(len - half)) {
+        close(fd);
+        return 0;
+    }
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    char got[256];
+    size_t used = 0;
+    int64_t end = monotonic_ms() + 3000;
+    while (used < sizeof got - 1 && monotonic_ms() < end) {
+        loop_step(loop, 10);
+        ssize_t n = read(fd, got + used, sizeof got - 1 - used);
+        if (n > 0) used += (size_t)n;
+        else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) break;
+    }
+    close(fd);
+    got[used] = '\0';
+    return used > 12 && strncmp(got, "HTTP/1.1 ", 9) == 0 ? atoi(got + 9) : 0;
+}
+
+static void test_wallpaper_page(Loop *loop, WorkPool *pool)
+{
+    char dir[] = "/tmp/homeplus-keys-wall-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp for the wallpaper");
+    WallpaperOpts wo = { .dir = dir, .changed = on_wall_changed };
+    the_wallpaper = wallpaper_new(&wo);
+    CHECK(the_wallpaper != NULL, "wallpaper_new");
+    w_changes = w_saves = 0;
+
+    MockState m;
+    memset(&m, 0, sizeof m);
+    KeysOpts o = make_opts(loop, &m);
+    o.wallpaper_save = save_wallpaper;
+    KeysPage *kp = keys_new(&o);
+    LangProblem *err = NULL;
+    CHECK(keys_open(kp, "wallpaper", &err) == 0 && err == NULL, "open for a wallpaper");
+
+    HttpClientResp r;
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    CHECK(r.status == 200 && r.body, "GET the wallpaper's page");
+    const char *has[] = {
+        "<title>Home+ Wallpaper</title>", "<h2>Wallpaper</h2>", "<input id=\"file\" type=\"file\" accept=\"image/*\">",
+        "<canvas id=\"cut\" hidden></canvas>", "<button id=\"send\" type=\"button\" disabled>Send to TV</button>",
+        "<noscript><p class=\"err\">This page needs JavaScript", "input[type=file]{", "button:disabled{opacity:.4}[hidden]{display:none}",
+        "x.setRequestHeader('Content-Type', 'image/jpeg');",
+        "var say = {\"unread\":\"This page can\xE2\x80\x99t open that picture. Try another one.\",\"small\":", ", cut = function cut(w, h) {",
+    };
+    for (size_t i = 0; r.body && i < sizeof has / sizeof has[0]; i++) CHECK(strstr(r.body, has[i]) != NULL, has[i]);
+    CHECK(r.body && strstr(r.body, wallpaper_cut_js()) != NULL, "the service's own cut(), as it is");
+    CHECK(r.body && !strstr(r.body, "name=\"tmdbKey\""), "no keys on it");
+    const char *end = r.body ? strstr(r.body, "</script>") : NULL;
+    CHECK(end && strncmp(end, "</script></body></html>", 23) == 0, "the script ends once, at its end");
+    http_client_resp_free(&r);
+
+    /* What isn't the script's picture is turned down, and the page stays for another try */
+    size_t glen = 0, big_len = 0, huge_len = 0;
+    uint8_t *good = a_jpeg(1280, 720, 64, &glen);
+    uint8_t *big = a_jpeg(4032, 3024, 64, &big_len);
+    uint8_t *huge = a_jpeg(1920, 1080, WALLPAPER_MAX_BYTES, &huge_len);
+    static const char png[] = "\x89PNG\r\n\x1a\n and so on";
+    CHECK(good && big && huge, "pictures made");
+
+    post_on_loop(loop, pool, keys_url(kp), "image/png", good, glen, &r);
+    check_turned_down(&r, 415, "That isn\xE2\x80\x99t a JPEG picture", "a PNG's type: 415");
+    CHECK(http_resp_header(&r, "Content-Type") && strcmp(http_resp_header(&r, "Content-Type"), "application/json") == 0 &&
+          http_resp_header(&r, "Cache-Control") && strcmp(http_resp_header(&r, "Cache-Control"), "no-store") == 0 &&
+          http_resp_header(&r, "Referrer-Policy") && strcmp(http_resp_header(&r, "Referrer-Policy"), "no-referrer") == 0,
+          "an answer the script reads, not kept or passed on");
+    http_client_resp_free(&r);
+    post_on_loop(loop, pool, keys_url(kp), "application/x-www-form-urlencoded", good, glen, &r);
+    check_turned_down(&r, 415, "That isn\xE2\x80\x99t a JPEG picture", "a form: 415");
+    http_client_resp_free(&r);
+    post_on_loop(loop, pool, keys_url(kp), "image/jpegx", good, glen, &r);
+    CHECK(r.status == 415, "another type that starts the same: 415");
+    http_client_resp_free(&r);
+    post_on_loop(loop, pool, keys_url(kp), "image/jpeg", png, sizeof png - 1, &r);
+    check_turned_down(&r, 400, "That isn\xE2\x80\x99t a JPEG picture", "PNG bytes: 400");
+    http_client_resp_free(&r);
+    post_on_loop(loop, pool, keys_url(kp), "image/jpeg", big, big_len, &r);
+    check_turned_down(&r, 400, "The picture is too large", "larger than the screen: 400");
+    http_client_resp_free(&r);
+    post_on_loop(loop, pool, keys_url(kp), "image/jpeg", NULL, 0, &r);
+    check_turned_down(&r, 400, "No picture arrived", "nothing: 400");
+    http_client_resp_free(&r);
+    int asked = w_saves;
+    post_on_loop(loop, pool, keys_url(kp), "image/jpeg", huge, huge_len, &r);
+    check_turned_down(&r, 413, "The picture is too large", "more than the limit: 413");
+    CHECK(w_saves == asked, "one too large is never looked at");
+    http_client_resp_free(&r);
+    CHECK(!wallpaper_is_set(the_wallpaper) && keys_is_open(kp) && w_changes == 0, "nothing kept, the page stays");
+
+    /* The picture, with a type as a browser may write it */
+    post_on_loop(loop, pool, keys_url(kp), "IMAGE/JPEG ; charset=binary", good, glen, &r);
+    CHECK(r.status == 200 && r.body && strcmp(r.body, "{\"ok\":true}") == 0, "kept");
+    http_client_resp_free(&r);
+    CHECK(wallpaper_is_set(the_wallpaper) && w_changes == 1, "it's on the TV");
+    CHECK(m.emit_count == 0, "the wallpaper tells the launcher itself");
+    pump_ms(loop, 650);
+    CHECK(!keys_is_open(kp), "once used, the page closes");
+    wallpaper_remove(the_wallpaper);
+
+    /* The page's limit follows what it's open for, on a server that's already open */
+    CHECK(keys_open(kp, NULL, &err) == 0, "open for the keys");
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "and then, same link, for a picture");
+    size_t mid_len = 0;
+    uint8_t *mid = a_jpeg(1920, 1080, 100000, &mid_len);
+    post_on_loop(loop, pool, keys_url(kp), "image/jpeg", mid, mid_len, &r);
+    CHECK(r.status == 200 && wallpaper_is_set(the_wallpaper), "a picture larger than a form is taken");
+    http_client_resp_free(&r);
+    wallpaper_remove(the_wallpaper);
+
+    CHECK(keys_open(kp, NULL, &err) == 0, "for the keys again");
+    StrBuf form;
+    sb_init(&form);
+    sb_puts(&form, "tmdbKey=");
+    for (int i = 0; i < 9000; i++) sb_putc(&form, 'a');
+    post_on_loop(loop, pool, keys_url(kp), "application/x-www-form-urlencoded", form.data, form.len, &r);
+    CHECK(r.status == 200 && r.body && strstr(r.body, "Nothing to save: fill in a field first."), "a form too large counts as empty");
+    CHECK(!m.tmdb_set, "and nothing of it is kept");
+    http_client_resp_free(&r);
+    sb_free(&form);
+
+    /* A picture still on its way when the TV opens the page for something else isn't kept */
+    keys_close(kp);
+    w_saves = 0;
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "open for a picture again");
+    size_t slow_len = 0;
+    uint8_t *slow = a_jpeg(1920, 1080, 4000, &slow_len);
+    CHECK(picture_across_a_change(loop, kp, slow, slow_len) == 404, "the old page's picture: 404");
+    CHECK(w_saves == 0 && !wallpaper_is_set(the_wallpaper), "not kept");
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    CHECK(r.status == 200 && r.body && strstr(r.body, "name=\"tmdbKey\""), "the page is the keys' now");
+    http_client_resp_free(&r);
+    /* and one sent to a page the TV has closed reaches no one */
+    char old_url[256];
+    snprintf(old_url, sizeof old_url, "%s", keys_url(kp));
+    keys_close(kp);
+    post_on_loop(loop, pool, old_url, "image/jpeg", good, glen, &r);
+    CHECK(r.err != HTTP_OK && !wallpaper_is_set(the_wallpaper), "closed: nothing gets through");
+    http_client_resp_free(&r);
+    keys_free(kp);
+
+    /* Without the wallpaper there's no page for one */
+    o.wallpaper_save = NULL;
+    kp = keys_new(&o);
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "asked for all the same");
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    CHECK(r.status == 200 && r.body && strstr(r.body, "name=\"tmdbKey\""), "it's the keys'");
+    http_client_resp_free(&r);
+    keys_free(kp);
+
+    free(good);
+    free(big);
+    free(huge);
+    free(mid);
+    free(slow);
+    wallpaper_free(the_wallpaper);
+    the_wallpaper = NULL;
+    rm_rf(dir);
+}
+
+/* The page's words, a translation's: escaped where they're HTML, and unable to end the script they're written into. */
+static void test_wallpaper_words(Loop *loop, WorkPool *pool)
+{
+    char dir[] = "/tmp/homeplus-keys-words-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp for locale");
+    char path[256];
+    snprintf(path, sizeof path, "%s/zz.json", dir);
+    const char *json =
+        "{\"name\":\"Markup\",\"strings\":{"
+        "\"Wallpaper\":\"<b>W</b>\","
+        "\"Sending\\u2026\":\"a</script>b\\u2028c\\u2029d\","
+        "\"That isn\\u2019t a JPEG picture\":\"Pas un \\\"JPEG\\\"\""
+        "}}";
+    CHECK(write_file_atomic(path, json, strlen(json), 0600) == 0, "wrote zz.json");
+    CHECK(lang_use("zz", dir) == 1, "lang_use('zz') succeeded");
+
+    MockState m;
+    memset(&m, 0, sizeof m);
+    KeysOpts o = make_opts(loop, &m);
+    o.wallpaper_save = save_wallpaper;
+    KeysPage *kp = keys_new(&o);
+    LangProblem *err = NULL;
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "open for a picture");
+    HttpClientResp r;
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    CHECK(r.status == 200 && r.body && strstr(r.body, "<h2>&lt;b&gt;W&lt;/b&gt;</h2>"), "escaped in the page");
+    CHECK(r.body && strstr(r.body, "\"sending\":\"a\\u003c/script>b\\u2028c\\u2029d\""), "made safe in the script");
+    http_client_resp_free(&r);
+    post_on_loop(loop, pool, keys_url(kp), "text/plain", "x", 1, &r);
+    check_turned_down(&r, 415, "Pas un \\\"JPEG\\\"", "the answer in the TV's language, as JSON");
+    http_client_resp_free(&r);
+    keys_free(kp);
+    lang_clear();
+    rm_rf(dir);
+}
+
+/* The form is read as the browser's own URLSearchParams reads one. */
+static void test_form_as_browsers_write_it(Loop *loop, WorkPool *pool)
+{
+    MockState m;
+    memset(&m, 0, sizeof m);
+    KeysOpts o = make_opts(loop, &m);
+    KeysPage *kp = keys_new(&o);
+    LangProblem *err = NULL;
+    CHECK(keys_open(kp, NULL, &err) == 0, "open");
+    HttpClientResp r;
+    fetch_sync_on_loop(loop, pool, keys_url(kp),
+                       "?tmdbKey=a%zz%4&tmdbKey=second&traktClientId=%C2%A0%09an+id%E3%80%80%EF%BB%BF", &r);
+    CHECK(r.status == 200, "saved");
+    CHECK(strcmp(m.saved_tmdb, "a%zz%4") == 0, "a % that starts no two hex digits stays, and the first field counts");
+    CHECK(strcmp(m.saved_trakt_id, "an id") == 0, "trimmed of every kind of space");
+    http_client_resp_free(&r);
+    keys_free(kp);
+
+    /* An address found on the network is shown whole */
+    char longer[sizeof m.suggest_value];
+    memset(longer, 'a', sizeof longer - 1);
+    longer[sizeof longer - 1] = '\0';
+    memcpy(longer, "http://", 7);
+    memset(&m, 0, sizeof m);
+    memcpy(m.suggest_value, longer, sizeof longer);
+    kp = keys_new(&o);
+    CHECK(keys_open(kp, "emby", &err) == 0, "open Emby's");
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    CHECK(r.status == 200 && r.body && strstr(r.body, longer), "the whole address");
+    http_client_resp_free(&r);
+    keys_free(kp);
+}
+
 static void test_translations_and_xss_and_ttl(Loop *loop, WorkPool *pool)
 {
     char dir[] = "/tmp/homeplus-keys-lang-XXXXXX";
@@ -747,6 +1075,9 @@ int main(void)
     test_lifecycle_and_validation(loop, pool);
     test_emby_and_async_suggest(loop, pool);
     test_slow_async_races(loop, pool);
+    test_wallpaper_page(loop, pool);
+    test_wallpaper_words(loop, pool);
+    test_form_as_browsers_write_it(loop, pool);
     test_translations_and_xss_and_ttl(loop, pool);
 
     work_pool_free(pool);

@@ -1,5 +1,5 @@
-/* Home+ native service: Settings over other apps (service/settings.js parity).
- * The pages, rows, choices and wording mirror native/src/settings.c. */
+/* Home+ native service: Settings over other apps (service/settings.js).
+ * The pages, rows, choices and wording are native/src/settings.c's. */
 #include "settings.h"
 
 #include <ctype.h>
@@ -324,10 +324,16 @@ static int find_details_index(const char *val)
     return 2; /* full */
 }
 
+static int tmdb_configured(const cJSON *accounts)
+{
+    return json_bool(accounts ? cJSON_GetObjectItemCaseSensitive(accounts, "tmdb") : NULL, "configured", 0);
+}
+
 static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
                           unsigned int installed, const cJSON *tv)
 {
     const cJSON *p = cfg ? cJSON_GetObjectItemCaseSensitive(cfg, "prefs") : NULL;
+    cJSON *a = st->opts.accounts ? st->opts.accounts(st->opts.ctx) : cJSON_CreateObject();
     cJSON *pages = cJSON_CreateArray();
 
     /* 1. Remote & Startup */
@@ -413,6 +419,18 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
         cJSON_AddItemToArray(rows, make_row_step("topShelfDetails", tr("Top Shelf Details"),
                                                  tr(DETAILS[det_idx].label),
                                                  tr("Off: open hint. Compact: genre and rating. Full: synopsis."), NULL));
+
+        /* Its picture comes from a phone, by a QR code on Home+'s own screen. With one, and a TMDB key, apps that
+         * have no artwork show it or what's trending. */
+        int wall = st->opts.wallpaper && st->opts.wallpaper(st->opts.ctx);
+        cJSON_AddItemToArray(rows, make_row_home("wallpaper", tr("Wallpaper"), wall ? tr("On") : tr("Off"),
+                                                 tr("Your own picture, behind your apps."), "display", NULL, 0));
+        if (wall && tmdb_configured(a)) {
+            int trending = strcmp(json_str(p, "appsWithoutArtwork", ""), "trending") == 0;
+            cJSON_AddItemToArray(rows, make_row_step("appsWithoutArtwork", tr("Apps Without Artwork"),
+                                                     trending ? tr("Trending Now") : tr("Wallpaper"),
+                                                     tr("Your wallpaper, or what’s trending now from TMDB."), NULL));
+        }
 
         cJSON_AddItemToArray(pages, make_page("display", tr("Display & OLED"),
                                               tr("Looking after the screen while Home+ is on it."),
@@ -551,12 +569,10 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
     /* 7. Accounts */
     {
         cJSON *rows = cJSON_CreateArray();
-        cJSON *a = st->opts.accounts ? st->opts.accounts(st->opts.ctx) : cJSON_CreateObject();
         const cJSON *stremio = a ? cJSON_GetObjectItemCaseSensitive(a, "stremio") : NULL;
         const cJSON *so = a ? cJSON_GetObjectItemCaseSensitive(a, "stremioOrigin") : NULL;
         const cJSON *trakt = a ? cJSON_GetObjectItemCaseSensitive(a, "trakt") : NULL;
         const cJSON *yt = a ? cJSON_GetObjectItemCaseSensitive(a, "youtube") : NULL;
-        const cJSON *tmdb = a ? cJSON_GetObjectItemCaseSensitive(a, "tmdb") : NULL;
 
         if (json_bool(stremio, "connected", 0) || (installed & INST_STREMIO)) {
             cJSON_AddItemToArray(rows, make_row_home("stremio", "Stremio",
@@ -600,10 +616,9 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
                                                      "accounts", NULL, 0));
         }
         cJSON_AddItemToArray(rows, make_row_home("tmdb", "TMDB",
-                                                 json_bool(tmdb, "configured", 0) ? tr("Set Up") : tr("Not Set Up"),
+                                                 tmdb_configured(a) ? tr("Set Up") : tr("Not Set Up"),
                                                  tr("What’s popular on your streaming apps."),
                                                  "accounts", NULL, 0));
-        cJSON_Delete(a);
 
         cJSON_AddItemToArray(pages, make_page("accounts", tr("Accounts"),
                                               tr("Continue Watching, and what’s popular on your apps."),
@@ -619,10 +634,10 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
         cJSON_ArrayForEach(t, tv) {
             const char *tid = json_str(t, "id", "");
             const char *tlabel = json_str(t, "label", "");
-            char rid[192];
-            snprintf(rid, sizeof rid, "tv-%s", tid);
+            char *rid = lang_fmt_dup("tv-%s", tid);
             cJSON *r = cJSON_CreateObject();
-            cJSON_AddStringToObject(r, "id", rid);
+            cJSON_AddStringToObject(r, "id", rid ? rid : "");
+            free(rid);
             cJSON_AddStringToObject(r, "kind", "app");
             cJSON_AddStringToObject(r, "label", tlabel);
             cJSON_AddStringToObject(r, "value", "");
@@ -679,6 +694,7 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
         sb_free(&body);
     }
 
+    cJSON_Delete(a);
     return pages;
 }
 
@@ -697,8 +713,7 @@ typedef struct {
     int pending;
     int need_apps;
     char req_lang[16];
-    char err[256];
-    int has_err;
+    char *err; /* the first thing that failed, if any */
 
     cJSON *home;
     cJSON *apps;
@@ -708,6 +723,7 @@ typedef struct {
 static void fetch_job_free(FetchJob *j)
 {
     if (!j) return;
+    free(j->err);
     free(j->row_id);
     cJSON_Delete(j->home);
     cJSON_Delete(j->apps);
@@ -716,7 +732,15 @@ static void fetch_job_free(FetchJob *j)
     free(j);
 }
 
-static void on_act_async_done(const char *err, void *ctx)
+/* The row couldn't be changed: told to whoever asked, and freed here. */
+static void act_failed(SettingsDoneCb cb, void *ctx, const char *why)
+{
+    LangProblem *err = problem_raw(why);
+    if (cb) cb(err, ctx);
+    problem_free(err);
+}
+
+static void on_act_async_done(const LangProblem *err, void *ctx)
 {
     FetchJob *j = ctx;
     SettingsDoneCb cb = j->done_cb;
@@ -728,13 +752,14 @@ static void on_act_async_done(const char *err, void *ctx)
 
 static void apply_pref_and_done(FetchJob *j, cJSON *patch)
 {
-    if (j->st->opts.set_prefs) j->st->opts.set_prefs(patch, j->st->opts.ctx);
+    LangProblem *err = j->st->opts.set_prefs ? j->st->opts.set_prefs(patch, j->st->opts.ctx) : NULL;
     cJSON_Delete(patch);
-    log_msg("settings: %s", j->row_id);
+    if (!err) log_msg("settings: %s", j->row_id);
     SettingsDoneCb cb = j->done_cb;
     void *cb_ctx = j->cb_ctx;
     fetch_job_free(j);
-    if (cb) cb(NULL, cb_ctx);
+    if (cb) cb(err, cb_ctx);
+    problem_free(err);
 }
 
 static void run_act_on_snapshot(FetchJob *j)
@@ -845,6 +870,19 @@ static void run_act_on_snapshot(FetchJob *j)
         apply_pref_and_done(j, patch);
         return;
     }
+    if (strcmp(id, "appsWithoutArtwork") == 0 && st->opts.wallpaper && st->opts.wallpaper(st->opts.ctx)) {
+        cJSON *a = st->opts.accounts ? st->opts.accounts(st->opts.ctx) : NULL;
+        int tmdb = tmdb_configured(a);
+        cJSON_Delete(a);
+        if (tmdb) {
+            int trending = strcmp(json_str(p, "appsWithoutArtwork", ""), "trending") == 0;
+            cJSON *patch = cJSON_CreateObject();
+            cJSON_AddStringToObject(patch, "appsWithoutArtwork", trending ? "wallpaper" : "trending");
+            cJSON_Delete(cfg);
+            apply_pref_and_done(j, patch);
+            return;
+        }
+    }
 
     /* App Tiles */
     for (int i = 0; i < NLOOKS; i++) {
@@ -941,31 +979,34 @@ static void run_act_on_snapshot(FetchJob *j)
     }
 
     cJSON_Delete(cfg);
-    char err[256];
-    snprintf(err, sizeof err, "not a setting: %s", id);
+    char *why = lang_fmt_dup("not a setting: %s", id); /* (no one's to translate) */
     SettingsDoneCb cb = j->done_cb;
     void *cb_ctx = j->cb_ctx;
     fetch_job_free(j);
-    if (cb) cb(err, cb_ctx);
+    act_failed(cb, cb_ctx, why ? why : "not a setting");
+    free(why);
 }
 
 static void fetch_finish(FetchJob *j)
 {
     if (--j->pending > 0) return;
     Settings *st = j->st;
-    if (!st->alive || j->has_err) {
-        const char *err = j->has_err ? j->err : "settings closed";
+    if (!st->alive || j->err) {
+        char *why = j->err; /* (the job's to free, but for this) */
+        j->err = NULL;
+        const char *err = why ? why : "settings closed";
         if (j->is_act) {
             SettingsDoneCb cb = j->done_cb;
             void *cb_ctx = j->cb_ctx;
             fetch_job_free(j);
-            if (cb) cb(err, cb_ctx);
+            act_failed(cb, cb_ctx, err);
         } else {
             SettingsJsonCb cb = j->json_cb;
             void *cb_ctx = j->cb_ctx;
             fetch_job_free(j);
             if (cb) cb(NULL, err, cb_ctx);
         }
+        free(why);
         return;
     }
 
@@ -1001,11 +1042,16 @@ static void fetch_finish(FetchJob *j)
     else cJSON_Delete(res);
 }
 
+static void keep_error(FetchJob *j, const char *err)
+{
+    if (!j->err) j->err = strdup(err);
+}
+
 static void on_home_done(cJSON *res, const char *err, void *ctx)
 {
     FetchJob *j = ctx;
     if (err) {
-        if (!j->has_err) { j->has_err = 1; snprintf(j->err, sizeof j->err, "%s", err); }
+        keep_error(j, err);
         cJSON_Delete(res);
     } else {
         j->home = res;
@@ -1017,7 +1063,7 @@ static void on_apps_done(cJSON *res, const char *err, void *ctx)
 {
     FetchJob *j = ctx;
     if (err) {
-        if (!j->has_err) { j->has_err = 1; snprintf(j->err, sizeof j->err, "%s", err); }
+        keep_error(j, err);
         cJSON_Delete(res);
     } else {
         j->apps = res;
@@ -1029,7 +1075,7 @@ static void on_tv_done(cJSON *res, const char *err, void *ctx)
 {
     FetchJob *j = ctx;
     if (err) {
-        if (!j->has_err) { j->has_err = 1; snprintf(j->err, sizeof j->err, "%s", err); }
+        keep_error(j, err);
         cJSON_Delete(res);
     } else {
         j->tv = res;
@@ -1091,7 +1137,7 @@ void settings_free(Settings *st)
 
 int settings_parse_dir(const cJSON *dir_val)
 {
-    if (cJSON_IsNumber(dir_val) && (int)dir_val->valuedouble == -1) return SETTINGS_DIR_PREV;
+    if (cJSON_IsNumber(dir_val) && dir_val->valuedouble == -1) return SETTINGS_DIR_PREV;
     if (cJSON_IsString(dir_val) && dir_val->valuestring && strcmp(dir_val->valuestring, "next") == 0) {
         return SETTINGS_DIR_WRAP;
     }
@@ -1120,12 +1166,12 @@ void settings_state(Settings *st, SettingsJsonCb cb, void *ctx)
 void settings_act(Settings *st, const char *row_id, int dir, SettingsDoneCb cb, void *ctx)
 {
     if (!st || !st->alive) {
-        if (cb) cb("settings closed", ctx);
+        act_failed(cb, ctx, "settings closed");
         return;
     }
     FetchJob *j = calloc(1, sizeof *j);
     if (!j) {
-        if (cb) cb("out of memory", ctx);
+        act_failed(cb, ctx, "out of memory");
         return;
     }
     st_ref(st);

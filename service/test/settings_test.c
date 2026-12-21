@@ -1,5 +1,5 @@
-/* Unit tests for service/src/settings.c — all 20 cases from test/settings.test.js
- * + 1 case from test/settings-updates.test.js + lang_tag() cache invalidation check. */
+/* Unit tests for service/src/settings.c: the cases of test/settings.test.js and test/settings-updates.test.js, and that
+ * a change of language asks for the apps again. */
 #include "lang.h"
 #include "settings.h"
 #include "util.h"
@@ -47,6 +47,11 @@ typedef struct {
     int updates_auto;
     int elevated;
     int apps_calls;
+    int wallpaper; /* -1: the service has no wallpaper to ask about */
+    /* What fails, and how */
+    const char *home_fails; /* the TV's answer about Home */
+    int set_home_fails, set_prefs_fails, updates_fail;
+    const LangProblem *gave; /* the one set_home or updates_act passed on */
 } MockEnv;
 
 static void env_init(MockEnv *e)
@@ -86,9 +91,10 @@ static cJSON *mock_read_cfg(void *ctx)
     return cJSON_Duplicate(e->cfg, 1);
 }
 
-static void mock_set_prefs(const cJSON *patch, void *ctx)
+static LangProblem *mock_set_prefs(const cJSON *patch, void *ctx)
 {
     MockEnv *e = ctx;
+    if (e->set_prefs_fails) return problem_raw("No writable config directory");
     cJSON *prefs = cJSON_GetObjectItemCaseSensitive(e->cfg, "prefs");
     if (!cJSON_IsObject(prefs)) {
         cJSON_DeleteItemFromObjectCaseSensitive(e->cfg, "prefs");
@@ -101,19 +107,31 @@ static void mock_set_prefs(const cJSON *patch, void *ctx)
         cJSON_DeleteItemFromObjectCaseSensitive(prefs, it->string);
         cJSON_AddItemToObject(prefs, it->string, cJSON_Duplicate(it, 1));
     }
+    return NULL;
 }
 
 static void mock_home(void *ctx, SettingsJsonCb cb, void *cb_ctx)
 {
     MockEnv *e = ctx;
-    cb(cJSON_Duplicate(e->home_obj, 1), NULL, cb_ctx);
+    if (e->home_fails) cb(NULL, e->home_fails, cb_ctx);
+    else cb(cJSON_Duplicate(e->home_obj, 1), NULL, cb_ctx);
+}
+
+/* A change that fails, the way the service's own do: with a value in the words. */
+static void fail_with(MockEnv *e, const char *english, SettingsDoneCb cb, void *cb_ctx)
+{
+    LangProblem *p = problem(english, "no answer");
+    e->gave = p;
+    cb(p, cb_ctx);
+    problem_free(p);
 }
 
 static void mock_set_home(const cJSON *body, void *ctx, SettingsDoneCb cb, void *cb_ctx)
 {
     MockEnv *e = ctx;
     cJSON_AddItemToArray(e->home_asked, cJSON_Duplicate(body, 1));
-    cb(NULL, cb_ctx);
+    if (e->set_home_fails) fail_with(e, "Home Chooser didn't open: %s", cb, cb_ctx);
+    else cb(NULL, cb_ctx);
 }
 
 static void mock_apps(void *ctx, SettingsJsonCb cb, void *cb_ctx)
@@ -133,6 +151,12 @@ static cJSON *mock_accounts(void *ctx)
 {
     MockEnv *e = ctx;
     return cJSON_Duplicate(e->accounts_obj, 1);
+}
+
+static int mock_wallpaper(void *ctx)
+{
+    MockEnv *e = ctx;
+    return e->wallpaper;
 }
 
 static int mock_elevated(void *ctx)
@@ -159,6 +183,10 @@ static void mock_updates_act(const cJSON *body, void *ctx, SettingsDoneCb cb, vo
 {
     MockEnv *e = ctx;
     cJSON_AddItemToArray(e->updates_asked, cJSON_Duplicate(body, 1));
+    if (e->updates_fail) {
+        fail_with(e, "No release list: %s", cb, cb_ctx);
+        return;
+    }
     e->updates_auto = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "enabled"));
     cb(NULL, cb_ctx);
 }
@@ -178,6 +206,7 @@ static Settings *make_settings(MockEnv *e, const char *version)
         .apps = mock_apps,
         .tv_apps = mock_tv_apps,
         .updates_act = e->has_updates ? mock_updates_act : NULL,
+        .wallpaper = e->wallpaper < 0 ? NULL : mock_wallpaper,
         .version = version ? version : "1.2.3"
     };
     return settings_new(&opts);
@@ -186,7 +215,9 @@ static Settings *make_settings(MockEnv *e, const char *version)
 typedef struct {
     int done;
     cJSON *res;
-    char err[256];
+    char err[512];   /* in English, as the log has it */
+    char shown[512]; /* as the screen has it */
+    const LangProblem *got;
     int has_err;
 } SyncSt;
 
@@ -198,11 +229,17 @@ static void on_st(cJSON *res, const char *err, void *ctx)
     if (err) { s->has_err = 1; snprintf(s->err, sizeof s->err, "%s", err); }
 }
 
-static void on_done(const char *err, void *ctx)
+static void on_done(const LangProblem *err, void *ctx)
 {
     SyncSt *s = ctx;
     s->done = 1;
-    if (err) { s->has_err = 1; snprintf(s->err, sizeof s->err, "%s", err); }
+    if (!err) return;
+    s->has_err = 1;
+    s->got = err;
+    snprintf(s->err, sizeof s->err, "%s", problem_message(err));
+    char *shown = lang_shown(err);
+    snprintf(s->shown, sizeof s->shown, "%s", shown ? shown : "");
+    free(shown);
 }
 
 static cJSON *get_state(Settings *st)
@@ -919,13 +956,167 @@ static void test_21_updates_rows_in_about(void)
     env_free(&e);
 }
 
+/* The ids of the Display page's rows, joined: what's on it, in order. */
+static void display_ids(MockEnv *e, char *out, size_t size)
+{
+    Settings *st = make_settings(e, NULL);
+    cJSON *res = get_state(st);
+    const cJSON *r = NULL;
+    out[0] = '\0';
+    cJSON_ArrayForEach(r, cJSON_GetObjectItemCaseSensitive(
+                              find_id(cJSON_GetObjectItemCaseSensitive(res, "pages"), "display"), "rows")) {
+        size_t n = strlen(out);
+        snprintf(out + n, size - n, "%s%s", n ? "," : "", str_of(r, "id"));
+    }
+    cJSON_Delete(res);
+    settings_free(st);
+}
+
+#define USUAL "dimAfter,offAfter,pixelShift,calmColours,topShelf,topShelfDetails,wallpaper"
+
+static void test_22_wallpaper_and_apps_without_artwork(void)
+{
+    MockEnv e; env_init(&e);
+    char ids[256];
+    display_ids(&e, ids, sizeof ids);
+    CHECK_STR(ids, USUAL, "t22 none");
+    e.wallpaper = 1;
+    display_ids(&e, ids, sizeof ids);
+    CHECK_STR(ids, USUAL, "t22 no TMDB key: nothing would be trending");
+    e.wallpaper = 0;
+    patch_obj(e.accounts_obj, "{\"tmdb\":{\"configured\":true}}");
+    display_ids(&e, ids, sizeof ids);
+    CHECK_STR(ids, USUAL, "t22 no picture: nothing to choose between");
+    patch_obj(e.cfg, "{\"prefs\":{\"appsWithoutArtwork\":\"trending\"}}");
+    display_ids(&e, ids, sizeof ids);
+    CHECK_STR(ids, USUAL, "t22 nor once it's removed");
+
+    Settings *st = make_settings(&e, NULL);
+    cJSON *res = get_state(st);
+    const cJSON *wall = find_row(res, "display", "wallpaper");
+    CHECK_STR(str_of(wall, "kind"), "home", "t22 kind");
+    CHECK_STR(str_of(wall, "value"), "Off", "t22 Off");
+    CHECK_STR(str_of(wall, "page"), "display", "t22 its QR code needs Home+'s own screen");
+    cJSON_Delete(res);
+    CHECK(do_act(st, "appsWithoutArtwork", 1).has_err, "t22 a row that isn't there can't be changed");
+    settings_free(st);
+    env_free(&e);
+
+    env_init(&e);
+    e.wallpaper = 1;
+    patch_obj(e.accounts_obj, "{\"tmdb\":{\"configured\":true}}");
+    display_ids(&e, ids, sizeof ids);
+    CHECK_STR(ids, USUAL ",appsWithoutArtwork", "t22 both");
+    st = make_settings(&e, NULL);
+    res = get_state(st);
+    CHECK_STR(str_of(find_row(res, "display", "wallpaper"), "value"), "On", "t22 On");
+    CHECK_STR(str_of(find_row(res, "display", "appsWithoutArtwork"), "value"), "Wallpaper", "t22 the picture, until Settings says otherwise");
+    cJSON_Delete(res);
+
+    SyncSt ok = do_act(st, "appsWithoutArtwork", 1);
+    CHECK(!ok.has_err, "t22 step");
+    CHECK_STR(str_of(cJSON_GetObjectItemCaseSensitive(e.cfg, "prefs"), "appsWithoutArtwork"), "trending", "t22 trending");
+    res = get_state(st);
+    CHECK_STR(str_of(find_row(res, "display", "appsWithoutArtwork"), "value"), "Trending Now", "t22 Trending Now");
+    cJSON_Delete(res);
+    do_act(st, "appsWithoutArtwork", SETTINGS_DIR_PREV);
+    CHECK_STR(str_of(cJSON_GetObjectItemCaseSensitive(e.cfg, "prefs"), "appsWithoutArtwork"), "wallpaper",
+              "t22 two choices: either way is the other one");
+
+    SyncSt bad = do_act(st, "wallpaper", 1);
+    CHECK(bad.has_err && strstr(bad.err, "not a setting: wallpaper"), "t22 the picture isn't changed from over another app");
+    settings_free(st);
+    env_free(&e);
+
+    /* A service without the wallpaper has none. */
+    env_init(&e);
+    e.wallpaper = -1;
+    patch_obj(e.accounts_obj, "{\"tmdb\":{\"configured\":true}}");
+    display_ids(&e, ids, sizeof ids);
+    CHECK_STR(ids, USUAL, "t22 no callback");
+    env_free(&e);
+}
+
+static char log_path[256];
+
+/* What's been logged since the log was so long. */
+static char *logged_since(long *size)
+{
+    size_t n = 0;
+    char *all = read_file_all(log_path, 1 << 20, &n);
+    char *rest = strdup(all && (long)n > *size ? all + *size : "");
+    *size = (long)n;
+    free(all);
+    return rest;
+}
+
+static void test_23_why_a_change_failed(void)
+{
+    MockEnv e; env_init(&e);
+    e.has_updates = 1;
+    Settings *st = make_settings(&e, NULL);
+
+    char dir[] = "/tmp/homeplus-st-why-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "t23 mkdtemp");
+    char path[256];
+    snprintf(path, sizeof path, "%s/zz.json", dir);
+    const char *json = "{\"name\":\"Z\",\"strings\":{\"Home Chooser didn't open: %s\":\"Kein Chooser: %s\"}}";
+    write_file_atomic(path, json, strlen(json), 0600);
+    CHECK(lang_use("zz", dir) == 1, "t23 lang_use zz");
+
+    long size = 0;
+    free(logged_since(&size));
+    e.set_home_fails = 1;
+    SyncSt why = do_act(st, "startupHome", 1);
+    CHECK(why.has_err && why.got == e.gave, "t23 handed on as it was given");
+    CHECK_STR(why.err, "Home Chooser didn't open: no answer", "t23 the log's English");
+    CHECK_STR(why.shown, "Kein Chooser: no answer", "t23 the screen's language");
+    lang_clear();
+
+    e.set_home_fails = 0;
+    e.updates_fail = 1;
+    why = do_act(st, "automaticUpdates", 1);
+    CHECK(why.has_err && why.got == e.gave, "t23 updates");
+    CHECK_STR(why.err, "No release list: no answer", "t23 updates' why");
+
+    e.set_prefs_fails = 1;
+    why = do_act(st, "dimAfter", 1);
+    CHECK(why.has_err, "t23 not saved");
+    CHECK_STR(why.err, "No writable config directory", "t23 why not saved");
+    CHECK(cJSON_GetObjectItemCaseSensitive(e.cfg, "prefs") == NULL, "t23 nothing saved");
+    char *log = logged_since(&size);
+    CHECK(!strstr(log, "settings:"), "t23 a change that failed isn't logged as made");
+    free(log);
+    e.set_prefs_fails = 0;
+    do_act(st, "dimAfter", 1);
+    log = logged_since(&size);
+    CHECK(strstr(log, "settings: dimAfter") != NULL, "t23 one that's made is");
+    free(log);
+
+    /* What the TV couldn't say about Home, whole, however long */
+    char longer[400];
+    memset(longer, 'x', sizeof longer - 1);
+    longer[sizeof longer - 1] = '\0';
+    e.home_fails = longer;
+    why = do_act(st, "dimAfter", 1);
+    CHECK(why.has_err, "t23 act without Home");
+    CHECK_STR(why.err, longer, "t23 act's why");
+    SyncSt s = { 0 };
+    settings_state(st, on_st, &s);
+    CHECK(s.done && s.has_err && !s.res, "t23 state without Home");
+    CHECK_STR(s.err, longer, "t23 state's why");
+
+    settings_free(st);
+    env_free(&e);
+    rm_rf(dir);
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-settings-test-XXXXXX";
     if (mkdtemp(logdir)) {
-        char lp[256];
-        snprintf(lp, sizeof lp, "%s/test.log", logdir);
-        log_init(lp);
+        snprintf(log_path, sizeof log_path, "%s/test.log", logdir);
+        log_init(log_path);
     }
     lang_clear();
 
@@ -950,12 +1141,14 @@ int main(void)
     test_19_about_page();
     test_20_only_offered_can_be_changed();
     test_21_updates_rows_in_about();
+    test_22_wallpaper_and_apps_without_artwork();
+    test_23_why_a_change_failed();
 
     rm_rf(logdir);
     if (failures) {
         printf("settings_test: %d failure(s)\n", failures);
         return 1;
     }
-    printf("settings_test: ok (21 cases)\n");
+    printf("settings_test: ok (23 cases)\n");
     return 0;
 }
