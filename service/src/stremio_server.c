@@ -100,8 +100,9 @@ static void stop_server_procs(StremioServer *s, const char *why)
         if (rc == 0) {
             log_msg("stremio: stopped its server, pid %ld (%s)", (long)pid, why ? why : "");
         } else {
-            log_msg("stremio: couldn't stop its server, pid %ld: %s",
-                    (long)pid, errno ? strerror(errno) : "failed");
+            const char *why_not = errno == ESRCH ? "kill ESRCH" : errno == EPERM ? "kill EPERM"
+                                  : errno ? strerror(errno) : "failed";
+            log_msg("stremio: couldn't stop its server, pid %ld: %s", (long)pid, why_not);
         }
     }
     closedir(d);

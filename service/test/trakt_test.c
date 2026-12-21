@@ -48,7 +48,17 @@ typedef struct {
     int playback_status;           /* 0 -> 200 */
     int playback_cut;              /* 1 -> cut connection halfway */
     const char *playback_json;
+
+    /* A request to hold_path is kept unanswered until release() */
+    const char *hold_path;
+    HttpReq *held;
 } MockTrakt;
+
+static void held_gone(HttpReq *req, void *ctx)
+{
+    MockTrakt *m = ctx;
+    if (m->held == req) m->held = NULL;
+}
 
 static void mock_trakt_handler(HttpReq *req, void *ctx)
 {
@@ -68,6 +78,12 @@ static void mock_trakt_handler(HttpReq *req, void *ctx)
         snprintf(h->auth, sizeof h->auth, "%s", auth ? auth : "");
         snprintf(h->api_key, sizeof h->api_key, "%s", key ? key : "");
         snprintf(h->api_ver, sizeof h->api_ver, "%s", ver ? ver : "");
+    }
+
+    if (m->hold_path && !m->held && strcmp(path, m->hold_path) == 0) {
+        m->held = req;
+        http_req_hold(req, held_gone, m);
+        return;
     }
 
     if (strcmp(path, "/oauth/device/code") == 0) {
@@ -532,6 +548,135 @@ static void test_05_errors_and_terminal_poll(Loop *loop, WorkPool *work, MockTra
     trakt_free(t);
 }
 
+/* Until a request waits at m->hold_path */
+static int reached(Loop *loop, MockTrakt *m)
+{
+    int64_t end = monotonic_ms() + 5000;
+    while (!m->held && monotonic_ms() < end) loop_step(loop, 10);
+    return m->held != NULL;
+}
+
+/* What the held request would have been answered */
+static void release(MockTrakt *m)
+{
+    HttpReq *req = m->held;
+    m->held = NULL;
+    m->hold_path = NULL;
+    if (req) mock_trakt_handler(req, m);
+}
+
+static void run_for(Loop *loop, int ms)
+{
+    int64_t end = monotonic_ms() + ms;
+    while (monotonic_ms() < end) loop_step(loop, 10);
+}
+
+/* Signed in, its token good for a day */
+static void write_signed_in(void)
+{
+    cJSON *cfg = cJSON_CreateObject();
+    cJSON_AddStringToObject(cfg, "traktClientId", "id");
+    cJSON_AddStringToObject(cfg, "traktAccess", "tok");
+    cJSON_AddStringToObject(cfg, "traktRefresh", "ref");
+    cJSON_AddNumberToObject(cfg, "traktExpires", (double)(clock_now_ms() + 86400000LL));
+    config_write(cfg);
+    cJSON_Delete(cfg);
+}
+
+static int cfg_has(const char *key)
+{
+    cJSON *cfg = config_read();
+    int has = cJSON_GetObjectItemCaseSensitive(cfg, key) != NULL;
+    cJSON_Delete(cfg);
+    return has;
+}
+
+/* 6. signed out while Trakt is asked whether the code was approved, it stays signed out */
+static void test_06_signed_out_while_approval_asked(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+
+    Trakt *t = trakt_new(loop, work);
+    cJSON_Delete(trakt_setup(t, "id", ""));
+    m->hold_path = "/oauth/device/token";
+    StatusRes sr = {0};
+    trakt_start_device(t, on_status_cb, &sr);
+    spin_until(loop, &sr.done, 3000);
+    cJSON_Delete(sr.status);
+    CHECK(reached(loop, m), "asked whether it was approved");
+
+    cJSON *out = trakt_disconnect(t);
+    CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(out, "pending")), "the code is gone");
+    cJSON_Delete(out);
+    release(m);
+    run_for(loop, 100);
+    CHECK(!trakt_is_connected(t), "stays signed out");
+    CHECK(!cfg_has("traktAccess"), "nothing of it was kept");
+    int hits = m->nhits;
+    run_for(loop, 100);
+    CHECK(m->nhits == hits, "and the code isn't asked about again");
+    trakt_free(t);
+}
+
+/* 7. signed out while its sign-in is renewed, the new one isn't kept */
+static void test_07_signed_out_while_renewed(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    write_signed_in();
+    cJSON *cfg = config_read(); /* (due for a new token) */
+    cJSON_ReplaceItemInObjectCaseSensitive(cfg, "traktExpires", cJSON_CreateNumber(0));
+    config_write(cfg);
+    cJSON_Delete(cfg);
+
+    Trakt *t = trakt_new(loop, work);
+    m->hold_path = "/oauth/token";
+    PlayRes pr = {0};
+    trakt_playback(t, on_playback_cb, &pr);
+    CHECK(reached(loop, m), "renewing");
+    cJSON_Delete(trakt_disconnect(t));
+    release(m);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && !pr.error[0] && cJSON_GetArraySize(pr.items) == 0, "[]");
+    cJSON_Delete(pr.items);
+    CHECK(!trakt_is_connected(t), "stays signed out");
+    CHECK(!cfg_has("traktAccess") && !cfg_has("traktRefresh"), "the new tokens aren't kept");
+    trakt_free(t);
+}
+
+/* 8. a list that arrives after signing out isn't kept, nor shown */
+static void test_08_list_after_sign_out(Loop *loop, WorkPool *work, MockTrakt *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    write_signed_in();
+    m->playback_json =
+        "[{\"type\":\"movie\",\"progress\":40,\"paused_at\":\"2026-10-20T10:00:00Z\","
+        "\"movie\":{\"title\":\"Film\",\"runtime\":100,\"ids\":{\"imdb\":\"tt0000001\",\"trakt\":1}}}]";
+
+    Trakt *t = trakt_new(loop, work);
+    m->hold_path = "/sync/playback";
+    PlayRes pr = {0};
+    trakt_playback(t, on_playback_cb, &pr);
+    CHECK(reached(loop, m), "Trakt is still answering");
+    cJSON_Delete(trakt_disconnect(t));
+    release(m);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && !pr.error[0] && cJSON_GetArraySize(pr.items) == 0, "nothing shown");
+    cJSON_Delete(pr.items);
+
+    PlayRes again = {0};
+    trakt_playback(t, on_playback_cb, &again);
+    spin_until(loop, &again.done, 3000);
+    CHECK(again.done && cJSON_GetArraySize(again.items) == 0, "signed out: nothing of that account's");
+    cJSON_Delete(again.items);
+    trakt_free(t);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/homeplus-trakt-cfg-XXXXXX";
@@ -557,6 +702,9 @@ int main(void)
     test_03_to_item_and_metahub();
     test_04_cache_stale_401_and_cut(loop, work, &mock);
     test_05_errors_and_terminal_poll(loop, work, &mock);
+    test_06_signed_out_while_approval_asked(loop, work, &mock);
+    test_07_signed_out_while_renewed(loop, work, &mock);
+    test_08_list_after_sign_out(loop, work, &mock);
 
     http_server_stop(srv);
     work_pool_free(work);

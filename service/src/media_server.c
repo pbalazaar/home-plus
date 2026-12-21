@@ -863,9 +863,18 @@ WorkId media_server_request_json(MediaServer *ms, const char *method, const char
 
 typedef struct {
     MediaServer *ms;
+    MediaAccount acct; /* the sign-in the request was made with */
     MediaCallCb cb;
     void *user_ctx;
 } CallWrap;
+
+/* Is a, an account read before something was awaited, still the one signed in? (not after a sign-out, or
+ * another sign-in) */
+static int still_current(MediaServer *ms, const MediaAccount *a)
+{
+    MediaAccount now;
+    return media_server_account(ms, &now) && strcmp(now.token, a->token) == 0 && strcmp(now.url, a->url) == 0;
+}
 
 static void on_call_done(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
@@ -873,8 +882,10 @@ static void on_call_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     MediaServer *ms = cw->ms;
     int signed_out = 0;
     if (!ms->destroyed && resp->err == HTTP_OK && resp->status == 401) {
-        media_server_log(ms, "%s: token rejected; sign in again", ms->id);
-        media_server_forget(ms);
+        if (still_current(ms, &cw->acct)) { /* (the token of a sign-in that's over: the one there is now stays) */
+            media_server_log(ms, "%s: token rejected; sign in again", ms->id);
+            media_server_forget(ms);
+        }
         signed_out = 1;
     }
     if (cw->cb) {
@@ -894,7 +905,7 @@ WorkId media_server_call(MediaServer *ms, const char *method,
     int un = snprintf(url, sizeof url, "%s%s%s", acct->url, ms->api, path);
     if (un < 0 || (size_t)un >= sizeof url) return 0;
 
-    char auth_val[1024];
+    char auth_val[MEDIA_TOKEN_MAX + 512];
     if (media_server_auth_header(ms, acct->token, auth_val, sizeof auth_val) != 0) return 0;
 
     HttpClientHeader hdrs[2] = {
@@ -906,6 +917,7 @@ WorkId media_server_call(MediaServer *ms, const char *method,
     if (!cw) return 0;
     cw->ms = ms;
     ms_ref(ms);
+    cw->acct = *acct;
     cw->cb = cb;
     cw->user_ctx = ctx;
 
@@ -948,9 +960,6 @@ static void on_sign_out_http(Loop *loop, HttpJsonResp *resp, void *ctx)
 static void on_sign_out_immediate(Loop *loop, void *ctx)
 {
     SignOutCtx *sc = ctx;
-    if (!sc->ms->destroyed) {
-        media_server_forget(sc->ms);
-    }
     if (sc->cb) sc->cb(loop, sc->user_ctx);
     ms_unref(sc->ms);
     free(sc);
@@ -969,7 +978,7 @@ int media_server_sign_out(MediaServer *ms, MediaSignOutCb cb, void *ctx)
     MediaAccount a;
     if (media_server_account(ms, &a) && a.token[0]) {
         char url[2048];
-        char auth_val[1024];
+        char auth_val[MEDIA_TOKEN_MAX + 512];
         int un = snprintf(url, sizeof url, "%s%s/Sessions/Logout", a.url, ms->api);
         if (un > 0 && (size_t)un < sizeof url &&
             media_server_auth_header(ms, a.token, auth_val, sizeof auth_val) == 0) {
@@ -983,6 +992,9 @@ int media_server_sign_out(MediaServer *ms, MediaSignOutCb cb, void *ctx)
             }
         }
     }
+    /* With nothing to tell the server, it's forgotten at once: a code's answer that's already waiting
+     * can't sign in after this. */
+    media_server_forget(ms);
     if (loop_post(ms->loop, on_sign_out_immediate, sc) < 0) {
         ms_unref(ms);
         free(sc);
@@ -1220,6 +1232,16 @@ static void on_nextup_resp(Loop *loop, const HttpJsonResp *resp, int signed_out,
         cJSON_DeleteItemFromArray(list, cJSON_GetArraySize(list) - 1);
     }
 
+    /* Signed out (or in as another) while the server answered: that list isn't kept, nor shown. */
+    if (!still_current(ms, &fc->acct)) {
+        cJSON_Delete(list);
+        cJSON *none = cJSON_CreateArray();
+        if (fc->cb) fc->cb(loop, none, NULL, fc->user_ctx);
+        else cJSON_Delete(none);
+        items_ctx_free(fc);
+        return;
+    }
+
     if (ms->cache_items) cJSON_Delete(ms->cache_items);
     ms->cache_items = list;
     ms->cache_at = clock_now_ms();
@@ -1258,7 +1280,7 @@ static void on_resume_resp(Loop *loop, const HttpJsonResp *resp, int signed_out,
         fetch_resume_step(fc);
         return;
     }
-    if (resp->status != 200 || !resp->json) {
+    if (resp->status != 200 || !resp->json || cJSON_IsNull(resp->json)) {
         char msg[128];
         snprintf(msg, sizeof msg, "%s resume failed (%d)", ms->name, resp->status);
         items_fail_or_keep(loop, fc, msg);

@@ -1,9 +1,10 @@
 /* Home+ native service: Stremio API, TV link-code auth, item normalization,
- * and Stremio + Trakt Continue Watching merge (service/service.js parity). */
+ * and Stremio + Trakt Continue Watching merge. */
 #include "stremio.h"
 
 #include <ctype.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,7 @@
 
 #include "http_client.h"
 #include "lang.h"
+#include "media_server.h"
 #include "util.h"
 
 #define DEFAULT_STREMIO_API  "https://api.strem.io"
@@ -48,8 +50,9 @@ struct StremioJob {
     StremioItemsCb items_cb;
     void *user_ctx;
 
-    char email[256];
-    char url[1024];
+    char *email;    /* signing in with a password */
+    char *auth_key; /* the account a list was asked for */
+    char url[1024]; /* the API's, for what's said about a failure */
 
     struct StremioJob *next;
 };
@@ -58,7 +61,6 @@ struct MergeOp {
     Stremio *st;
     int aborted;
     int pending;
-    int stremio_pending;
     cJSON *stremio_items;
     cJSON *trakt_items;
     StremioItemsCb cb;
@@ -69,7 +71,7 @@ struct MergeOp {
 struct KnownOp {
     Stremio *st;
     int aborted;
-    char id[256];
+    char *id;
     StremioKnownCb cb;
     void *user_ctx;
     struct KnownOp *next;
@@ -81,11 +83,10 @@ struct Stremio {
     int link_poll_ms;
 
     int has_pending;
-    char pending_code[64];
-    char pending_link[512];
-    char pending_qr[512];
+    cJSON *pending_code; /* as Stremio sent it */
+    cJSON *pending_qr;   /* NULL when it sent none */
     int64_t pending_expires_at;
-    const char *link_error_key; /* English tn() key, translated via tr() in status */
+    char *link_error; /* what's said about the last try, in the language it was said in */
     LoopTimerId poll_timer;
     uint64_t poll_gen;
 
@@ -169,6 +170,13 @@ static void job_unlink(Stremio *st, StremioJob *j)
     }
 }
 
+static void job_free(StremioJob *j)
+{
+    free(j->email);
+    free(j->auth_key);
+    free(j);
+}
+
 static void cancel_poll_jobs(Stremio *st)
 {
     if (st->poll_timer) {
@@ -190,19 +198,32 @@ static void cancel_poll_jobs(Stremio *st)
     }
 }
 
-/* Extracts Stremio JSON-RPC error message or returns 0 on success (with *out_result set). */
+/* What the API answered: 0 with its "result" (NULL if it gave none), else -1 with what went wrong. */
 static int extract_stremio_result(const HttpJsonResp *resp, const char *url,
                                   const cJSON **out_result, char *err_buf, size_t err_cap)
 {
     *out_result = NULL;
-    if (resp->err != HTTP_OK) {
+    switch (resp->err) {
+    case HTTP_OK:
+        break;
+    case HTTP_ERR_TIMEOUT:
+        snprintf(err_buf, err_cap, "Request timed out");
+        return -1;
+    case HTTP_ERR_TRUNCATED:
+        snprintf(err_buf, err_cap, "Connection closed before the reply was complete: %s", url);
+        return -1;
+    case HTTP_ERR_TOO_LARGE:
+        snprintf(err_buf, err_cap, "Response too large from %s", url);
+        return -1;
+    default:
         snprintf(err_buf, err_cap, "%s", resp->error[0] ? resp->error : "Request failed");
         return -1;
     }
-    if (!resp->json || !cJSON_IsObject(resp->json)) {
-        snprintf(err_buf, err_cap, "Bad response from %s", url ? url : "");
+    if (!resp->json || cJSON_IsNull(resp->json)) {
+        snprintf(err_buf, err_cap, "Bad response from %s", url);
         return -1;
     }
+    if (!cJSON_IsObject(resp->json)) return 0; /* a list or a bare value says neither */
     const cJSON *err = cJSON_GetObjectItemCaseSensitive(resp->json, "error");
     if (json_truthy(err)) {
         const char *msg = cJSON_IsObject(err)
@@ -273,11 +294,26 @@ void stremio_parse_video_id(const char *video_id, int *season_out, int *episode_
     if (episode_out) *episode_out = n2;
 }
 
-/* Rewrites https://images.metahub.space/(background|poster)/(small|medium)/... -> <META>/$1/large/... */
-static void large_meta_url(const char *u, const char *meta, char *out, size_t cap)
+/* The formatted text, malloc'd ("" when fmt is NULL). */
+static char *text_of(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static char *text_of(const char *fmt, ...)
 {
-    out[0] = '\0';
-    if (!u || !u[0]) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    char *out = n < 0 ? NULL : malloc((size_t)n + 1);
+    if (!out) return NULL;
+    va_start(ap, fmt);
+    vsnprintf(out, (size_t)n + 1, fmt, ap);
+    va_end(ap);
+    return out;
+}
+
+/* Metahub's small and medium pictures, asked for large; any other address as it is. Caller frees. */
+static char *large_meta_url(const char *u, const char *meta)
+{
+    if (!u || !u[0]) return text_of("%s", "");
 
     static const char *const PREFIXES[] = {
         "https://images.metahub.space/background/small/",
@@ -290,12 +326,27 @@ static void large_meta_url(const char *u, const char *meta, char *out, size_t ca
     };
     for (size_t i = 0; i < sizeof PREFIXES / sizeof PREFIXES[0]; i++) {
         size_t plen = strlen(PREFIXES[i]);
-        if (strncmp(u, PREFIXES[i], plen) == 0) {
-            snprintf(out, cap, "%s/%s/large/%s", meta, KINDS[i], u + plen);
-            return;
+        if (strncmp(u, PREFIXES[i], plen) == 0) return text_of("%s/%s/large/%s", meta, KINDS[i], u + plen);
+    }
+    return text_of("%s", u);
+}
+
+/* encodeURIComponent(), but for the colons, which Stremio's ids keep in deep links (tt0903747:2:5). */
+static char *encode_id(const char *s)
+{
+    char *e = media_uri_component(s);
+    if (!e) return NULL;
+    char *w = e;
+    for (const char *r = e; *r;) {
+        if (strncmp(r, "%3A", 3) == 0) {
+            *w++ = ':';
+            r += 3;
+        } else {
+            *w++ = *r++;
         }
     }
-    snprintf(out, cap, "%s", u);
+    *w = '\0';
+    return e;
 }
 
 cJSON *stremio_to_item(const cJSON *li)
@@ -333,39 +384,21 @@ cJSON *stremio_to_item(const cJSON *li)
     char meta[512];
     metahub_base(meta, sizeof meta);
 
-    char lbg[1024], lposter[1024], bg[1024], thumb[1024], logo[1024];
-    large_meta_url(raw_bg, meta, lbg, sizeof lbg);
-    large_meta_url(poster, meta, lposter, sizeof lposter);
-
-    if (lbg[0]) {
-        snprintf(bg, sizeof bg, "%s", lbg);
-    } else if (imdb) {
-        snprintf(bg, sizeof bg, "%s/background/large/%s/img", meta, id);
-    } else {
-        bg[0] = '\0';
-    }
-
-    if (imdb) {
-        snprintf(thumb, sizeof thumb, "%s/background/medium/%s/img", meta, id);
-    } else if (lbg[0]) {
-        snprintf(thumb, sizeof thumb, "%s", lbg);
-    } else if (lposter[0]) {
-        snprintf(thumb, sizeof thumb, "%s", lposter);
-    } else {
-        thumb[0] = '\0';
-    }
-
-    if (raw_logo && raw_logo[0]) {
-        snprintf(logo, sizeof logo, "%s", raw_logo);
-    } else if (imdb) {
-        snprintf(logo, sizeof logo, "%s/logo/medium/%s/img", meta, id);
-    } else {
-        logo[0] = '\0';
-    }
+    char *lbg = large_meta_url(raw_bg, meta);
+    char *lposter = large_meta_url(poster, meta);
+    char *bg = lbg && lbg[0] ? text_of("%s", lbg)
+             : imdb ? text_of("%s/background/large/%s/img", meta, id) : NULL;
+    char *thumb = imdb ? text_of("%s/background/medium/%s/img", meta, id)
+                : lbg && lbg[0] ? text_of("%s", lbg)
+                : lposter && lposter[0] ? text_of("%s", lposter) : NULL;
+    char *logo = raw_logo && raw_logo[0] ? text_of("%s", raw_logo)
+               : imdb ? text_of("%s/logo/medium/%s/img", meta, id) : NULL;
+    free(lbg);
+    free(lposter);
 
     double progress = 0.0;
     int remaining_min = 0;
-    if (duration > 0.0) {
+    if (duration != 0.0) {
         progress = offset / duration;
         if (progress > 1.0) progress = 1.0;
         int r = (int)floor((duration - offset) / 60000.0 + 0.5);
@@ -377,9 +410,9 @@ cJSON *stremio_to_item(const cJSON *li)
     if (!lw || !lw[0]) lw = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(li, "_mtime"));
     if (!lw) lw = "";
 
-    char *enc_type = url_encode_keep_colon(type);
-    char *enc_id = url_encode_keep_colon(id);
-    char *enc_vid = vid[0] ? url_encode_keep_colon(vid) : NULL;
+    char *enc_type = encode_id(type);
+    char *enc_id = encode_id(id);
+    char *enc_vid = vid[0] ? encode_id(vid) : NULL;
     StrBuf dl;
     sb_init(&dl);
     sb_printf(&dl, "stremio:///detail/%s/%s", enc_type ? enc_type : "", enc_id ? enc_id : "");
@@ -391,6 +424,9 @@ cJSON *stremio_to_item(const cJSON *li)
     cJSON *it = cJSON_CreateObject();
     if (!it) {
         sb_free(&dl);
+        free(bg);
+        free(thumb);
+        free(logo);
         return NULL;
     }
     cJSON_AddStringToObject(it, "source", "stremio");
@@ -398,9 +434,12 @@ cJSON *stremio_to_item(const cJSON *li)
     cJSON_AddStringToObject(it, "type", type);
     cJSON_AddStringToObject(it, "name", name);
     cJSON_AddStringToObject(it, "poster", poster);
-    cJSON_AddStringToObject(it, "background", bg);
-    cJSON_AddStringToObject(it, "thumbnail", thumb);
-    cJSON_AddStringToObject(it, "logo", logo);
+    cJSON_AddStringToObject(it, "background", bg ? bg : "");
+    cJSON_AddStringToObject(it, "thumbnail", thumb ? thumb : "");
+    cJSON_AddStringToObject(it, "logo", logo ? logo : "");
+    free(bg);
+    free(thumb);
+    free(logo);
     cJSON_AddNumberToObject(it, "season", season);
     cJSON_AddNumberToObject(it, "episode", episode);
     cJSON_AddNumberToObject(it, "progress", progress);
@@ -538,57 +577,63 @@ cJSON *stremio_merge_continue(const cJSON *stremio_items, const cJSON *trakt_ite
 
 /* ------------------------------------------------------------------ status / link / login / logout */
 
+static void clear_pending(Stremio *st)
+{
+    st->has_pending = 0;
+    cJSON_Delete(st->pending_code);
+    cJSON_Delete(st->pending_qr);
+    st->pending_code = st->pending_qr = NULL;
+}
+
 static void prune_pending(Stremio *st)
 {
-    if (st->has_pending && clock_now_ms() > st->pending_expires_at) {
-        st->has_pending = 0;
-    }
+    if (st->has_pending && clock_now_ms() > st->pending_expires_at) clear_pending(st);
 }
 
 cJSON *stremio_status_json(Stremio *st)
 {
-    cJSON *cfg = config_read();
-    const char *key = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey")) : NULL;
-    const char *email = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioEmail")) : NULL;
-    int connected = (key && key[0] != '\0');
-    char user_buf[256];
-    snprintf(user_buf, sizeof user_buf, "%s", email ? email : "");
-    cJSON_Delete(cfg);
-
     if (st) prune_pending(st);
 
     cJSON *o = cJSON_CreateObject();
     if (!o) return NULL;
-    cJSON_AddBoolToObject(o, "connected", connected);
-    cJSON_AddStringToObject(o, "user", user_buf);
+    cJSON *cfg = config_read();
+    const char *key = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey")) : NULL;
+    const char *email = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioEmail")) : NULL;
+    cJSON_AddBoolToObject(o, "connected", key && key[0]);
+    cJSON_AddStringToObject(o, "user", email ? email : "");
+    cJSON_Delete(cfg);
+
     if (st && st->has_pending) {
         cJSON *p = cJSON_AddObjectToObject(o, "pending");
-        cJSON_AddStringToObject(p, "code", st->pending_code);
+        cJSON_AddItemToObject(p, "code", cJSON_Duplicate(st->pending_code, 1));
         cJSON_AddStringToObject(p, "url", "link.stremio.com");
-        cJSON_AddStringToObject(p, "qr", st->pending_qr);
+        if (st->pending_qr) cJSON_AddItemToObject(p, "qr", cJSON_Duplicate(st->pending_qr, 1));
     } else {
         cJSON_AddNullToObject(o, "pending");
     }
-    cJSON_AddStringToObject(o, "error", (st && st->link_error_key) ? tr(st->link_error_key) : "");
+    cJSON_AddStringToObject(o, "error", st && st->link_error ? st->link_error : "");
     return o;
+}
+
+static void report_status(Stremio *st, StremioStatusCb cb, void *uctx)
+{
+    cJSON *status = stremio_status_json(st);
+    if (cb) cb(status, NULL, uctx);
+    cJSON_Delete(status);
 }
 
 cJSON *stremio_luna_status_json(Stremio *st)
 {
     (void)st;
+    cJSON *o = cJSON_CreateObject();
+    if (!o) return NULL;
     cJSON *cfg = config_read();
     const char *key = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey")) : NULL;
     const char *email = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioEmail")) : NULL;
-    int connected = (key && key[0] != '\0');
-    char email_buf[256];
-    snprintf(email_buf, sizeof email_buf, "%s", email ? email : "");
-    cJSON_Delete(cfg);
-
-    cJSON *o = cJSON_CreateObject();
-    if (!o) return NULL;
     cJSON_AddTrueToObject(o, "returnValue");
-    cJSON_AddBoolToObject(o, "connected", connected);
-    cJSON_AddStringToObject(o, "email", email_buf);
+    cJSON_AddBoolToObject(o, "connected", key && key[0]);
+    cJSON_AddStringToObject(o, "email", email ? email : "");
+    cJSON_Delete(cfg);
     return o;
 }
 
@@ -616,14 +661,15 @@ static void on_link_poll_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     (void)loop;
     StremioJob *j = ctx;
     if (j->aborted || !j->st) {
-        free(j);
+        job_free(j);
         return;
     }
     Stremio *st = j->st;
     uint64_t gen = j->poll_gen;
     job_unlink(st, j);
-    free(j);
+    job_free(j);
 
+    /* a sign-out or another code asked for meanwhile: nothing kept, and nothing asked again */
     if (gen != st->poll_gen || !st->has_pending) return;
 
     if (resp->err != HTTP_OK) {
@@ -646,7 +692,7 @@ static void on_link_poll_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         cJSON_Delete(st->cache_items);
         st->cache_items = NULL;
         st->cache_at = 0;
-        st->has_pending = 0;
+        clear_pending(st);
         log_msg("stremio: signed in with a code");
         return;
     }
@@ -659,36 +705,34 @@ static void on_link_poll_timer(Loop *loop, void *ctx)
     (void)loop;
     Stremio *st = ctx;
     st->poll_timer = 0;
-    if (!st->has_pending || clock_now_ms() > st->pending_expires_at) {
-        st->has_pending = 0;
-        return;
-    }
+    prune_pending(st);
+    if (!st->has_pending) return;
 
     char base[512];
     stremio_link_base(base, sizeof base);
-    char *enc_code = url_encode(st->pending_code);
-    if (!enc_code) {
-        schedule_link_poll(st);
-        return;
-    }
-
-    StremioJob *j = calloc(1, sizeof *j);
+    char *code = cJSON_IsString(st->pending_code) ? strdup(st->pending_code->valuestring)
+                                                  : cJSON_PrintUnformatted(st->pending_code);
+    char *enc = code ? media_uri_component(code) : NULL;
+    char *url = enc ? text_of("%s/api/v2/read?type=Read&code=%s", base, enc) : NULL;
+    free(code);
+    free(enc);
+    StremioJob *j = url ? calloc(1, sizeof *j) : NULL;
     if (!j) {
-        free(enc_code);
+        free(url);
+        schedule_link_poll(st);
         return;
     }
     j->kind = SJOB_LINK_POLL;
     j->poll_gen = st->poll_gen;
-    snprintf(j->url, sizeof j->url, "%s/api/v2/read?type=Read&code=%s", base, enc_code);
-    free(enc_code);
 
     job_link(st, j);
-    j->wid = http_request_json_async(st->work, st->loop, "GET", j->url,
+    j->wid = http_request_json_async(st->work, st->loop, "GET", url,
                                      NULL, 0, NULL, 0, STREMIO_LINK_TIMEOUT,
                                      on_link_poll_resp, j);
+    free(url);
     if (j->wid == 0) {
         job_unlink(st, j);
-        free(j);
+        job_free(j);
         schedule_link_poll(st);
     }
 }
@@ -697,15 +741,16 @@ static void on_link_create_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
     StremioJob *j = ctx;
+    StremioStatusCb cb = j->status_cb;
+    void *uctx = j->user_ctx;
     if (j->aborted || !j->st) {
-        free(j);
+        job_free(j);
+        if (cb) cb(NULL, "cancelled", uctx);
         return;
     }
     Stremio *st = j->st;
-    StremioStatusCb cb = j->status_cb;
-    void *uctx = j->user_ctx;
     job_unlink(st, j);
-    free(j);
+    job_free(j);
 
     if (resp->err != HTTP_OK) {
         if (cb) cb(NULL, resp->error[0] ? resp->error : "Stremio link request failed", uctx);
@@ -713,32 +758,23 @@ static void on_link_create_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
 
     const cJSON *res = resp->json ? cJSON_GetObjectItemCaseSensitive(resp->json, "result") : NULL;
-    const char *code = cJSON_IsObject(res)
-        ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(res, "code"))
-        : NULL;
-    if (resp->status != 200 || !code || !code[0]) {
-        st->link_error_key = tn("Stremio didn\xE2\x80\x99t give a sign-in code. Try again.");
-        cJSON *status = stremio_status_json(st);
-        if (cb) cb(status, NULL, uctx);
-        cJSON_Delete(status);
+    const cJSON *code = cJSON_IsObject(res) ? cJSON_GetObjectItemCaseSensitive(res, "code") : NULL;
+    if (resp->status != 200 || !json_truthy(code)) {
+        free(st->link_error);
+        st->link_error = strdup(tr("Stremio didn\xE2\x80\x99t give a sign-in code. Try again."));
+        report_status(st, cb, uctx);
         return;
     }
 
-    const char *link = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(res, "link"));
-    const char *qr = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(res, "qrcode"));
-
     cancel_poll_jobs(st);
+    clear_pending(st);
     st->has_pending = 1;
-    snprintf(st->pending_code, sizeof st->pending_code, "%s", code);
-    snprintf(st->pending_link, sizeof st->pending_link, "%s", link ? link : "");
-    snprintf(st->pending_qr, sizeof st->pending_qr, "%s", qr ? qr : "");
+    st->pending_code = cJSON_Duplicate(code, 1);
+    st->pending_qr = cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(res, "qrcode"), 1);
     st->pending_expires_at = clock_now_ms() + STREMIO_LINK_TTL_MS;
     log_msg("stremio: link code issued");
     schedule_link_poll(st);
-
-    cJSON *status = stremio_status_json(st);
-    if (cb) cb(status, NULL, uctx);
-    cJSON_Delete(status);
+    report_status(st, cb, uctx);
 }
 
 void stremio_start_link(Stremio *st, StremioStatusCb cb, void *ctx)
@@ -747,7 +783,8 @@ void stremio_start_link(Stremio *st, StremioStatusCb cb, void *ctx)
         if (cb) cb(NULL, "Stremio not initialized", ctx);
         return;
     }
-    st->link_error_key = NULL;
+    free(st->link_error);
+    st->link_error = NULL;
 
     StremioJob *j = calloc(1, sizeof *j);
     if (!j) {
@@ -768,7 +805,7 @@ void stremio_start_link(Stremio *st, StremioStatusCb cb, void *ctx)
                                      on_link_create_resp, j);
     if (j->wid == 0) {
         job_unlink(st, j);
-        free(j);
+        job_free(j);
         if (cb) cb(NULL, "failed to schedule request", ctx);
     }
 }
@@ -777,22 +814,20 @@ static void on_login_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
     StremioJob *j = ctx;
+    StremioLoginCb cb = j->login_cb;
+    void *uctx = j->user_ctx;
     if (j->aborted || !j->st) {
-        free(j);
+        job_free(j);
+        if (cb) cb(0, "cancelled", uctx);
         return;
     }
     Stremio *st = j->st;
-    StremioLoginCb cb = j->login_cb;
-    void *uctx = j->user_ctx;
-    char email[256], url[1024];
-    snprintf(email, sizeof email, "%s", j->email);
-    snprintf(url, sizeof url, "%s", j->url);
     job_unlink(st, j);
-    free(j);
 
     const cJSON *res = NULL;
-    char err[256];
-    if (extract_stremio_result(resp, url, &res, err, sizeof err) != 0) {
+    char err[1200];
+    if (extract_stremio_result(resp, j->url, &res, err, sizeof err) != 0) {
+        job_free(j);
         if (cb) cb(0, err, uctx);
         return;
     }
@@ -800,6 +835,7 @@ static void on_login_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(res, "authKey"))
         : NULL;
     if (!key || !key[0]) {
+        job_free(j);
         if (cb) cb(0, "No auth key returned", uctx);
         return;
     }
@@ -809,10 +845,11 @@ static void on_login_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioEmail");
         cJSON_AddStringToObject(cfg, "stremioAuthKey", key);
-        cJSON_AddStringToObject(cfg, "stremioEmail", email);
+        cJSON_AddStringToObject(cfg, "stremioEmail", j->email);
         config_write(cfg);
         cJSON_Delete(cfg);
     }
+    job_free(j);
     cJSON_Delete(st->cache_items);
     st->cache_items = NULL;
     st->cache_at = 0;
@@ -833,14 +870,15 @@ void stremio_login(Stremio *st, const char *email, const char *password,
     }
 
     StremioJob *j = calloc(1, sizeof *j);
-    if (!j) {
+    if (j) j->email = strdup(email);
+    if (!j || !j->email) {
+        if (j) job_free(j);
         if (cb) cb(0, "out of memory", ctx);
         return;
     }
     j->kind = SJOB_LOGIN;
     j->login_cb = cb;
     j->user_ctx = ctx;
-    snprintf(j->email, sizeof j->email, "%s", email);
     job_link(st, j);
 
     cJSON *body = cJSON_CreateObject();
@@ -853,15 +891,42 @@ void stremio_login(Stremio *st, const char *email, const char *password,
     cJSON_Delete(body);
     if (j->wid == 0) {
         job_unlink(st, j);
-        free(j);
+        job_free(j);
         if (cb) cb(0, "failed to schedule request", ctx);
     }
 }
 
-static void finish_sign_out(Stremio *st, StremioStatusCb cb, void *uctx)
+static void on_logout_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
+    (void)loop;
+    (void)resp; /* best effort: signed out here already */
+    StremioJob *j = ctx;
+    StremioStatusCb cb = j->status_cb;
+    void *uctx = j->user_ctx;
+    if (j->aborted || !j->st) {
+        job_free(j);
+        if (cb) cb(NULL, "cancelled", uctx);
+        return;
+    }
+    Stremio *st = j->st;
+    job_unlink(st, j);
+    job_free(j);
+    report_status(st, cb, uctx);
+}
+
+/* Signed out here at once, then Stremio is told: nothing is written once it has answered, so what's saved while it's
+ * asked (a setting, another sign-in) stays, and a code still on show isn't a sign-in any more. */
+void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx)
+{
+    if (!st) {
+        if (cb) cb(NULL, "Stremio not initialized", ctx);
+        return;
+    }
+    char *key = NULL;
     cJSON *cfg = config_read();
     if (cfg) {
+        const char *k = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey"));
+        if (k && k[0]) key = strdup(k);
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
         cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioEmail");
         config_write(cfg);
@@ -871,91 +936,65 @@ static void finish_sign_out(Stremio *st, StremioStatusCb cb, void *uctx)
     st->cache_items = NULL;
     st->cache_at = 0;
     cancel_poll_jobs(st);
-    st->has_pending = 0;
+    clear_pending(st);
 
-    cJSON *status = stremio_status_json(st);
-    if (cb) cb(status, NULL, uctx);
-    cJSON_Delete(status);
-}
+    StremioJob *j = key ? calloc(1, sizeof *j) : NULL;
+    if (j) {
+        j->kind = SJOB_LOGOUT;
+        j->status_cb = cb;
+        j->user_ctx = ctx;
+        job_link(st, j);
 
-static void on_logout_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
-{
-    (void)loop;
-    (void)resp; /* best effort */
-    StremioJob *j = ctx;
-    if (j->aborted || !j->st) {
-        free(j);
-        return;
-    }
-    Stremio *st = j->st;
-    StremioStatusCb cb = j->status_cb;
-    void *uctx = j->user_ctx;
-    job_unlink(st, j);
-    free(j);
-
-    finish_sign_out(st, cb, uctx);
-}
-
-void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx)
-{
-    if (!st) {
-        if (cb) cb(NULL, "Stremio not initialized", ctx);
-        return;
-    }
-    cJSON *cfg = config_read();
-    const char *key = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey")) : NULL;
-    char key_copy[512] = "";
-    if (key && key[0]) snprintf(key_copy, sizeof key_copy, "%s", key);
-    cJSON_Delete(cfg);
-
-    if (!key_copy[0]) {
-        finish_sign_out(st, cb, ctx);
-        return;
-    }
-
-    StremioJob *j = calloc(1, sizeof *j);
-    if (!j) {
-        finish_sign_out(st, cb, ctx);
-        return;
-    }
-    j->kind = SJOB_LOGOUT;
-    j->status_cb = cb;
-    j->user_ctx = ctx;
-    job_link(st, j);
-
-    cJSON *body = cJSON_CreateObject();
-    cJSON_AddStringToObject(body, "type", "Logout");
-    cJSON_AddStringToObject(body, "authKey", key_copy);
-    j->wid = stremio_post_async(st, "logout", body, on_logout_resp, j);
-    cJSON_Delete(body);
-    if (j->wid == 0) {
+        cJSON *body = cJSON_CreateObject();
+        cJSON_AddStringToObject(body, "type", "Logout");
+        cJSON_AddStringToObject(body, "authKey", key);
+        j->wid = stremio_post_async(st, "logout", body, on_logout_resp, j);
+        cJSON_Delete(body);
+        if (j->wid != 0) {
+            free(key);
+            return;
+        }
         job_unlink(st, j);
-        free(j);
-        finish_sign_out(st, cb, ctx);
+        job_free(j);
     }
+    free(key);
+    report_status(st, cb, ctx);
 }
 
 /* ------------------------------------------------------------------ datastoreGet & Continue Watching */
+
+static int same_account(const char *auth_key)
+{
+    cJSON *cfg = config_read();
+    const char *k = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey")) : NULL;
+    int same = k && strcmp(k, auth_key) == 0;
+    cJSON_Delete(cfg);
+    return same;
+}
 
 static void on_datastore_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
     StremioJob *j = ctx;
+    StremioItemsCb cb = j->items_cb;
+    void *uctx = j->user_ctx;
     if (j->aborted || !j->st) {
-        free(j);
+        job_free(j);
+        if (cb) cb(NULL, "cancelled", uctx);
         return;
     }
     Stremio *st = j->st;
-    StremioItemsCb cb = j->items_cb;
-    void *uctx = j->user_ctx;
-    char url[1024];
-    snprintf(url, sizeof url, "%s", j->url);
     job_unlink(st, j);
-    free(j);
 
     const cJSON *res = NULL;
-    char err[256];
-    if (extract_stremio_result(resp, url, &res, err, sizeof err) != 0) {
+    char err[1200];
+    int failed = extract_stremio_result(resp, j->url, &res, err, sizeof err) != 0;
+    if (!failed && json_truthy(res) && !cJSON_IsArray(res)) {
+        snprintf(err, sizeof err, "Stremio's answer is no list");
+        failed = 1;
+    }
+    if (failed) {
+        job_free(j);
         if (st->cache_items) {
             log_msg("stremio: refresh failed, keeping the last list: %s", err);
             st->cache_at = clock_now_ms();
@@ -963,6 +1002,16 @@ static void on_datastore_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         } else {
             if (cb) cb(NULL, err, uctx);
         }
+        return;
+    }
+
+    /* signed out (or in as another) meanwhile: not this account's list to keep */
+    int same = same_account(j->auth_key);
+    job_free(j);
+    if (!same) {
+        cJSON *empty = cJSON_CreateArray();
+        if (cb) cb(empty, NULL, uctx);
+        cJSON_Delete(empty);
         return;
     }
 
@@ -981,11 +1030,10 @@ void stremio_library_continue(Stremio *st, StremioItemsCb cb, void *ctx)
     }
     cJSON *cfg = config_read();
     const char *key = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "stremioAuthKey")) : NULL;
-    char key_copy[512] = "";
-    if (key && key[0]) snprintf(key_copy, sizeof key_copy, "%s", key);
+    char *key_copy = key && key[0] ? strdup(key) : NULL;
     cJSON_Delete(cfg);
 
-    if (!key_copy[0]) {
+    if (!key_copy) {
         cJSON *empty = cJSON_CreateArray();
         if (cb) cb(empty, NULL, ctx);
         cJSON_Delete(empty);
@@ -993,18 +1041,21 @@ void stremio_library_continue(Stremio *st, StremioItemsCb cb, void *ctx)
     }
 
     if (st->cache_items && clock_now_ms() - st->cache_at <= STREMIO_CACHE_MS) {
+        free(key_copy);
         if (cb) cb(st->cache_items, NULL, ctx);
         return;
     }
 
     StremioJob *j = calloc(1, sizeof *j);
     if (!j) {
+        free(key_copy);
         if (cb) cb(NULL, "out of memory", ctx);
         return;
     }
     j->kind = SJOB_DATASTORE;
     j->items_cb = cb;
     j->user_ctx = ctx;
+    j->auth_key = key_copy;
     job_link(st, j);
 
     cJSON *body = cJSON_CreateObject();
@@ -1017,7 +1068,7 @@ void stremio_library_continue(Stremio *st, StremioItemsCb cb, void *ctx)
     cJSON_Delete(body);
     if (j->wid == 0) {
         job_unlink(st, j);
-        free(j);
+        job_free(j);
         if (cb) cb(NULL, "failed to schedule request", ctx);
     }
 }
@@ -1052,6 +1103,7 @@ static void merge_maybe_finish(MergeOp *op)
     if (aborted || !st) {
         cJSON_Delete(si);
         cJSON_Delete(ti);
+        if (cb) cb(NULL, "cancelled", uctx);
         return;
     }
 
@@ -1067,9 +1119,8 @@ static void merge_maybe_finish(MergeOp *op)
 static void merge_on_stremio(const cJSON *items, const char *err, void *ctx)
 {
     MergeOp *op = ctx;
-    op->stremio_pending = 0;
     if (err && err[0]) {
-        log_msg("continue source failed %s", err);
+        if (!op->aborted) log_msg("continue source failed %s", err);
     } else if (items) {
         op->stremio_items = cJSON_Duplicate(items, 1);
     }
@@ -1081,7 +1132,7 @@ static void merge_on_trakt(const cJSON *items, const char *err, void *ctx)
 {
     MergeOp *op = ctx;
     if (err && err[0]) {
-        log_msg("continue source failed %s", err);
+        if (!op->aborted) log_msg("continue source failed %s", err);
     } else if (items) {
         op->trakt_items = cJSON_Duplicate(items, 1);
     }
@@ -1112,7 +1163,6 @@ void stremio_continue_watching(Stremio *st, Trakt *trakt, StremioItemsCb cb, voi
         return;
     }
     op->st = st;
-    op->stremio_pending = has_stremio ? 1 : 0;
     op->pending = (has_stremio ? 1 : 0) + (has_trakt ? 1 : 0);
     op->cb = cb;
     op->user_ctx = ctx;
@@ -1156,16 +1206,25 @@ static void known_on_continue(const cJSON *items, const char *err, void *ctx)
     KnownOp *op = ctx;
     Stremio *st = op->st;
     int aborted = op->aborted;
-    char id[256];
-    snprintf(id, sizeof id, "%s", op->id);
+    char *id = op->id;
     StremioKnownCb cb = op->cb;
     void *uctx = op->user_ctx;
 
     if (st) known_unlink(st, op);
     free(op);
-    if (aborted || !st) return;
+    if (cb) cb(aborted || !st ? NULL : stremio_known_get(st, id), uctx);
+    free(id);
+}
 
-    if (cb) cb(stremio_known_get(st, id), uctx);
+/* In the last list, as one of Trakt's own too: there's no asking again about those. */
+static int is_listed(const Stremio *st, const char *id)
+{
+    const cJSON *it = NULL;
+    cJSON_ArrayForEach(it, st->continued) {
+        const char *it_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "id"));
+        if (it_id && strcmp(it_id, id) == 0) return 1;
+    }
+    return 0;
 }
 
 void stremio_known(Stremio *st, Trakt *trakt, const char *id,
@@ -1175,19 +1234,19 @@ void stremio_known(Stremio *st, Trakt *trakt, const char *id,
         if (cb) cb(NULL, ctx);
         return;
     }
-    const cJSON *found = stremio_known_get(st, id);
-    if (found) {
-        if (cb) cb(found, ctx);
+    if (is_listed(st, id)) {
+        if (cb) cb(stremio_known_get(st, id), ctx);
         return;
     }
 
     KnownOp *op = calloc(1, sizeof *op);
-    if (!op) {
+    if (op) op->id = strdup(id);
+    if (!op || !op->id) {
+        free(op);
         if (cb) cb(NULL, ctx);
         return;
     }
     op->st = st;
-    snprintf(op->id, sizeof op->id, "%s", id);
     op->cb = cb;
     op->user_ctx = ctx;
     op->next = st->knowns;
@@ -1221,6 +1280,7 @@ void stremio_free(Stremio *st)
         loop_timer_cancel(st->loop, st->poll_timer);
         st->poll_timer = 0;
     }
+    /* What waits on an answer still hears back, once, as cancelled: from its own request's end. */
     while (st->jobs) {
         StremioJob *j = st->jobs;
         st->jobs = j->next;
@@ -1233,19 +1293,15 @@ void stremio_free(Stremio *st)
         st->merges = op->next;
         op->aborted = 1;
         op->st = NULL;
-        op->pending -= op->stremio_pending;
-        op->stremio_pending = 0;
-        if (op->pending <= 0) {
-            cJSON_Delete(op->stremio_items);
-            cJSON_Delete(op->trakt_items);
-            free(op);
-        }
     }
     while (st->knowns) {
         KnownOp *op = st->knowns;
         st->knowns = op->next;
-        free(op);
+        op->aborted = 1;
+        op->st = NULL;
     }
+    clear_pending(st);
+    free(st->link_error);
     cJSON_Delete(st->cache_items);
     cJSON_Delete(st->continued);
     free(st);

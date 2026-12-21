@@ -315,6 +315,11 @@ int url_resolve(const char *base, const char *ref, char *out, size_t cap)
         return (n < 0 || (size_t)n >= cap) ? -1 : 0;
     }
     if (!base) return -1;
+    if (isalpha((unsigned char)clean[0])) { /* one with a scheme that can't be read is no path of base's */
+        size_t i = 1;
+        while (isalnum((unsigned char)clean[i]) || (clean[i] && strchr("+-.", clean[i]))) i++;
+        if (clean[i] == ':') return -1;
+    }
 
     ParsedUrl b;
     if (url_parse(base, &b) < 0) return -1;

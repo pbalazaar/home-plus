@@ -1,4 +1,4 @@
-/* Unit tests for service/src/stremio_server.c (ports all 7 cases from test/stremio-server.test.js) */
+/* Unit tests for service/src/stremio_server.c (the cases of test/stremio-server.test.js, and a kill that fails) */
 #include "stremio_server.h"
 
 #include <errno.h>
@@ -63,6 +63,10 @@ typedef struct {
     int nrunning;
     int calls;
     int bad_uri;
+    int hold; /* keeps its answer until answer_held() */
+    LunaCallCb held_cb;
+    void *held_ctx;
+    int cancelled;
 } FakeSam;
 
 static LunaCallId fake_luna_call(const char *uri, const char *params, int timeout_ms,
@@ -74,6 +78,11 @@ static LunaCallId fake_luna_call(const char *uri, const char *params, int timeou
     sam->calls++;
     if (!uri || strcmp(uri, "luna://com.webos.applicationManager/running") != 0) {
         sam->bad_uri = 1;
+    }
+    if (sam->hold) {
+        sam->held_cb = cb;
+        sam->held_ctx = ctx;
+        return 7;
     }
     cJSON *r = cJSON_CreateObject();
     if (sam->running) {
@@ -90,6 +99,23 @@ static LunaCallId fake_luna_call(const char *uri, const char *params, int timeou
     if (cb) cb(r, ctx);
     cJSON_Delete(r);
     return 1;
+}
+
+static void fake_luna_cancel(uint64_t handle, void *hook_ctx)
+{
+    FakeSam *sam = hook_ctx;
+    if (handle == 7) sam->cancelled = 1;
+}
+
+/* What SAM says now, as it was before anything since: like the bus, a cancelled call hears nothing. */
+static void answer_held(FakeSam *sam)
+{
+    LunaCallCb cb = sam->held_cb;
+    sam->held_cb = NULL;
+    if (!cb || sam->cancelled) return;
+    cJSON *r = cJSON_Parse("{\"returnValue\":true,\"running\":[]}");
+    cb(r, sam->held_ctx);
+    cJSON_Delete(r);
 }
 
 typedef struct {
@@ -352,6 +378,42 @@ static void test_kill_error_handled(void)
     loop_free(loop);
 }
 
+/* 9. opened again while SAM is asked what runs: that answer is from before, and the server stays */
+static void test_reopened_while_sam_is_asked(void)
+{
+    tests_run++;
+    clear_proc();
+    add_proc("135", "io.strem.tv.ser", SERVER_PADDED, strlen(SERVER_PADDED));
+
+    Loop *loop = loop_new();
+    FakeSam sam = { .hold = 1 };
+    LunaTestHooks hooks = { .call = fake_luna_call, .cancel = fake_luna_cancel, .hook_ctx = &sam };
+    luna_set_test_hooks(&hooks);
+
+    KillLog kl = {0};
+    StremioServer *s = stremio_server_new(loop, fake_kill, &kl);
+    stremio_server_on_life(s, "io.strem.tv", "close");
+    int64_t end = monotonic_ms() + 2000;
+    while (!sam.held_cb && monotonic_ms() < end) loop_step(loop, 10);
+    CHECK(sam.held_cb != NULL, "the grace is over: SAM is being asked");
+
+    stremio_server_on_life(s, "io.strem.tv", "launch");
+    answer_held(&sam);
+    run_for_ms(loop, 50);
+    CHECK(kl.count == 0, "SAM's answer is from before Stremio opened (killed %d)", kl.count);
+
+    sam.hold = 0; /* closed again: that's a new check, and this one stops it */
+    const char *empty[] = { NULL };
+    sam.running = empty;
+    stremio_server_on_life(s, "io.strem.tv", "close");
+    run_for_ms(loop, 150);
+    CHECK(kl.count == 1 && kl.pids[0] == 135 && kl.sigs[0] == SIGTERM, "stopped after closing again (count=%d)", kl.count);
+
+    stremio_server_free(s);
+    luna_set_test_hooks(NULL);
+    loop_free(loop);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/homeplus-proc-XXXXXX";
@@ -372,6 +434,7 @@ int main(void)
     test_comm_then_cmdline();
     test_empty_or_missing_proc();
     test_kill_error_handled();
+    test_reopened_while_sam_is_asked();
 
     rm_rf(g_proc_dir);
 

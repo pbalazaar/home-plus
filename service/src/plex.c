@@ -19,6 +19,7 @@
 
 typedef struct {
     int active;
+    int finishing; /* approved, its sign-in under way: it doesn't run out any more */
     char id[64];
     char code[64];
     char qr[1024];
@@ -27,10 +28,10 @@ typedef struct {
 
 typedef struct {
     int valid;
-    char token[512];
+    char token[MEDIA_TOKEN_MAX];
     char url[1024];
     char server[256];
-    char server_token[512];
+    char server_token[MEDIA_TOKEN_MAX];
     char user[256];
 } PlexAccount;
 
@@ -341,7 +342,7 @@ cJSON *plex_status(Plex *p)
 
     PlexAccount a;
     int has = plex_account(p, &a);
-    if (p->pending.active && clock_now_ms() > p->pending.expires_at) {
+    if (p->pending.active && !p->pending.finishing && clock_now_ms() > p->pending.expires_at) {
         p->pending.active = 0;
     }
 
@@ -373,10 +374,9 @@ cJSON *plex_disconnect(Plex *p)
         loop_timer_cancel(p->loop, p->poll_timer);
         p->poll_timer = 0;
     }
-    if (p->poll_wid) {
-        work_cancel(p->work, p->poll_wid);
-        p->poll_wid = 0;
-    }
+    /* A sign-in being finished runs its course and is dropped then (the servers are tried either way) */
+    if (p->poll_wid && !p->pending.finishing) work_cancel(p->work, p->poll_wid);
+    p->poll_wid = 0;
     p->poll_gen++;
     memset(&p->pending, 0, sizeof p->pending);
     p->error[0] = '\0';
@@ -404,7 +404,7 @@ typedef struct {
 typedef struct {
     char uri[1024];
     char server[256];
-    char server_token[512];
+    char server_token[MEDIA_TOKEN_MAX];
 } PlexCandidate;
 
 static int provides_server(const char *provides)
@@ -438,16 +438,18 @@ static int cmp_plex_conn(const void *a, const void *b)
 typedef struct {
     Plex *p;
     uint64_t gen;
-    char auth_token[512];
+    char auth_token[MEDIA_TOKEN_MAX];
     PlexCandidate *cands;
     int ncands;
     int idx;
     PlexCandidate chosen;
 } FinishCtx;
 
+/* The sign-in is over, done or not: its code goes, unless a sign-out or another code has taken its place. */
 static void finish_ctx_free(FinishCtx *fc)
 {
     if (!fc) return;
+    if (!fc->p->destroyed && fc->gen == fc->p->poll_gen) memset(&fc->p->pending, 0, sizeof fc->p->pending);
     free(fc->cands);
     plex_unref(fc->p);
     free(fc);
@@ -502,12 +504,16 @@ static void on_identity_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     FinishCtx *fc = ctx;
     Plex *p = fc->p;
     if (fc->gen == p->poll_gen) p->poll_wid = 0;
-    if (p->destroyed || fc->gen != p->poll_gen) {
+    if (p->destroyed) {
         finish_ctx_free(fc);
         return;
     }
 
     if (resp->err == HTTP_OK && resp->status == 200) {
+        if (fc->gen != p->poll_gen) { /* signed out, or another code asked for: nothing is kept */
+            finish_ctx_free(fc);
+            return;
+        }
         fc->chosen = fc->cands[fc->idx];
         strip_trailing_slashes(fc->chosen.uri);
 
@@ -540,15 +546,17 @@ static void probe_next_candidate(FinishCtx *fc)
         WorkId wid = plex_http_json(p, "GET", id_url, c->server_token, PLEX_IDENTITY_MS,
                                     on_identity_resp, fc);
         if (wid != 0) {
-            p->poll_wid = wid;
+            if (fc->gen == p->poll_gen) p->poll_wid = wid;
             return;
         }
         fc->idx++;
     }
 
     /* No candidate answered */
-    snprintf(p->error, sizeof p->error, "%s",
-             tr("Signed in, but none of your Plex servers answered from this TV."));
+    if (fc->gen == p->poll_gen) {
+        snprintf(p->error, sizeof p->error, "%s",
+                 tr("Signed in, but none of your Plex servers answered from this TV."));
+    }
     finish_ctx_free(fc);
 }
 
@@ -558,7 +566,7 @@ static void on_resources_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     FinishCtx *fc = ctx;
     Plex *p = fc->p;
     if (fc->gen == p->poll_gen) p->poll_wid = 0;
-    if (p->destroyed || fc->gen != p->poll_gen) {
+    if (p->destroyed) {
         finish_ctx_free(fc);
         return;
     }
@@ -604,7 +612,7 @@ static void on_resources_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         cJSON_ArrayForEach(c, conns_json) {
             if (!cJSON_IsObject(c)) continue;
             const char *uri = json_str(c, "uri");
-            if (!uri[0]) continue;
+            if (!uri[0] || strlen(uri) >= sizeof conns[k].uri) continue;
             snprintf(conns[k].uri, sizeof conns[k].uri, "%s", uri);
             conns[k].local = json_truthy(c, "local");
             conns[k].relay = json_truthy(c, "relay");
@@ -615,6 +623,7 @@ static void on_resources_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         const char *sname = json_str(s, "name");
         const char *stok = json_str(s, "accessToken");
         const char *use_tok = stok[0] ? stok : fc->auth_token;
+        if (strlen(use_tok) >= sizeof(((PlexAccount *)0)->server_token)) continue;
 
         for (int j = 0; j < k; j++) {
             if (!plex_valid_server_uri(p, conns[j].uri)) continue;
@@ -642,7 +651,10 @@ static void on_resources_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 static void start_finish(Plex *p, uint64_t gen, const char *auth_token)
 {
     FinishCtx *fc = calloc(1, sizeof *fc);
-    if (!fc) return;
+    if (!fc) {
+        memset(&p->pending, 0, sizeof p->pending);
+        return;
+    }
     fc->p = p;
     plex_ref(p);
     fc->gen = gen;
@@ -687,8 +699,10 @@ static void on_pin_poll_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
     const char *tok = json_str(resp->json, "authToken");
-    if (resp->status == 200 && resp->json && tok[0]) {
-        memset(&p->pending, 0, sizeof p->pending);
+    if (resp->status == 200 && resp->json && tok[0] && strlen(tok) < sizeof(((PlexAccount *)0)->token)) {
+        /* The code stays on show until the sign-in is finished (or has failed), so a look at the status
+         * meanwhile doesn't find neither a code nor an account. */
+        p->pending.finishing = 1;
         start_finish(p, gen, tok);
         plex_unref(p);
         return;
@@ -766,7 +780,8 @@ static void on_create_pin_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
     const char *code = json_str(resp->json, "code");
-    if ((resp->status != 200 && resp->status != 201) || !resp->json || !code[0]) {
+    if ((resp->status != 200 && resp->status != 201) || !resp->json || !code[0] ||
+        strlen(code) >= sizeof p->pending.code || strlen(json_str(resp->json, "id")) >= sizeof p->pending.id) {
         char *msg = lang_fmt_dup(tr("Plex didn't give a code (%d)."), resp->status);
         snprintf(p->error, sizeof p->error, "%s", msg ? msg : "");
         free(msg);
@@ -776,6 +791,7 @@ static void on_create_pin_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
 
+    int finishing = p->pending.finishing; /* (the code before this one was approved, and is being finished) */
     memset(&p->pending, 0, sizeof p->pending);
     p->pending.active = 1;
     const cJSON *id_it = cJSON_GetObjectItemCaseSensitive(resp->json, "id");
@@ -795,10 +811,8 @@ static void on_create_pin_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         loop_timer_cancel(p->loop, p->poll_timer);
         p->poll_timer = 0;
     }
-    if (p->poll_wid) {
-        work_cancel(p->work, p->poll_wid);
-        p->poll_wid = 0;
-    }
+    if (p->poll_wid && !finishing) work_cancel(p->work, p->poll_wid);
+    p->poll_wid = 0;
     p->poll_gen++;
     plex_schedule_poll(p);
 
@@ -894,14 +908,14 @@ static cJSON *plex_to_item(const PlexAccount *a, const cJSON *m)
     const char *title = json_str(m, "title");
     const char *name = (ep && gp_title[0]) ? gp_title : title;
 
-    char background[2048] = "";
+    char background[MEDIA_TOKEN_MAX + 2048] = "";
     build_photo_url(a, art[0] ? art : thumb, 1920, 1080, background, sizeof background);
 
-    char thumbnail[2048] = "";
+    char thumbnail[MEDIA_TOKEN_MAX + 2048] = "";
     const char *thumb_src = ep ? (thumb[0] ? thumb : art) : (art[0] ? art : thumb);
     build_photo_url(a, thumb_src, 480, 270, thumbnail, sizeof thumbnail);
 
-    char logo[2048] = "";
+    char logo[MEDIA_TOKEN_MAX + 2048] = "";
     if (clear_url[0]) {
         const char *sep = strchr(clear_url, '?') ? "&" : "?";
         snprintf(logo, sizeof logo, "%s%s%sX-Plex-Token=%s",
@@ -952,6 +966,14 @@ typedef struct {
     cJSON *immediate_items;
 } PlexItemsCtx;
 
+/* Is a, an account read before something was awaited, still the one signed in? (not after a sign-out, or
+ * another sign-in) */
+static int plex_current(Plex *p, const PlexAccount *a)
+{
+    PlexAccount now;
+    return plex_account(p, &now) && strcmp(now.server_token, a->server_token) == 0 && strcmp(now.url, a->url) == 0;
+}
+
 static void plex_items_ctx_free(PlexItemsCtx *ic)
 {
     if (!ic) return;
@@ -972,6 +994,15 @@ static void plex_items_fail_or_keep(Loop *loop, PlexItemsCtx *ic, const char *er
     } else {
         if (ic->cb) ic->cb(loop, NULL, err_msg, ic->user_ctx);
     }
+    plex_items_ctx_free(ic);
+}
+
+/* Signed out (or in as another) while the server answered: what it said isn't kept, nor acted on. */
+static void plex_items_dropped(Loop *loop, PlexItemsCtx *ic)
+{
+    cJSON *empty = cJSON_CreateArray();
+    if (ic->cb) ic->cb(loop, empty, NULL, ic->user_ctx);
+    else cJSON_Delete(empty);
     plex_items_ctx_free(ic);
 }
 
@@ -998,6 +1029,10 @@ static void on_ondeck_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
     if (resp->err != HTTP_OK) {
         plex_items_fail_or_keep(loop, ic, resp->error[0] ? resp->error : "On Deck failed");
+        return;
+    }
+    if (!plex_current(p, &ic->acct)) {
+        plex_items_dropped(loop, ic);
         return;
     }
     if (resp->status == 401) {
@@ -1050,6 +1085,10 @@ static void on_hubs_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         if (plex_http_json(p, "GET", url, ic->acct.server_token, 0, on_ondeck_resp, ic) == 0) {
             plex_items_fail_or_keep(loop, ic, "out of memory");
         }
+        return;
+    }
+    if (!plex_current(p, &ic->acct)) {
+        plex_items_dropped(loop, ic);
         return;
     }
     if (resp->status == 401) {

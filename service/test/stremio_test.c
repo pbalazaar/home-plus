@@ -52,7 +52,17 @@ typedef struct {
     const char *trakt_json;
     char last_logout_body[512];
     char last_read_query[256];
+
+    /* A request to hold_path is kept unanswered until release() */
+    const char *hold_path;
+    HttpReq *held;
 } MockApi;
+
+static void held_gone(HttpReq *req, void *ctx)
+{
+    MockApi *m = ctx;
+    if (m->held == req) m->held = NULL;
+}
 
 static void mock_handler(HttpReq *req, void *ctx)
 {
@@ -60,6 +70,15 @@ static void mock_handler(HttpReq *req, void *ctx)
     const char *path = http_req_path(req);
     const char *query = http_req_query(req);
     const char *body = http_req_body(req, NULL);
+
+    if (m->hold_path && !m->held && strcmp(path, m->hold_path) == 0) {
+        if (strcmp(path, "/api/logout") == 0) m->logout_hits++;
+        if (strcmp(path, "/api/v2/read") == 0) m->link_read_hits++;
+        if (strcmp(path, "/api/datastoreGet") == 0) m->datastore_hits++;
+        m->held = req;
+        http_req_hold(req, held_gone, m);
+        return;
+    }
 
     if (strcmp(path, "/api/datastoreGet") == 0) {
         m->datastore_hits++;
@@ -152,6 +171,28 @@ static void reset_cfg(void)
     mkdir_p(g_cfg_dir, 0755);
     setenv("HOMEPLUS_CONFIG_DIR", g_cfg_dir, 1);
     config_reset_cache();
+}
+
+/* Until a request waits at m->hold_path */
+static int reached(Loop *loop, MockApi *m)
+{
+    int64_t end = monotonic_ms() + 3000;
+    while (!m->held && monotonic_ms() < end) loop_step(loop, 10);
+    return m->held != NULL;
+}
+
+static void release(MockApi *m, const char *json)
+{
+    HttpReq *req = m->held;
+    m->held = NULL;
+    m->hold_path = NULL;
+    if (req) http_reply_json_str(req, 200, json);
+}
+
+static void run_for(Loop *loop, int ms)
+{
+    int64_t end = monotonic_ms() + ms;
+    while (monotonic_ms() < end) loop_step(loop, 10);
 }
 
 static void spin_until(Loop *loop, int *flag, int max_ms)
@@ -293,6 +334,19 @@ static void test_02_to_item(void)
     }
 }
 
+/* 2b. an add-on's ids, encoded in the deep link as encodeURIComponent does, colons kept */
+static void test_02b_deep_link_encoding(void)
+{
+    tests_run++;
+    cJSON *raw = cJSON_Parse("{\"_id\":\"yt:a b!(x)*'~\",\"type\":\"series\",\"name\":\"Odd\","
+                             "\"state\":{\"video_id\":\"yt:a b:1:2\",\"timeOffset\":1}}");
+    cJSON *it = stremio_to_item(raw);
+    cJSON_Delete(raw);
+    const char *link = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "deepLink"));
+    CHECK(link && strcmp(link, "stremio:///detail/series/yt:a%20b!(x)*'~/yt:a%20b:1:2") == 0, "got %s", link ? link : "");
+    cJSON_Delete(it);
+}
+
 /* 3. continue_from_lib filtering, stable sort, cap 15 */
 static void test_03_continue_from_lib(void)
 {
@@ -395,12 +449,19 @@ static void test_05_link_code_and_i18n(Loop *loop, WorkPool *work, MockApi *m)
     cJSON_Delete(sr_err.status);
     lang_clear();
 
-    /* Now English error on same stored key */
-    cJSON *en_st = stremio_status_json(st);
-    const char *en_err = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(en_st, "error"));
+    /* What was said stays said in that language; the next try says it anew */
+    cJSON *kept = stremio_status_json(st);
+    const char *kept_err = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(kept, "error"));
+    CHECK(kept_err && strstr(kept_err, "Anmeldecode") != NULL, "the error as it was said (got '%s')", kept_err ? kept_err : "");
+    cJSON_Delete(kept);
+
+    StatusRes en = {0};
+    stremio_start_link(st, on_status_cb, &en);
+    spin_until(loop, &en.done, 3000);
+    const char *en_err = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(en.status, "error"));
     CHECK(en_err && strcmp(en_err, "Stremio didn\xE2\x80\x99t give a sign-in code. Try again.") == 0,
           "English link error exact match (got '%s')", en_err ? en_err : "");
-    cJSON_Delete(en_st);
+    cJSON_Delete(en.status);
 
     /* Successful link creation + 1 pending poll + authKey saved */
     m->link_create_fail = 0;
@@ -546,6 +607,13 @@ static void test_07_continue_merge_cache_and_known(Loop *loop, WorkPool *work, M
           "newest is tt0000002 (2026-10-21)");
     cJSON_Delete(ir1.items);
 
+    /* A listed trakt-* id isn't known, and isn't asked about again even once the list is old */
+    g_fake_now += 65000;
+    KnownRes kr2 = {0};
+    stremio_known(st, trakt, "trakt-999", on_known_cb, &kr2);
+    CHECK(kr2.done && kr2.item == NULL && m->datastore_hits == 1 && m->trakt_hits == 1, "no refresh for a listed id");
+    g_fake_now -= 65000;
+
     /* After 60s + Stremio API error -> Stremio keeps stale cache! */
     g_fake_now += 65000;
     m->datastore_err = 1;
@@ -576,6 +644,179 @@ static void test_07_continue_merge_cache_and_known(Loop *loop, WorkPool *work, M
     trakt_free(trakt);
 }
 
+static const char *cfg_string(cJSON *cfg, const char *key)
+{
+    return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, key));
+}
+
+static void write_signed_in(const char *key)
+{
+    cJSON *cfg = config_read();
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
+    cJSON_AddStringToObject(cfg, "stremioAuthKey", key);
+    config_write(cfg);
+    cJSON_Delete(cfg);
+}
+
+/* 8. signing out is at once, and a setting saved while Stremio is told stays */
+static void test_08_signed_out_at_once(Loop *loop, WorkPool *work, MockApi *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    write_signed_in("preview");
+
+    Stremio *st = stremio_new(loop, work);
+    m->hold_path = "/api/logout";
+    StatusRes sr = {0};
+    stremio_sign_out(st, on_status_cb, &sr);
+    CHECK(reached(loop, m), "Stremio is being told");
+
+    cJSON *cfg = config_read();
+    CHECK(cfg_string(cfg, "stremioAuthKey") == NULL, "signed out here already");
+    cJSON_Delete(cfg);
+    cJSON *now = stremio_status_json(st);
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(now, "connected")), "status says so");
+    cJSON_Delete(now);
+
+    cfg = config_read(); /* a setting, changed meanwhile */
+    cJSON_AddBoolToObject(cJSON_AddObjectToObject(cfg, "prefs"), "sounds", 0);
+    config_write(cfg);
+    cJSON_Delete(cfg);
+    CHECK(!sr.done, "answers once Stremio has");
+
+    release(m, "{\"result\":{}}");
+    spin_until(loop, &sr.done, 3000);
+    CHECK(sr.done && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(sr.status, "connected")), "signed out");
+    cJSON_Delete(sr.status);
+
+    cfg = config_read();
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(cfg, "prefs"), "sounds")),
+          "the setting is still as it was set");
+    CHECK(cfg_string(cfg, "stremioAuthKey") == NULL, "and no key");
+    cJSON_Delete(cfg);
+    stremio_free(st);
+}
+
+/* 9. signed out while its code is asked about, it stays signed out */
+static void test_09_signed_out_while_code_asked(Loop *loop, WorkPool *work, MockApi *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+
+    Stremio *st = stremio_new(loop, work);
+    stremio_set_link_poll_ms(st, 20);
+    m->hold_path = "/api/v2/read";
+    StatusRes sr = {0};
+    stremio_start_link(st, on_status_cb, &sr);
+    spin_until(loop, &sr.done, 3000);
+    cJSON_Delete(sr.status);
+    CHECK(reached(loop, m), "the code is being asked about");
+
+    StatusRes out = {0};
+    stremio_sign_out(st, on_status_cb, &out);
+    CHECK(out.done && cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(out.status, "pending")), "the code is gone");
+    cJSON_Delete(out.status);
+
+    release(m, "{\"result\":{\"authKey\":\"approved-late\"}}"); /* approved on a phone */
+    run_for(loop, 100);
+    CHECK(!stremio_is_connected(st), "nothing of it was kept");
+    int asked = m->link_read_hits;
+    run_for(loop, 150);
+    CHECK(m->link_read_hits == asked, "and the code isn't asked about again (%d then %d)", asked, m->link_read_hits);
+    stremio_free(st);
+}
+
+/* 10. a list that arrives for the account before isn't kept, nor shown */
+static void test_10_list_for_the_account_before(Loop *loop, WorkPool *work, MockApi *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    write_signed_in("old-key");
+    m->datastore_json =
+        "{\"result\":[{\"_id\":\"tt0000009\",\"type\":\"movie\",\"name\":\"Old\",\"removed\":false,"
+        "\"state\":{\"timeOffset\":1000,\"duration\":2000,\"lastWatched\":\"2026-10-01T00:00:00Z\"}}]}";
+
+    Stremio *st = stremio_new(loop, work);
+    m->hold_path = "/api/datastoreGet";
+    ItemsRes ir = {0};
+    stremio_library_continue(st, on_items_cb, &ir);
+    CHECK(reached(loop, m), "the list is being asked for");
+    write_signed_in("new-key");
+    release(m, m->datastore_json);
+    spin_until(loop, &ir.done, 3000);
+    CHECK(ir.done && !ir.error[0] && cJSON_IsArray(ir.items) && cJSON_GetArraySize(ir.items) == 0,
+          "the account before's list isn't shown");
+    cJSON_Delete(ir.items);
+
+    int hits = m->datastore_hits;
+    ItemsRes again = {0};
+    stremio_library_continue(st, on_items_cb, &again);
+    spin_until(loop, &again.done, 3000);
+    CHECK(m->datastore_hits == hits + 1, "nor kept: asked again");
+    CHECK(cJSON_GetArraySize(again.items) == 1, "and this account's is shown");
+    cJSON_Delete(again.items);
+    stremio_free(st);
+}
+
+/* 11. an answer that isn't a list is a refresh that failed: the last one stays */
+static void test_11_not_a_list(Loop *loop, WorkPool *work, MockApi *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    write_signed_in("key");
+    m->datastore_json =
+        "{\"result\":[{\"_id\":\"tt0000009\",\"type\":\"movie\",\"name\":\"Kept\",\"removed\":false,"
+        "\"state\":{\"timeOffset\":1000,\"duration\":2000,\"lastWatched\":\"2026-10-01T00:00:00Z\"}}]}";
+    g_fake_now = 1700000000000LL;
+    util_set_clock_fn(fake_clock);
+
+    Stremio *st = stremio_new(loop, work);
+    ItemsRes a = {0};
+    stremio_library_continue(st, on_items_cb, &a);
+    spin_until(loop, &a.done, 3000);
+    CHECK(cJSON_GetArraySize(a.items) == 1, "a list to keep");
+    cJSON_Delete(a.items);
+
+    g_fake_now += 61000;
+    m->datastore_json = "{\"result\":{\"odd\":true}}";
+    ItemsRes b = {0};
+    stremio_library_continue(st, on_items_cb, &b);
+    spin_until(loop, &b.done, 3000);
+    CHECK(b.done && !b.error[0] && cJSON_GetArraySize(b.items) == 1, "the last list stays");
+    cJSON_Delete(b.items);
+
+    util_set_clock_fn(NULL);
+    stremio_free(st);
+}
+
+/* 12. what waits on an answer when Stremio is freed hears back once, as cancelled */
+static void test_12_free_calls_back(Loop *loop, WorkPool *work, MockApi *m)
+{
+    tests_run++;
+    reset_cfg();
+    memset(m, 0, sizeof *m);
+    write_signed_in("key");
+
+    Stremio *st = stremio_new(loop, work);
+    m->hold_path = "/api/datastoreGet";
+    ItemsRes ir = {0};
+    stremio_continue_watching(st, NULL, on_items_cb, &ir);
+    KnownRes kr = {0};
+    stremio_known(st, NULL, "tt1", on_known_cb, &kr);
+    CHECK(reached(loop, m), "asked");
+    stremio_free(st);
+    int64_t end = monotonic_ms() + 3000;
+    while ((!ir.done || !kr.done) && monotonic_ms() < end) loop_step(loop, 10);
+    CHECK(ir.done && strcmp(ir.error, "cancelled") == 0 && ir.items == NULL, "cancelled (got '%s')", ir.error);
+    CHECK(kr.done && kr.item == NULL, "known too");
+    release(m, "{\"result\":[]}"); /* (nobody's waiting) */
+    run_for(loop, 30);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/homeplus-stremio-cfg-XXXXXX";
@@ -601,11 +842,18 @@ int main(void)
 
     test_01_parse_video_id();
     test_02_to_item();
+    test_02b_deep_link_encoding();
     test_03_continue_from_lib();
     test_04_merge_continue();
     test_05_link_code_and_i18n(loop, work, &mock);
     test_06_login_and_signout(loop, work, &mock);
     test_07_continue_merge_cache_and_known(loop, work, &mock, port);
+    setenv("HOMEPLUS_STREMIO_API", base, 1);
+    test_08_signed_out_at_once(loop, work, &mock);
+    test_09_signed_out_while_code_asked(loop, work, &mock);
+    test_10_list_for_the_account_before(loop, work, &mock);
+    test_11_not_a_list(loop, work, &mock);
+    test_12_free_calls_back(loop, work, &mock);
 
     http_server_stop(srv);
     work_pool_free(work);

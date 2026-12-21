@@ -1,5 +1,5 @@
 /* Home+ native service: Stremio API (datastoreGet/login/logout), TV link-code sign-in,
- * item normalization, and Stremio + Trakt Continue Watching merge (service/service.js parity). */
+ * item normalization, and Stremio + Trakt Continue Watching merge. */
 #ifndef HOMEPLUS_SVC_STREMIO_H
 #define HOMEPLUS_SVC_STREMIO_H
 
@@ -17,6 +17,7 @@ typedef void (*StremioItemsCb)(const cJSON *items, const char *error, void *ctx)
 typedef void (*StremioKnownCb)(const cJSON *item, void *ctx);
 
 Stremio *stremio_new(Loop *loop, WorkPool *work);
+/* Requests under way still call their callback once: with error "cancelled" (stremio_known: with NULL). */
 void stremio_free(Stremio *st);
 
 /* Test seam: override link-code poll interval in ms (default 3000 ms). */
@@ -36,7 +37,8 @@ void stremio_start_link(Stremio *st, StremioStatusCb cb, void *ctx);
 void stremio_login(Stremio *st, const char *email, const char *password,
                    StremioLoginCb cb, void *ctx);
 
-/* Best-effort API logout, deletes config credentials, cancels polling, clears cache. */
+/* Signs out here at once (credentials, cache, the code on show), then tells Stremio (best effort) and
+ * calls back with the status once it has answered. */
 void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx);
 
 /* Fetches Stremio's own Continue Watching list (60 s cache, stale kept on error). */
@@ -55,7 +57,7 @@ const cJSON *stremio_known_get(const Stremio *st, const char *id);
 void stremio_known(Stremio *st, Trakt *trakt, const char *id,
                    StremioKnownCb cb, void *ctx);
 
-/* Pure helpers matching service/service.js verbatim. */
+/* Pure helpers. */
 void stremio_parse_video_id(const char *video_id, int *season_out, int *episode_out);
 /* Normalizes one datastore libraryItem (includes "source":"stremio"). Caller frees. */
 cJSON *stremio_to_item(const cJSON *li);

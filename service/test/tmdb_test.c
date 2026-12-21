@@ -55,6 +55,10 @@ typedef struct {
     int logo_hang;
     int availability_down;
 
+    /* A request to hold_path is kept unanswered until it's handed to mock_handler again */
+    const char *hold_path;
+    HttpReq *held;
+
     Hit *hits;
     size_t nhits;
     size_t hits_cap;
@@ -169,6 +173,11 @@ static void mock_handler(HttpReq *req, void *ctx)
 {
     MockTmdb *m = ctx;
     record_hit(m, req);
+    if (m->hold_path && !m->held && strcmp(http_req_path(req), m->hold_path) == 0) {
+        m->held = req;
+        http_req_hold(req, NULL, NULL);
+        return;
+    }
 
     if (m->down) {
         http_reply_json_str(req, 500, "{}");
@@ -1019,6 +1028,8 @@ int main(void)
         cJSON_Delete(d2);
         ql = query_get(last_hit_prefix(&m, "/3/search/multi")->query, "language");
         SAME(ql, "fr-FR", "search fr-FR"); free(ql);
+        CHECK(strstr(last_hit_prefix(&m, "/3/search/multi")->query, "query=Just+Add+Magic") != NULL,
+              "the query is form-encoded, as URLSearchParams does it");
 
         cJSON *tr = featured_sync(loop, t, "YouTube", 0);
         SAME(jstr(tr, "kind"), "trending", "trending fr");
@@ -1143,6 +1154,37 @@ int main(void)
         unsetenv("HOMEPLUS_TMDB_DETAILS_MAX");
     }
 
+    /* 26. what's saved while TMDB checks a key is still there once the key is kept */
+    {
+        MemStore ms = { 0 };
+        Tmdb *t = make_tmdb(loop, work, &ms, NULL);
+        cJSON_AddStringToObject(ms.cfg, "tmdbRegion", "US");
+        cJSON_AddBoolToObject(cJSON_AddObjectToObject(ms.cfg, "prefs"), "sounds", 1);
+        m.hold_path = "/3/configuration";
+        AsyncRes ar = { 0 };
+        tmdb_set_key(t, "goodkey", on_key_res, &ar);
+        int64_t end = monotonic_ms() + 5000;
+        while (!m.held && monotonic_ms() < end) loop_step(loop, 10);
+        CHECK(m.held != NULL, "TMDB is being asked about the key");
+        cJSON_ReplaceItemInObjectCaseSensitive(cJSON_GetObjectItemCaseSensitive(ms.cfg, "prefs"), "sounds",
+                                               cJSON_CreateFalse()); /* a setting changed on the TV meanwhile */
+        char err[128];
+        cJSON_Delete(tmdb_set_region(t, "AL", err, sizeof err)); /* and TMDB's own region */
+        HttpReq *req = m.held;
+        m.held = NULL;
+        m.hold_path = NULL;
+        if (req) mock_handler(req, &m);
+        wait_done(loop, &ar.done, 5000);
+        CHECK(ar.done && ar.json && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ar.json, "configured")), "kept");
+        cJSON_Delete(ar.json);
+        SAME(jstr(ms.cfg, "tmdbKey"), "goodkey", "the key");
+        SAME(jstr(ms.cfg, "tmdbRegion"), "AL", "the region set meanwhile");
+        CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(ms.cfg, "prefs"), "sounds")),
+              "and the setting");
+        tmdb_free(t);
+        cJSON_Delete(ms.cfg);
+    }
+
     free(m.hits);
     http_server_stop(srv);
     work_pool_free(work);
@@ -1153,6 +1195,6 @@ int main(void)
         printf("tmdb_test: %d FAILED\n", failures);
         return 1;
     }
-    printf("tmdb_test: ALL 25 CASES PASSED\n");
+    printf("tmdb_test: ALL 26 CASES PASSED\n");
     return 0;
 }

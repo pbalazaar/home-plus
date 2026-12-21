@@ -22,7 +22,6 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
-#include <zlib.h>
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -556,13 +555,7 @@ static ssize_t client_read_some(ClientConn *c, void *buf, size_t cap)
     }
 }
 
-/* ------------------------------------------------------------------ body sink + zlib */
-
-typedef enum {
-    ENC_IDENTITY = 0,
-    ENC_GZIP,
-    ENC_DEFLATE
-} ContentEnc;
+/* ------------------------------------------------------------------ body sink */
 
 typedef struct {
     size_t max_bytes;
@@ -570,35 +563,10 @@ typedef struct {
     HttpOnChunkCb on_chunk;
     void *stream_ctx;
     StrBuf *buf;
-    ContentEnc enc;
-    z_stream zs;
-    int zs_init;
-    int zs_tried_raw;
-    int zs_done;
     HttpClientErr err;
 } BodySink;
 
-static void sink_init(BodySink *s, size_t max_bytes, ContentEnc enc,
-                      HttpOnChunkCb on_chunk, void *stream_ctx, StrBuf *buf)
-{
-    memset(s, 0, sizeof *s);
-    s->max_bytes = max_bytes;
-    s->enc = enc;
-    s->on_chunk = on_chunk;
-    s->stream_ctx = stream_ctx;
-    s->buf = buf;
-    s->err = HTTP_OK;
-}
-
-static void sink_free(BodySink *s)
-{
-    if (s->zs_init) {
-        inflateEnd(&s->zs);
-        s->zs_init = 0;
-    }
-}
-
-static int sink_emit(BodySink *s, const unsigned char *data, size_t len)
+static int sink_feed(BodySink *s, const unsigned char *data, size_t len)
 {
     if (len == 0) return 0;
     if (s->max_bytes > 0 && (len > s->max_bytes || s->out_bytes > s->max_bytes - len)) {
@@ -618,82 +586,6 @@ static int sink_emit(BodySink *s, const unsigned char *data, size_t len)
         return -1;
     }
     return 0;
-}
-
-static int sink_feed(BodySink *s, const unsigned char *data, size_t len)
-{
-    if (len == 0) return 0;
-    if (s->enc == ENC_IDENTITY) return sink_emit(s, data, len);
-
-    if (!s->zs_init) {
-        int wbits = (s->enc == ENC_GZIP) ? (15 + 32) : 15;
-        if (inflateInit2(&s->zs, wbits) != Z_OK) {
-            s->err = HTTP_ERR_IO;
-            return -1;
-        }
-        s->zs_init = 1;
-    }
-
-    unsigned char out[16384];
-    s->zs.next_in = (Bytef *)(uintptr_t)data;
-    s->zs.avail_in = (uInt)len;
-
-    while (s->zs.avail_in > 0 && !s->zs_done) {
-        s->zs.next_out = out;
-        s->zs.avail_out = (uInt)sizeof out;
-        int zr = inflate(&s->zs, Z_NO_FLUSH);
-
-        if (zr == Z_DATA_ERROR && s->enc == ENC_DEFLATE && !s->zs_tried_raw && s->out_bytes == 0) {
-            /* Some servers send raw deflate without zlib wrapper */
-            inflateEnd(&s->zs);
-            memset(&s->zs, 0, sizeof s->zs);
-            if (inflateInit2(&s->zs, -15) != Z_OK) {
-                s->zs_init = 0;
-                s->err = HTTP_ERR_IO;
-                return -1;
-            }
-            s->zs_tried_raw = 1;
-            s->zs.next_in = (Bytef *)(uintptr_t)data;
-            s->zs.avail_in = (uInt)len;
-            continue;
-        }
-
-        size_t produced = sizeof out - s->zs.avail_out;
-        if (produced > 0 && sink_emit(s, out, produced) != 0) return -1;
-
-        if (zr == Z_STREAM_END) {
-            s->zs_done = 1;
-            break;
-        }
-        if (zr != Z_OK && zr != Z_BUF_ERROR) {
-            s->err = HTTP_ERR_BAD_RESPONSE;
-            return -1;
-        }
-        if (zr == Z_BUF_ERROR && produced == 0) break;
-    }
-    return 0;
-}
-
-static int sink_finish(BodySink *s)
-{
-    if (!s->zs_init || s->zs_done) return 0;
-    unsigned char out[4096];
-    s->zs.next_in = Z_NULL;
-    s->zs.avail_in = 0;
-    for (;;) {
-        s->zs.next_out = out;
-        s->zs.avail_out = (uInt)sizeof out;
-        int zr = inflate(&s->zs, Z_FINISH);
-        size_t produced = sizeof out - s->zs.avail_out;
-        if (produced > 0 && sink_emit(s, out, produced) != 0) return -1;
-        if (zr == Z_STREAM_END) {
-            s->zs_done = 1;
-            return 0;
-        }
-        if (zr == Z_OK || (zr == Z_BUF_ERROR && produced > 0)) continue;
-        s->err = HTTP_ERR_TRUNCATED;
-        return -1;
-    }
 }
 
 /* ------------------------------------------------------------------ chunked decoder */
@@ -827,7 +719,6 @@ typedef struct {
     int is_chunked;
     int has_content_length;
     int64_t content_length;
-    ContentEnc enc;
 } ParsedRespHead;
 
 static int parse_resp_head(const char *buf, size_t hdr_end, ParsedRespHead *out)
@@ -906,12 +797,6 @@ static int parse_resp_head(const char *buf, size_t hdr_end, ParsedRespHead *out)
                 }
                 out->has_content_length = 1;
                 out->content_length = cl;
-            } else if (strcasecmp(hdrs[n].name, "Content-Encoding") == 0) {
-                if (has_token_ci(hdrs[n].value, "gzip") || has_token_ci(hdrs[n].value, "x-gzip")) {
-                    out->enc = ENC_GZIP;
-                } else if (has_token_ci(hdrs[n].value, "deflate")) {
-                    out->enc = ENC_DEFLATE;
-                }
             }
             n++;
         }
@@ -968,6 +853,31 @@ static int append_basic_auth(StrBuf *sb, const char *userinfo)
     return rc;
 }
 
+/* A path and its query as they're sent: what an address may not hold as it is (a space, a quote, a letter outside
+ * ASCII) percent-encoded, and its line breaks left out, as Node's URL did. A server's folder may have a space in it, and
+ * a picture's address is whatever an addon said. */
+static int append_target(StrBuf *sb, const char *raw_path)
+{
+    int query = 0;
+    for (const unsigned char *p = (const unsigned char *)raw_path; *p; p++) {
+        unsigned char c = *p;
+        if (c == '\t' || c == '\n' || c == '\r') continue;
+        if (c == '?') query = 1;
+        int odd = c <= 0x20 || c >= 0x7f || strchr(query ? "\"<>" : "\"<>`{}^", c) != NULL;
+        if ((odd ? sb_printf(sb, "%%%02X", c) : sb_putc(sb, c == '\\' && !query ? '/' : (char)c)) < 0) return -1;
+    }
+    return 0;
+}
+
+/* A header's value goes on one line: one with a line break in it would be two (Node refused it too) */
+static int header_fits(const char *value)
+{
+    for (const unsigned char *p = (const unsigned char *)value; *p; p++) {
+        if ((*p < 0x20 && *p != '\t') || *p == 0x7f) return 0;
+    }
+    return 1;
+}
+
 int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
 {
     if (!out) return -1;
@@ -976,6 +886,13 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
 
     if (!req || !req->url || !req->url[0]) {
         set_err(out, HTTP_ERR_BAD_URL, "bad URL: %s", (req && req->url) ? req->url : "");
+        return -1;
+    }
+
+    for (size_t i = 0; i < req->nheaders; i++) {
+        const HttpClientHeader *h = &req->headers[i];
+        if (!h->name || !h->value || header_fits(h->value)) continue;
+        set_err(out, HTTP_ERR_BAD_URL, "Invalid character in header content [\"%s\"]", h->name);
         return -1;
     }
 
@@ -1094,7 +1011,9 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
         format_host_port(&conn_u, conn_host_hdr, sizeof conn_host_hdr);
 
         int dropped_body = (cur_body == NULL && req->body != NULL);
-        sb_printf(&rbuf, "%s %s HTTP/1.1\r\n", cur_method, conn_u.raw_path);
+        sb_printf(&rbuf, "%s ", cur_method);
+        append_target(&rbuf, conn_u.raw_path);
+        sb_puts(&rbuf, " HTTP/1.1\r\n");
         if (!header_list_has(req->headers, req->nheaders, "Host")) {
             sb_printf(&rbuf, "Host: %s\r\n", conn_host_hdr);
         }
@@ -1103,9 +1022,6 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
         }
         if (!header_list_has(req->headers, req->nheaders, "Connection")) {
             sb_puts(&rbuf, "Connection: close\r\n");
-        }
-        if (!header_list_has(req->headers, req->nheaders, "Accept-Encoding")) {
-            sb_puts(&rbuf, "Accept-Encoding: gzip, deflate\r\n");
         }
         if (!cross_origin && orig_u.userinfo[0] &&
             !header_list_has(req->headers, req->nheaders, "Authorization")) {
@@ -1218,13 +1134,11 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
                 char next_url[MAX_URL_LEN];
                 int rrc = url_resolve(cur_url, loc, next_url, sizeof next_url);
                 int status = head.status;
+                if (rrc != 0) set_err(out, HTTP_ERR_BAD_URL, "bad redirect Location: %s", loc);
                 free_resp_headers(head.headers, head.nheaders);
                 sb_free(&raw);
                 client_conn_close(&conn);
-                if (rrc != 0) {
-                    set_err(out, HTTP_ERR_BAD_URL, "bad redirect Location: %s", loc);
-                    return -1;
-                }
+                if (rrc != 0) return -1;
                 ParsedUrl next_u;
                 if (url_parse(next_url, &next_u) != 0) {
                     set_err(out, HTTP_ERR_BAD_URL, "bad redirect URL: %s", next_url);
@@ -1286,8 +1200,7 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
         /* Read and decode body */
         StrBuf body_buf;
         sb_init(&body_buf);
-        BodySink sink;
-        sink_init(&sink, max_body, head.enc, req->on_chunk, req->stream_ctx, &body_buf);
+        BodySink sink = { .max_bytes = max_body, .on_chunk = req->on_chunk, .stream_ctx = req->stream_ctx, .buf = &body_buf };
 
         HttpClientErr berr = HTTP_OK;
         if (!no_body) {
@@ -1366,13 +1279,8 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
                     break;
                 }
             }
-
-            if (berr == HTTP_OK && sink_finish(&sink) != 0) {
-                berr = sink.err;
-            }
         }
 
-        sink_free(&sink);
         sb_free(&raw);
         client_conn_close(&conn);
 
@@ -1474,7 +1382,7 @@ int http_request_json(const char *method, const char *url,
     req.content_type = (body && body_len > 0) ? "application/json" : NULL;
     req.timeout_ms = timeout_ms > 0 ? timeout_ms : DEFAULT_TIMEOUT_MS;
     req.max_body_bytes = DEFAULT_MAX_BODY;
-    req.max_redirects = 0; /* matches service/net.js (no redirect following by default) */
+    req.max_redirects = 0;
 
     HttpClientResp resp;
     int rc = http_fetch(&req, task, &resp);
@@ -1484,8 +1392,9 @@ int http_request_json(const char *method, const char *url,
     out->status = resp.status;
     snprintf(out->error, sizeof out->error, "%s", resp.error);
     if (rc == 0 && resp.body && resp.body_len > 0) {
-        out->json = cJSON_ParseWithLength(resp.body, resp.body_len);
-        /* Non-JSON body resolves with json = NULL and status intact (matches service/net.js) */
+        /* (all of it, to the NUL after it: JSON with something behind it is no JSON). What isn't JSON is no error: json
+         * stays NULL, beside the status. */
+        out->json = cJSON_ParseWithLengthOpts(resp.body, resp.body_len + 1, NULL, 1);
     }
     http_client_resp_free(&resp);
     return rc;

@@ -91,9 +91,44 @@ struct JfMode {
     char sessions_after[4096];
     int session_reads;
 
+    /* A request to hold_path is kept unanswered until release() */
+    const char *hold_path;
+    HttpReq *held;
+    int rotate_codes;             /* each Quick Connect gives another code and secret */
+    int initiated;
+    const char *approved_secret; /* only the code with this secret is approved */
+
     Hit hits[256];
     int nhits;
 };
+
+static void held_gone(HttpReq *req, void *ctx)
+{
+    JfMode *m = ctx;
+    if (m->held == req) m->held = NULL;
+}
+
+/* Until a request waits at m->hold_path */
+static int reached(Loop *loop, JfMode *m)
+{
+    int64_t end = monotonic_ms() + 5000;
+    while (!m->held && monotonic_ms() < end) loop_step(loop, 10);
+    return m->held != NULL;
+}
+
+static void release(JfMode *m, int status, const char *json)
+{
+    HttpReq *req = m->held;
+    m->held = NULL;
+    m->hold_path = NULL;
+    if (req) http_reply_json_str(req, status, json);
+}
+
+static void run_for(Loop *loop, int ms)
+{
+    int64_t end = monotonic_ms() + ms;
+    while (monotonic_ms() < end) loop_step(loop, 10);
+}
 
 static int count_playing_hits(const JfMode *m)
 {
@@ -162,14 +197,24 @@ static void jf_mock_handler(HttpReq *req, void *ctx)
     const char *au = http_req_header(req, "Authorization");
     int signed_in = (au && strstr(au, "Token=\"tok\"") != NULL);
 
+    if (m->hold_path && !m->held && strcmp(p, m->hold_path) == 0) {
+        m->held = req;
+        http_req_hold(req, held_gone, m);
+        return;
+    }
     if (strcmp(p, "/QuickConnect/Initiate") == 0) {
         if (m->quick_connect_off) http_reply_json_str(req, 401, "{}");
+        else if (m->rotate_codes && m->initiated++ == 0) http_reply_json_str(req, 200, "{\"Code\":\"111111\",\"Secret\":\"first\"}");
+        else if (m->rotate_codes) http_reply_json_str(req, 200, "{\"Code\":\"222222\",\"Secret\":\"second\"}");
         else http_reply_json_str(req, 200, "{\"Code\":\"123456\",\"Secret\":\"s1\"}");
         return;
     }
     if (strcmp(p, "/QuickConnect/Connect") == 0) {
+        char *secret = http_req_query_param(req, "secret");
+        int approved = m->approved_secret ? secret && strcmp(secret, m->approved_secret) == 0 : m->approved;
+        free(secret);
         if (m->qc_expired_404) http_reply_json_str(req, 404, "{}");
-        else http_reply_json_str(req, 200, m->approved ? "{\"Authenticated\":true}" : "{\"Authenticated\":false}");
+        else http_reply_json_str(req, 200, approved ? "{\"Authenticated\":true}" : "{\"Authenticated\":false}");
         return;
     }
     if (strcmp(p, "/Users/AuthenticateWithQuickConnect") == 0) {
@@ -1196,6 +1241,188 @@ int main(void)
         while ((!r1.done || !r2.done) && monotonic_ms() < dl) loop_step(loop, 10);
         CHECK(r1.done && r1.started == 0, "31: p1 cancelled cleanly");
         CHECK(r2.done && r2.started == 1, "31: p2 succeeded");
+        jellyfin_free(jf);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 32. signed out while the server is asked (was the code approved? then, to sign in): it stays signed out */
+    {
+        const char *asked[] = { "/QuickConnect/Connect", "/Users/AuthenticateWithQuickConnect" };
+        for (int i = 0; i < 2; i++) {
+            reset_mode(&mode);
+            mode.approved = 1;
+            mode.hold_path = asked[i];
+            Store st = { .cfg = cJSON_CreateObject() };
+            cJSON_AddStringToObject(st.cfg, "jellyfinServer", base);
+            MediaHooks h = st_hooks(&st);
+            Jellyfin *jf = jellyfin_new(loop, work, &h);
+            jellyfin_set_link_poll_ms(jf, 10);
+            StatusRes r = sync_start_link(loop, jf);
+            cJSON_Delete(r.status);
+            CHECK(reached(loop, &mode), "32.%d: asked", i);
+            StatusRes out = sync_disconnect(loop, jf);
+            CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(out.status, "pending")), "32.%d: the code is gone", i);
+            cJSON_Delete(out.status);
+            release(&mode, 200, i ? "{\"AccessToken\":\"tok\",\"User\":{\"Id\":\"u1\",\"Name\":\"Ann\"}}"
+                                  : "{\"Authenticated\":true}");
+            run_for(loop, 150);
+            cJSON *now = jellyfin_status(jf);
+            CHECK(!jbool(now, "connected"), "32.%d: stays signed out", i);
+            cJSON_Delete(now);
+            CHECK(cJSON_GetObjectItemCaseSensitive(st.cfg, "jellyfin") == NULL, "32.%d: nothing of it kept", i);
+            int hits = mode.nhits;
+            run_for(loop, 100);
+            CHECK(mode.nhits == hits, "32.%d: and the code isn't asked about again", i);
+            jellyfin_free(jf);
+            cJSON_Delete(st.cfg);
+        }
+    }
+
+    /* 33. a code that another has replaced doesn't sign in any more */
+    {
+        reset_mode(&mode);
+        mode.rotate_codes = 1;
+        mode.approved_secret = "first";
+        mode.hold_path = "/QuickConnect/Connect";
+        Store st = { .cfg = cJSON_CreateObject() };
+        cJSON_AddStringToObject(st.cfg, "jellyfinServer", base);
+        MediaHooks h = st_hooks(&st);
+        Jellyfin *jf = jellyfin_new(loop, work, &h);
+        jellyfin_set_link_poll_ms(jf, 10);
+        StatusRes r1 = sync_start_link(loop, jf);
+        CHECK(strcmp(jstr(cJSON_GetObjectItemCaseSensitive(r1.status, "pending"), "code"), "111111") == 0, "33: first code");
+        cJSON_Delete(r1.status);
+        CHECK(reached(loop, &mode), "33: the first code is being asked about");
+        HttpReq *first_poll = mode.held;
+        StatusRes r2 = sync_start_link(loop, jf);
+        CHECK(strcmp(jstr(cJSON_GetObjectItemCaseSensitive(r2.status, "pending"), "code"), "222222") == 0, "33: Sign In again: another code");
+        cJSON_Delete(r2.status);
+        CHECK(mode.held == first_poll, "33: the first poll is still waiting");
+        release(&mode, 200, "{\"Authenticated\":true}"); /* ...the server says the first one was approved */
+        run_for(loop, 200);
+        cJSON *now = jellyfin_status(jf);
+        CHECK(!jbool(now, "connected"), "33: only the code on show signs in");
+        CHECK(strcmp(jstr(cJSON_GetObjectItemCaseSensitive(now, "pending"), "code"), "222222") == 0, "33: still on show");
+        cJSON_Delete(now);
+        CHECK(cJSON_GetObjectItemCaseSensitive(st.cfg, "jellyfin") == NULL, "33: nothing saved");
+        StatusRes out = sync_disconnect(loop, jf); /* (nothing left asking) */
+        cJSON_Delete(out.status);
+        jellyfin_free(jf);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 34. a code approved in its last seconds still signs in, though it runs out meanwhile */
+    {
+        reset_mode(&mode);
+        mode.approved = 1;
+        mode.hold_path = "/Users/AuthenticateWithQuickConnect";
+        Store st = { .cfg = cJSON_CreateObject() };
+        cJSON_AddStringToObject(st.cfg, "jellyfinServer", base);
+        MediaHooks h = st_hooks(&st);
+        Jellyfin *jf = jellyfin_new(loop, work, &h);
+        jellyfin_set_link_poll_ms(jf, 10);
+        g_fake_now = 1000000LL;
+        util_set_clock_fn(fake_clock);
+        StatusRes r = sync_start_link(loop, jf);
+        cJSON_Delete(r.status);
+        CHECK(reached(loop, &mode), "34: the server is signing it in");
+        g_fake_now += 11 * 60 * 1000LL; /* ...which takes until after the code's 10 minutes */
+        cJSON *now = jellyfin_status(jf);
+        CHECK(strcmp(jstr(cJSON_GetObjectItemCaseSensitive(now, "pending"), "code"), "123456") == 0,
+              "34: a look meanwhile doesn't end it");
+        cJSON_Delete(now);
+        release(&mode, 200, "{\"AccessToken\":\"tok\",\"User\":{\"Id\":\"u1\",\"Name\":\"Ann\"}}");
+        int connected = 0;
+        int64_t dl = monotonic_ms() + 3000;
+        while (!connected && monotonic_ms() < dl) {
+            loop_step(loop, 15);
+            cJSON *st2 = jellyfin_status(jf);
+            connected = jbool(st2, "connected");
+            cJSON_Delete(st2);
+        }
+        CHECK(connected, "34: signed in");
+        util_set_clock_fn(NULL);
+        jellyfin_free(jf);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 35. a list that arrives after signing out isn't kept, nor shown */
+    {
+        reset_mode(&mode);
+        mode.hold_path = "/Shows/NextUp";
+        Store st = { .cfg = signed_in_cfg(base) };
+        MediaHooks h = st_hooks(&st);
+        Jellyfin *jf = jellyfin_new(loop, work, &h);
+        ItemsRes r = { 0 };
+        CHECK(jellyfin_items(jf, 0, on_items, &r) == 0, "35: start");
+        CHECK(reached(loop, &mode), "35: the server is still answering");
+        StatusRes out = sync_disconnect(loop, jf);
+        cJSON_Delete(out.status);
+        char next[1024];
+        snprintf(next, sizeof next, "{\"Items\":[%s]}", NEXT_JSON);
+        release(&mode, 200, next);
+        int64_t dl = monotonic_ms() + 3000;
+        while (!r.done && monotonic_ms() < dl) loop_step(loop, 10);
+        CHECK(r.done && !r.err[0] && cJSON_GetArraySize(r.items) == 0, "35: nothing shown");
+        cJSON_Delete(r.items);
+        ItemsRes again = sync_items(loop, jf, 0);
+        CHECK(cJSON_GetArraySize(again.items) == 0, "35: signed out: nothing of that account's");
+        cJSON_Delete(again.items);
+        jellyfin_free(jf);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 36. a token refused after signing in again doesn't sign the new sign-in out */
+    {
+        reset_mode(&mode);
+        mode.hold_path = "/UserItems/Resume";
+        Store st = { .cfg = signed_in_cfg(base) };
+        MediaHooks h = st_hooks(&st);
+        Jellyfin *jf = jellyfin_new(loop, work, &h);
+        ItemsRes r = { 0 };
+        CHECK(jellyfin_items(jf, 0, on_items, &r) == 0, "36: start");
+        CHECK(reached(loop, &mode), "36: asked");
+        cJSON *acct = cJSON_GetObjectItemCaseSensitive(st.cfg, "jellyfin"); /* signed in again meanwhile, as another */
+        cJSON_ReplaceItemInObjectCaseSensitive(acct, "token", cJSON_CreateString("tok2"));
+        cJSON_ReplaceItemInObjectCaseSensitive(acct, "user", cJSON_CreateString("Bea"));
+        release(&mode, 401, "{}");
+        int64_t dl = monotonic_ms() + 3000;
+        while (!r.done && monotonic_ms() < dl) loop_step(loop, 10);
+        CHECK(r.done && !r.err[0] && cJSON_GetArraySize(r.items) == 0, "36: []");
+        cJSON_Delete(r.items);
+        const cJSON *kept = cJSON_GetObjectItemCaseSensitive(st.cfg, "jellyfin");
+        CHECK(strcmp(jstr(kept, "token"), "tok2") == 0 && strcmp(jstr(kept, "user"), "Bea") == 0,
+              "36: the answer was about the sign-in before");
+        jellyfin_free(jf);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 37. a token too long to carry is refused, not cut short */
+    {
+        reset_mode(&mode);
+        mode.approved = 1;
+        mode.hold_path = "/Users/AuthenticateWithQuickConnect";
+        Store st = { .cfg = cJSON_CreateObject() };
+        cJSON_AddStringToObject(st.cfg, "jellyfinServer", base);
+        MediaHooks h = st_hooks(&st);
+        Jellyfin *jf = jellyfin_new(loop, work, &h);
+        jellyfin_set_link_poll_ms(jf, 10);
+        StatusRes r = sync_start_link(loop, jf);
+        cJSON_Delete(r.status);
+        CHECK(reached(loop, &mode), "37: asked to sign in");
+        char body[MEDIA_TOKEN_MAX + 200];
+        char tok[MEDIA_TOKEN_MAX + 1];
+        memset(tok, 'a', sizeof tok - 1);
+        tok[sizeof tok - 1] = '\0';
+        snprintf(body, sizeof body, "{\"AccessToken\":\"%s\",\"User\":{\"Id\":\"u1\",\"Name\":\"Ann\"}}", tok);
+        mode.approved = 0; /* (it would be asked again, and answered well) */
+        release(&mode, 200, body);
+        run_for(loop, 100);
+        cJSON *now = jellyfin_status(jf);
+        CHECK(!jbool(now, "connected"), "37: not connected");
+        cJSON_Delete(now);
+        CHECK(cJSON_GetObjectItemCaseSensitive(st.cfg, "jellyfin") == NULL, "37: nothing kept");
+        cJSON_Delete(sync_disconnect(loop, jf).status);
         jellyfin_free(jf);
         cJSON_Delete(st.cfg);
     }

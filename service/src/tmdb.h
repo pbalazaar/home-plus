@@ -1,5 +1,4 @@
-/* Home+ native service: TMDB popular/trending catalogs and title metadata.
- * 100% parity with service/tmdb.js. */
+/* Home+ native service: TMDB popular/trending catalogs and title metadata. */
 #ifndef HOMEPLUS_SVC_TMDB_H
 #define HOMEPLUS_SVC_TMDB_H
 

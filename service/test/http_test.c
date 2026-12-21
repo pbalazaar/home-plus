@@ -25,7 +25,6 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
-#include <zlib.h>
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -637,31 +636,6 @@ static void test_http_server(void)
 
 /* ------------------------------------------------------------------ Test 2: Mock raw HTTP server for client tests */
 
-static unsigned char *compress_buf(const char *src, size_t len, int wbits, size_t *out_len)
-{
-    z_stream zs;
-    memset(&zs, 0, sizeof zs);
-    if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, wbits, 8, Z_DEFAULT_STRATEGY) != Z_OK) return NULL;
-    size_t cap = deflateBound(&zs, (uLong)len) + 32;
-    unsigned char *out = malloc(cap);
-    if (!out) {
-        deflateEnd(&zs);
-        return NULL;
-    }
-    zs.next_in = (Bytef *)(uintptr_t)src;
-    zs.avail_in = (uInt)len;
-    zs.next_out = out;
-    zs.avail_out = (uInt)cap;
-    int r = deflate(&zs, Z_FINISH);
-    deflateEnd(&zs);
-    if (r != Z_STREAM_END) {
-        free(out);
-        return NULL;
-    }
-    *out_len = zs.total_out;
-    return out;
-}
-
 typedef struct {
     int listen_fd;
     int port;
@@ -782,35 +756,20 @@ static void *raw_mock_client(void *arg)
     } else if (strcmp(path, "/huge-cl") == 0) {
         const char *r = "HTTP/1.1 200 OK\r\nContent-Length: 99999999\r\n\r\n";
         send_all_raw(fd, r, strlen(r));
-    } else if (strcmp(path, "/gzip") == 0 || strcmp(path, "/deflate") == 0 || strcmp(path, "/deflate-raw") == 0) {
-        const char *plain = "{\"compressed\":true,\"payload\":\"hello gzip and deflate world!\"}";
-        int wbits = strcmp(path, "/gzip") == 0 ? (15 + 16) : (strcmp(path, "/deflate") == 0 ? 15 : -15);
-        const char *enc = strcmp(path, "/gzip") == 0 ? "gzip" : "deflate";
-        size_t zlen = 0;
-        unsigned char *z = compress_buf(plain, strlen(plain), wbits, &zlen);
-        if (z) {
-            char hdr[256];
-            snprintf(hdr, sizeof hdr,
-                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: %s\r\nContent-Length: %zu\r\n\r\n",
-                     enc, zlen);
-            send_all_raw(fd, hdr, strlen(hdr));
-            send_all_raw(fd, z, zlen);
-            free(z);
-        }
-    } else if (strcmp(path, "/gzip-bomb") == 0) {
-        char *plain = malloc(16384);
-        memset(plain, 'Z', 16384);
-        size_t zlen = 0;
-        unsigned char *z = compress_buf(plain, 16384, 15 + 16, &zlen);
-        free(plain);
-        if (z) {
-            char hdr[256];
-            snprintf(hdr, sizeof hdr,
-                     "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %zu\r\n\r\n", zlen);
-            send_all_raw(fd, hdr, strlen(hdr));
-            send_all_raw(fd, z, zlen);
-            free(z);
-        }
+    } else if (strncmp(path, "/what-came/", 11) == 0) { /* the request as it arrived, as text */
+        char hdr[128];
+        snprintf(hdr, sizeof hdr, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n", n);
+        send_all_raw(fd, hdr, strlen(hdr));
+        send_all_raw(fd, req, n);
+    } else if (strcmp(path, "/junk-after") == 0) {
+        const char *r = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"a\":1} x\r\n";
+        send_all_raw(fd, r, strlen(r));
+    } else if (strcmp(path, "/space-after") == 0) {
+        const char *r = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"a\":1}  \r\n";
+        send_all_raw(fd, r, strlen(r));
+    } else if (strcmp(path, "/redir-bad") == 0) {
+        const char *r = "HTTP/1.1 302 Found\r\nLocation: http://[broken/\r\nContent-Length: 0\r\n\r\n";
+        send_all_raw(fd, r, strlen(r));
     } else if (strcmp(path, "/hang") == 0) {
         char c;
         while (atomic_load(&m->running) && recv(fd, &c, 1, 0) > 0) {}
@@ -977,7 +936,7 @@ static void async_cancel_timer_cb(Loop *l, void *ctx)
 
 static void test_http_client(void)
 {
-    puts("http_client: GET/POST/JSON/chunked/gzip/deflate/truncation/timeout/redirects/SSRF/streaming/PREVIEW_HTTPS");
+    puts("http_client: GET/POST/JSON/chunked/addresses/truncation/timeout/redirects/SSRF/streaming/PREVIEW_HTTPS");
 
     RawMock m;
     CHECK(raw_mock_start(&m) == 0, "raw_mock_start");
@@ -1098,25 +1057,49 @@ static void test_http_client(void)
         http_client_resp_free(&resp);
     }
 
-    /* gzip, deflate, raw deflate, and gzip bomb cap */
+    /* What's sent of an address: as a browser writes it, on one line whatever is in it */
     {
-        const char *paths[] = { "/gzip", "/deflate", "/deflate-raw" };
-        for (size_t i = 0; i < 3; i++) {
-            char url[128];
-            snprintf(url, sizeof url, "%s%s", base, paths[i]);
-            HttpJsonResp jr;
-            CHECK(http_request_json("GET", url, NULL, 0, NULL, 0, 2000, NULL, &jr) == 0 &&
-                  jr.status == 200 && jr.json && cJSON_IsTrue(cJSON_GetObjectItem(jr.json, "compressed")),
-                  "%s decoded cleanly (err=%s)", paths[i], jr.error);
-            http_json_resp_free(&jr);
-        }
-
-        char url[128];
-        snprintf(url, sizeof url, "%s/gzip-bomb", base);
-        HttpClientReq req = { .url = url, .timeout_ms = 2000, .max_body_bytes = 4096 };
+        char url[256];
+        snprintf(url, sizeof url, "%s/what-came/My Films\\\xC3\xA9 {x}%%20\r\nX-Slipped: in?q=a b\"{c}\xC3\xA9#gone", base);
+        HttpClientReq req = { .url = url, .timeout_ms = 2000 };
         HttpClientResp resp;
-        CHECK(http_fetch(&req, NULL, &resp) < 0 && resp.err == HTTP_ERR_TOO_LARGE,
-              "gzip bomb blocked by decompressed max_body_bytes: err=%d", resp.err);
+        CHECK(http_fetch(&req, NULL, &resp) == 0 && resp.body &&
+              strncmp(resp.body, "GET /what-came/My%20Films/%C3%A9%20%7Bx%7D%20X-Slipped:%20in?q=a%20b%22{c}%C3%A9 HTTP/1.1\r\n", 88) == 0,
+              "the address as sent: %.120s", resp.body ? resp.body : resp.error);
+        CHECK(resp.body && !find_ci(resp.body, "\nX-Slipped") && !find_ci(resp.body, "Accept-Encoding"), "no header but ours");
+        http_client_resp_free(&resp);
+    }
+
+    /* A header's value with a line break in it isn't sent at all */
+    {
+        char url[128];
+        snprintf(url, sizeof url, "%s/what-came/x", base);
+        const HttpClientHeader bad[] = { { "Authorization", "Bearer abc\r\nX-Slipped: in" } };
+        HttpClientReq req = { .url = url, .timeout_ms = 2000, .headers = bad, .nheaders = 1 };
+        HttpClientResp resp;
+        CHECK(http_fetch(&req, NULL, &resp) < 0 && strstr(resp.error, "Invalid character in header content"), "header refused: %s", resp.error);
+        http_client_resp_free(&resp);
+    }
+
+    /* JSON with something behind it is no JSON; white space is fine */
+    {
+        char url[128];
+        HttpJsonResp jr;
+        snprintf(url, sizeof url, "%s/junk-after", base);
+        CHECK(http_request_json("GET", url, NULL, 0, NULL, 0, 2000, NULL, &jr) == 0 && jr.status == 200 && !jr.json, "junk after JSON");
+        http_json_resp_free(&jr);
+        snprintf(url, sizeof url, "%s/space-after", base);
+        CHECK(http_request_json("GET", url, NULL, 0, NULL, 0, 2000, NULL, &jr) == 0 && jr.status == 200 && jr.json, "space after JSON");
+        http_json_resp_free(&jr);
+    }
+
+    /* A redirect to an address that's none says which */
+    {
+        char url[128];
+        snprintf(url, sizeof url, "%s/redir-bad", base);
+        HttpClientReq req = { .url = url, .timeout_ms = 2000, .max_redirects = 3 };
+        HttpClientResp resp;
+        CHECK(http_fetch(&req, NULL, &resp) < 0 && strstr(resp.error, "http://[broken/"), "bad redirect: %s", resp.error);
         http_client_resp_free(&resp);
     }
 

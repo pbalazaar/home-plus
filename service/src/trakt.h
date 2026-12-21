@@ -1,5 +1,5 @@
 /* Home+ native service: Trakt.tv OAuth device flow, automatic token refresh,
- * and paused playback Continue Watching (service/trakt.js parity). */
+ * and paused playback Continue Watching. */
 #ifndef HOMEPLUS_SVC_TRAKT_H
 #define HOMEPLUS_SVC_TRAKT_H
 
@@ -15,6 +15,7 @@ typedef void (*TraktStatusCb)(const cJSON *status, const char *error, void *ctx)
 typedef void (*TraktPlaybackCb)(const cJSON *items, const char *error, void *ctx);
 
 Trakt *trakt_new(Loop *loop, WorkPool *work);
+/* Requests under way still call their callback once, with error "cancelled". */
 void trakt_free(Trakt *t);
 
 /* Returns newly allocated {"configured":bool,"connected":bool,"pending":null|{"code","url"}}.

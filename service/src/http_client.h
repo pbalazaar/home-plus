@@ -1,8 +1,8 @@
 /* Home+ native service: blocking HTTP/HTTPS client (for worker threads) + async wrapper.
  * Supports OpenSSL 3 TLS 1.2+ (SNI, hostname verify, cacert.pem), chunked transfer,
- * gzip/deflate via zlib, strict Content-Length truncation checks, idle + total deadlines,
- * optional redirect following, SSRF block_local guard, streaming callbacks, and
- * HOMEPLUS_PREVIEW_HTTPS test rewrite. */
+ * strict Content-Length truncation checks, idle + total deadlines, optional redirect
+ * following, SSRF block_local guard, streaming callbacks, and HOMEPLUS_PREVIEW_HTTPS test
+ * rewrite. Compression isn't asked for, so a reply's body is as it came. */
 #ifndef HOMEPLUS_SVC_HTTP_CLIENT_H
 #define HOMEPLUS_SVC_HTTP_CLIENT_H
 
@@ -99,8 +99,8 @@ void http_client_resp_free(HttpClientResp *resp);
 const char *http_resp_header(const HttpClientResp *resp, const char *name);
 const char *http_headers_get(const HttpRespHeader *headers, size_t nheaders, const char *name);
 
-/* Convenience JSON request matching service/net.js (4 MiB cap, 10s default timeout,
- * no redirects, strict Content-Length truncation rejection, non-JSON reply -> json=NULL). */
+/* Convenience JSON request (4 MiB cap, 10s default timeout, no redirects, strict
+ * Content-Length truncation rejection, non-JSON reply -> json=NULL). */
 int http_request_json(const char *method, const char *url,
                       const HttpClientHeader *headers, size_t nheaders,
                       const void *body, size_t body_len,

@@ -14,6 +14,8 @@
 #include "loop.h"
 #include "work.h"
 
+#define MEDIA_TOKEN_MAX 4096 /* (a JWT may be some thousand characters; one longer is no sign-in) */
+
 typedef struct MediaServer MediaServer;
 
 /* Shared optional runtime/test hooks for MediaServer, Jellyfin, Emby, and Plex.
@@ -58,7 +60,7 @@ typedef struct {
     char name[256];
     char user_id[128];
     char user[256];
-    char token[512];
+    char token[MEDIA_TOKEN_MAX];
 } MediaAccount;
 
 typedef struct {

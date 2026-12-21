@@ -1,5 +1,5 @@
 /* Home+ native service: stops Stremio's lingering streaming server (io.strem.tv.server)
- * once io.strem.tv has closed and stayed closed past the grace period (service/stremio-server.js parity). */
+ * once io.strem.tv has closed and stayed closed past the grace period. */
 #ifndef HOMEPLUS_SVC_STREMIO_SERVER_H
 #define HOMEPLUS_SVC_STREMIO_SERVER_H
 

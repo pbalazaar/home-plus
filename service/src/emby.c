@@ -98,6 +98,34 @@ cJSON *emby_status(Emby *emby)
 
 /* ------------------------------------------------------------------ URL normalization */
 
+/* 1 for a "." segment of a path, 2 for "..": "%2e" stands for a dot in either. */
+static int dot_segment(const char *s, size_t len)
+{
+    int dots = 0;
+    size_t i = 0;
+    while (i < len && dots < 3) {
+        if (s[i] == '.') i += 1;
+        else if (i + 3 <= len && strncasecmp(s + i, "%2e", 3) == 0) i += 3;
+        else return 0;
+        dots++;
+    }
+    return (i == len && dots <= 2) ? dots : 0;
+}
+
+/* A segment of a path as a browser sends it: spaces, quotes, non-ASCII and the like percent-encoded. */
+static int append_segment(StrBuf *sb, const char *s, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c <= 0x20 || c >= 0x7f || strchr("\"#<>?`{}^", c)) {
+            if (sb_printf(sb, "%%%02X", c) < 0) return -1;
+        } else if (sb_putc(sb, (char)c) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int emby_base_url(const char *typed, char *out, size_t cap, LangProblem **err_out)
 {
     if (err_out) *err_out = NULL;
@@ -105,6 +133,14 @@ int emby_base_url(const char *typed, char *out, size_t cap, LangProblem **err_ou
 
     char addr[1024];
     if (media_server_address(typed, addr, sizeof addr, err_out) != 0) return -1;
+
+    /* Tabs and line breaks aren't part of an address, and "\" is a "/" in one. */
+    size_t kept = 0;
+    for (const char *q = addr; *q; q++) {
+        if (*q == '\t' || *q == '\r' || *q == '\n') continue;
+        addr[kept++] = *q == '\\' ? '/' : *q;
+    }
+    addr[kept] = '\0';
 
     ParsedUrl u;
     if (url_parse(addr, &u) != 0) {
@@ -140,7 +176,9 @@ int emby_base_url(const char *typed, char *out, size_t cap, LangProblem **err_ou
         if (!*p) break;
         const char *start = p;
         while (*p && *p != '/') p++;
-        if (nseg < 128) {
+        int dots = dot_segment(start, (size_t)(p - start));
+        if (dots == 2 && nseg > 0) nseg--;
+        if (!dots && nseg < 128) {
             seg_ptrs[nseg] = start;
             seg_lens[nseg] = (size_t)(p - start);
             nseg++;
@@ -163,7 +201,7 @@ int emby_base_url(const char *typed, char *out, size_t cap, LangProblem **err_ou
     }
 
     for (int i = 0; i < nseg; i++) {
-        if (sb_putc(&sb, '/') < 0 || sb_append(&sb, seg_ptrs[i], seg_lens[i]) < 0) {
+        if (sb_putc(&sb, '/') < 0 || append_segment(&sb, seg_ptrs[i], seg_lens[i]) < 0) {
             sb_free(&sb);
             return -1;
         }
@@ -232,7 +270,8 @@ static void on_sign_in_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     const char *who_id = json_str(who, "Id");
     const char *who_name = json_str(who, "Name");
 
-    if (resp->status == 200 && token[0] && who_id[0]) {
+    if (resp->status == 200 && token[0] && who_id[0] && strlen(token) < sizeof(((MediaAccount *)0)->token) &&
+        strlen(who_id) < sizeof(((MediaAccount *)0)->user_id)) { /* (one cut short is no sign-in) */
         if (!sc->still_wanted || sc->still_wanted(sc->wanted_ctx)) {
             MediaAccount acct;
             memset(&acct, 0, sizeof acct);

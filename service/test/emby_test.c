@@ -561,6 +561,28 @@ int main(void)
         cJSON_Delete(st.cfg);
     }
 
+    /* 5b. the address's folders, as a browser reads them */
+    {
+        static const struct { const char *typed, *want; } cases[] = {
+            { "http://Example.COM:80/a b/", "http://example.com/a%20b" },
+            { "http://host/media/./x/../web/index.html", "http://host/media" },
+            { "http://host\\media\\web\\index.html", "http://host/media" },
+            { "HTTP://host:8096/emby//", "http://host:8096" },
+            { "http://host/caf\xC3\xA9/", "http://host/caf%C3%A9" },
+            { "http://[::1]:8096/x/%2e%2E/y", "http://[::1]:8096/y" },
+            { "https://u:p@host:443/{id}/", "https://host/%7Bid%7D" },
+            { "http://host/a\tb/", "http://host/ab" },
+            { "http://host/..", "http://host" },
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            char out[256] = "";
+            LangProblem *err = NULL;
+            int rc = emby_base_url(cases[i].typed, out, sizeof out, &err);
+            CHECK(rc == 0 && strcmp(out, cases[i].want) == 0, "5b.%zu: '%s' not '%s'", i, out, cases[i].want);
+            problem_free(err);
+        }
+    }
+
     /* 6. what you're partway through, then the next episodes, from its own routes */
     {
         reset_mode(&mode);

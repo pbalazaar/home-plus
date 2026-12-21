@@ -24,6 +24,7 @@ static const char *const JELLYFIN_RESUME_ROUTES[] = {
 
 typedef struct {
     int active;
+    int finishing; /* approved, its sign-in under way: it doesn't run out meanwhile */
     char code[128];
     char secret[256];
     char url[1024];
@@ -83,11 +84,14 @@ static int64_t json_i64(const cJSON *obj, const char *key)
     return cJSON_IsNumber(it) ? (int64_t)it->valuedouble : 0;
 }
 
-static int json_bool(const cJSON *obj, const char *key)
+static int json_truthy(const cJSON *obj, const char *key)
 {
     if (!obj || !cJSON_IsObject(obj)) return 0;
     const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return cJSON_IsTrue(it) ? 1 : 0;
+    if (!it || cJSON_IsNull(it) || cJSON_IsFalse(it)) return 0;
+    if (cJSON_IsNumber(it)) return it->valuedouble != 0.0;
+    if (cJSON_IsString(it)) return it->valuestring && it->valuestring[0];
+    return 1;
 }
 
 static void on_jf_forgotten(void *ctx)
@@ -180,7 +184,7 @@ void jellyfin_set_link_poll_ms(Jellyfin *jf, int poll_ms)
 cJSON *jellyfin_status(Jellyfin *jf)
 {
     if (!jf || jf->destroyed || !jf->server) return cJSON_CreateObject();
-    if (jf->pending.active && clock_now_ms() > jf->pending.expires_at) {
+    if (jf->pending.active && !jf->pending.finishing && clock_now_ms() > jf->pending.expires_at) {
         jf->pending.active = 0;
     }
     cJSON *st = media_server_status(jf->server);
@@ -271,7 +275,10 @@ static void on_qc_finish_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     (void)loop;
     QcPollCtx *pc = ctx;
     Jellyfin *jf = pc->jf;
-    if (pc->gen == jf->poll_gen) jf->poll_wid = 0;
+    if (pc->gen == jf->poll_gen) {
+        jf->poll_wid = 0;
+        jf->pending.finishing = 0;
+    }
 
     if (jf->destroyed || pc->gen != jf->poll_gen) {
         jf_unref(jf);
@@ -286,7 +293,9 @@ static void on_qc_finish_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
     const char *tok = json_str(resp->json, "AccessToken");
-    if (resp->status != 200 || !resp->json || !tok[0]) {
+    const cJSON *user = cJSON_GetObjectItemCaseSensitive(resp->json, "User");
+    if (resp->status != 200 || !resp->json || !tok[0] || strlen(tok) >= sizeof(((MediaAccount *)0)->token) ||
+        strlen(json_str(user, "Id")) >= sizeof(((MediaAccount *)0)->user_id)) { /* (one cut short is no sign-in) */
         media_server_log(jf->server, "jellyfin: poll error sign-in failed (%d)", resp->status);
         qc_schedule_poll(jf);
         jf_unref(jf);
@@ -294,7 +303,6 @@ static void on_qc_finish_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
 
-    const cJSON *user = cJSON_GetObjectItemCaseSensitive(resp->json, "User");
     MediaAccount acct;
     memset(&acct, 0, sizeof acct);
     acct.valid = 1;
@@ -330,7 +338,7 @@ static void on_qc_connect_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         free(pc);
         return;
     }
-    if (resp->status == 200 && resp->json && json_bool(resp->json, "Authenticated")) {
+    if (resp->status == 200 && resp->json && json_truthy(resp->json, "Authenticated")) {
         char url[1280];
         snprintf(url, sizeof url, "%s/Users/AuthenticateWithQuickConnect", pc->url);
         char auth_val[512];
@@ -360,6 +368,7 @@ static void on_qc_connect_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
             return;
         }
         jf->poll_wid = wid;
+        jf->pending.finishing = 1; /* one that ran out while the server signs it in would look like one signed out of */
         return;
     }
     if (resp->status == 404) {
@@ -470,7 +479,8 @@ static void on_initiate_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
     const char *secret = json_str(resp->json, "Secret");
-    if (resp->status != 200 || !resp->json || !secret[0]) {
+    if (resp->status != 200 || !resp->json || !secret[0] || strlen(secret) >= sizeof jf->pending.secret ||
+        strlen(json_str(resp->json, "Code")) >= sizeof jf->pending.code) {
         char *msg = lang_fmt_dup(tr("%s didn't start Quick Connect (%d)."), sc->name, resp->status);
         snprintf(jf->error, sizeof jf->error, "%s", msg ? msg : "");
         free(msg);
@@ -674,7 +684,7 @@ static void describe_sessions(const cJSON *list, const char *my_dev_id,
             const char *dn = json_str(s, "DeviceName");
             char ep[128];
             normalize_endpoint(json_str(s, "RemoteEndPoint"), ep, sizeof ep);
-            int remote = json_bool(s, "SupportsRemoteControl");
+            int remote = json_truthy(s, "SupportsRemoteControl");
             int same = (mine[0] && strcmp(ep, mine) == 0);
             sb_printf(&sb, "%s/%s(remote=%s,same=%s)",
                       cl[0] ? cl : "?",
@@ -992,7 +1002,7 @@ static void play_on_sessions_resp(Loop *loop, const HttpJsonResp *resp, int sign
         const cJSON *s = NULL;
         cJSON_ArrayForEach(s, resp->json) {
             if (!is_tv_session(s, pr->my_dev_id)) continue;
-            if (!json_bool(s, "SupportsRemoteControl")) continue;
+            if (!json_truthy(s, "SupportsRemoteControl")) continue;
             char ep[128];
             normalize_endpoint(json_str(s, "RemoteEndPoint"), ep, sizeof ep);
             if (strcmp(ep, mine) != 0) continue;

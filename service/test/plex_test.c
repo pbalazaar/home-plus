@@ -73,13 +73,32 @@ typedef struct {
     int identity_hits;
     char identity_order[16][64];
     int identity_order_n;
+
+    /* A request to hold_path is kept unanswered until release() */
+    const char *hold_path;
+    HttpReq *held;
+    int hits;
 } PlexMode;
+
+static void held_gone(HttpReq *req, void *ctx)
+{
+    PlexMode *m = ctx;
+    if (m->held == req) m->held = NULL;
+}
 
 static void plex_mock_handler(HttpReq *req, void *ctx)
 {
     PlexMode *m = ctx;
     const char *p = http_req_path(req);
     const char *method = http_req_method(req);
+
+    if (m && m->hold_path && !m->held && strcmp(p, m->hold_path) == 0) {
+        m->hits++;
+        m->held = req;
+        http_req_hold(req, held_gone, m);
+        return;
+    }
+    if (m) m->hits++;
 
     if (strcmp(p, "/api/v2/pins") == 0 && strcmp(method, "POST") == 0) {
         char buf[256];
@@ -275,6 +294,41 @@ static StatusRes sync_start_link(Loop *loop, Plex *p)
     while (!r.done && monotonic_ms() < dl) loop_step(loop, 20);
     CHECK(r.done == 1, "plex_start_link done");
     return r;
+}
+
+/* Until a request waits at m->hold_path */
+static int reached(Loop *loop, PlexMode *m)
+{
+    int64_t end = monotonic_ms() + 5000;
+    while (!m->held && monotonic_ms() < end) loop_step(loop, 10);
+    return m->held != NULL;
+}
+
+/* What the held request would have been answered */
+static void release(PlexMode *m)
+{
+    HttpReq *req = m->held;
+    m->held = NULL;
+    m->hold_path = NULL;
+    if (req) plex_mock_handler(req, m);
+}
+
+static void run_for(Loop *loop, int ms)
+{
+    int64_t end = monotonic_ms() + ms;
+    while (monotonic_ms() < end) loop_step(loop, 10);
+}
+
+static int wait_connected(Loop *loop, Plex *p)
+{
+    int64_t end = monotonic_ms() + 5000;
+    for (;;) {
+        cJSON *s = plex_status(p);
+        int connected = jbool(s, "connected");
+        cJSON_Delete(s);
+        if (connected || monotonic_ms() >= end) return connected;
+        loop_step(loop, 15);
+    }
 }
 
 static void reset_mode(PlexMode *m, const char *base, const char *dead_url)
@@ -538,6 +592,110 @@ int main(void)
             if (expired) break;
         }
         CHECK(expired == 1, "9: PIN 404 sets expired error");
+        plex_free(px);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 10. signed out while Plex is asked (was the code approved? which servers? who is it?): it stays signed out */
+    {
+        const char *asked[] = { "/api/v2/pins/42", "/api/v2/resources", "/api/v2/user" };
+        for (int i = 0; i < 3; i++) {
+            reset_mode(&mode, base, dead_url);
+            mode.approved = 1;
+            mode.hold_path = asked[i];
+            Store st = { .cfg = cJSON_CreateObject() };
+            cJSON_AddStringToObject(st.cfg, "plexClient", "client1");
+            MediaHooks h = st_hooks(&st);
+            Plex *px = plex_new(loop, work, &h);
+            plex_set_link_poll_ms(px, 10);
+            StatusRes r = sync_start_link(loop, px);
+            cJSON_Delete(r.status);
+            CHECK(reached(loop, &mode), "10.%d: asked", i);
+            cJSON *out = plex_disconnect(px);
+            CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(out, "pending")), "10.%d: the code is gone", i);
+            cJSON_Delete(out);
+            int probed = mode.identity_hits;
+            release(&mode);
+            run_for(loop, 300);
+            /* (given its servers, Home+ tries their addresses before it looks at the sign-in again) */
+            CHECK(i != 1 || mode.identity_hits > probed, "10.%d: its servers are tried all the same", i);
+            cJSON *now = plex_status(px);
+            CHECK(!jbool(now, "connected"), "10.%d: stays signed out", i);
+            cJSON_Delete(now);
+            CHECK(cJSON_GetObjectItemCaseSensitive(st.cfg, "plex") == NULL, "10.%d: nothing of it kept", i);
+            int hits = mode.hits;
+            run_for(loop, 100);
+            CHECK(mode.hits == hits, "10.%d: and the code isn't asked about again", i);
+            plex_free(px);
+            cJSON_Delete(st.cfg);
+        }
+    }
+
+    /* 11. the code stays on show while the sign-in is finished, then it's connected; also one approved in its last
+     * seconds, which runs out meanwhile */
+    for (int late = 0; late < 2; late++) {
+        reset_mode(&mode, base, dead_url);
+        mode.approved = 1;
+        mode.hold_path = "/api/v2/resources";
+        Store st = { .cfg = cJSON_CreateObject() };
+        cJSON_AddStringToObject(st.cfg, "plexClient", "client1");
+        MediaHooks h = st_hooks(&st);
+        Plex *px = plex_new(loop, work, &h);
+        plex_set_link_poll_ms(px, 10);
+        g_fake_now = 1000000LL;
+        util_set_clock_fn(fake_clock);
+        StatusRes r = sync_start_link(loop, px);
+        cJSON_Delete(r.status);
+        CHECK(reached(loop, &mode), "11.%d: Plex is asked for the servers", late);
+        if (late) g_fake_now += 16 * 60 * 1000LL; /* ...which takes until after the code's 15 minutes */
+        cJSON *now = plex_status(px);
+        CHECK(!jbool(now, "connected") &&
+              strcmp(jstr(cJSON_GetObjectItemCaseSensitive(now, "pending"), "code"), "ABCD") == 0,
+              "11.%d: not yet connected, and not without a code either", late);
+        cJSON_Delete(now);
+        release(&mode);
+        CHECK(wait_connected(loop, px), "11.%d: signed in", late);
+        now = plex_status(px);
+        CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(now, "pending")), "11.%d: the code is gone", late);
+        cJSON_Delete(now);
+        util_set_clock_fn(NULL);
+        plex_free(px);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 12. a list that arrives after signing out isn't kept, nor shown; a token refused after signing in again
+     * doesn't sign the new sign-in out */
+    for (int again = 0; again < 2; again++) {
+        reset_mode(&mode, base, dead_url);
+        mode.expired = again;
+        mode.hold_path = "/mine/hubs/continueWatching";
+        Store st = { .cfg = signed_in_cfg(base) };
+        MediaHooks h = st_hooks(&st);
+        Plex *px = plex_new(loop, work, &h);
+        ItemsRes r = { 0 };
+        CHECK(plex_items(px, on_items, &r) == 0, "12.%d: start", again);
+        CHECK(reached(loop, &mode), "12.%d: the server is still answering", again);
+        if (again) {
+            cJSON *acct = cJSON_GetObjectItemCaseSensitive(st.cfg, "plex"); /* signed in again meanwhile, as another */
+            cJSON_ReplaceItemInObjectCaseSensitive(acct, "serverToken", cJSON_CreateString("srv2"));
+            cJSON_ReplaceItemInObjectCaseSensitive(acct, "user", cJSON_CreateString("bea"));
+        } else {
+            cJSON_Delete(plex_disconnect(px));
+        }
+        release(&mode);
+        int64_t dl = monotonic_ms() + 3000;
+        while (!r.done && monotonic_ms() < dl) loop_step(loop, 10);
+        CHECK(r.done && !r.err[0] && cJSON_GetArraySize(r.items) == 0, "12.%d: []", again);
+        cJSON_Delete(r.items);
+        if (again) {
+            const cJSON *kept = cJSON_GetObjectItemCaseSensitive(st.cfg, "plex");
+            CHECK(strcmp(jstr(kept, "serverToken"), "srv2") == 0 && strcmp(jstr(kept, "user"), "bea") == 0,
+                  "12: the answer was about the sign-in before");
+        } else {
+            ItemsRes after = sync_items(loop, px);
+            CHECK(cJSON_GetArraySize(after.items) == 0, "12: signed out: nothing of that account's");
+            cJSON_Delete(after.items);
+        }
         plex_free(px);
         cJSON_Delete(st.cfg);
     }

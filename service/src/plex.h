@@ -1,5 +1,5 @@
 /* Home+ native service: Plex PIN sign-in, server discovery/ranking, and Continue Watching.
- * Mirrors service/plex.js with 100% behavioral parity. */
+ * What service/plex.js did, in C. */
 #ifndef HOMEPLUS_SVC_PLEX_H
 #define HOMEPLUS_SVC_PLEX_H
 
