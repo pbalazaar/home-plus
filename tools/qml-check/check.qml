@@ -12,7 +12,7 @@ Item {
     function fail(what) { failures.push(what); console.error("qml-check: " + what); }
     function expect(ok, what) { if (!ok) fail(what); }
 
-    // sample state, as the service sends it (control.js: state())
+    // sample state, as the service sends it (control.c)
     readonly property var sample: ({
         controls: [
             { id: "power", size: "large", title: "Power Off", kind: "action", icon: "power", value: "", on: null, available: true },

@@ -89,7 +89,7 @@ assert.deepStrictEqual(apps, [process.argv[3]], 'the real launcher must open the
 JS
 }
 phone() { # a phone, for the shot that follows: once the page for a picture is open, it sends the picture $1 there,
-          # as the page's script does (keys.js); "wait $PHONE" says whether the page took it
+          # as the page's script does (wallpaper.c); "wait $PHONE" says whether the page took it
   node - "$1" <<'JS' &
 const fs = require('fs'), http = require('http'), { URL } = require('url');
 const token = () => { try { return fs.readFileSync(process.env.HOMEPLUS_TOKEN_FILE, 'utf8').trim(); } catch (e) { return ''; } };
