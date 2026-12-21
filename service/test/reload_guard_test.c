@@ -1,4 +1,6 @@
-/* Unit tests for service/src/reload_guard.c (parity with test/reload-guard.test.js unit tests) */
+/* Tests of service/src/reload_guard.c: LG's Quick Settings and Input picker, up by themselves after the compositor rebuilt
+ * its key filters, against a stand-in for LG's systemUIManager. */
+#include "js.h"
 #include "luna_bus.h"
 #include "reload_guard.h"
 #include "util.h"
@@ -19,170 +21,246 @@ static int failures;
         }                                                   \
     } while (0)
 
+#define QS RELOAD_GUARD_QUICK_SETTINGS
+#define IP RELOAD_GUARD_INPUT_PICKER
+#define OVERLAY "com.github.pbalazaar.homeplus.cc"
+
 typedef struct {
+    Loop *loop;
+    ReloadGuard *g;
     int64_t t;
-    StrBuf logs;
-    int refuse;
-    LunaSubMsgCb sub_msg;
-    LunaSubCancelCb sub_cancel;
+    const char *cannot_say;  /* getForegroundAppInfo is refused, so */
+    const char *wont_close;  /* and so is closeByAppId */
+    int no_watch, gone;      /* they can't even be asked */
+    int hold;                /* closeByAppId isn't answered */
+    LunaCallCb cb;           /* the one that waits */
+    LunaSubMsgCb on_msg;     /* who's subscribed (NULL: nobody) */
+    LunaSubCancelCb on_cancel;
     void *sub_ctx;
-    int sub_active;
-    char closed[16][64];
-    int nclosed;
-} FakeSysui;
+    int subscribed;          /* so often */
+    StrBuf closed, log;      /* a line each */
+} Tv;
 
-static int64_t fake_now(void *ctx) { return ((FakeSysui *)ctx)->t; }
-
-static void fake_log(const char *msg, void *ctx)
+static LunaCallId tv_call(const char *uri, const char *params, int timeout_ms, LunaCallCb cb, void *ctx, void *hook)
 {
-    FakeSysui *s = ctx;
-    sb_puts(&s->logs, msg);
-    sb_putc(&s->logs, '\n');
-}
-
-static LunaCallId sysui_call(const char *uri, const char *params, int timeout_ms,
-                             LunaCallCb cb, void *ctx, void *hctx)
-{
-    (void)timeout_ms;
-    FakeSysui *s = hctx;
-    CHECK(!strcmp(uri, "luna://com.webos.service.systemUIManager/closeByAppId"), "close uri: %s", uri);
-    cJSON *p = cJSON_Parse(params ? params : "{}");
-    const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "appId"));
-    if (id && s->nclosed < 16) snprintf(s->closed[s->nclosed++], 64, "%s", id);
-    cJSON_Delete(p);
+    Tv *tv = hook;
+    CHECK(!strcmp(uri, "luna://com.webos.service.systemUIManager/closeByAppId"), "%s", uri);
+    if (tv->gone) return 0;
+    sb_printf(&tv->closed, "%s\n", params);
+    if (tv->hold) {
+        tv->cb = cb;
+        return 1000;
+    }
     cJSON *r = cJSON_CreateObject();
-    cJSON_AddTrueToObject(r, "returnValue");
-    if (cb) cb(r, ctx);
+    cJSON_AddBoolToObject(r, "returnValue", !tv->wont_close);
+    if (tv->wont_close) cJSON_AddStringToObject(r, "errorText", tv->wont_close);
+    cb(r, ctx);
     cJSON_Delete(r);
-    return 1;
+    return 1000;
 }
 
-static LunaSubId sysui_sub(const char *uri, const char *params,
-                           LunaSubMsgCb on_msg, LunaSubCancelCb on_cancel,
-                           void *ctx, void *hctx)
+static LunaSubId tv_subscribe(const char *uri, const char *params, LunaSubMsgCb on_msg, LunaSubCancelCb on_cancel, void *ctx, void *hook)
 {
-    FakeSysui *s = hctx;
-    CHECK(!strcmp(uri, "luna://com.webos.service.systemUIManager/getForegroundAppInfo"), "sub uri");
-    CHECK(strstr(params, "\"subscribe\":true") != NULL, "sub params");
-    s->sub_msg = on_msg;
-    s->sub_cancel = on_cancel;
-    s->sub_ctx = ctx;
-    s->sub_active = 1;
-    if (s->refuse) {
+    Tv *tv = hook;
+    CHECK(!strcmp(uri, "luna://com.webos.service.systemUIManager/getForegroundAppInfo") && !strcmp(params, "{\"subscribe\":true}"), "%s %s", uri, params);
+    if (tv->no_watch) return 0;
+    tv->on_msg = on_msg;
+    tv->on_cancel = on_cancel;
+    tv->sub_ctx = ctx;
+    tv->subscribed++;
+    if (tv->cannot_say) {
         cJSON *r = cJSON_CreateObject();
         cJSON_AddFalseToObject(r, "returnValue");
-        cJSON_AddStringToObject(r, "errorText", "Unknown method \"getForegroundAppInfo\"");
+        cJSON_AddStringToObject(r, "errorText", tv->cannot_say);
         on_msg(r, ctx);
         cJSON_Delete(r);
     }
-    return 1;
+    return (LunaSubId)tv->subscribed;
 }
 
-static void sysui_cancel(uint64_t handle, void *hctx)
+static void tv_cancel(uint64_t id, void *hook)
 {
-    (void)handle;
-    FakeSysui *s = hctx;
-    s->sub_active = 0;
+    Tv *tv = hook;
+    if (id == 1000) tv->cb = NULL;
+    else if (id && id == (uint64_t)tv->subscribed) tv->on_msg = NULL;
 }
 
-static void show_apps(FakeSysui *s, const char *const *ids, int n)
+static int64_t tv_now(void *ctx) { return ((Tv *)ctx)->t; }
+static void tv_log(const char *msg, void *ctx) { sb_printf(&((Tv *)ctx)->log, "%s\n", msg); }
+static const char *text(const StrBuf *sb) { return sb->data ? sb->data : ""; }
+
+static void tv_start(Tv *tv, int64_t t)
 {
-    if (!s->sub_active || !s->sub_msg) return;
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddTrueToObject(p, "returnValue");
-    cJSON *arr = cJSON_AddArrayToObject(p, "foregroundAppInfo");
-    for (int i = 0; i < n; i++) {
-        cJSON *o = cJSON_CreateObject();
-        cJSON_AddStringToObject(o, "appId", ids[i]);
-        cJSON_AddItemToArray(arr, o);
+    tv->loop = loop_new();
+    tv->t = t;
+    sb_init(&tv->closed);
+    sb_init(&tv->log);
+    LunaTestHooks hooks = { .call = tv_call, .subscribe = tv_subscribe, .cancel = tv_cancel, .hook_ctx = tv };
+    luna_set_test_hooks(&hooks);
+    ReloadGuardOpts opts = { .loop = tv->loop, .now_ms = tv_now, .log_fn = tv_log, .ctx = tv };
+    tv->g = reload_guard_new(&opts);
+    reload_guard_start(tv->g);
+}
+
+static void tv_end(Tv *tv)
+{
+    reload_guard_free(tv->g);
+    CHECK(!tv->on_msg && !tv->cb, "nothing's left on the bus");
+    luna_set_test_hooks(NULL);
+    loop_free(tv->loop);
+    sb_free(&tv->closed);
+    sb_free(&tv->log);
+}
+
+/* LG says which system UIs are on screen (up to three), as it does each time that changes */
+static void show(Tv *tv, const char *a, const char *b, const char *c)
+{
+    const char *const ids[] = { a, b, c };
+    cJSON *m = cJSON_CreateObject();
+    cJSON_AddTrueToObject(m, "returnValue");
+    cJSON *list = cJSON_AddArrayToObject(m, "foregroundAppInfo");
+    for (int i = 0; i < 3 && ids[i]; i++) {
+        cJSON *app = cJSON_CreateObject();
+        cJSON_AddStringToObject(app, "appId", ids[i]);
+        cJSON_AddItemToArray(list, app);
     }
-    s->sub_msg(p, s->sub_ctx);
-    cJSON_Delete(p);
+    CHECK(tv->on_msg != NULL, "someone's subscribed");
+    if (tv->on_msg) tv->on_msg(m, tv->sub_ctx);
+    cJSON_Delete(m);
+}
+
+#define CLOSED_QS "{\"appId\":\"" QS "\"}\n"
+#define CLOSED_IP "{\"appId\":\"" IP "\"}\n"
+
+/* One that comes on screen after a rebuild is closed, once a rebuild */
+static void test_closed(void)
+{
+    Tv tv = { 0 };
+    tv_start(&tv, 1000);
+    show(&tv, NULL, NULL, NULL);
+    reload_guard_rebuilt(tv.g, "Home+ changed the list");
+    tv.t = 1412;
+    show(&tv, QS, NULL, NULL);
+    CHECK(!strcmp(text(&tv.closed), CLOSED_QS), "%s", text(&tv.closed));
+    CHECK(!strcmp(text(&tv.log), "key filters rebuilt: LG's Quick Settings came on screen by itself 412 ms after Home+ changed the list; closing it\n"),
+          "%s", text(&tv.log));
+    show(&tv, NULL, NULL, NULL);
+    tv.t = 3000;
+    show(&tv, QS, NULL, NULL);
+    CHECK(!strcmp(text(&tv.closed), CLOSED_QS), "once: the next is the owner's");
+    show(&tv, NULL, NULL, NULL);
+    show(&tv, IP, NULL, NULL);
+    CHECK(!strcmp(text(&tv.closed), CLOSED_QS CLOSED_IP), "the Input picker has its own: %s", text(&tv.closed));
+    reload_guard_rebuilt(tv.g, "the list changed");
+    show(&tv, NULL, NULL, NULL);
+    tv.t += 300;
+    show(&tv, QS, NULL, NULL);
+    CHECK(!strcmp(text(&tv.closed), CLOSED_QS CLOSED_IP CLOSED_QS), "a new rebuild, again: %s", text(&tv.closed));
+    tv_end(&tv);
+}
+
+/* One asked for, one there already, Home+'s own and one long after a rebuild stay */
+static void test_left_open(void)
+{
+    Tv tv = { 0 };
+    tv_start(&tv, 5000);
+    reload_guard_rebuilt(tv.g, "Home+ changed the list");
+    show(&tv, IP, NULL, NULL); /* (the first answer: there before Home+ watched) */
+    tv.t += 200;
+    show(&tv, IP, OVERLAY, NULL);
+    reload_guard_asked(tv.g, QS); /* (its key, through Home+) */
+    reload_guard_asked(tv.g, "com.example.other");
+    tv.t += 2500;
+    show(&tv, IP, OVERLAY, QS);
+    CHECK(!*text(&tv.closed), "%s", text(&tv.closed));
+
+    reload_guard_rebuilt(tv.g, "the list changed");
+    show(&tv, NULL, NULL, NULL);
+    tv.t += RELOAD_GUARD_WATCH_MS;
+    show(&tv, QS, IP, NULL);
+    CHECK(!*text(&tv.closed) && !*text(&tv.log), "long after it: %s", text(&tv.closed));
+
+    /* asked for too long ago */
+    show(&tv, NULL, NULL, NULL);
+    reload_guard_asked(tv.g, QS);
+    reload_guard_rebuilt(tv.g, "the list changed");
+    tv.t += RELOAD_GUARD_ASKED_MS;
+    show(&tv, QS, NULL, NULL);
+    CHECK(!strcmp(text(&tv.closed), CLOSED_QS), "by itself, then: %s", text(&tv.closed));
+    tv_end(&tv);
+}
+
+/* What LG refuses is said in the log, whole: what's on screen (once), or closing a panel */
+static void test_refused(void)
+{
+    char why[700], want[900];
+    memset(why, 'x', sizeof why - 1);
+    why[sizeof why - 1] = '\0';
+
+    Tv tv = { .cannot_say = why };
+    tv_start(&tv, 0);
+    reload_guard_rebuilt(tv.g, "Home+ changed the list");
+    snprintf(want, sizeof want, "LG's system UIs on screen: can't watch them: %s\n", why);
+    CHECK(!strcmp(text(&tv.log), want), "%s", text(&tv.log));
+    CHECK(!tv.on_msg && tv.subscribed == 1 && !*text(&tv.closed), "and isn't asked again just now");
+    tv_end(&tv);
+
+    tv = (Tv){ .no_watch = 1 };
+    tv_start(&tv, 0);
+    CHECK(!strcmp(text(&tv.log), "LG's system UIs on screen: watch failed\n"), "%s", text(&tv.log));
+    tv_end(&tv);
+
+    tv = (Tv){ .wont_close = why };
+    tv_start(&tv, 1000);
+    show(&tv, NULL, NULL, NULL);
+    reload_guard_rebuilt(tv.g, "the list changed");
+    show(&tv, QS, NULL, NULL);
+    snprintf(want, sizeof want, "key filters rebuilt: LG's Quick Settings didn't close: %s\n", why);
+    CHECK(strstr(text(&tv.log), want), "%s", text(&tv.log));
+    tv.gone = 1;
+    show(&tv, IP, NULL, NULL);
+    CHECK(strstr(text(&tv.log), "key filters rebuilt: LG's Input picker didn't close: no answer\n"), "%s", text(&tv.log));
+    tv_end(&tv);
+}
+
+/* The service ends while LG closes one */
+static void test_freed_under_way(void)
+{
+    Tv tv = { .hold = 1 };
+    tv_start(&tv, 1000);
+    show(&tv, NULL, NULL, NULL);
+    reload_guard_rebuilt(tv.g, "the list changed");
+    show(&tv, QS, IP, NULL);
+    CHECK(!strcmp(text(&tv.closed), CLOSED_QS CLOSED_IP) && tv.cb, "both are being closed: %s", text(&tv.closed));
+    tv_end(&tv);
+}
+
+/* LG's service started again: Home+ subscribes again after 3 s, and what's there then was there before */
+static void test_watched_again(void)
+{
+    Tv tv = { 0 };
+    tv_start(&tv, 1000);
+    show(&tv, NULL, NULL, NULL);
+    reload_guard_rebuilt(tv.g, "the list changed");
+    int64_t gone = monotonic_ms();
+    tv.on_msg = NULL;
+    tv.on_cancel(tv.sub_ctx);
+    while (tv.subscribed < 2 && monotonic_ms() - gone < 8000) loop_step(tv.loop, 50);
+    CHECK(tv.subscribed == 2 && monotonic_ms() - gone >= 2990, "again after %d ms", (int)(monotonic_ms() - gone));
+    show(&tv, QS, NULL, NULL);
+    CHECK(!*text(&tv.closed) && !*text(&tv.log), "there before: %s", text(&tv.closed));
+    show(&tv, QS, IP, NULL);
+    CHECK(!strcmp(text(&tv.closed), CLOSED_IP), "this one came by itself: %s", text(&tv.closed));
+    tv_end(&tv);
 }
 
 int main(void)
 {
-    Loop *loop = loop_new();
-    luna_init(loop, NULL);
-
-    /* Case 1: QS and IP closed once per rebuild */
-    FakeSysui s = { .t = 1000 };
-    sb_init(&s.logs);
-    LunaTestHooks hooks = { .call = sysui_call, .subscribe = sysui_sub, .cancel = sysui_cancel, .hook_ctx = &s };
-    luna_set_test_hooks(&hooks);
-
-    ReloadGuardOpts opts = { .loop = loop, .now_ms = fake_now, .log_fn = fake_log, .ctx = &s };
-    ReloadGuard *g = reload_guard_new(&opts);
-    reload_guard_start(g);
-
-    show_apps(&s, NULL, 0);
-    reload_guard_rebuilt(g, "Home+ changed the list");
-    s.t = 1412;
-    const char *qs[] = { RELOAD_GUARD_QUICK_SETTINGS };
-    show_apps(&s, qs, 1);
-    CHECK(s.nclosed == 1 && !strcmp(s.closed[0], RELOAD_GUARD_QUICK_SETTINGS), "closed QS");
-    CHECK(strstr(s.logs.data, "LG's Quick Settings came on screen by itself 412 ms after Home+ changed the list; closing it") != NULL, "log line");
-
-    show_apps(&s, NULL, 0);
-    s.t = 3000;
-    show_apps(&s, qs, 1);
-    CHECK(s.nclosed == 1, "once per rebuild: 2nd QS stays");
-
-    show_apps(&s, NULL, 0);
-    const char *ip[] = { RELOAD_GUARD_INPUT_PICKER };
-    show_apps(&s, ip, 1);
-    CHECK(s.nclosed == 2 && !strcmp(s.closed[1], RELOAD_GUARD_INPUT_PICKER), "IP closed once");
-
-    reload_guard_rebuilt(g, "the list changed");
-    show_apps(&s, NULL, 0);
-    s.t += 300;
-    show_apps(&s, qs, 1);
-    CHECK(s.nclosed == 3 && !strcmp(s.closed[2], RELOAD_GUARD_QUICK_SETTINGS), "new rebuild arms again");
-
-    reload_guard_free(g);
-    sb_free(&s.logs);
-
-    /* Case 2: already shown, overlay, asked(), and past WATCH_MS stay open */
-    memset(&s, 0, sizeof s);
-    s.t = 5000;
-    sb_init(&s.logs);
-    g = reload_guard_new(&opts);
-    reload_guard_start(g);
-    reload_guard_rebuilt(g, "Home+ changed the list");
-    show_apps(&s, ip, 1); /* baseline snapshot */
-    s.t += 200;
-    const char *ip_ov[] = { RELOAD_GUARD_INPUT_PICKER, "com.github.pbalazaar.homeplus.cc" };
-    show_apps(&s, ip_ov, 2);
-    reload_guard_asked(g, RELOAD_GUARD_QUICK_SETTINGS);
-    s.t += 2500;
-    const char *all3[] = { RELOAD_GUARD_INPUT_PICKER, "com.github.pbalazaar.homeplus.cc", RELOAD_GUARD_QUICK_SETTINGS };
-    show_apps(&s, all3, 3);
-    CHECK(s.nclosed == 0, "asked/baseline/overlay not closed");
-
-    reload_guard_rebuilt(g, "the list changed");
-    show_apps(&s, NULL, 0);
-    s.t += RELOAD_GUARD_WATCH_MS;
-    const char *both[] = { RELOAD_GUARD_QUICK_SETTINGS, RELOAD_GUARD_INPUT_PICKER };
-    show_apps(&s, both, 2);
-    CHECK(s.nclosed == 0 && s.logs.len == 0, "past WATCH_MS not closed");
-    reload_guard_free(g);
-    sb_free(&s.logs);
-
-    /* Case 3: TV refuses getForegroundAppInfo -> logged once */
-    memset(&s, 0, sizeof s);
-    s.refuse = 1;
-    sb_init(&s.logs);
-    g = reload_guard_new(&opts);
-    reload_guard_start(g);
-    reload_guard_rebuilt(g, "Home+ changed the list");
-    CHECK(s.nclosed == 0, "no close when refused");
-    CHECK(s.logs.data && strstr(s.logs.data, "can't watch them: Unknown method \"getForegroundAppInfo\""), "refusal logged");
-    reload_guard_free(g);
-    sb_free(&s.logs);
-
-    luna_shutdown();
-    loop_free(loop);
-
+    test_closed();
+    test_left_open();
+    test_refused();
+    test_freed_under_way();
+    test_watched_again();
     if (failures) {
         printf("reload_guard_test: %d failure(s)\n", failures);
         return 1;

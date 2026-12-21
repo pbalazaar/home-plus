@@ -1,12 +1,14 @@
-/* Unit & process tests for default_home_guard.c and default_home.c
- * (parity with test/default-home.test.js + test/default-home-process.test.js). */
+/* default_home.c, against a TV made up here, and default_home_guard.c as the process it is on the TV. This program
+ * is that guard's too, and the luna-send it asks: see main(). */
 #include "default_home.h"
 #include "default_home_guard.h"
+#include "js.h"
 #include "luna_bus.h"
 #include "util.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,7 +57,8 @@ typedef struct {
     int change_account;
     int slow_recovery;
     int startup_timeout_ms;
-    int use_real_guard;
+    int refuse_call; /* the call that can't be made: the first is 1 */
+    int at_once;     /* the bus answers before the call returns */
 } FixFlags;
 
 typedef struct Fix Fix;
@@ -89,6 +92,8 @@ struct Fix {
     int luna_set_calls;
     int launch_count;
     char launches[16][64];
+    int calls;
+    struct AsyncLunaCall *under_way;
 
     BeforeHook before_reason;
     BeforeHook before_fg;
@@ -156,7 +161,7 @@ static void on_delayed_guard(Loop *loop, void *arg)
     void *dctx = dg->dctx;
     int fail = dg->fail;
     free(dg);
-    done(!fail, fail ? "Recovery did not start" : NULL, dctx);
+    done(!fail, fail ? problem_raw("Recovery did not start") : NULL, dctx);
 }
 
 static void fix_start_guard(DefaultHomeHookDone done, void *dctx, void *ctx)
@@ -172,31 +177,36 @@ static void fix_start_guard(DefaultHomeHookDone done, void *dctx, void *ctx)
         return;
     }
     if (f->flags.no_guard) {
-        done(0, "Recovery did not start", dctx);
+        done(0, problem_raw("Recovery did not start"), dctx);
         return;
     }
     done(1, NULL, dctx);
 }
 
-typedef struct {
+typedef struct AsyncLunaCall {
     Fix *f;
     char uri[256];
     char *params;
     LunaCallCb cb;
     void *ctx;
-    int cancelled;
+    LunaCallId id;
+    LoopTimerId timer;
+    struct AsyncLunaCall *next;
 } AsyncLunaCall;
+
+static void take_out(AsyncLunaCall *ac)
+{
+    AsyncLunaCall **p = &ac->f->under_way;
+    while (*p && *p != ac) p = &(*p)->next;
+    if (*p) *p = ac->next;
+}
 
 static void deliver_luna(Loop *loop, void *arg)
 {
     (void)loop;
     AsyncLunaCall *ac = arg;
     Fix *f = ac->f;
-    if (ac->cancelled) {
-        free(ac->params);
-        free(ac);
-        return;
-    }
+    take_out(ac);
     cJSON *p = cJSON_Parse(ac->params ? ac->params : "{}");
     if (!p) p = cJSON_CreateObject();
     const char *slash = strrchr(ac->uri, '/');
@@ -348,14 +358,34 @@ static LunaCallId fix_luna_call(const char *uri, const char *params, int timeout
 {
     (void)timeout_ms;
     Fix *f = hctx;
+    if (++f->calls == f->flags.refuse_call) return 0;
     AsyncLunaCall *ac = calloc(1, sizeof *ac);
     ac->f = f;
     snprintf(ac->uri, sizeof ac->uri, "%s", uri);
     ac->params = params ? strdup(params) : strdup("{}");
     ac->cb = cb;
     ac->ctx = ctx;
-    loop_timer_add(f->loop, 0, 0, deliver_luna, ac);
-    return next_call_id++;
+    LunaCallId id = ac->id = next_call_id++;
+    if (f->flags.at_once) {
+        deliver_luna(f->loop, ac);
+        return id;
+    }
+    ac->next = f->under_way;
+    f->under_way = ac;
+    ac->timer = loop_timer_add(f->loop, 0, 0, deliver_luna, ac);
+    return id;
+}
+
+static void fix_luna_cancel(uint64_t id, void *hctx)
+{
+    Fix *f = hctx;
+    AsyncLunaCall *ac = f->under_way;
+    while (ac && ac->id != id) ac = ac->next;
+    if (!ac) return;
+    take_out(ac);
+    loop_timer_cancel(f->loop, ac->timer);
+    free(ac->params);
+    free(ac);
 }
 
 static Fix *fix_new(const FixFlags *flags)
@@ -395,7 +425,7 @@ static Fix *fix_new(const FixFlags *flags)
     snprintf(f->power_reason, sizeof f->power_reason, "remoteKey");
     f->power_reason_ok = 1;
 
-    LunaTestHooks hooks = { .call = fix_luna_call, .hook_ctx = f };
+    LunaTestHooks hooks = { .call = fix_luna_call, .cancel = fix_luna_cancel, .hook_ctx = f };
     luna_set_test_hooks(&hooks);
 
     DefaultHomeOpts opts = {
@@ -409,7 +439,7 @@ static Fix *fix_new(const FixFlags *flags)
         .power_fn = fix_power,
         .suspend_fn = fix_suspend,
         .resume_fn = fix_resume,
-        .start_guard_fn = f->flags.use_real_guard ? NULL : fix_start_guard,
+        .start_guard_fn = fix_start_guard,
         .read_config_fn = fix_read_cfg,
         .write_config_fn = fix_write_cfg,
         .config_path_fn = fix_cfg_path,
@@ -423,8 +453,9 @@ static Fix *fix_new(const FixFlags *flags)
 static void fix_free(Fix *f)
 {
     if (!f) return;
-    luna_set_test_hooks(NULL);
     default_home_free(f->dh);
+    luna_set_test_hooks(NULL);
+    CHECK(!f->under_way, "no call is left waiting");
     loop_free(f->loop);
     cJSON_Delete(f->defaults);
     cJSON_Delete(f->before);
@@ -437,7 +468,7 @@ static void fix_free(Fix *f)
 
 typedef struct {
     Loop *loop;
-    int done;
+    int done; /* how often it was called back */
     int ok;
     int launched;
     int bool_val;
@@ -448,7 +479,7 @@ typedef struct {
 static void on_dh_cb(int ok, const LangProblem *err, void *ctx)
 {
     CallResult *r = ctx;
-    r->done = 1;
+    r->done++;
     r->ok = ok;
     snprintf(r->err, sizeof r->err, "%s", err ? problem_message(err) : "");
 }
@@ -456,21 +487,21 @@ static void on_dh_cb(int ok, const LangProblem *err, void *ctx)
 static void on_dh_status_cb(cJSON *st, void *ctx)
 {
     CallResult *r = ctx;
-    r->done = 1;
+    r->done++;
     r->status = st;
 }
 
 static void on_dh_bool_cb(int val, void *ctx)
 {
     CallResult *r = ctx;
-    r->done = 1;
+    r->done++;
     r->bool_val = val;
 }
 
 static void on_dh_startup_cb(int ok, int launched, const LangProblem *err, void *ctx)
 {
     CallResult *r = ctx;
-    r->done = 1;
+    r->done++;
     r->ok = ok;
     r->launched = launched;
     snprintf(r->err, sizeof r->err, "%s", err ? problem_message(err) : "");
@@ -545,6 +576,21 @@ static void set_startup_enabled(Fix *f, int en)
 static int json_equal(const cJSON *a, const cJSON *b)
 {
     return cJSON_Compare(a, b, 1) != 0;
+}
+
+static int home_is_ours(const Fix *f)
+{
+    const char *home = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(f->defaults, "home"));
+    return home && strcmp(home, APP) == 0;
+}
+
+/* config.json says Home+ is the default Home app, and still has what isn't Home's */
+static int config_is_ours(Fix *f)
+{
+    cJSON *cfg = fix_read_cfg(f);
+    int ours = cJSON_IsTrue(js_get(cfg, "defaultHomeEnabled")) && strcmp(js_str(js_get(cfg, "account"), "token"), "keep") == 0;
+    cJSON_Delete(cfg);
+    return ours;
 }
 
 /* ------------------------------------------------------------------ Guard unit tests */
@@ -797,6 +843,7 @@ static void test_recover_and_remove_busy(void)
         cJSON *cur = dhg_load(f->state_file, NULL);
         CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(cur, "deadline")), "still confirmed");
         CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cur, "transaction")), orig_tx) == 0, "same tx");
+        CHECK(config_is_ours(f), "config kept");
         cJSON_ReplaceItemInObjectCaseSensitive(cur, "deadline", cJSON_CreateNumber((double)(clock_now_ms() + 30000)));
         dhg_atomic(f->state_file, cur);
         cJSON_Delete(cur);
@@ -825,6 +872,9 @@ static void test_recover_and_remove_busy(void)
               "remove busy rejected: %s", rm_busy.err);
         run_until_done(f->loop, &en.done, 5000);
         CHECK(en.done && en.ok, "enabling completed");
+        cJSON *on = dhg_load(f->state_file, NULL);
+        CHECK(cJSON_IsTrue(js_get(on, "active")), "its state is there");
+        cJSON_Delete(on);
 
         CallResult rm = sync_remove(f);
         CHECK(rm.done && rm.ok, "remove ok");
@@ -861,6 +911,7 @@ static void on_dual_st(int ok, int launched, const LangProblem *err, void *ctx)
 }
 
 static void bh_disable_startup(Fix *f) { set_startup_enabled(f, 0); }
+static void bh_standby(Fix *f) { snprintf(f->power_state, sizeof f->power_state, "Active Standby"); }
 static void bh_open_netflix(Fix *f) { snprintf(f->foreground, sizeof f->foreground, "netflix"); }
 
 static void bh_fg_cancel_idle(Fix *f)
@@ -943,7 +994,8 @@ static void test_startup_and_power_reasons(void)
         cJSON_Delete(s);
         cJSON *cfg = fix_read_cfg(f);
         CHECK(cJSON_GetObjectItemCaseSensitive(cfg, "defaultHomeEnabled") == NULL, "dhe cleared");
-        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cfg, "startupEnabled")), "startupEnabled kept");
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cfg, "startupEnabled")) &&
+              strcmp(js_str(js_get(cfg, "account"), "token"), "keep") == 0, "startupEnabled and the rest kept");
         cJSON_Delete(cfg);
         fix_free(f);
     }
@@ -962,6 +1014,7 @@ static void test_startup_and_power_reasons(void)
         CHECK(s && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "active")) &&
               cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(s, "deadline")), "confirmed state preserved");
         cJSON_Delete(s);
+        CHECK(home_is_ours(f) && config_is_ours(f), "Home+ is still the default");
         snprintf(f->power_state, sizeof f->power_state, "Active");
         CallResult ph = sync_power_on_home(f);
         CHECK(ph.done && ph.bool_val == 1, "powerOnHome true after wake");
@@ -986,6 +1039,9 @@ static void test_startup_and_power_reasons(void)
         CHECK(st.done && st.ok && st.launched == 1 && strcmp(f->foreground, APP) == 0, "launches on hdmi2");
         st = sync_startup(f);
         CHECK(st.done && st.ok && st.launched == 0, "second startup skipped once claimed");
+        cJSON *cfg = fix_read_cfg(f);
+        CHECK(cJSON_IsFalse(js_get(cfg, "homeOverride")), "the Home button's as it was");
+        cJSON_Delete(cfg);
         fix_free(f);
     }
 
@@ -996,7 +1052,7 @@ static void test_startup_and_power_reasons(void)
         set_startup_enabled(f, 1);
         f->foreground[0] = '\0';
         CallResult st = sync_startup(f);
-        CHECK(st.done && st.ok && st.launched == 1 && strcmp(f->foreground, APP) == 0, "blank startup launches");
+        CHECK(st.done && st.ok && st.launched == 1 && strcmp(f->foreground, APP) == 0 && config_is_ours(f), "blank startup launches");
         fix_free(f);
     }
 
@@ -1016,6 +1072,16 @@ static void test_startup_and_power_reasons(void)
             CallResult ph = sync_power_on_home(f);
             int want = (i < 3);
             CHECK(ph.done && ph.bool_val == want, "reason %s -> %d (want %d)", REASONS[i], ph.bool_val, want);
+            set_startup_enabled(f, 0);
+            ph = sync_power_on_home(f);
+            CHECK(ph.done && ph.bool_val == 0, "%s: not with Open Home+ at Startup off", REASONS[i]);
+            set_startup_enabled(f, 1);
+            cfg = fix_read_cfg(f);
+            js_set(cfg, "defaultHomeEnabled", cJSON_CreateFalse());
+            fix_write_cfg(cfg, f);
+            cJSON_Delete(cfg);
+            ph = sync_power_on_home(f);
+            CHECK(ph.done && ph.bool_val == 0, "%s: nor with another default Home", REASONS[i]);
             fix_free(f);
         }
 
@@ -1055,6 +1121,7 @@ static void test_startup_and_power_reasons(void)
     }
     {
         BeforeHook hooks[3] = { bh_arm_pd_blank, bh_arm_pd_livetv, bh_arm_rewoke };
+        const char *front[3] = { "", "com.webos.app.livetv", "" };
         for (int i = 0; i < 3; i++) {
             Fix *f = fix_new(NULL);
             sync_set_enabled(f, 1);
@@ -1062,9 +1129,27 @@ static void test_startup_and_power_reasons(void)
             f->foreground[0] = '\0';
             f->before_reason = hooks[i];
             CallResult st = sync_startup(f);
-            CHECK(st.done && st.ok && st.launched == 0, "power-down/rewoke case %d cancels", i);
+            CHECK(st.done && st.ok && st.launched == 0 && strcmp(f->foreground, front[i]) == 0, "power-down/rewoke case %d cancels", i);
             fix_free(f);
         }
+    }
+
+    /* the TV goes off while it's asked why it came on: not a blank screen to open Home+ on */
+    {
+        Fix *f = fix_new(NULL);
+        sync_set_enabled(f, 1);
+        set_startup_enabled(f, 1);
+        f->foreground[0] = '\0';
+        f->before_reason = bh_standby;
+        CallResult st = { .loop = f->loop };
+        default_home_startup(f->dh, on_dh_startup_cb, &st);
+        int64_t end = monotonic_ms() + 100;
+        while (monotonic_ms() < end) loop_step(f->loop, 10);
+        CHECK(!f->before_reason && !st.done && f->foreground[0] == '\0', "nothing opens on a TV in standby");
+        set_startup_enabled(f, 0);
+        run_until_done(f->loop, &st.done, 5000);
+        CHECK(st.done == 1 && st.ok && st.launched == 0, "and it gives up once startup is off");
+        fix_free(f);
     }
 
     /* 8. blank boot waits for Active */
@@ -1099,152 +1184,867 @@ static void test_startup_and_power_reasons(void)
     }
 }
 
-/* ------------------------------------------------------------------ Real Guard Process & FD Isolation Test */
+/* ------------------------------------------------------------------ a bus that fails, a service that ends */
 
-static void test_real_guard_process_and_fd_isolation(void)
+static int home_untouched(Fix *f)
 {
-    char dir[] = "/tmp/homeplus-dhg-proc-XXXXXX";
-    CHECK(mkdtemp(dir) != NULL, "mkdtemp proc");
-    char app[300], cfgp[300], statep[300], readyp[320], helper[300], fake_luna[300], model_file[300];
-    snprintf(app, sizeof app, "%s/app", dir);
-    snprintf(cfgp, sizeof cfgp, "%s/config.json", dir);
-    snprintf(statep, sizeof statep, "%s/state.json", dir);
-    snprintf(readyp, sizeof readyp, "%s/state.json.ready", dir);
-    snprintf(helper, sizeof helper, "%s/guard", dir);
-    snprintf(fake_luna, sizeof fake_luna, "%s/fake-luna.sh", dir);
-    snprintf(model_file, sizeof model_file, "%s/home.val", dir);
-
-    mkdir_p(app, 0755);
-    char p[360];
-    snprintf(p, sizeof p, "%s/appinfo.json", app);
-    const char *info = "{\"id\":\"com.github.pbalazaar.homeplus\",\"appCategory\":[\"home\"]}";
-    write_file_atomic(p, info, strlen(info), 0644);
-    snprintf(p, sizeof p, "%s/homeplus", app);
-    write_file_atomic(p, "native", 6, 0755);
-
-    CHECK(dhg_copy_self_durable(helper) == 0, "dhg_copy_self_durable ok");
-
-    /* Pure /bin/sh fake luna-send using model_file ("APP", "LG", or "NULL") */
-    write_file_atomic(model_file, "APP", 3, 0600);
-    char script_body[2048];
-    snprintf(script_body, sizeof script_body,
-             "#!/bin/sh\n"
-             "MF='%s'\n"
-             "uri=\"$5\"\n"
-             "params=\"$6\"\n"
-             "case \"$uri\" in\n"
-             "  *getAppInfo) echo '{\"returnValue\":true,\"appInfo\":{\"id\":\"com.webos.app.home\"}}' ;;\n"
-             "  *getSystemSettings)\n"
-             "    v=$(cat \"$MF\" 2>/dev/null)\n"
-             "    if [ \"$v\" = 'APP' ]; then echo '{\"returnValue\":true,\"settings\":{\"defaultApps\":{\"home\":\"com.github.pbalazaar.homeplus\",\"browser\":\"kept\"}}}'\n"
-             "    elif [ \"$v\" = 'LG' ]; then echo '{\"returnValue\":true,\"settings\":{\"defaultApps\":{\"home\":\"com.webos.app.home\",\"browser\":\"kept\"}}}'\n"
-             "    elif [ \"$v\" = 'NULL' ]; then echo '{\"returnValue\":true,\"settings\":{\"defaultApps\":{\"home\":null,\"browser\":\"kept\"}}}'\n"
-             "    else echo '{\"returnValue\":true,\"settings\":{\"defaultApps\":{\"browser\":\"kept\"}}}'\n"
-             "    fi ;;\n"
-             "  *setDefaultApp)\n"
-             "    case \"$params\" in\n"
-             "      *com.webos.app.home*) printf 'LG' > \"$MF\" ;;\n"
-             "      *) printf 'APP' > \"$MF\" ;;\n"
-             "    esac\n"
-             "    echo '{\"returnValue\":true}' ;;\n"
-             "  *setSystemSettings)\n"
-             "    case \"$params\" in\n"
-             "      *'\"home\":null'*) printf 'NULL' > \"$MF\" ;;\n"
-             "      *) printf 'ABSENT' > \"$MF\" ;;\n"
-             "    esac\n"
-             "    echo '{\"returnValue\":true}' ;;\n"
-             "  *) echo '{\"returnValue\":false}' ;;\n"
-             "esac\n", model_file);
-    CHECK(write_file_atomic(fake_luna, script_body, strlen(script_body), 0755) == 0, "write fake luna");
-    setenv("HOMEPLUS_RECOVERY_LUNA", fake_luna, 1);
-
-    /* Config + expired trial state -> --restore via dhg_spawn with non-CLOEXEC socketpair FD! */
-    cJSON *cfg = cJSON_Parse("{\"defaultHomeEnabled\":true,\"homeOverride\":true,\"homeMode\":\"watch\",\"account\":\"keep\"}");
-    dhg_atomic(cfgp, cfg);
+    cJSON *cfg = fix_read_cfg(f);
+    int same = json_equal(f->defaults, f->before) && json_equal(cfg, f->initial);
     cJSON_Delete(cfg);
+    return same;
+}
 
-    cJSON *st = cJSON_CreateObject();
-    cJSON_AddNumberToObject(st, "version", 1);
-    cJSON_AddTrueToObject(st, "active");
-    cJSON_AddNumberToObject(st, "deadline", (double)(clock_now_ms() - 1000));
-    cJSON_AddStringToObject(st, "transaction", "tx-proc-1");
-    cJSON_AddStringToObject(st, "stockHome", LG);
-    cJSON_AddStringToObject(st, "applicationDir", app);
-    cJSON_AddStringToObject(st, "configPath", cfgp);
-    cJSON *prev = cJSON_AddObjectToObject(st, "previous");
-    cJSON_AddStringToObject(prev, "homeMode", "watch");
-    cJSON_AddFalseToObject(prev, "homeOverride");
-    cJSON *before = cJSON_AddObjectToObject(st, "before");
-    cJSON_AddNullToObject(before, "home");
-    dhg_atomic(statep, st);
-    cJSON_Delete(st);
+/* Whichever call can't be made, or is answered at once: one callback, nothing left changed, and the next try works */
+static void test_each_call_refused(void)
+{
+    int n = 1;
+    for (;; n++) {
+        FixFlags fl = { .null_home = 1, .refuse_call = n };
+        Fix *f = fix_new(&fl);
+        CallResult r = sync_set_enabled(f, 1);
+        int reached = f->calls >= n;
+        CHECK(r.done == 1 && !default_home_is_busy(f->dh), "enabling without call %d: called back %d times", n, r.done);
+        if (reached) {
+            CHECK(!r.ok && r.err[0], "enabling without call %d fails", n);
+            CHECK(home_untouched(f), "enabling without call %d puts things back", n);
+            f->flags.refuse_call = 0;
+            r = sync_set_enabled(f, 1);
+        }
+        CHECK(r.ok && home_is_ours(f), "the try after call %d: %s", n, r.err);
 
-    /* Open a non-CLOEXEC pipe & dup it to high FD (64) to prove dhg_spawn closes it! */
-    int sv[2];
-    CHECK(pipe(sv) == 0, "pipe for FD isolation");
-    int high_fd = dup2(sv[1], 64);
-    close(sv[1]);
-    CHECK(high_fd == 64, "dup2 to fd 64");
-
-    /* Spawn --watch on an already-expired state so it writes .ready, then restores! */
-    pid_t pid = dhg_spawn(helper, "--watch", statep);
-    CHECK(pid > 0, "dhg_spawn returned pid %ld", (long)pid);
-
-    /* Close our write end (fd 64): if child closed fd 64 properly, read(sv[0]) hits EOF immediately! */
-    close(high_fd);
-    int flags = fcntl(sv[0], F_GETFL, 0);
-    fcntl(sv[0], F_SETFL, flags | O_NONBLOCK);
-    int eof_seen = 0;
-    for (int i = 0; i < 60; i++) {
-        char buf[16];
-        ssize_t n = read(sv[0], buf, sizeof buf);
-        if (n == 0) { eof_seen = 1; break; }
-        usleep(50 * 1000);
+        f->calls = 0;
+        f->flags.refuse_call = n;
+        CallResult off = sync_set_enabled(f, 0);
+        int off_reached = f->calls >= n;
+        CHECK(off.done == 1 && !default_home_is_busy(f->dh), "disabling without call %d: called back %d times", n, off.done);
+        if (off_reached) {
+            CHECK(!off.ok && off.err[0], "disabling without call %d fails", n);
+            f->flags.refuse_call = 0;
+            off = sync_set_enabled(f, 0);
+        }
+        CHECK(off.ok && home_untouched(f), "disabling after call %d: %s", n, off.err);
+        fix_free(f);
+        if (!reached && !off_reached) break;
     }
-    close(sv[0]);
-    CHECK(eof_seen == 1, "guard closed inherited non-CLOEXEC high FD 64");
+    CHECK(n > 10, "every call was refused once (%d)", n);
 
-    /* Wait for guard to finish restoring and exit */
-    int status = 0;
-    int restored = 0;
-    for (int i = 0; i < 160; i++) {
-        pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w == pid) { restored = 1; break; }
-        usleep(50 * 1000);
+    for (n = 1; n < 6; n++) {
+        FixFlags fl = { .refuse_call = n };
+        Fix *f = fix_new(&fl);
+        CallResult st = sync_status(f);
+        CHECK(st.done == 1 && st.status, "the status without call %d", n);
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st.status, "defaultHomeAvailable")) == (n > 4), "is it available without call %d", n);
+        if (n == 1) CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(st.status, "defaultHomeReason")),
+                                 "The TV did not answer its Home compatibility check") == 0, "and why not");
+        cJSON_Delete(st.status);
+        fix_free(f);
     }
-    if (!restored) {
-        kill(pid, SIGTERM);
-        waitpid(pid, &status, 0);
+
+    FixFlags at_once = { .absent = 1, .at_once = 1 };
+    Fix *f = fix_new(&at_once);
+    CallResult on = sync_set_enabled(f, 1);
+    CHECK(on.done == 1 && on.ok && home_is_ours(f), "answers that come at once: %s", on.err);
+    CallResult off = sync_set_enabled(f, 0);
+    CHECK(off.done == 1 && off.ok && home_untouched(f), "and off again: %s", off.err);
+    fix_free(f);
+}
+
+/* The service ends with something under way: whoever waits is called back, once */
+static void test_freed_under_way(void)
+{
+    for (int what = 0; what < 7; what++) {
+        for (int steps = 0, ended = 0; !ended && steps < 60; steps++) {
+            Fix *f = fix_new(NULL);
+            CallResult r = { .loop = f->loop }, second = { .loop = f->loop };
+            if (what >= 2) {
+                sync_set_enabled(f, 1);
+                set_startup_enabled(f, 1);
+            }
+            if (what == 0) default_home_status(f->dh, on_dh_status_cb, &r);
+            else if (what == 1) default_home_set_enabled(f->dh, 1, on_dh_cb, &r);
+            else if (what == 2) default_home_set_enabled(f->dh, 0, on_dh_cb, &r);
+            else if (what == 3) default_home_power_on_home(f->dh, on_dh_bool_cb, &r);
+            else if (what == 4) {
+                snprintf(f->foreground, sizeof f->foreground, "%s", steps % 2 ? LG : "");
+                default_home_startup(f->dh, on_dh_startup_cb, &r);
+            } else if (what == 5) default_home_remove(f->dh, on_dh_cb, &r);
+            else {
+                cJSON *s = dhg_load(f->state_file, NULL);
+                cJSON_ReplaceItemInObjectCaseSensitive(s, "deadline", cJSON_CreateNumber((double)clock_now_ms()));
+                dhg_atomic(f->state_file, s);
+                cJSON_Delete(s);
+                default_home_recover(f->dh, on_dh_cb, &r);
+                default_home_startup(f->dh, on_dh_startup_cb, &second);
+            }
+            for (int i = 0; i < steps && !r.done; i++) loop_step(f->loop, 100);
+            ended = r.done && steps > 0;
+            default_home_free(f->dh);
+            f->dh = NULL;
+            CHECK(r.done == 1, "request %d, freed after %d steps: called back %d times", what, steps, r.done);
+            CHECK(what != 6 || second.done == 1, "startup, freed %d steps into the recovery it waits for: called back %d times", steps, second.done);
+            cJSON_Delete(r.status);
+            fix_free(f);
+        }
     }
-    CHECK(restored == 1 && WIFEXITED(status) && WEXITSTATUS(status) == 0,
-          "guard exited 0 after restore (restored=%d status=%d)", restored, status);
+}
 
-    cJSON *after_st = dhg_load(statep, NULL);
-    CHECK(after_st && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(after_st, "active")), "state marked inactive");
-    cJSON_Delete(after_st);
+/* Files that aren't Home+'s, or can't be changed */
+static void test_files_in_the_way(void)
+{
+    {
+        Fix *f = fix_new(NULL);
+        char hook[360], other[360], target[400];
+        snprintf(hook, sizeof hook, "%s/00-homeplus-default-home", f->init_dir);
+        snprintf(other, sizeof other, "%s/somebody-elses", f->dir);
+        mkdir_p(f->init_dir, 0755);
+        CHECK(symlink(other, hook) == 0, "another's start-up script");
+        CallResult r = sync_set_enabled(f, 1);
+        CHECK(!r.ok && strcmp(r.err, "Home recovery startup path is already in use") == 0, "a start-up script that's another's: %s", r.err);
+        ssize_t n = readlink(hook, target, sizeof target - 1);
+        target[n > 0 ? n : 0] = '\0';
+        CHECK(strcmp(target, other) == 0, "it's left alone");
+        CHECK(home_untouched(f) && f->starts == 0, "nothing is tried");
+        cJSON *s = dhg_load(f->state_file, NULL);
+        CHECK(s && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(s, "active")), "and nothing is left to undo");
+        cJSON_Delete(s);
+        fix_free(f);
+    }
+    {
+        Fix *f = fix_new(NULL);
+        mkdir_p(f->state_dir, 0700);
+        write_file_atomic(f->state_file, "{", 1, 0600);
+        CallResult r = sync_set_enabled(f, 1);
+        CHECK(!r.ok && strcmp(r.err, "Invalid default Home recovery state") == 0, "a state that can't be read: %s", r.err);
+        r = sync_recover(f);
+        CHECK(!r.ok && strcmp(r.err, "Invalid default Home recovery state") == 0, "isn't recovered: %s", r.err);
+        char *raw = read_file_all(f->state_file, 0, NULL);
+        CHECK(raw && strcmp(raw, "{") == 0 && home_untouched(f), "nor written over");
+        free(raw);
+        fix_free(f);
+    }
+    {
+        Fix *f = fix_new(NULL);
+        sync_set_enabled(f, 1);
+        char log[360];
+        snprintf(log, sizeof log, "%s.log", f->state_file);
+        mkdir_p(log, 0700); /* (a folder isn't unlinked) */
+        CallResult r = sync_remove(f);
+        CHECK(r.done == 1 && !r.ok && strncmp(r.err, "Cannot remove Home recovery: ", 29) == 0, "a file that stays: %s", r.err);
+        CHECK(home_untouched(f) && !default_home_is_busy(f->dh), "but Home is as it was");
+        rmdir(log);
+        r = sync_remove(f);
+        CHECK(r.done == 1 && r.ok && access(f->state_dir, F_OK) != 0, "and removed the next time: %s", r.err);
+        fix_free(f);
+    }
+    { /* startup can't open Home+, and what was there before can't be put back either: that's the one to report */
+        FixFlags fl = { .refused_startup = 1 };
+        Fix *f = fix_new(&fl);
+        sync_set_enabled(f, 1);
+        set_startup_enabled(f, 1);
+        unlink(f->state_file);
+        snprintf(f->foreground, sizeof f->foreground, "%s", LG);
+        CallResult r = sync_startup(f);
+        CHECK(r.done == 1 && !r.ok && strcmp(r.err, "Original Home snapshot is missing; recovery is required") == 0, "startup's own failure to undo: %s", r.err);
+        CHECK(!default_home_is_busy(f->dh), "over");
+        fix_free(f);
+    }
+}
 
-    char *mv = read_file_all(model_file, 64, NULL);
-    CHECK(mv && strcmp(mv, "NULL") == 0, "mock luna restored home=null (got %s)", mv ? mv : "NULL");
-    free(mv);
+/* ------------------------------------------------------------------ the guard, as a process */
 
-    char *craw = read_file_all(cfgp, 4096, NULL);
-    cJSON *acfg = cJSON_Parse(craw);
-    free(craw);
-    CHECK(acfg && cJSON_GetObjectItemCaseSensitive(acfg, "defaultHomeEnabled") == NULL, "dhe removed from config");
-    CHECK(acfg && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(acfg, "homeOverride")), "homeOverride restored");
-    CHECK(acfg && strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(acfg, "account")), "keep") == 0,
-          "unrelated account kept");
-    cJSON_Delete(acfg);
+#define LONG_MS 60000 /* longer than anything here takes, on a computer with a lot else to do too */
+#define UNTIL(cond, ms) do { int64_t end_ = monotonic_ms() + (ms); while (!(cond) && monotonic_ms() < end_) usleep(20 * 1000); } while (0)
 
+/* What the service leaves on the TV for the guard. Its webOS is a file (model): the TV's defaults, and each call made. */
+typedef struct {
+    char dir[128], app[160], init_dir[160], helper[160], luna[160];
+    char state[160], ready[200], log[200], boot[160], config[160], model[160];
+    pid_t children[8];
+    int nchildren;
+} Kept;
+
+static cJSON *read_json(const char *path)
+{
+    char *raw = read_file_all(path, 0, NULL);
+    cJSON *o = raw ? cJSON_Parse(raw) : NULL;
+    free(raw);
+    return o;
+}
+
+static void write_json(const char *path, cJSON *o)
+{
+    CHECK(dhg_atomic(path, o) == 0, "write %s", path);
+    cJSON_Delete(o);
+}
+
+static void write_text(const char *path, const char *text, mode_t mode)
+{
+    CHECK(write_file_atomic(path, text, strlen(text), mode) == 0, "write %s", path);
+}
+
+static cJSON *item(cJSON *o, const char *key) { return cJSON_GetObjectItemCaseSensitive(o, key); }
+static int number(cJSON *o, const char *key) { return cJSON_IsNumber(item(o, key)) ? item(o, key)->valueint : 0; }
+
+/* The TV's answer, once the call is in the model */
+static cJSON *model_answer(const char *file, const char *uri, const cJSON *p, int *pause, int *delay)
+{
+    cJSON *m = read_json(file), *call = cJSON_CreateObject(), *r = cJSON_CreateObject(), *each;
+    const char *method = strrchr(uri, '/') + 1, *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "id"));
+    cJSON_AddStringToObject(call, "uri", uri);
+    cJSON_AddItemToObject(call, "p", cJSON_Duplicate(p, 1));
+    cJSON_AddItemToArray(item(m, "calls"), call);
+    cJSON_AddTrueToObject(r, "returnValue");
+    if (!strcmp(method, "getProfiles")) {
+        cJSON *apps = cJSON_AddObjectToObject(cJSON_AddObjectToObject(r, "profiles"), "defaultApps");
+        cJSON_AddTrueToObject(apps, "support");
+        cJSON_AddStringToObject(cJSON_AddObjectToObject(apps, "categories"), "home", LG);
+    } else if (!strcmp(method, "getAppInfo")) {
+        cJSON *info = cJSON_AddObjectToObject(r, "appInfo");
+        cJSON_AddStringToObject(info, "id", id);
+        cJSON_AddItemToArray(cJSON_AddArrayToObject(info, "appCategory"), cJSON_CreateString("home"));
+        if (delay) *delay = number(m, "healthDelay");
+    } else if (!strcmp(method, "getSystemSettings")) {
+        cJSON_AddItemToObject(cJSON_AddObjectToObject(r, "settings"), "defaultApps", cJSON_Duplicate(item(m, "defaults"), 1));
+        int reads = 0;
+        cJSON_ArrayForEach(each, item(m, "calls")) reads += strstr(cJSON_GetStringValue(item(each, "uri")), "/getSystemSettings") != NULL;
+        if (pause) *pause = reads == number(m, "pauseRead");
+    } else if (!strcmp(method, "setDefaultApp")) {
+        js_set(item(m, "defaults"), "home", cJSON_CreateString(js_str(p, "appId")));
+    } else if (!strcmp(method, "setSystemSettings")) {
+        js_set(m, "defaults", cJSON_Duplicate(js_get(js_get(p, "settings"), "defaultApps"), 1));
+    } else if (!strcmp(method, "launch")) {
+        js_set(m, "foreground", cJSON_CreateString(id));
+    } else if (!strcmp(method, "launchDefaultApp")) {
+        js_set(m, "foreground", cJSON_Duplicate(item(item(m, "defaults"), "home"), 1));
+    } else if (!strcmp(method, "getForegroundAppInfo")) {
+        cJSON_AddItemToObject(r, "appId", cJSON_Duplicate(item(m, "foreground"), 1));
+    } else {
+        js_set(r, "returnValue", cJSON_CreateFalse());
+    }
+    write_json(file, m);
+    return r;
+}
+
+/* "luna-send -n 1 -w 4000 <uri> <params>" */
+static int stand_in_luna_send(int argc, char **argv)
+{
+    const char *file = getenv("HOMEPLUS_MOCK_LUNA_STATE");
+    cJSON *p = argc == 7 && !strcmp(argv[2], "1") && !strcmp(argv[3], "-w") && !strcmp(argv[4], "4000") ? cJSON_Parse(argv[6]) : NULL;
+    if (!p || !file) return 1;
+    int pause = 0, delay = 0;
+    cJSON *r = model_answer(file, argv[5], p, &pause, &delay);
+    if (pause) {
+        char paused[200], resume[200];
+        snprintf(paused, sizeof paused, "%s.paused", file);
+        snprintf(resume, sizeof resume, "%s.resume", file);
+        write_file_atomic(paused, "", 0, 0600);
+        UNTIL(access(resume, F_OK) == 0, LONG_MS);
+    }
+    usleep((useconds_t)delay * 1000);
+    char *text = cJSON_PrintUnformatted(r);
+    puts(text);
+    free(text);
+    cJSON_Delete(r);
+    cJSON_Delete(p);
+    return failures ? 1 : 0;
+}
+
+#define HOMEPLUS_DEFAULT "{\"home\":\"" APP "\",\"browser\":\"changed.browser\"}"
+
+/* deadline 0: a confirmed change (null) */
+static Kept *kept_new(int64_t deadline)
+{
+    Kept *k = calloc(1, sizeof *k);
+    snprintf(k->dir, sizeof k->dir, "/tmp/homeplus guard's XXXXXX"); /* (every path has to be quoted) */
+    CHECK(mkdtemp(k->dir) != NULL, "a folder");
+    snprintf(k->app, sizeof k->app, "%s/app", k->dir);
+    snprintf(k->init_dir, sizeof k->init_dir, "%s/init.d", k->dir);
+    snprintf(k->helper, sizeof k->helper, "%s/guard", k->dir);
+    snprintf(k->luna, sizeof k->luna, "%s/luna's stand-in", k->dir);
+    snprintf(k->state, sizeof k->state, "%s/state.json", k->dir);
+    snprintf(k->ready, sizeof k->ready, "%s.ready", k->state);
+    snprintf(k->log, sizeof k->log, "%s.log", k->state);
+    snprintf(k->boot, sizeof k->boot, "%s/boot.sh", k->dir);
+    snprintf(k->config, sizeof k->config, "%s/config.json", k->dir);
+    snprintf(k->model, sizeof k->model, "%s/model.json", k->dir);
+
+    char file[200];
+    mkdir_p(k->app, 0755);
+    snprintf(file, sizeof file, "%s/appinfo.json", k->app);
+    write_text(file, "{\"id\":\"" APP "\",\"appCategory\":[\"home\"]}", 0644);
+    snprintf(file, sizeof file, "%s/homeplus", k->app);
+    write_text(file, "native", 0755);
+    CHECK(dhg_copy_self_durable(k->helper) == 0, "the guard is a copy of the program");
+    CHECK(symlink(k->helper, k->luna) == 0, "and so is the stand-in for luna-send");
+    write_json(k->config, cJSON_Parse("{\"defaultHomeEnabled\":true,\"homeOverride\":true,\"homeMode\":\"watch\",\"account\":\"keep\"}"));
+    write_json(k->model, cJSON_Parse("{\"defaults\":" HOMEPLUS_DEFAULT ",\"calls\":[]}"));
+
+    cJSON *s = cJSON_Parse("{\"version\":1,\"active\":true,\"deadline\":null,\"transaction\":\"owned\",\"stockHome\":\"" LG "\","
+                           "\"before\":{\"browser\":\"old.browser\"},\"previous\":{\"homeMode\":\"watch\",\"homeOverride\":false}}");
+    if (deadline) js_set(s, "deadline", cJSON_CreateNumber((double)deadline));
+    cJSON_AddStringToObject(s, "applicationDir", k->app);
+    cJSON_AddStringToObject(s, "configPath", k->config);
+    write_json(k->state, s);
+
+    setenv("HOMEPLUS_RECOVERY_LUNA", k->luna, 1);
+    setenv("HOMEPLUS_MOCK_LUNA_STATE", k->model, 1);
+    return k;
+}
+
+static void kept_free(Kept *k)
+{
+    for (int i = 0; i < k->nchildren; i++) {
+        kill(k->children[i], SIGKILL);
+        waitpid(k->children[i], NULL, 0);
+    }
     unsetenv("HOMEPLUS_RECOVERY_LUNA");
-    rm_rf(dir);
+    unsetenv("HOMEPLUS_MOCK_LUNA_STATE");
+    rm_rf(k->dir);
+    free(k);
+}
+
+static void remove_app(Kept *k)
+{
+    char file[200];
+    snprintf(file, sizeof file, "%s/homeplus", k->app);
+    CHECK(unlink(file) == 0, "Home+ is removed");
+}
+
+static pid_t guard_start(Kept *k, const char *mode)
+{
+    pid_t pid = dhg_spawn(k->helper, mode, k->state);
+    CHECK(pid > 0, "the guard starts");
+    if (pid > 0) k->children[k->nchildren++] = pid;
+    return pid;
+}
+
+/* Its exit code once it has ended (or -1): it's no child of the test's from then on */
+static int guard_ended(Kept *k, pid_t pid, int ms)
+{
+    int status = 0;
+    pid_t got = 0;
+    UNTIL((got = waitpid(pid, &status, WNOHANG)) != 0, ms);
+    if (got != pid) return -1;
+    for (int i = 0; i < k->nchildren; i++) if (k->children[i] == pid) k->children[i] = k->children[--k->nchildren];
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/* What boot.sh does at a start-up of the TV: the guard it starts goes on without it (its id) */
+static pid_t boot_start(Kept *k)
+{
+    int out[2];
+    CHECK(pipe(out) == 0, "a pipe");
+    fcntl(out[0], F_SETFD, FD_CLOEXEC);
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(out[1], 1);
+        close(out[1]);
+        if (access(k->boot, F_OK) == 0) execl("/bin/sh", "sh", k->boot, (char *)NULL);
+        else execl(k->helper, k->helper, "--default-home-guard", "--start", k->state, (char *)NULL);
+        _exit(127);
+    }
+    close(out[1]);
+    char said[128];
+    size_t len = 0;
+    ssize_t n;
+    while (len < sizeof said - 1 && (n = read(out[0], said + len, sizeof said - 1 - len)) > 0) len += (size_t)n;
+    said[len] = '\0';
+    close(out[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "--start ends by itself (%d): %s", status, said);
+    cJSON *o = cJSON_Parse(said);
+    pid_t guard = number(o, "pid");
+    CHECK(guard > 0, "and says which guard it started: %s", said);
+    cJSON_Delete(o);
+    return guard;
+}
+
+static int is_active(const Kept *k)
+{
+    cJSON *s = dhg_load(k->state, NULL);
+    int active = cJSON_IsTrue(item(s, "active"));
+    cJSON_Delete(s);
+    return active;
+}
+
+static int calls_made(const Kept *k)
+{
+    cJSON *m = read_json(k->model);
+    int n = cJSON_GetArraySize(item(m, "calls"));
+    cJSON_Delete(m);
+    return n;
+}
+
+static int file_is(const char *file, const char *key, const char *json)
+{
+    cJSON *o = read_json(file), *want = cJSON_Parse(json);
+    const cJSON *got = key ? item(o, key) : o;
+    int same = got && json_equal(got, want);
+    if (!same) {
+        char *text = got ? cJSON_PrintUnformatted(got) : NULL;
+        printf("  %s has %s, not %s\n", file, text ? text : "none", json);
+        free(text);
+    }
+    cJSON_Delete(o);
+    cJSON_Delete(want);
+    return same;
+}
+
+static void replace_transaction(Kept *k)
+{
+    cJSON *s = dhg_load(k->state, NULL);
+    js_set(s, "transaction", cJSON_CreateString("replacement"));
+    write_json(k->state, s);
+}
+
+static void test_guard_restores(void)
+{
+    /* a start-up of the TV after a trial that never finished: at once, whatever time it had left */
+    Kept *k = kept_new(clock_now_ms() + 120000);
+    cJSON *s = dhg_load(k->state, NULL);
+    cJSON_AddNullToObject(item(s, "before"), "home");
+    write_json(k->state, s);
+    boot_start(k);
+    UNTIL(!is_active(k), LONG_MS);
+    CHECK(file_is(k->model, "defaults", "{\"home\":null,\"browser\":\"changed.browser\"}"), "the unset Home is back");
+    CHECK(file_is(k->config, NULL, "{\"homeMode\":\"watch\",\"homeOverride\":false,\"account\":\"keep\"}"), "and Home+'s settings");
+    CHECK(file_is(k->state, "result", "{\"restored\":true}") && access(k->ready, F_OK) != 0, "the state says so");
+    kept_free(k);
+
+    /* config.json can't be read for a while: it's tried again until it can */
+    k = kept_new(clock_now_ms() - 1);
+    s = dhg_load(k->state, NULL);
+    cJSON_DeleteItemFromObjectCaseSensitive(s, "transaction"); /* (none: as good as any) */
+    write_json(k->state, s);
+    write_text(k->config, "{", 0600);
+    pid_t pid = guard_start(k, "--watch");
+    UNTIL(calls_made(k) > 5, LONG_MS);
+    CHECK(is_active(k), "not over while Home+'s settings can't be put back");
+    write_json(k->config, cJSON_Parse("{\"defaultHomeEnabled\":true,\"homeOverride\":true,\"homeMode\":\"watch\"}"));
+    CHECK(guard_ended(k, pid, LONG_MS) == 0 && !is_active(k), "over once they are");
+    CHECK(file_is(k->config, NULL, "{\"homeMode\":\"watch\",\"homeOverride\":false}"), "as they were");
+    kept_free(k);
+
+    /* nobody could tell that it's there */
+    k = kept_new(0);
+    char inside[220];
+    snprintf(inside, sizeof inside, "%s/x", k->ready);
+    mkdir_p(inside, 0700);
+    CHECK(guard_ended(k, guard_start(k, "--watch"), LONG_MS) == 1 && is_active(k), "a guard that can't say it's ready ends");
+    char *said = read_file_all(k->log, 0, NULL);
+    CHECK(said && strstr(said, "Cannot write"), "and says why: %s", said ? said : "");
+    free(said);
+    unlink(k->state);
+    CHECK(guard_ended(k, guard_start(k, "--start"), LONG_MS) == 1, "with no state there's nothing to guard");
+    kept_free(k);
+}
+
+/* The two that take their time, at once: Home+ is removed under the first, updated and then downgraded under the other */
+static void test_guard_watches_the_app(void)
+{
+    Kept *gone = kept_new(0);
+    pid_t guard = boot_start(gone);
+    UNTIL(access(gone->ready, F_OK) == 0, LONG_MS);
+    cJSON *ready = read_json(gone->ready);
+    CHECK(number(ready, "pid") == guard && !strcmp(js_str(ready, "transaction"), "owned"), "the one it started is ready");
+    cJSON_Delete(ready);
+
+    Kept *updated = kept_new(0); /* (each guard has the TV it was started with) */
+    pid_t watcher = guard_start(updated, "--watch");
+    UNTIL(access(updated->ready, F_OK) == 0, LONG_MS);
+    usleep(300 * 1000);
+    CHECK(is_active(gone) && kill(guard, 0) == 0, "it outlives what started it");
+    remove_app(gone);
+    remove_app(updated);
+    usleep(300 * 1000);
+    char file[200];
+    snprintf(file, sizeof file, "%s/homeplus", updated->app);
+    write_text(file, "updated native", 0755);
+    usleep(2200 * 1000);
+    CHECK(is_active(updated), "an update leaves the app without its program for a moment");
+    CHECK(is_active(gone), "so does a removal, until it has lasted 5 s");
+    snprintf(file, sizeof file, "%s/appinfo.json", updated->app);
+    write_text(file, "{\"id\":\"" APP "\"}", 0644);
+
+    UNTIL(!is_active(gone), LONG_MS);
+    CHECK(file_is(gone->model, "defaults", "{\"browser\":\"changed.browser\"}"), "Home+ is gone: the TV has the Home it had");
+    CHECK(file_is(gone->config, NULL, "{\"homeMode\":\"watch\",\"homeOverride\":false,\"account\":\"keep\"}"), "and Home+'s settings are as they were");
+    CHECK(guard_ended(updated, watcher, LONG_MS) == 0 && !is_active(updated), "a Home+ that's no Home app is no better");
+    CHECK(file_is(updated->model, "defaults", "{\"browser\":\"changed.browser\"}"), "the same for it");
+    kept_free(gone);
+    kept_free(updated);
+}
+
+/* Another change of Home since: this guard has no more say */
+static void test_guard_replaced(void)
+{
+    Kept *k = kept_new(0);
+    pid_t pid = guard_start(k, "--watch");
+    UNTIL(access(k->ready, F_OK) == 0, LONG_MS);
+    replace_transaction(k);
+    CHECK(guard_ended(k, pid, LONG_MS) == 0, "a guard whose change was replaced ends");
+    CHECK(is_active(k) && calls_made(k) == 0 && file_is(k->model, "defaults", HOMEPLUS_DEFAULT), "without a word to the TV");
+    kept_free(k);
+
+    k = kept_new(clock_now_ms() - 1);
+    cJSON *m = read_json(k->model);
+    cJSON_AddNumberToObject(m, "healthDelay", 750);
+    write_json(k->model, m);
+    pid = guard_start(k, "--watch");
+    UNTIL(calls_made(k) > 0, LONG_MS);
+    replace_transaction(k);
+    CHECK(guard_ended(k, pid, LONG_MS) == 0, "the same while it waits for the TV's first answer");
+    CHECK(is_active(k) && calls_made(k) == 1 && file_is(k->config, "defaultHomeEnabled", "true") &&
+          file_is(k->model, "defaults", HOMEPLUS_DEFAULT), "which changes nothing");
+    kept_free(k);
+}
+
+/* ------------------------------------------------------------------ the service and the guard */
+
+typedef struct {
+    Kept *k;
+    Loop *loop;
+    DefaultHome *dh;
+} Service;
+
+static LunaCallId kept_call(const char *uri, const char *params, int timeout_ms, LunaCallCb cb, void *ctx, void *hctx)
+{
+    cJSON *p = cJSON_Parse(params), *r = model_answer(((Service *)hctx)->k->model, uri, p, NULL, NULL);
+    cb(r, ctx);
+    cJSON_Delete(r);
+    cJSON_Delete(p);
+    return 1;
+}
+
+static cJSON *kept_read_cfg(void *ctx) { return read_json(((Service *)ctx)->k->config); }
+static int kept_write_cfg(const cJSON *cfg, void *ctx) { return dhg_atomic(((Service *)ctx)->k->config, cfg); }
+static const char *kept_cfg_path(void *ctx) { return ((Service *)ctx)->k->config; }
+static int kept_is_root(void *ctx) { return 1; }
+
+static Service *service_new(Kept *k, int real_guard)
+{
+    Service *sv = calloc(1, sizeof *sv);
+    sv->k = k;
+    sv->loop = loop_new();
+    LunaTestHooks hooks = { .call = kept_call, .hook_ctx = sv };
+    luna_set_test_hooks(&hooks);
+    DefaultHomeOpts opts = {
+        .loop = sv->loop, .app_dir = k->app, .init_dir = k->init_dir, .state_dir = k->dir, .runtime_dir = k->dir,
+        .start_guard_fn = real_guard ? NULL : fix_resume, .read_config_fn = kept_read_cfg, .write_config_fn = kept_write_cfg,
+        .config_path_fn = kept_cfg_path, .is_root_fn = kept_is_root, .ctx = sv
+    };
+    sv->dh = default_home_new(&opts);
+    return sv;
+}
+
+static void service_free(Service *sv)
+{
+    default_home_free(sv->dh);
+    luna_set_test_hooks(NULL);
+    loop_free(sv->loop);
+    free(sv);
+}
+
+static CallResult service_enable(Service *sv, int on)
+{
+    CallResult r = { .loop = sv->loop };
+    default_home_set_enabled(sv->dh, on, on_dh_cb, &r);
+    run_until_done(sv->loop, &r.done, LONG_MS);
+    return r;
+}
+
+static CallResult service_recover(Service *sv)
+{
+    CallResult r = { .loop = sv->loop };
+    default_home_recover(sv->dh, on_dh_cb, &r);
+    run_until_done(sv->loop, &r.done, LONG_MS);
+    return r;
+}
+
+static pid_t ready_pid(const Kept *k)
+{
+    cJSON *ready = read_json(k->ready);
+    pid_t pid = number(ready, "pid");
+    cJSON_Delete(ready);
+    return pid;
+}
+
+/* A restore that waited on the TV while the service undid the same trial and made Home+ the default again: it must
+ * leave that alone */
+static void test_paused_restore(void)
+{
+    for (int read = 1; read <= 2; read++) {
+        Kept *k = kept_new(clock_now_ms() - 1);
+        cJSON *m = read_json(k->model);
+        cJSON_AddNumberToObject(m, "pauseRead", read);
+        write_json(k->model, m);
+        if (read == 1) {
+            cJSON *s = dhg_load(k->state, NULL);
+            cJSON_AddStringToObject(item(s, "before"), "home", LG);
+            write_json(k->state, s);
+        }
+        char paused[200], resume[200];
+        snprintf(paused, sizeof paused, "%s.paused", k->model);
+        snprintf(resume, sizeof resume, "%s.resume", k->model);
+        pid_t pid = guard_start(k, "--restore");
+        UNTIL(access(paused, F_OK) == 0, LONG_MS);
+        Service *sv = service_new(k, 0);
+        CallResult r = service_recover(sv);
+        CHECK(r.done == 1 && r.ok && !is_active(k), "the service undoes the trial itself: %s", r.err);
+        r = service_enable(sv, 1);
+        CHECK(r.done == 1 && r.ok && is_active(k), "and the next one works: %s", r.err);
+        service_free(sv);
+        char *state = read_file_all(k->state, 0, NULL), *config = read_file_all(k->config, 0, NULL), *model = read_file_all(k->model, 0, NULL);
+        write_text(resume, "", 0600);
+        CHECK(guard_ended(k, pid, LONG_MS) == 0, "the old restore ends");
+        char *now[3] = { read_file_all(k->state, 0, NULL), read_file_all(k->config, 0, NULL), read_file_all(k->model, 0, NULL) };
+        CHECK(!strcmp(state, now[0]) && !strcmp(config, now[1]) && !strcmp(model, now[2]), "paused at read %d of the defaults, it changes nothing", read);
+        CHECK(strstr(state, "owned") == NULL, "(another change of Home)");
+        for (int i = 0; i < 3; i++) free(now[i]);
+        free(state);
+        free(config);
+        free(model);
+        kept_free(k);
+    }
+}
+
+/* A guard that kept the service's sockets would keep its port taken, and its peers waiting: started by the service, or
+ * by a script that inherited them, it has none of them */
+static void test_guard_lets_go_of_sockets(void)
+{
+    static const int held[] = { 20, 64, 142 };
+    for (int by_script = 0; by_script < 2; by_script++) {
+        Kept *k = kept_new(0);
+        int pair[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "a socket");
+        fcntl(pair[0], F_SETFD, FD_CLOEXEC);
+        fcntl(pair[0], F_SETFL, O_NONBLOCK);
+        for (int i = 0; i < 3; i++) CHECK(dup2(pair[1], held[i]) == held[i] && fcntl(held[i], F_GETFD) == 0, "the service's, as %d", held[i]);
+        close(pair[1]);
+
+        Service *sv = NULL;
+        pid_t guard;
+        if (by_script) {
+            guard = boot_start(k);
+        } else {
+            write_json(k->config, cJSON_Parse("{\"homeMode\":\"watch\",\"account\":\"keep\"}"));
+            write_json(k->model, cJSON_Parse("{\"defaults\":{\"browser\":\"changed.browser\"},\"calls\":[]}"));
+            unlink(k->state);
+            sv = service_new(k, 1);
+            CallResult r = service_enable(sv, 1);
+            CHECK(r.done == 1 && r.ok, "Home+ is the default, with a real guard: %s", r.err);
+            guard = ready_pid(k);
+        }
+        UNTIL(ready_pid(k) == guard, LONG_MS);
+        CHECK(guard > 0 && ready_pid(k) == guard && kill(guard, 0) == 0, "the guard is ready");
+#ifdef __linux__
+        char path[64], target[PATH_MAX], cmd[1024] = "", want[1024];
+        snprintf(path, sizeof path, "/proc/%ld/cmdline", (long)guard);
+        size_t len = 0;
+        char *raw = read_file_all(path, 0, &len);
+        for (size_t i = 0; raw && i + 1 < len; i++) if (!raw[i]) raw[i] = '|';
+        snprintf(cmd, sizeof cmd, "%s", raw ? raw : "");
+        free(raw);
+        snprintf(want, sizeof want, "%s|--default-home-guard|--watch|%s", k->helper, k->state);
+        CHECK(!strcmp(cmd, want), "its command line: %s", cmd);
+        for (int fd = 0; fd < 200; fd++) {
+            snprintf(path, sizeof path, "/proc/%ld/fd/%d", (long)guard, fd);
+            ssize_t n = readlink(path, target, sizeof target - 1);
+            if (n < 0) continue;
+            target[n] = '\0';
+            CHECK(strcmp(target, fd == 0 ? "/dev/null" : k->log) == 0 || (fd > 2 && strncmp(target, k->dir, strlen(k->dir)) == 0), "its descriptor %d is %s", fd, target);
+        }
+#endif
+        CHECK(write(held[1], "still ours", 10) == 10, "the service's go on");
+        char got[32] = "";
+        ssize_t n = 0;
+        UNTIL((n = read(pair[0], got, sizeof got)) > 0, 2000);
+        CHECK(n == 10 && !memcmp(got, "still ours", 10), "to its peer");
+        for (int i = 0; i < 3; i++) close(held[i]);
+        UNTIL((n = read(pair[0], got, sizeof got)) == 0, 2000);
+        CHECK(n == 0 && kill(guard, 0) == 0 && is_active(k), "which sees them close with the guard still there");
+        close(pair[0]);
+
+        if (sv) {
+            CallResult r = service_enable(sv, 0);
+            CHECK(r.done == 1 && r.ok && file_is(k->model, "defaults", "{\"browser\":\"changed.browser\"}"), "off again: %s", r.err);
+            int64_t end = monotonic_ms() + LONG_MS;
+            while (kill(guard, 0) == 0 && monotonic_ms() < end) loop_step(sv->loop, 100);
+            CHECK(kill(guard, 0) < 0, "and the guard has ended, with nothing left of it");
+            service_free(sv);
+        } else {
+            kill(guard, SIGKILL);
+        }
+        kept_free(k);
+    }
+}
+
+/* webOS stops the service whenever it likes: its guard goes on, and puts the TV's Home back once Home+ is gone */
+static void test_guard_outlives_the_service(void)
+{
+    Kept *k = kept_new(0);
+    write_json(k->config, cJSON_Parse("{\"homeMode\":\"watch\",\"account\":\"keep\"}"));
+    write_json(k->model, cJSON_Parse("{\"defaults\":{\"browser\":\"changed.browser\"},\"calls\":[]}"));
+    unlink(k->state);
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid == 0) {
+        Service *sv = service_new(k, 1);
+        CallResult r = service_enable(sv, 1);
+        if (r.done != 1 || !r.ok) _exit(1);
+        raise(SIGTERM);
+        _exit(2);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    CHECK(WIFSIGNALED(status), "a service stopped with Home+ the default (%d)", status);
+    pid_t guard = ready_pid(k);
+    usleep(300 * 1000);
+    CHECK(guard > 0 && kill(guard, 0) == 0 && is_active(k), "its guard goes on");
+    remove_app(k);
+    UNTIL(!is_active(k), LONG_MS);
+    CHECK(file_is(k->model, "defaults", "{\"browser\":\"changed.browser\"}"), "Home+ is gone: the TV has the Home it had");
+    CHECK(file_is(k->config, NULL, "{\"homeMode\":\"watch\",\"account\":\"keep\"}"), "and Home+'s settings are as they were");
+    if (guard > 0 && is_active(k)) kill(guard, SIGKILL);
+    kept_free(k);
+}
+
+/* A guard that ends before it's ready, as where a program can't run: without one Home+ isn't made the default */
+static void test_guard_that_ends_at_once(void)
+{
+    Kept *k = kept_new(0);
+    write_json(k->config, cJSON_Parse("{\"homeMode\":\"watch\",\"defaultHomeEnabled\":false,\"account\":\"keep\"}"));
+    write_json(k->model, cJSON_Parse("{\"defaults\":{\"browser\":\"changed.browser\"},\"calls\":[]}"));
+    unlink(k->state);
+    setenv("HOMEPLUS_TEST_GUARD_ENDS", "1", 1);
+    Service *sv = service_new(k, 1);
+    CallResult r = service_enable(sv, 1);
+    unsetenv("HOMEPLUS_TEST_GUARD_ENDS");
+    CHECK(r.done == 1 && !r.ok && !strcmp(r.err, "Independent Home recovery did not start"), "no guard: %s", r.err);
+    CHECK(access(k->ready, F_OK) != 0 && !is_active(k), "nothing's left to undo");
+    CHECK(file_is(k->model, "defaults", "{\"browser\":\"changed.browser\"}"), "the TV has the Home it had");
+    CHECK(file_is(k->config, NULL, "{\"homeMode\":\"watch\",\"defaultHomeEnabled\":false,\"account\":\"keep\"}"), "and Home+'s settings are as they were");
+    service_free(sv);
+    kept_free(k);
+}
+
+/* What boot.sh has to say: how it starts the guard, and the guard's file and state, whose folder's name has a ' in it */
+static const char *boot_script_of(const Kept *k, const char *start, const char *guard, char *out, size_t cap)
+{
+    const char *quote = strchr(k->dir, '\'');
+    snprintf(out, cap, "#!/bin/sh\n%s'%.*s'\\''%s/%s'%s '%.*s'\\''%s/state.json'\n", start, (int)(quote - k->dir), k->dir, quote + 1, guard,
+             *start ? " --start" : " --default-home-guard --start", (int)(quote - k->dir), k->dir, quote + 1);
+    return out;
+}
+
+/* An older Home+'s guard was guard.js, on the TV's Node */
+static const char *old_boot_script(const Kept *k, char *out, size_t cap)
+{
+    return boot_script_of(k, "/usr/bin/node ", "guard.js", out, cap);
+}
+
+static void test_guard_of_an_older_version(void)
+{
+    char old_boot[512], file[200], want[512];
+
+    /* it isn't running, as after an update that came with a start-up of the TV: this version's takes its place */
+    Kept *k = kept_new(0);
+    write_text(k->boot, old_boot_script(k, old_boot, sizeof old_boot), 0700);
+    unlink(k->luna);
+    unlink(k->helper);
+    snprintf(file, sizeof file, "%s/guard.js", k->dir);
+    write_text(file, "", 0600);
+    write_text(k->ready, "{\"pid\":999999,\"transaction\":\"owned\"}", 0600);
+    Service *sv = service_new(k, 1);
+    CallResult r = service_recover(sv);
+    pid_t guard = ready_pid(k);
+    CHECK(r.done == 1 && r.ok && guard > 0 && guard != 999999 && kill(guard, 0) == 0, "a guard that runs: %s", r.err);
+    char *boot = read_file_all(k->boot, 0, NULL);
+    CHECK(boot && !strcmp(boot, boot_script_of(k, "", "guard", want, sizeof want)), "and one for the next start-up: %s", boot ? boot : "none");
+    free(boot);
+    CHECK(is_active(k) && calls_made(k) == 0, "nothing else changes");
+    r = service_recover(sv);
+    CHECK(r.done == 1 && r.ok && ready_pid(k) == guard, "the next time, it's found running");
+    /* Remove Home+ leaves neither */
+    CallResult gone = { .loop = sv->loop };
+    default_home_remove(sv->dh, on_dh_cb, &gone);
+    run_until_done(sv->loop, &gone.done, LONG_MS);
+    CHECK(gone.done == 1 && gone.ok && access(file, F_OK) != 0 && access(k->helper, F_OK) != 0 && access(k->boot, F_OK) != 0, "removed: %s", gone.err);
+    service_free(sv);
+    kept_free(k);
+
+    /* nothing can take its place: its own script stays for the next start-up, and it's an error now */
+    k = kept_new(0);
+    write_text(k->boot, old_boot_script(k, old_boot, sizeof old_boot), 0700);
+    unlink(k->helper);
+    snprintf(file, sizeof file, "%s/x", k->helper);
+    mkdir_p(file, 0700);
+    sv = service_new(k, 1);
+    r = service_recover(sv);
+    CHECK(r.done == 1 && !r.ok && strncmp(r.err, "Cannot stage independent Home recovery binary: ", 47) == 0, "no room for a guard: %s", r.err);
+    boot = read_file_all(k->boot, 0, NULL);
+    CHECK(boot && !strcmp(boot, old_boot), "the older one's script stays");
+    free(boot);
+    service_free(sv);
+    kept_free(k);
+
+#ifdef __linux__
+    /* it's running: it goes on until this version's does, and is left to itself (it sees when its state is over) */
+    for (int room = 0; room < 2; room++) {
+        k = kept_new(0);
+        write_text(k->boot, old_boot_script(k, old_boot, sizeof old_boot), 0700);
+        unlink(k->helper);
+        if (!room) mkdir_p(k->helper, 0700);
+        snprintf(file, sizeof file, "%s/guard.js", k->dir);
+        write_text(file, "while [ -e \"$2\" ]; do sleep 0.1; done\n", 0600);
+        fflush(NULL);
+        pid_t old = fork();
+        if (old == 0) {
+            execl("/bin/sh", "/usr/bin/node", file, "--watch", k->state, (char *)NULL);
+            _exit(127);
+        }
+        k->children[k->nchildren++] = old;
+        cJSON *ready = cJSON_CreateObject();
+        cJSON_AddNumberToObject(ready, "pid", (double)old);
+        cJSON_AddStringToObject(ready, "transaction", "owned");
+        write_json(k->ready, ready);
+        usleep(300 * 1000);
+        sv = service_new(k, 1);
+        r = service_recover(sv);
+        CHECK(r.done == 1 && r.ok, "a TV with an older guard running (%d): %s", room, r.err);
+        CHECK(kill(old, 0) == 0 && waitpid(old, NULL, WNOHANG) == 0, "which goes on");
+        CHECK((ready_pid(k) != old) == room, "beside this version's, if there's room for it");
+        boot = read_file_all(k->boot, 0, NULL);
+        CHECK(boot && (strcmp(boot, old_boot) != 0) == room, "and boot.sh starts the one that runs");
+        free(boot);
+        service_free(sv);
+        kept_free(k);
+    }
+#endif
+}
+
+/* These wait for 5 s without Home+, or 4 s for a guard that never comes: beside the rest, in a process of their own */
+static void test_slow_ones(void)
+{
+    test_guard_watches_the_app();
+    test_guard_outlives_the_service();
+    test_guard_that_ends_at_once();
 }
 
 int main(int argc, char **argv)
 {
-    if (argc >= 2 && strcmp(argv[1], "--default-home-guard") == 0) {
-        return default_home_guard_main(argc, argv);
+    if (argc >= 2 && strcmp(argv[1], "--default-home-guard") == 0) return getenv("HOMEPLUS_TEST_GUARD_ENDS") ? 1 : default_home_guard_main(argc, argv);
+    if (argc >= 2 && strcmp(argv[1], "-n") == 0) return stand_in_luna_send(argc, argv);
+
+    setvbuf(stdout, NULL, _IOLBF, 0); /* (what's said is there even if it's stopped) */
+    pid_t slow = fork();
+    if (slow == 0) {
+        test_slow_ones();
+        exit(failures ? 1 : 0);
     }
+    CHECK(slow > 0, "a process for the slow ones");
 
     test_guard_helpers();
     test_unsupported_preflights();
@@ -1253,7 +2053,17 @@ int main(int argc, char **argv)
     test_other_home_and_bad_rollback_and_expire();
     test_recover_and_remove_busy();
     test_startup_and_power_reasons();
-    test_real_guard_process_and_fd_isolation();
+    test_each_call_refused();
+    test_freed_under_way();
+    test_files_in_the_way();
+    test_guard_restores();
+    test_guard_replaced();
+    test_paused_restore();
+    test_guard_lets_go_of_sockets();
+    test_guard_of_an_older_version();
+
+    int status = 0;
+    CHECK(waitpid(slow, &status, 0) == slow && WIFEXITED(status) && WEXITSTATUS(status) == 0, "the slow ones");
 
     if (failures) {
         printf("default_home_test: %d FAILED (%d checks)\n", failures, checks);

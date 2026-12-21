@@ -1,4 +1,4 @@
-/* Unit tests for service/src/home_chooser.c (parity with test/home-chooser.test.js unit tests) */
+/* Tests of service/src/home_chooser.c: whether Home Chooser is there, when it comes and goes, and asking it for Home+ */
 #include "home_chooser.h"
 #include "luna_bus.h"
 #include "util.h"
@@ -76,6 +76,17 @@ static void test_release_major_and_owns(void)
         home_chooser_free(hc);
     }
 
+    /* found wherever it is in the file */
+    StrBuf sb;
+    sb_init(&sb);
+    for (int i = 0; i < 1000; i++) sb_puts(&sb, "release x\n");
+    sb_puts(&sb, "release 10.1.0-1 (x)\n");
+    write_file_atomic(rf, sb.data, sb.len, 0644);
+    sb_free(&sb);
+    hc = home_chooser_new(&opts);
+    CHECK(home_chooser_release(hc) == 10 && !home_chooser_owns_key_filters(hc), "a long file");
+    home_chooser_free(hc);
+
     rm_rf(dir);
 }
 
@@ -84,6 +95,9 @@ typedef struct {
     char last_uri[128];
     char last_params[256];
     int ok_reply;
+    int gone;      /* it can't even be asked */
+    int hold;      /* it doesn't answer */
+    int waiting;
 } MockBus;
 
 static LunaCallId mock_call(const char *uri, const char *params, int timeout_ms,
@@ -91,9 +105,14 @@ static LunaCallId mock_call(const char *uri, const char *params, int timeout_ms,
 {
     (void)timeout_ms;
     MockBus *b = hctx;
+    if (b->gone) return 0;
     b->calls++;
     snprintf(b->last_uri, sizeof b->last_uri, "%s", uri);
     snprintf(b->last_params, sizeof b->last_params, "%s", params ? params : "");
+    if (b->hold) {
+        b->waiting = 1;
+        return (LunaCallId)b->calls;
+    }
     cJSON *r = cJSON_CreateObject();
     if (b->ok_reply) cJSON_AddTrueToObject(r, "returnValue");
     else {
@@ -105,6 +124,12 @@ static LunaCallId mock_call(const char *uri, const char *params, int timeout_ms,
     return (LunaCallId)b->calls;
 }
 
+static void mock_cancel(uint64_t id, void *hctx)
+{
+    MockBus *b = hctx;
+    if (id == (uint64_t)b->calls) b->waiting = 0;
+}
+
 typedef struct {
     int called;
     int ok;
@@ -114,7 +139,7 @@ typedef struct {
 static void on_req(int ok, const LangProblem *err, void *ctx)
 {
     ReqRes *r = ctx;
-    r->called = 1;
+    r->called++;
     r->ok = ok;
     snprintf(r->err, sizeof r->err, "%s", err ? problem_message(err) : "");
 }
@@ -126,7 +151,10 @@ static void test_request(void)
     Loop *loop = loop_new();
     luna_init(loop, NULL);
     MockBus mb = { .ok_reply = 1 };
-    LunaTestHooks hooks = { .call = mock_call, .hook_ctx = &mb };
+    LunaTestHooks hooks = { .call = mock_call, .cancel = mock_cancel, .hook_ctx = &mb };
+    char log[64];
+    snprintf(log, sizeof log, "%s/service.log", dir);
+    log_init(log);
     luna_set_test_hooks(&hooks);
 
     HomeChooserOpts opts = { .loop = loop, .apps_dir = dir, .release_file = "/nonexistent" };
@@ -134,22 +162,37 @@ static void test_request(void)
 
     ReqRes r = { 0 };
     home_chooser_request(hc, "com.github.pbalazaar.homeplus", on_req, &r);
-    CHECK(r.called && !r.ok && strstr(r.err, "isn't installed"), "not installed err: %s", r.err);
+    CHECK(r.called == 1 && !r.ok && !strcmp(r.err, "Home Chooser isn't installed"), "not installed err: %s", r.err);
     CHECK(mb.calls == 0, "no luna call");
 
     install_hc(dir);
     memset(&r, 0, sizeof r);
     home_chooser_request(hc, "com.github.pbalazaar.homeplus", on_req, &r);
-    CHECK(r.called && r.ok, "launch succeeded");
+    CHECK(r.called == 1 && r.ok, "launch succeeded");
     CHECK(mb.calls == 1 && !strcmp(mb.last_uri, "luna://com.webos.applicationManager/launch"), "uri");
-    CHECK(strstr(mb.last_params, "org.webosbrew.homechooser") && strstr(mb.last_params, "com.github.pbalazaar.homeplus"), "params");
+    CHECK(!strcmp(mb.last_params, "{\"id\":\"org.webosbrew.homechooser\",\"params\":{\"request\":\"com.github.pbalazaar.homeplus\"}}"), "params: %s", mb.last_params);
+    char *said = read_file_all(log, 0, NULL);
+    CHECK(said && strstr(said, " Home Chooser asked to use com.github.pbalazaar.homeplus\n"), "said in the log: %s", said);
+    free(said);
 
     mb.ok_reply = 0;
     memset(&r, 0, sizeof r);
     home_chooser_request(hc, "com.github.pbalazaar.homeplus", on_req, &r);
-    CHECK(r.called && !r.ok && strstr(r.err, "didn't open: refused"), "refused err: %s", r.err);
+    CHECK(r.called == 1 && !r.ok && !strcmp(r.err, "Home Chooser didn't open: refused"), "refused err: %s", r.err);
 
+    mb.gone = 1;
+    memset(&r, 0, sizeof r);
+    home_chooser_request(hc, "com.github.pbalazaar.homeplus", on_req, &r);
+    CHECK(r.called == 1 && !r.ok && !strcmp(r.err, "Home Chooser didn't open: no answer"), "not even asked: %s", r.err);
+
+    /* the service ends before the answer */
+    mb.gone = 0;
+    mb.hold = 1;
+    memset(&r, 0, sizeof r);
+    home_chooser_request(hc, "com.github.pbalazaar.homeplus", on_req, &r);
+    CHECK(!r.called && mb.waiting, "waits");
     home_chooser_free(hc);
+    CHECK(r.called == 1 && !r.ok && !mb.waiting, "called back %d times", r.called);
     luna_shutdown();
     loop_free(loop);
     rm_rf(dir);
@@ -184,8 +227,12 @@ static void test_watch(void)
         .loop = loop, .apps_dir = dir, .release_file = "/nonexistent",
         .check_ms = 60000, .on_change = on_change, .ctx = &wl
     };
+    char log[64];
+    snprintf(log, sizeof log, "%s/service.log", dir);
+    log_init(log);
     HomeChooser *hc = home_chooser_new(&opts);
     home_chooser_start(hc);
+    CHECK(wl.n == 0, "later, not from inside");
     wait_until(loop, &wl, 1, 2000);
     CHECK(wl.n == 1 && wl.seq[0] == 1, "told at start (n=%d)", wl.n);
 
@@ -204,7 +251,28 @@ static void test_watch(void)
     write_file_atomic(info, "{}", 2, 0644);
     wait_until(loop, &wl, 3, 3000);
     CHECK(wl.n == 3 && wl.seq[2] == 1, "told installed after unpack (n=%d)", wl.n);
+    char *said = read_file_all(log, 0, NULL);
+    CHECK(said && strstr(said, " Home Chooser is installed: it sets what the Home button opens\n") && strstr(said, " Home Chooser was removed\n"), "said in the log: %s", said);
+    free(said);
 
+    /* the service ends before it's told */
+    home_chooser_free(hc);
+    hc = home_chooser_new(&opts);
+    home_chooser_start(hc);
+    home_chooser_free(hc);
+    loop_step(loop, 20);
+    CHECK(wl.n == 3, "not told any more");
+
+    /* no folder to watch yet: the timer finds it */
+    char later[80];
+    snprintf(later, sizeof later, "%s/later", dir);
+    opts.apps_dir = later;
+    opts.check_ms = 40;
+    hc = home_chooser_new(&opts);
+    home_chooser_start(hc);
+    install_hc(later);
+    wait_until(loop, &wl, 4, 3000);
+    CHECK(wl.n == 4 && wl.seq[3] == 1, "found by looking (n=%d)", wl.n);
     home_chooser_free(hc);
     loop_free(loop);
     rm_rf(dir);

@@ -1,6 +1,7 @@
-/* Home+ native service: opt-in System Default Home. See default_home.h. */
+/* Home+'s service: Home+ as the TV's default Home app. See default_home.h. */
 #include "default_home.h"
 #include "default_home_guard.h"
+#include "js.h"
 #include "luna_bus.h"
 #include "util.h"
 
@@ -11,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define DH_MANAGER  "luna://com.webos.applicationManager/"
@@ -23,6 +25,23 @@ typedef struct RecoverWaiter {
     void *ctx;
     struct RecoverWaiter *next;
 } RecoverWaiter;
+
+/* The end of a step of an operation: its err is the callee's to free */
+typedef DefaultHomeHookDone StepCb;
+
+/* What an operation waits for: an answer from the bus, or just some time to pass (answer is NULL then, as it is when
+ * the bus couldn't be asked). They're kept in a list, for default_home_free() to end each one, and its operation. */
+typedef void (*AnswerCb)(const cJSON *answer, void *ctx);
+typedef struct Wait {
+    DefaultHome *dh;
+    LunaCallId call;
+    LoopTimerId timer;
+    int asking; /* luna_call() hasn't returned yet: it may answer before it does */
+    int over;
+    AnswerCb cb;
+    void *ctx;
+    struct Wait *next;
+} Wait;
 
 struct DefaultHome {
     Loop *loop;
@@ -50,11 +69,15 @@ struct DefaultHome {
     int busy;
     int cap_valid;
     int cap_available;
-    char cap_reason[256];
+    char *cap_reason;
     int64_t cap_checked_at;
 
     int recovering;
-    RecoverWaiter *rec_waiters;
+    RecoverWaiter *rec_waiters; /* in the order they came */
+
+    Wait *waits;
+    int closing;
+    pid_t guard; /* the guard started here: a child, to be waited for once it ends */
 };
 
 /* ------------------------------------------------------------------ Config / env helpers */
@@ -82,6 +105,23 @@ static int dh_is_root(const DefaultHome *dh)
 static int cfg_bool_true(const cJSON *cfg, const char *key)
 {
     return cfg && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cfg, key));
+}
+
+static int default_home_on(const DefaultHome *dh)
+{
+    cJSON *cfg = dh_read_cfg(dh);
+    int on = js_yes(cJSON_GetObjectItemCaseSensitive(cfg, "defaultHomeEnabled"));
+    cJSON_Delete(cfg);
+    return on;
+}
+
+/* "what: why", from errno */
+static LangProblem *sys_problem(const char *what)
+{
+    char *text = lang_fmt_dup("%s: %s", what, strerror(errno));
+    LangProblem *p = problem_raw(text ? text : what);
+    free(text);
+    return p;
 }
 
 static void dh_power(const DefaultHome *dh, int *on, int *gen)
@@ -127,221 +167,235 @@ static void sb_append_sh_q(StrBuf *sb, const char *s)
     sb_putc(sb, '\'');
 }
 
-/* ------------------------------------------------------------------ inspect() (2s timeout) */
+/* ------------------------------------------------------------------ asking the bus, and waiting */
 
-typedef void (*InspectCb)(const cJSON *reply, void *ctx);
-
-typedef struct {
-    DefaultHome *dh;
-    LunaCallId cid;
-    LoopTimerId timer;
-    int settled;
-    int *done_flag;
-    InspectCb cb;
-    void *ctx;
-} InspectOp;
-
-static void on_inspect_timeout(Loop *loop, void *arg)
+static void wait_over(Wait *w, const cJSON *answer)
 {
-    (void)loop;
-    InspectOp *op = arg;
-    if (op->settled) return;
-    op->settled = 1;
-    op->timer = 0;
-    if (op->cid) luna_cancel(op->cid);
+    Wait **p = &w->dh->waits;
+    while (*p && *p != w) p = &(*p)->next;
+    if (*p) *p = w->next;
+    loop_timer_cancel(w->dh->loop, w->timer);
+    AnswerCb cb = w->cb;
+    void *ctx = w->ctx;
+    if (w->asking) w->over = 1; /* (dh_wait() frees it) */
+    else free(w);
+    cb(answer, ctx);
+}
+
+/* An inspect() without an answer */
+static void wait_unanswered(Wait *w)
+{
     cJSON *r = cJSON_CreateObject();
     cJSON_AddFalseToObject(r, "returnValue");
     cJSON_AddStringToObject(r, "errorText", tn("The TV did not answer its Home compatibility check"));
-    InspectCb cb = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (cb) cb(r, ctx);
+    wait_over(w, r);
     cJSON_Delete(r);
 }
 
-static void on_inspect_reply(const cJSON *payload, void *arg)
+static void on_wait_answer(const cJSON *answer, void *ctx)
 {
-    InspectOp *op = arg;
-    if (op->settled) return;
-    op->settled = 1;
-    if (op->done_flag) *op->done_flag = 1;
-    if (op->timer) loop_timer_cancel(op->dh->loop, op->timer);
-    InspectCb cb = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (cb) cb(payload, ctx);
+    Wait *w = ctx;
+    w->call = 0;
+    wait_over(w, answer);
 }
 
-static void dh_inspect(DefaultHome *dh, const char *uri, const cJSON *params, InspectCb cb, void *ctx)
+static void on_wait_time(Loop *loop, void *ctx)
 {
-    InspectOp *op = calloc(1, sizeof *op);
-    if (!op) { cb(NULL, ctx); return; }
-    op->dh = dh;
-    op->cb = cb;
-    op->ctx = ctx;
-    int done = 0;
-    op->done_flag = &done;
-    op->timer = loop_timer_add(dh->loop, 2000, 0, on_inspect_timeout, op);
-    LunaCallId cid = luna_call_obj(uri, params, 2000, on_inspect_reply, op);
-    if (done) return;
-    op->done_flag = NULL;
-    op->cid = cid;
-    if (op->cid == 0) {
-        if (op->timer) loop_timer_cancel(dh->loop, op->timer);
-        free(op);
-        cJSON *r = cJSON_CreateObject();
-        cJSON_AddFalseToObject(r, "returnValue");
-        cJSON_AddStringToObject(r, "errorText", tn("The TV did not answer its Home compatibility check"));
-        cb(r, ctx);
-        cJSON_Delete(r);
+    (void)loop;
+    Wait *w = ctx;
+    w->timer = 0;
+    if (!w->call) { wait_over(w, NULL); return; }
+    luna_cancel(w->call);
+    wait_unanswered(w);
+}
+
+/* Asks uri, or just waits (uri NULL). ms: how long, 0 for the bus's own limit. cb is called once, maybe right away. */
+static void dh_wait(DefaultHome *dh, const char *uri, const cJSON *params, int ms, AnswerCb cb, void *ctx)
+{
+    Wait *w = dh->closing ? NULL : calloc(1, sizeof *w);
+    if (!w) { cb(NULL, ctx); return; }
+    w->dh = dh;
+    w->cb = cb;
+    w->ctx = ctx;
+    w->next = dh->waits;
+    dh->waits = w;
+    if (ms > 0) w->timer = loop_timer_add(dh->loop, ms, 0, on_wait_time, w);
+    if (!uri) {
+        if (!w->timer) wait_over(w, NULL);
+        return;
     }
+    w->asking = 1;
+    LunaCallId id = luna_call_obj(uri, params, 0, on_wait_answer, w);
+    w->asking = 0;
+    if (w->over) free(w);
+    else if (id) w->call = id;
+    else if (ms > 0) wait_unanswered(w); /* it couldn't be asked */
+    else wait_over(w, NULL);
 }
 
-static int reply_accepted(const cJSON *r, char *err, size_t errcap)
+static void dh_call(DefaultHome *dh, const char *uri, const cJSON *params, AnswerCb cb, void *ctx)
+{
+    dh_wait(dh, uri, params, 0, cb, ctx);
+}
+
+/* For what only looks: 2 s, as a TV that lacks the service may never answer */
+static void dh_inspect(DefaultHome *dh, const char *uri, const cJSON *params, AnswerCb cb, void *ctx)
+{
+    dh_wait(dh, uri, params, 2000, cb, ctx);
+}
+
+static void dh_pause(DefaultHome *dh, int ms, AnswerCb cb, void *ctx)
+{
+    dh_wait(dh, NULL, NULL, ms, cb, ctx);
+}
+
+/* 1 if the TV said yes; else 0, and *err is what it said */
+static int reply_accepted(const cJSON *r, LangProblem **err)
 {
     if (r && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue"))) return 1;
-    const char *et = r ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "errorText")) : NULL;
-    snprintf(err, errcap, "%s", (et && *et) ? et : "Home request refused");
+    const char *text = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "errorText"));
+    *err = problem_raw(text && *text ? text : "Home request refused");
     return 0;
 }
 
-static cJSON *extract_defaults(const cJSON *r, char *err, size_t errcap)
+/* The defaultApps in an answer of getSystemSettings (the caller deletes it), or NULL and why in *err */
+static cJSON *extract_defaults(const cJSON *r, LangProblem **err)
 {
-    if (!r || !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue"))) {
-        snprintf(err, errcap, "Cannot read the default Home setting");
-        return NULL;
-    }
-    const cJSON *s = cJSON_GetObjectItemCaseSensitive(r, "settings");
-    const cJSON *apps = s ? cJSON_GetObjectItemCaseSensitive(s, "defaultApps") : NULL;
-    if (!dhg_valid_home_obj(apps)) {
-        snprintf(err, errcap, "Cannot read the default Home setting");
-        return NULL;
-    }
-    return cJSON_Duplicate(apps, 1);
+    const cJSON *apps = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(r, "settings"), "defaultApps");
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue")) && dhg_valid_home_obj(apps))
+        return cJSON_Duplicate(apps, 1);
+    *err = problem_raw("Cannot read the default Home setting");
+    return NULL;
 }
 
-static cJSON *make_get_defaults_params(void)
+static int home_is(const cJSON *apps, const char *id)
+{
+    const char *home = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(apps, "home"));
+    return home && strcmp(home, id) == 0;
+}
+
+static void ask_defaults(DefaultHome *dh, int inspect, AnswerCb cb, void *ctx)
 {
     cJSON *p = cJSON_CreateObject();
     cJSON_AddStringToObject(p, "category", "general");
     cJSON *k = cJSON_AddArrayToObject(p, "keys");
     cJSON_AddItemToArray(k, cJSON_CreateString("defaultApps"));
-    return p;
+    if (inspect) dh_inspect(dh, DH_SETTINGS "getSystemSettings", p, cb, ctx);
+    else dh_call(dh, DH_SETTINGS "getSystemSettings", p, cb, ctx);
+    cJSON_Delete(p);
+}
+
+static void ask_set_default(DefaultHome *dh, const char *id, AnswerCb cb, void *ctx)
+{
+    cJSON *p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "category", "home");
+    cJSON_AddStringToObject(p, "appId", id);
+    dh_call(dh, DH_MANAGER "setDefaultApp", p, cb, ctx);
+    cJSON_Delete(p);
+}
+
+/* {key: id} */
+static void ask_with(DefaultHome *dh, const char *uri, const char *key, const char *id, int inspect, AnswerCb cb, void *ctx)
+{
+    cJSON *p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, key, id);
+    if (inspect) dh_inspect(dh, uri, p, cb, ctx);
+    else dh_call(dh, uri, p, cb, ctx);
+    cJSON_Delete(p);
 }
 
 /* ------------------------------------------------------------------ PreflightOp */
 
-typedef void (*PreflightCb)(int ok, cJSON *before, const char *stock_home, const char *err, void *ctx);
+/* before (the TV's defaultApps) and err are the callee's; stock_home is only lent */
+typedef void (*PreflightCb)(int ok, cJSON *before, const char *stock_home, LangProblem *err, void *ctx);
 
 typedef struct {
     DefaultHome *dh;
     int step;
-    char stock_home[160];
+    char *stock_home;
     PreflightCb cb;
     void *ctx;
 } PreflightOp;
 
-static void pf_fail(PreflightOp *op, const char *err)
+static void pf_end(PreflightOp *op, int ok, cJSON *before, LangProblem *err)
 {
-    PreflightCb cb = op->cb;
-    void *ctx = op->ctx;
+    PreflightOp done = *op;
     free(op);
-    if (cb) cb(0, NULL, NULL, err, ctx);
+    done.cb(ok, before, done.stock_home, err, done.ctx);
+    free(done.stock_home);
 }
+
+static void pf_fail(PreflightOp *op, const char *text) { pf_end(op, 0, NULL, problem_raw(text)); }
 
 static void pf_on_reply(const cJSON *r, void *arg)
 {
     PreflightOp *op = arg;
-    char err[256] = "";
+    LangProblem *err = NULL;
+
+    if (op->step < 3 && !reply_accepted(r, &err)) { pf_end(op, 0, NULL, err); return; }
 
     if (op->step == 0) {
-        if (!reply_accepted(r, err, sizeof err)) { pf_fail(op, err); return; }
-        const cJSON *profs = cJSON_GetObjectItemCaseSensitive(r, "profiles");
-        const cJSON *sup = profs ? cJSON_GetObjectItemCaseSensitive(profs, "defaultApps") : NULL;
-        const cJSON *cats = sup ? cJSON_GetObjectItemCaseSensitive(sup, "categories") : NULL;
-        const cJSON *sh = cats ? cJSON_GetObjectItemCaseSensitive(cats, "home") : NULL;
-        if (!sup || !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sup, "support")) || !sh || cJSON_IsNull(sh)) {
+        const cJSON *sup = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(r, "profiles"), "defaultApps");
+        const cJSON *sh = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(sup, "categories"), "home");
+        if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sup, "support")) || !js_yes(sh)) {
             pf_fail(op, tn("This TV has not reported support for a default Home app"));
             return;
         }
-        if (!cJSON_IsString(sh) || !dhg_valid_id(sh->valuestring) || strcmp(sh->valuestring, DHG_APP_ID) == 0) {
+        if (!cJSON_IsString(sh) || !dhg_valid_id(sh->valuestring) || strcmp(sh->valuestring, DHG_APP_ID) == 0 ||
+            !(op->stock_home = strdup(sh->valuestring))) {
             pf_fail(op, tn("The TV did not report a recoverable LG Home app"));
             return;
         }
-        snprintf(op->stock_home, sizeof op->stock_home, "%s", sh->valuestring);
         op->step = 1;
-        cJSON *p = cJSON_CreateObject();
-        cJSON_AddStringToObject(p, "id", DHG_APP_ID);
-        dh_inspect(op->dh, DH_MANAGER "getAppInfo", p, pf_on_reply, op);
-        cJSON_Delete(p);
+        ask_with(op->dh, DH_MANAGER "getAppInfo", "id", DHG_APP_ID, 1, pf_on_reply, op);
         return;
     }
 
     if (op->step == 1) {
-        if (!reply_accepted(r, err, sizeof err)) { pf_fail(op, err); return; }
-        const cJSON *info = cJSON_GetObjectItemCaseSensitive(r, "appInfo");
-        const cJSON *cats = info ? cJSON_GetObjectItemCaseSensitive(info, "appCategory") : NULL;
+        const cJSON *cats = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(r, "appInfo"), "appCategory");
+        const cJSON *cat;
         int has_home = 0;
         if (cJSON_IsArray(cats)) {
-            int n = cJSON_GetArraySize(cats);
-            for (int i = 0; i < n; i++) {
-                const char *c = cJSON_GetStringValue(cJSON_GetArrayItem(cats, i));
-                if (c && strcmp(c, "home") == 0) { has_home = 1; break; }
+            cJSON_ArrayForEach(cat, cats) {
+                if (cJSON_IsString(cat) && strcmp(cat->valuestring, "home") == 0) has_home = 1;
             }
         }
         if (!has_home) { pf_fail(op, tn("Home+ is not registered as a Home app")); return; }
         op->step = 2;
-        cJSON *p = cJSON_CreateObject();
-        cJSON_AddStringToObject(p, "id", op->stock_home);
-        dh_inspect(op->dh, DH_MANAGER "getAppInfo", p, pf_on_reply, op);
-        cJSON_Delete(p);
+        ask_with(op->dh, DH_MANAGER "getAppInfo", "id", op->stock_home, 1, pf_on_reply, op);
         return;
     }
 
     if (op->step == 2) {
-        if (!reply_accepted(r, err, sizeof err)) { pf_fail(op, err); return; }
-        const cJSON *info = cJSON_GetObjectItemCaseSensitive(r, "appInfo");
-        const char *id = info ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(info, "id")) : NULL;
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(r, "appInfo"), "id"));
         if (!id || strcmp(id, op->stock_home) != 0) {
             pf_fail(op, tn("LG Home is not available for recovery"));
             return;
         }
         op->step = 3;
-        cJSON *p = make_get_defaults_params();
-        dh_inspect(op->dh, DH_SETTINGS "getSystemSettings", p, pf_on_reply, op);
-        cJSON_Delete(p);
+        ask_defaults(op->dh, 1, pf_on_reply, op);
         return;
     }
 
-    /* step 3: readDefaults */
-    cJSON *before = extract_defaults(r, err, sizeof err);
-    if (!before) { pf_fail(op, err); return; }
-    const char *bh = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(before, "home"));
-    cJSON *cfg = dh_read_cfg(op->dh);
-    int enabled = cfg_bool_true(cfg, "defaultHomeEnabled");
-    cJSON_Delete(cfg);
-    if (bh && strcmp(bh, DHG_APP_ID) == 0 && !enabled) {
+    /* step 3: what the TV's defaults are now */
+    cJSON *before = extract_defaults(r, &err);
+    if (!before) { pf_end(op, 0, NULL, err); return; }
+    if (home_is(before, DHG_APP_ID) && !default_home_on(op->dh)) {
         cJSON_Delete(before);
         pf_fail(op, tn("Home+ is already default without a recovery snapshot"));
         return;
     }
-    PreflightCb cb = op->cb;
-    void *ctx = op->ctx;
-    char sh[160];
-    snprintf(sh, sizeof sh, "%s", op->stock_home);
-    free(op);
-    if (cb) cb(1, before, sh, NULL, ctx);
-    else cJSON_Delete(before);
+    pf_end(op, 1, before, NULL);
 }
 
 static void dh_preflight(DefaultHome *dh, PreflightCb cb, void *ctx)
 {
     if (!dh_is_root(dh)) {
-        cb(0, NULL, NULL, tn("Homebrew Channel root access is needed"), ctx);
+        cb(0, NULL, NULL, problem_raw(tn("Homebrew Channel root access is needed")), ctx);
         return;
     }
     PreflightOp *op = calloc(1, sizeof *op);
-    if (!op) { cb(0, NULL, NULL, "out of memory", ctx); return; }
+    if (!op) { cb(0, NULL, NULL, problem_raw("out of memory"), ctx); return; }
     op->dh = dh;
     op->cb = cb;
     op->ctx = ctx;
@@ -356,45 +410,20 @@ static void dh_preflight(DefaultHome *dh, PreflightCb cb, void *ctx)
 
 /* ------------------------------------------------------------------ Stage / Hook / StartGuard */
 
-static void unlink_hook(const DefaultHome *dh)
+/* The init.d link, if it's ours (0 ok, also when there's none; -1 and errno) */
+static int unlink_hook(const DefaultHome *dh)
 {
     char target[1080];
     ssize_t n = readlink(dh->init_hook, target, sizeof target - 1);
-    if (n > 0) {
-        target[n] = '\0';
-        if (strcmp(target, dh->boot_sh) == 0) (void)unlink(dh->init_hook);
-    }
+    if (n < 0) return errno == ENOENT ? 0 : -1;
+    target[n] = '\0';
+    if (strcmp(target, dh->boot_sh) != 0) return 0;
+    return unlink(dh->init_hook) == 0 || errno == ENOENT ? 0 : -1;
 }
 
-static int dh_stage(const DefaultHome *dh, const cJSON *s, char *err, size_t errcap)
+/* What Homebrew Channel runs at a start-up of the TV (malloc'd) */
+static char *boot_script(const DefaultHome *dh)
 {
-    if (mkdir_p(dh->state_dir, 0700) < 0 || chmod(dh->state_dir, 0700) < 0 || mkdir_p(dh->init_dir, 0755) < 0) {
-        snprintf(err, errcap, "Cannot prepare Home recovery folder: %s", strerror(errno));
-        return -1;
-    }
-    int linked = 0;
-    char target[1080];
-    ssize_t n = readlink(dh->init_hook, target, sizeof target - 1);
-    if (n >= 0) {
-        target[n] = '\0';
-        if (strcmp(target, dh->boot_sh) != 0) {
-            snprintf(err, errcap, "%s", tn("Home recovery startup path is already in use"));
-            return -1;
-        }
-        linked = 1;
-    } else if (errno != ENOENT) {
-        snprintf(err, errcap, "%s", tn("Home recovery startup path is already in use"));
-        return -1;
-    }
-
-    if (dhg_copy_self_durable(dh->helper_bin) < 0) {
-        snprintf(err, errcap, "Cannot stage independent Home recovery binary");
-        return -1;
-    }
-    if (dhg_atomic(dh->state_file, s) < 0) {
-        snprintf(err, errcap, "Cannot write Home recovery state");
-        return -1;
-    }
     StrBuf boot;
     sb_init(&boot);
     sb_puts(&boot, "#!/bin/sh\n");
@@ -402,393 +431,410 @@ static int dh_stage(const DefaultHome *dh, const cJSON *s, char *err, size_t err
     sb_puts(&boot, " --default-home-guard --start ");
     sb_append_sh_q(&boot, dh->state_file);
     sb_putc(&boot, '\n');
-    int brc = write_file_durable(dh->boot_sh, boot.data, boot.len, 0700);
-    sb_free(&boot);
-    if (brc < 0) {
-        snprintf(err, errcap, "Cannot write Home recovery boot script");
+    return sb_take(&boot);
+}
+
+static int write_boot_script(const DefaultHome *dh)
+{
+    char *boot = boot_script(dh);
+    int rc = boot ? write_file_durable(dh->boot_sh, boot, strlen(boot), 0700) : -1;
+    free(boot);
+    return rc;
+}
+
+/* 0, or -1 and why in *err */
+static int dh_stage(const DefaultHome *dh, const cJSON *s, LangProblem **err)
+{
+    if (mkdir_p(dh->state_dir, 0700) < 0 || chmod(dh->state_dir, 0700) < 0 || mkdir_p(dh->init_dir, 0755) < 0) {
+        *err = sys_problem("Cannot prepare Home recovery folder");
         return -1;
     }
-    if (!linked && symlink(dh->boot_sh, dh->init_hook) < 0) {
-        snprintf(err, errcap, "Cannot link Home recovery boot script");
+    int linked = 0;
+    char target[1080];
+    ssize_t n = readlink(dh->init_hook, target, sizeof target - 1);
+    if (n >= 0) {
+        target[n] = '\0';
+        linked = strcmp(target, dh->boot_sh) == 0;
+    }
+    if (!linked && (n >= 0 || errno != ENOENT)) {
+        *err = problem_raw(tn("Home recovery startup path is already in use"));
         return -1;
     }
-    dhg_sync_dir(dh->init_dir);
-    return 0;
+
+    const char *failed = NULL;
+    if (dhg_copy_self_durable(dh->helper_bin) < 0) failed = "Cannot stage independent Home recovery binary";
+    else if (dhg_atomic(dh->state_file, s) < 0) failed = "Cannot write Home recovery state";
+    else if (write_boot_script(dh) < 0) failed = "Cannot write Home recovery boot script";
+    else if (!linked && symlink(dh->boot_sh, dh->init_hook) < 0) failed = "Cannot link Home recovery boot script";
+    else if (dhg_sync_dir(dh->init_dir) < 0) failed = "Cannot save Home recovery boot script";
+    if (failed) *err = sys_problem(failed);
+    return failed ? -1 : 0;
+}
+
+/* boot.sh starts this program's copy, and there is one: an older Home+'s starts guard.js, on the TV's Node */
+static int guard_staged(const DefaultHome *dh)
+{
+    char *want = boot_script(dh), *have = read_file_all(dh->boot_sh, 0, NULL);
+    int staged = want && have && strcmp(want, have) == 0 && access(dh->helper_bin, X_OK) == 0;
+    free(have);
+    free(want);
+    return staged;
+}
+
+typedef enum {
+    GUARD_NONE,
+    GUARD_OURS,
+    GUARD_SCRIPT /* an older Home+'s: guard.js, on the TV's Node */
+} GuardKind;
+
+/* Which guard watches this state, by the process its .ready names: that may be another start-up's, so what runs there
+ * now is looked at (on Linux). */
+static GuardKind guard_watching(const DefaultHome *dh, const cJSON *s)
+{
+    char path[1120];
+    snprintf(path, sizeof path, "%s.ready", dh->state_file);
+    char *raw = read_file_all(path, 4096, NULL);
+    cJSON *ready = raw ? cJSON_Parse(raw) : NULL;
+    free(raw);
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(ready, "pid");
+    pid_t pid = cJSON_IsNumber(id) && id->valuedouble > 0 ? (pid_t)id->valuedouble : 0;
+    int ours = pid > 0 && dhg_same_transaction(ready, s) && kill(pid, 0) == 0;
+    cJSON_Delete(ready);
+    if (!ours) return GUARD_NONE;
+#ifdef __linux__
+    snprintf(path, sizeof path, "/proc/%ld/cmdline", (long)pid);
+    size_t len = 0;
+    char *cmd = read_file_all(path, 8192, &len); /* (each argument ends with a NUL; none for one that has ended) */
+    if (!cmd) return GUARD_NONE;
+    const char *args[4] = { "", "", "", "" };
+    int n = 0;
+    for (size_t i = 0; i < len && n < 4; i += strlen(cmd + i) + 1) args[n++] = cmd + i;
+    char script[1080];
+    snprintf(script, sizeof script, "%s/guard.js", dh->state_dir);
+    GuardKind kind = GUARD_NONE;
+    if (strcmp(args[0], dh->helper_bin) == 0 && strcmp(args[1], "--default-home-guard") == 0 &&
+        strcmp(args[2], "--watch") == 0 && strcmp(args[3], dh->state_file) == 0) kind = GUARD_OURS;
+    else if (strcmp(args[1], script) == 0 && strcmp(args[2], "--watch") == 0 &&
+             strcmp(args[3], dh->state_file) == 0) kind = GUARD_SCRIPT;
+    free(cmd);
+    return kind;
+#else
+    return GUARD_OURS;
+#endif
 }
 
 typedef struct {
     DefaultHome *dh;
-    char tx[128];
-    pid_t child_pid;
-    int64_t deadline;
-    DefaultHomeHookDone done;
-    void *dctx;
-} GuardWaitOp;
+    pid_t pid;
+} GuardEnd;
 
-static void on_guard_poll(Loop *loop, void *arg)
+static void on_guard_end(const cJSON *none, void *arg)
 {
-    GuardWaitOp *op = arg;
-    char ready_file[1120];
-    snprintf(ready_file, sizeof ready_file, "%s.ready", op->dh->state_file);
-    char *raw = read_file_all(ready_file, 4096, NULL);
-    if (raw) {
-        cJSON *j = cJSON_Parse(raw);
-        free(raw);
-        if (cJSON_IsObject(j)) {
-            pid_t rpid = (pid_t)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(j, "pid"));
-            const char *rtx = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "transaction"));
-            if (rpid == op->child_pid && rtx && strcmp(rtx, op->tx) == 0 && kill(op->child_pid, 0) == 0) {
-                cJSON_Delete(j);
-                DefaultHomeHookDone done = op->done;
-                void *dctx = op->dctx;
-                free(op);
-                done(1, NULL, dctx);
-                return;
-            }
-        }
-        cJSON_Delete(j);
-    }
-    if (monotonic_ms() < op->deadline) {
-        loop_timer_add(loop, 50, 0, on_guard_poll, op);
+    (void)none;
+    GuardEnd *g = arg;
+    if (!g->dh->closing && waitpid(g->pid, NULL, WNOHANG) == 0) dh_pause(g->dh, 3000, on_guard_end, g);
+    else free(g);
+}
+
+/* The guard sees within 2 s that its state is over, and ends: this process, its parent, has to take note */
+static void reap_guard(DefaultHome *dh)
+{
+    GuardEnd *g = dh->guard > 0 ? malloc(sizeof *g) : NULL;
+    if (!g) return;
+    g->dh = dh;
+    g->pid = dh->guard;
+    dh->guard = 0;
+    dh_pause(dh, 3000, on_guard_end, g);
+}
+
+typedef struct {
+    DefaultHome *dh;
+    cJSON *state;
+    int64_t until;
+    int staged; /* boot.sh starts this program: else it's written once the guard has shown that it runs here */
+    StepCb done;
+    void *dctx;
+} GuardStart;
+
+static void on_guard_poll(const cJSON *none, void *arg)
+{
+    (void)none;
+    GuardStart *op = arg;
+    DefaultHome *dh = op->dh;
+    if (dh->guard > 0 && waitpid(dh->guard, NULL, WNOHANG) != 0) dh->guard = 0; /* it has ended already */
+    GuardKind kind = guard_watching(dh, op->state);
+    if (kind != GUARD_OURS && !dh->closing && monotonic_ms() < op->until) {
+        dh_pause(dh, 50, on_guard_poll, op);
         return;
     }
-    DefaultHomeHookDone done = op->done;
+    if (kind == GUARD_OURS && !op->staged && write_boot_script(dh) < 0)
+        log_msg("default Home recovery: the older Home+'s boot script stays: %s", strerror(errno));
+    if (kind == GUARD_SCRIPT) log_msg("default Home recovery: the older Home+'s guard stays");
+    if (kind != GUARD_OURS && !op->staged && !dh->closing) (void)unlink(dh->helper_bin);
+    StepCb done = op->done;
     void *dctx = op->dctx;
+    cJSON_Delete(op->state);
     free(op);
-    done(0, tn("Independent Home recovery did not start"), dctx);
+    done(kind != GUARD_NONE, kind != GUARD_NONE ? NULL : problem_raw(tn("Independent Home recovery did not start")), dctx);
 }
 
-static int guard_already_running(const DefaultHome *dh, const char *tx)
-{
-    char ready_file[1120];
-    snprintf(ready_file, sizeof ready_file, "%s.ready", dh->state_file);
-    char *raw = read_file_all(ready_file, 4096, NULL);
-    if (!raw) return 0;
-    cJSON *j = cJSON_Parse(raw);
-    free(raw);
-    if (!cJSON_IsObject(j)) { cJSON_Delete(j); return 0; }
-    pid_t rpid = (pid_t)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(j, "pid"));
-    const char *rtx = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j, "transaction"));
-    int ok = rpid > 0 && rtx && strcmp(rtx, tx) == 0 && kill(rpid, 0) == 0;
-    cJSON_Delete(j);
-    if (!ok) return 0;
-#ifdef __linux__
-    char cmdp[64];
-    snprintf(cmdp, sizeof cmdp, "/proc/%ld/cmdline", (long)rpid);
-    size_t len = 0;
-    char *cmd = read_file_all(cmdp, 4096, &len);
-    if (!cmd) return 0;
-    /* argv[0]=helper_bin, argv[1]="--default-home-guard", argv[2]="--watch", argv[3]=state_file */
-    const char *args[4] = { NULL, NULL, NULL, NULL };
-    int idx = 0;
-    for (size_t i = 0; i < len && idx < 4;) {
-        args[idx++] = cmd + i;
-        while (i < len && cmd[i] != '\0') i++;
-        i++;
-    }
-    ok = idx == 4 &&
-         strcmp(args[0], dh->helper_bin) == 0 &&
-         strcmp(args[1], "--default-home-guard") == 0 &&
-         strcmp(args[2], "--watch") == 0 &&
-         strcmp(args[3], dh->state_file) == 0;
-    free(cmd);
-    return ok;
-#else
-    return 1;
-#endif
-}
-
-static void dh_start_guard(DefaultHome *dh, const cJSON *s, DefaultHomeHookDone done, void *dctx)
+/* An older Home+'s guard is replaced only by one that runs: until then boot.sh starts the old one, and the old one
+ * goes on (two do no harm: each looks before every step whether the state is still to be recovered). */
+static void dh_start_guard(DefaultHome *dh, const cJSON *s, StepCb done, void *dctx)
 {
     if (dh->start_guard_fn) {
         dh->start_guard_fn(done, dctx, dh->ctx);
         return;
     }
-    const char *tx = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(s, "transaction"));
-    if (tx && guard_already_running(dh, tx)) {
+    GuardKind kind = guard_watching(dh, s);
+    if (kind == GUARD_OURS) {
         done(1, NULL, dctx);
         return;
     }
-    char ready_file[1120];
-    snprintf(ready_file, sizeof ready_file, "%s.ready", dh->state_file);
-    (void)unlink(ready_file);
-
-    pid_t pid = dhg_spawn(dh->helper_bin, "--watch", dh->state_file);
-    if (pid < 0) {
-        done(0, tn("Independent Home recovery did not start"), dctx);
+    const char *failed = NULL;
+    GuardStart *op = calloc(1, sizeof *op);
+    cJSON *state = cJSON_Duplicate(s, 1);
+    int staged = guard_staged(dh);
+    char ready[1120];
+    snprintf(ready, sizeof ready, "%s.ready", dh->state_file);
+    errno = ENOMEM;
+    if (!op || !state) failed = "Cannot start Home recovery";
+    else if (!staged && dhg_copy_self_durable(dh->helper_bin) < 0) failed = "Cannot stage independent Home recovery binary";
+    else if (kind == GUARD_NONE && unlink(ready) < 0 && errno != ENOENT) failed = "Cannot start Home recovery";
+    else {
+        reap_guard(dh);
+        dh->guard = dhg_spawn(dh->helper_bin, "--watch", dh->state_file);
+        if (dh->guard < 0) failed = "Cannot start Home recovery";
+    }
+    if (failed) {
+        LangProblem *err = sys_problem(failed);
+        free(op);
+        cJSON_Delete(state);
+        if (kind == GUARD_SCRIPT) {
+            log_msg("default Home recovery: the older Home+'s guard stays: %s", err ? problem_message(err) : failed);
+            problem_free(err);
+            err = NULL;
+        }
+        done(kind == GUARD_SCRIPT, err, dctx);
         return;
     }
-    GuardWaitOp *op = calloc(1, sizeof *op);
-    if (!op) { done(0, "out of memory", dctx); return; }
     op->dh = dh;
-    snprintf(op->tx, sizeof op->tx, "%s", tx ? tx : "");
-    op->child_pid = pid;
-    op->deadline = monotonic_ms() + 4000;
+    op->state = state;
+    op->until = monotonic_ms() + 4000;
+    op->staged = staged;
     op->done = done;
     op->dctx = dctx;
-    loop_timer_add(dh->loop, 50, 0, on_guard_poll, op);
+    on_guard_poll(NULL, op);
 }
 
-/* ------------------------------------------------------------------ RestoreOp (async via luna_bus) */
-
-typedef void (*RestoreCb)(int ok, const char *err, void *ctx);
+/* ------------------------------------------------------------------ RestoreOp */
 
 typedef struct {
     DefaultHome *dh;
     cJSON *state;
-    cJSON *before;
-    char stock_home[160];
+    const cJSON *before;    /* (in state) */
+    const char *stock_home; /* (in state) */
     int explicit_home;
     int step;
-    cJSON *result;
-    RestoreCb cb;
+    StepCb cb;
     void *ctx;
 } RestoreOp;
 
-static void ro_finish(RestoreOp *op, int ok, const char *err)
+static void ro_finish(RestoreOp *op, int ok, LangProblem *err)
 {
-    RestoreCb cb = op->cb;
+    StepCb cb = op->cb;
     void *ctx = op->ctx;
     cJSON_Delete(op->state);
-    cJSON_Delete(op->before);
-    cJSON_Delete(op->result);
     free(op);
-    if (cb) cb(ok, err, ctx);
+    cb(ok, err, ctx);
 }
 
-static void ro_on_resume(int ok, const char *err, void *arg)
+static void ro_on_resume(int ok, LangProblem *err, void *arg)
 {
-    RestoreOp *op = arg;
-    ro_finish(op, ok, err);
+    ro_finish(arg, ok, err);
 }
 
 static void ro_finalize(RestoreOp *op, const char *result_key)
 {
+    DefaultHome *dh = op->dh;
     char err[256] = "";
     if (dhg_restore_config(op->state, err, sizeof err) < 0) {
-        ro_finish(op, 0, err);
+        ro_finish(op, 0, problem_raw(err));
         return;
     }
-    cJSON_ReplaceItemInObjectCaseSensitive(op->state, "active", cJSON_CreateFalse());
-    cJSON_DeleteItemFromObjectCaseSensitive(op->state, "result");
+    js_set(op->state, "active", cJSON_CreateFalse());
     cJSON *res = cJSON_CreateObject();
     cJSON_AddTrueToObject(res, result_key);
-    cJSON_AddItemToObject(op->state, "result", res);
-    if (dhg_atomic(op->dh->state_file, op->state) < 0) {
-        ro_finish(op, 0, "Cannot save restored Home state");
+    js_set(op->state, "result", res);
+    if (dhg_atomic(dh->state_file, op->state) < 0) {
+        ro_finish(op, 0, sys_problem("Cannot save restored Home state"));
         return;
     }
-    unlink_hook(op->dh);
-    if (op->dh->resume_fn) op->dh->resume_fn(ro_on_resume, op, op->dh->ctx);
+    reap_guard(dh);
+    if (unlink_hook(dh) < 0) {
+        ro_finish(op, 0, sys_problem("Cannot remove Home recovery boot script"));
+        return;
+    }
+    if (dh->resume_fn) dh->resume_fn(ro_on_resume, op, dh->ctx);
     else ro_finish(op, 1, NULL);
 }
 
 static void ro_on_luna(const cJSON *r, void *arg)
 {
     RestoreOp *op = arg;
-    char err[256] = "";
+    LangProblem *err = NULL;
 
     if (op->step == 0) {
-        /* Initial readDefaults */
-        cJSON *cur = extract_defaults(r, err, sizeof err);
+        /* What the TV's defaults are now */
+        cJSON *cur = extract_defaults(r, &err);
         if (!cur) { ro_finish(op, 0, err); return; }
-        if (dhg_home_val_eq(cur, op->before)) {
-            cJSON_Delete(cur);
-            ro_finalize(op, "restored");
-            return;
-        }
-        const char *ch = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cur, "home"));
-        int cur_is_app = ch && strcmp(ch, DHG_APP_ID) == 0;
-        int cur_is_stock = ch && strcmp(ch, op->stock_home) == 0;
-        if (!cur_is_app && !(cur_is_stock && !op->explicit_home)) {
-            cJSON_Delete(cur);
-            ro_finalize(op, "preserved");
-            return;
-        }
+        int same = dhg_home_val_eq(cur, op->before);
+        int cur_is_app = home_is(cur, DHG_APP_ID);
+        int cur_is_stock = home_is(cur, op->stock_home);
         cJSON_Delete(cur);
+        if (same) { ro_finalize(op, "restored"); return; }
+        if (!cur_is_app && !(cur_is_stock && !op->explicit_home)) { ro_finalize(op, "preserved"); return; }
 
         if (op->explicit_home) {
-            op->step = 4; /* setDefaultApp(before.home) -> verify */
-            const char *bh = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->before, "home"));
-            cJSON *p = cJSON_CreateObject();
-            cJSON_AddStringToObject(p, "category", "home");
-            cJSON_AddStringToObject(p, "appId", bh);
-            luna_call_obj(DH_MANAGER "setDefaultApp", p, 0, ro_on_luna, op);
-            cJSON_Delete(p);
+            op->step = 3;
+            ask_set_default(op->dh, cJSON_GetObjectItemCaseSensitive(op->before, "home")->valuestring, ro_on_luna, op);
         } else if (cur_is_app) {
-            op->step = 1; /* setDefaultApp(stockHome) -> re-read */
-            cJSON *p = cJSON_CreateObject();
-            cJSON_AddStringToObject(p, "category", "home");
-            cJSON_AddStringToObject(p, "appId", op->stock_home);
-            luna_call_obj(DH_MANAGER "setDefaultApp", p, 0, ro_on_luna, op);
-            cJSON_Delete(p);
+            op->step = 1;
+            ask_set_default(op->dh, op->stock_home, ro_on_luna, op);
         } else {
-            op->step = 2; /* already stockHome -> re-read & setSystemSettings */
-            cJSON *p = make_get_defaults_params();
-            luna_call_obj(DH_SETTINGS "getSystemSettings", p, 0, ro_on_luna, op);
-            cJSON_Delete(p);
+            op->step = 2;
+            ask_defaults(op->dh, 0, ro_on_luna, op);
         }
         return;
     }
 
     if (op->step == 1) {
-        if (!reply_accepted(r, err, sizeof err)) { ro_finish(op, 0, err); return; }
+        /* LG Home is the default: now to none of the owner's */
+        if (!reply_accepted(r, &err)) { ro_finish(op, 0, err); return; }
         op->step = 2;
-        cJSON *p = make_get_defaults_params();
-        luna_call_obj(DH_SETTINGS "getSystemSettings", p, 0, ro_on_luna, op);
-        cJSON_Delete(p);
+        ask_defaults(op->dh, 0, ro_on_luna, op);
         return;
     }
 
     if (op->step == 2) {
-        cJSON *cur = extract_defaults(r, err, sizeof err);
+        cJSON *cur = extract_defaults(r, &err);
         if (!cur) { ro_finish(op, 0, err); return; }
         if (dhg_home_val_eq(cur, op->before)) {
             cJSON_Delete(cur);
             ro_finalize(op, "restored");
             return;
         }
-        const char *ch = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cur, "home"));
-        if (!ch || strcmp(ch, op->stock_home) != 0) {
+        if (!home_is(cur, op->stock_home)) {
             cJSON_Delete(cur);
-            ro_finish(op, 0, "Home changed during recovery");
+            ro_finish(op, 0, problem_raw("Home changed during recovery"));
             return;
         }
-        const cJSON *bh = cJSON_GetObjectItemCaseSensitive(op->before, "home");
-        cJSON_DeleteItemFromObjectCaseSensitive(cur, "home");
-        if (bh) cJSON_AddItemToObject(cur, "home", cJSON_Duplicate(bh, 1));
-        op->step = 4; /* setSystemSettings -> verify */
+        const cJSON *bh = cJSON_GetObjectItemCaseSensitive(op->before, "home"); /* null, on some TVs, or none */
+        if (bh) js_set(cur, "home", cJSON_Duplicate(bh, 1));
+        else cJSON_DeleteItemFromObjectCaseSensitive(cur, "home");
+        op->step = 3;
         cJSON *p = cJSON_CreateObject();
         cJSON_AddStringToObject(p, "category", "general");
-        cJSON *settings = cJSON_AddObjectToObject(p, "settings");
-        cJSON_AddItemToObject(settings, "defaultApps", cur);
-        luna_call_obj(DH_SETTINGS "setSystemSettings", p, 0, ro_on_luna, op);
+        cJSON_AddItemToObject(cJSON_AddObjectToObject(p, "settings"), "defaultApps", cur);
+        dh_call(op->dh, DH_SETTINGS "setSystemSettings", p, ro_on_luna, op);
         cJSON_Delete(p);
         return;
     }
 
-    if (op->step == 4) {
-        if (!reply_accepted(r, err, sizeof err)) { ro_finish(op, 0, err); return; }
-        op->step = 5;
-        cJSON *p = make_get_defaults_params();
-        luna_call_obj(DH_SETTINGS "getSystemSettings", p, 0, ro_on_luna, op);
-        cJSON_Delete(p);
+    if (op->step == 3) {
+        if (!reply_accepted(r, &err)) { ro_finish(op, 0, err); return; }
+        op->step = 4;
+        ask_defaults(op->dh, 0, ro_on_luna, op);
         return;
     }
 
-    /* step 5: verify */
-    cJSON *cur = extract_defaults(r, err, sizeof err);
+    /* step 4: is it as it was? */
+    cJSON *cur = extract_defaults(r, &err);
     if (!cur) { ro_finish(op, 0, err); return; }
     int ok = dhg_home_val_eq(cur, op->before);
     cJSON_Delete(cur);
-    if (!ok) { ro_finish(op, 0, "Previous Home was not restored"); return; }
-    ro_finalize(op, "restored");
+    if (ok) ro_finalize(op, "restored");
+    else ro_finish(op, 0, problem_raw("Previous Home was not restored"));
 }
 
-static void dh_restore(DefaultHome *dh, const cJSON *s, RestoreCb cb, void *ctx)
+static void dh_restore(DefaultHome *dh, const cJSON *s, StepCb cb, void *ctx)
 {
-    const char *sh = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(s, "stockHome"));
-    if (!dhg_valid_id(sh)) { cb(0, "Invalid original Home app", ctx); return; }
     RestoreOp *op = calloc(1, sizeof *op);
-    if (!op) { cb(0, "out of memory", ctx); return; }
+    if (!op || !(op->state = cJSON_Duplicate(s, 1))) { free(op); cb(0, problem_raw("out of memory"), ctx); return; }
     op->dh = dh;
-    op->state = cJSON_Duplicate(s, 1);
-    op->before = cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(s, "before"), 1);
-    snprintf(op->stock_home, sizeof op->stock_home, "%s", sh);
-    const cJSON *bh = cJSON_GetObjectItemCaseSensitive(op->before, "home");
-    op->explicit_home = cJSON_IsString(bh) && dhg_valid_id(bh->valuestring);
+    op->before = cJSON_GetObjectItemCaseSensitive(op->state, "before");
+    op->stock_home = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->state, "stockHome"));
+    op->explicit_home = dhg_valid_id(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->before, "home")));
     op->cb = cb;
     op->ctx = ctx;
-
-    cJSON *p = make_get_defaults_params();
-    luna_call_obj(DH_SETTINGS "getSystemSettings", p, 0, ro_on_luna, op);
-    cJSON_Delete(p);
+    if (!dhg_valid_id(op->stock_home)) { ro_finish(op, 0, problem_raw("Invalid original Home app")); return; }
+    ask_defaults(dh, 0, ro_on_luna, op);
 }
 
-static void dh_disable_inner(DefaultHome *dh, RestoreCb cb, void *ctx)
+static void dh_disable_inner(DefaultHome *dh, StepCb cb, void *ctx)
 {
     int errn = 0;
     cJSON *s = dhg_load(dh->state_file, &errn);
     if (!s) {
-        if (errn != ENOENT) { cb(0, "Invalid default Home recovery state", ctx); return; }
-        cJSON *cfg = dh_read_cfg(dh);
-        int en = cfg_bool_true(cfg, "defaultHomeEnabled");
-        cJSON_Delete(cfg);
-        if (en) { cb(0, tn("Original Home snapshot is missing; recovery is required"), ctx); return; }
-        cb(1, NULL, ctx);
+        if (errn != ENOENT) cb(0, problem_raw("Invalid default Home recovery state"), ctx);
+        else if (default_home_on(dh)) cb(0, problem_raw(tn("Original Home snapshot is missing; recovery is required")), ctx);
+        else cb(1, NULL, ctx);
         return;
     }
-    cJSON *cfg = dh_read_cfg(dh);
-    int need = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "active")) || cfg_bool_true(cfg, "defaultHomeEnabled");
-    cJSON_Delete(cfg);
-    if (need) {
-        dh_restore(dh, s, cb, ctx);
-        cJSON_Delete(s);
-    } else {
-        cJSON_Delete(s);
-        unlink_hook(dh);
-        cb(1, NULL, ctx);
-    }
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "active")) || default_home_on(dh)) dh_restore(dh, s, cb, ctx);
+    else if (unlink_hook(dh) < 0) cb(0, sys_problem("Cannot remove Home recovery boot script"), ctx);
+    else cb(1, NULL, ctx);
+    cJSON_Delete(s);
 }
 
 /* ------------------------------------------------------------------ Foreground poll helper */
 
-typedef void (*FgCb)(int ok, const char *err, void *ctx);
-
 typedef struct {
     DefaultHome *dh;
-    char want[160];
+    char *want;
     int64_t end_ms;
-    FgCb cb;
+    StepCb cb;
     void *ctx;
 } FgPollOp;
 
-static void fg_poll_once(FgPollOp *op);
-
-static void fg_on_timer(Loop *loop, void *arg)
+static void fg_end(FgPollOp *op, int ok, LangProblem *err)
 {
-    (void)loop;
-    fg_poll_once((FgPollOp *)arg);
+    StepCb cb = op->cb;
+    void *ctx = op->ctx;
+    free(op->want);
+    free(op);
+    cb(ok, err, ctx);
+}
+
+static void fg_on_reply(const cJSON *r, void *arg);
+
+static void fg_on_pause(const cJSON *none, void *arg)
+{
+    (void)none;
+    FgPollOp *op = arg;
+    if (monotonic_ms() < op->end_ms) dh_call(op->dh, DH_MANAGER "getForegroundAppInfo", NULL, fg_on_reply, op);
+    else fg_end(op, 0, problem_raw(tn("The TV did not open the requested Home app")));
 }
 
 static void fg_on_reply(const cJSON *r, void *arg)
 {
     FgPollOp *op = arg;
-    char err[256] = "";
-    if (!reply_accepted(r, err, sizeof err)) {
-        FgCb cb = op->cb; void *ctx = op->ctx; free(op);
-        cb(0, err, ctx);
-        return;
-    }
+    LangProblem *err = NULL;
+    if (!reply_accepted(r, &err)) { fg_end(op, 0, err); return; }
     const char *app = extract_fg_app(r);
-    if (app && strcmp(app, op->want) == 0) {
-        FgCb cb = op->cb; void *ctx = op->ctx; free(op);
-        cb(1, NULL, ctx);
-        return;
-    }
-    if (monotonic_ms() < op->end_ms) {
-        loop_timer_add(op->dh->loop, 75, 0, fg_on_timer, op);
-        return;
-    }
-    FgCb cb = op->cb; void *ctx = op->ctx; free(op);
-    cb(0, tn("The TV did not open the requested Home app"), ctx);
+    if (app && strcmp(app, op->want) == 0) fg_end(op, 1, NULL);
+    else dh_pause(op->dh, 75, fg_on_pause, op);
 }
 
-static void fg_poll_once(FgPollOp *op)
-{
-    luna_call(DH_MANAGER "getForegroundAppInfo", "{}", 0, fg_on_reply, op);
-}
-
-static void dh_wait_foreground(DefaultHome *dh, const char *want_id, FgCb cb, void *ctx)
+static void dh_wait_foreground(DefaultHome *dh, const char *want_id, StepCb cb, void *ctx)
 {
     FgPollOp *op = calloc(1, sizeof *op);
-    if (!op) { cb(0, "out of memory", ctx); return; }
+    if (!op || !(op->want = strdup(want_id))) { free(op); cb(0, problem_raw("out of memory"), ctx); return; }
     op->dh = dh;
-    snprintf(op->want, sizeof op->want, "%s", want_id);
     op->end_ms = monotonic_ms() + dh->timeout_ms;
     op->cb = cb;
     op->ctx = ctx;
-    fg_poll_once(op);
+    dh_call(dh, DH_MANAGER "getForegroundAppInfo", NULL, fg_on_reply, op);
 }
 
 /* ------------------------------------------------------------------ Public: status() */
@@ -805,32 +851,34 @@ static cJSON *build_status_json(const DefaultHome *dh)
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "defaultHomeEnabled", cfg_bool_true(cfg, "defaultHomeEnabled"));
     cJSON_AddBoolToObject(o, "defaultHomeAvailable", dh->cap_available);
-    cJSON_AddStringToObject(o, "defaultHomeReason", tr(dh->cap_reason));
+    cJSON_AddStringToObject(o, "defaultHomeReason", dh->cap_reason ? tr(dh->cap_reason) : "");
     cJSON_AddBoolToObject(o, "startupEnabled", cfg_bool_true(cfg, "startupEnabled"));
     cJSON_Delete(cfg);
     return o;
 }
 
-static void on_status_pf(int ok, cJSON *before, const char *stock_home, const char *err, void *arg)
+static void on_status_pf(int ok, cJSON *before, const char *stock_home, LangProblem *err, void *arg)
 {
     (void)stock_home;
     cJSON_Delete(before);
     StatusOp *op = arg;
     op->dh->cap_valid = 1;
     op->dh->cap_available = ok;
-    snprintf(op->dh->cap_reason, sizeof op->dh->cap_reason, "%s", ok ? "" : (err ? err : ""));
+    free(op->dh->cap_reason);
+    op->dh->cap_reason = err ? strdup(problem_message(err)) : NULL;
+    problem_free(err);
     op->dh->cap_checked_at = clock_now_ms();
     cJSON *res = build_status_json(op->dh);
     DefaultHomeStatusCb cb = op->cb;
     void *ctx = op->ctx;
     free(op);
-    if (cb) cb(res, ctx);
-    else cJSON_Delete(res);
+    cb(res, ctx);
 }
 
 void default_home_status(DefaultHome *dh, DefaultHomeStatusCb cb, void *ctx)
 {
-    if (!dh || !cb) return;
+    if (!dh) { if (cb) cb(NULL, ctx); return; }
+    if (!cb) return;
     if (dh->cap_valid && clock_now_ms() - dh->cap_checked_at <= 30000) {
         cb(build_status_json(dh), ctx);
         return;
@@ -848,86 +896,91 @@ void default_home_status(DefaultHome *dh, DefaultHomeStatusCb cb, void *ctx)
 typedef struct {
     DefaultHome *dh;
     int step;
-    cJSON *state;
-    char orig_err[320];
+    cJSON *state;     /* the trial's, from when it's staged: a failure undoes it from then on */
+    LangProblem *why; /* the failure being undone */
     DefaultHomeCb cb;
     void *ctx;
 } EnableOp;
 
-static void en_done(EnableOp *op, int ok, const char *err)
+static void en_done(EnableOp *op, int ok, LangProblem *err)
 {
     op->dh->busy = 0;
     DefaultHomeCb cb = op->cb;
     void *ctx = op->ctx;
-    LangProblem *p = ok ? NULL : problem_raw(err ? err : "Home change failed");
     cJSON_Delete(op->state);
+    problem_free(op->why);
     free(op);
-    if (cb) cb(ok, p, ctx);
-    problem_free(p);
+    if (cb) cb(ok, err, ctx);
+    problem_free(err);
 }
 
-static void en_on_rollback(int ok, const char *cerr, void *arg)
+static void en_on_rollback(int ok, LangProblem *cerr, void *arg)
 {
     EnableOp *op = arg;
-    if (ok) {
-        en_done(op, 0, op->orig_err);
-    } else {
-        char combined[512];
-        snprintf(combined, sizeof combined, "%s; independent recovery remains active: %s",
-                 op->orig_err, cerr ? cerr : "unknown");
-        en_done(op, 0, combined);
+    LangProblem *why = op->why;
+    op->why = NULL;
+    if (!ok) {
+        char *both = lang_fmt_dup("%s; independent recovery remains active: %s",
+                                  why ? problem_message(why) : "", cerr ? problem_message(cerr) : "");
+        LangProblem *p = problem_raw(both ? both : "independent recovery remains active");
+        free(both);
+        problem_free(why);
+        problem_free(cerr);
+        why = p;
     }
+    en_done(op, 0, why);
 }
 
-static void en_fail(EnableOp *op, const char *err)
+static void en_fail(EnableOp *op, LangProblem *err)
 {
-    snprintf(op->orig_err, sizeof op->orig_err, "%s", err ? err : "Home change failed");
-    if (op->state) {
-        dh_restore(op->dh, op->state, en_on_rollback, op);
-    } else {
-        en_done(op, 0, op->orig_err);
-    }
+    if (!op->state) { en_done(op, 0, err); return; }
+    op->why = err;
+    dh_restore(op->dh, op->state, en_on_rollback, op);
 }
 
-static int check_trial_window(const DefaultHome *dh, const cJSON *s, int check_tx, const char **err_out)
+/* The state as it is now, if it's still a trial under way (the caller deletes it); NULL and why in *err if not */
+static cJSON *trial_state(const DefaultHome *dh, const char *over, LangProblem **err)
 {
-    cJSON *fresh = dhg_load(dh->state_file, NULL);
-    if (!fresh) {
-        *err_out = tn("The Home check exceeded its recovery window");
-        return 0;
-    }
-    int active = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(fresh, "active"));
-    const char *tx = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(fresh, "transaction"));
-    const char *want_tx = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(s, "transaction"));
-    const cJSON *dl = cJSON_GetObjectItemCaseSensitive(check_tx ? fresh : s, "deadline");
-    int64_t deadline = cJSON_IsNumber(dl) ? (int64_t)dl->valuedouble : 0;
-    int tx_ok = !check_tx || (tx && want_tx && strcmp(tx, want_tx) == 0);
-    cJSON_Delete(fresh);
-    if (!active || !tx_ok || clock_now_ms() + 5000 >= deadline) {
-        *err_out = check_tx ? tn("The compatibility check exceeded its recovery window")
-                            : tn("The Home check exceeded its recovery window");
-        return 0;
-    }
-    return 1;
+    int errn = 0;
+    cJSON *s = dhg_load(dh->state_file, &errn);
+    if (s && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "active"))) return s;
+    *err = problem_raw(s || errn == ENOENT ? over : "Invalid default Home recovery state");
+    cJSON_Delete(s);
+    return NULL;
+}
+
+/* A step needs time: with less than 5 s left, the guard could be undoing it at the same moment */
+static int in_time(const cJSON *s)
+{
+    const cJSON *deadline = cJSON_GetObjectItemCaseSensitive(s, "deadline");
+    return cJSON_IsNumber(deadline) && (double)clock_now_ms() + 5000 < deadline->valuedouble;
+}
+
+static int trial_goes_on(EnableOp *op)
+{
+    static const char over[] = tn("The Home check exceeded its recovery window");
+    LangProblem *err = NULL;
+    cJSON *now = trial_state(op->dh, over, &err);
+    int ok = now && in_time(op->state);
+    if (now && !ok) err = problem_raw(over);
+    cJSON_Delete(now);
+    if (!ok) en_fail(op, err);
+    return ok;
 }
 
 static void en_on_luna(const cJSON *r, void *arg);
-static void en_on_fg(int ok, const char *err, void *arg);
-static void en_on_resume_done(int ok, const char *err, void *arg);
 
-static void en_on_suspend_done(int ok, const char *err, void *arg)
+static void en_on_suspend_done(int ok, LangProblem *err, void *arg)
 {
     EnableOp *op = arg;
     if (!ok) { en_fail(op, err); return; }
-    op->step = 2; /* launch(stockHome) */
-    const char *sh = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->state, "stockHome"));
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "id", sh);
-    luna_call_obj(DH_MANAGER "launch", p, 0, en_on_luna, op);
-    cJSON_Delete(p);
+    /* LG Home first: Home+, in front already, would pass the check without doing anything */
+    op->step = 1;
+    ask_with(op->dh, DH_MANAGER "launch", "id", cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->state, "stockHome")),
+             0, en_on_luna, op);
 }
 
-static void en_on_guard_started(int ok, const char *err, void *arg)
+static void en_on_guard_started(int ok, LangProblem *err, void *arg)
 {
     EnableOp *op = arg;
     if (!ok) { en_fail(op, err); return; }
@@ -935,35 +988,21 @@ static void en_on_guard_started(int ok, const char *err, void *arg)
     else en_on_suspend_done(1, NULL, op);
 }
 
-static void en_on_fg(int ok, const char *err, void *arg)
+static void en_on_fg(int ok, LangProblem *err, void *arg)
 {
     EnableOp *op = arg;
     if (!ok) { en_fail(op, err); return; }
-
-    if (op->step == 3) {
-        /* stockHome reached front -> check window -> setDefaultApp(APP) */
-        const char *werr = NULL;
-        if (!check_trial_window(op->dh, op->state, 0, &werr)) { en_fail(op, werr); return; }
-        op->step = 4;
-        cJSON *p = cJSON_CreateObject();
-        cJSON_AddStringToObject(p, "category", "home");
-        cJSON_AddStringToObject(p, "appId", DHG_APP_ID);
-        luna_call_obj(DH_MANAGER "setDefaultApp", p, 0, en_on_luna, op);
-        cJSON_Delete(p);
-        return;
-    }
-
-    if (op->step == 7) {
-        /* APP reached front after launchDefaultApp -> verify readDefaults */
-        op->step = 8;
-        cJSON *p = make_get_defaults_params();
-        luna_call_obj(DH_SETTINGS "getSystemSettings", p, 0, en_on_luna, op);
-        cJSON_Delete(p);
-        return;
+    if (op->step == 1) { /* LG Home is in front: now Home+ is made the default */
+        if (!trial_goes_on(op)) return;
+        op->step = 2;
+        ask_set_default(op->dh, DHG_APP_ID, en_on_luna, op);
+    } else { /* Home+ is, opened as the default: is it still? */
+        op->step = 5;
+        ask_defaults(op->dh, 0, en_on_luna, op);
     }
 }
 
-static void en_on_resume_done(int ok, const char *err, void *arg)
+static void en_on_resume_done(int ok, LangProblem *err, void *arg)
 {
     EnableOp *op = arg;
     if (!ok) { en_fail(op, err); return; }
@@ -971,105 +1010,79 @@ static void en_on_resume_done(int ok, const char *err, void *arg)
     en_done(op, 1, NULL);
 }
 
+/* The check has passed: config.json says so, then the state, which has no deadline from here on */
+static void en_confirm(EnableOp *op)
+{
+    static const char over[] = tn("The compatibility check exceeded its recovery window");
+    DefaultHome *dh = op->dh;
+    LangProblem *err = NULL;
+    cJSON *fresh = trial_state(dh, over, &err);
+    int ok = fresh && dhg_same_transaction(fresh, op->state) && in_time(fresh);
+    if (fresh && !ok) err = problem_raw(over);
+    if (ok) {
+        cJSON *next = dh_read_cfg(dh);
+        js_set(next, "defaultHomeEnabled", cJSON_CreateTrue());
+        js_set(next, "homeOverride", cJSON_CreateTrue());
+        js_set(next, "homeMode", cJSON_CreateString("watch"));
+        ok = dh_write_cfg(dh, next) == 0;
+        if (!ok) err = sys_problem("Cannot write Home+ config");
+        cJSON_Delete(next);
+    }
+    if (ok) {
+        js_set(fresh, "deadline", cJSON_CreateNull());
+        ok = dhg_atomic(dh->state_file, fresh) == 0;
+        if (!ok) err = sys_problem("Cannot confirm Home recovery state");
+    }
+    cJSON_Delete(fresh);
+    if (!ok) { en_fail(op, err); return; }
+
+    if (dh->resume_fn) dh->resume_fn(en_on_resume_done, op, dh->ctx);
+    else en_on_resume_done(1, NULL, op);
+}
+
 static void en_on_luna(const cJSON *r, void *arg)
 {
     EnableOp *op = arg;
-    char err[256] = "";
+    LangProblem *err = NULL;
 
-    if (op->step == 0) {
-        /* Already defaultHomeEnabled -> confirm defaults.home === APP */
-        cJSON *cur = extract_defaults(r, err, sizeof err);
-        if (!cur) { en_fail(op, err); return; }
-        const char *h = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cur, "home"));
-        int is_app = h && strcmp(h, DHG_APP_ID) == 0;
-        cJSON_Delete(cur);
-        if (is_app) en_done(op, 1, NULL);
-        else en_fail(op, tn("The default Home app changed outside Home+"));
+    if (op->step == 1) { /* LG Home was launched */
+        if (!reply_accepted(r, &err)) { en_fail(op, err); return; }
+        dh_wait_foreground(op->dh, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->state, "stockHome")), en_on_fg, op);
         return;
     }
-
-    if (op->step == 2) {
-        /* launch(stockHome) reply */
-        if (!reply_accepted(r, err, sizeof err)) { en_fail(op, err); return; }
+    if (op->step == 2) { /* Home+ was made the default: did it take? */
+        if (!reply_accepted(r, &err)) { en_fail(op, err); return; }
         op->step = 3;
-        const char *sh = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->state, "stockHome"));
-        dh_wait_foreground(op->dh, sh, en_on_fg, op);
+        ask_defaults(op->dh, 0, en_on_luna, op);
         return;
     }
-
-    if (op->step == 4) {
-        /* setDefaultApp(APP) reply -> verify readDefaults */
-        if (!reply_accepted(r, err, sizeof err)) { en_fail(op, err); return; }
-        op->step = 5;
-        cJSON *p = make_get_defaults_params();
-        luna_call_obj(DH_SETTINGS "getSystemSettings", p, 0, en_on_luna, op);
-        cJSON_Delete(p);
-        return;
-    }
-
-    if (op->step == 5) {
-        cJSON *cur = extract_defaults(r, err, sizeof err);
-        if (!cur) { en_fail(op, err); return; }
-        const char *h = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cur, "home"));
-        int is_app = h && strcmp(h, DHG_APP_ID) == 0;
-        cJSON_Delete(cur);
-        if (!is_app) { en_fail(op, tn("The TV did not retain the default Home setting")); return; }
-        const char *werr = NULL;
-        if (!check_trial_window(op->dh, op->state, 0, &werr)) { en_fail(op, werr); return; }
-        op->step = 6;
-        cJSON *p = cJSON_CreateObject();
-        cJSON_AddStringToObject(p, "category", "home");
-        luna_call_obj(DH_MANAGER "launchDefaultApp", p, 0, en_on_luna, op);
-        cJSON_Delete(p);
-        return;
-    }
-
-    if (op->step == 6) {
-        if (!reply_accepted(r, err, sizeof err)) { en_fail(op, err); return; }
-        op->step = 7;
+    if (op->step == 4) { /* the default Home was launched */
+        if (!reply_accepted(r, &err)) { en_fail(op, err); return; }
         dh_wait_foreground(op->dh, DHG_APP_ID, en_on_fg, op);
         return;
     }
 
-    /* step 8: final readDefaults verification */
-    cJSON *cur = extract_defaults(r, err, sizeof err);
+    /* steps 0 (it was on already), 3 and 5: the TV's defaults */
+    cJSON *cur = extract_defaults(r, &err);
     if (!cur) { en_fail(op, err); return; }
-    const char *h = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cur, "home"));
-    int is_app = h && strcmp(h, DHG_APP_ID) == 0;
+    int is_app = home_is(cur, DHG_APP_ID);
     cJSON_Delete(cur);
-    if (!is_app) { en_fail(op, tn("The default Home app changed during the check")); return; }
-
-    const char *werr = NULL;
-    if (!check_trial_window(op->dh, op->state, 1, &werr)) { en_fail(op, werr); return; }
-
-    cJSON *fresh = dhg_load(op->dh->state_file, NULL);
-    if (!fresh) { en_fail(op, tn("The compatibility check exceeded its recovery window")); return; }
-
-    cJSON *next = dh_read_cfg(op->dh);
-    cJSON_DeleteItemFromObjectCaseSensitive(next, "defaultHomeEnabled");
-    cJSON_DeleteItemFromObjectCaseSensitive(next, "homeOverride");
-    cJSON_DeleteItemFromObjectCaseSensitive(next, "homeMode");
-    cJSON_AddTrueToObject(next, "defaultHomeEnabled");
-    cJSON_AddTrueToObject(next, "homeOverride");
-    cJSON_AddStringToObject(next, "homeMode", "watch");
-    int wrc = dh_write_cfg(op->dh, next);
-    cJSON_Delete(next);
-    if (wrc < 0) { cJSON_Delete(fresh); en_fail(op, "Cannot write Home+ config"); return; }
-
-    cJSON_ReplaceItemInObjectCaseSensitive(fresh, "deadline", cJSON_CreateNull());
-    if (dhg_atomic(op->dh->state_file, fresh) < 0) {
-        cJSON_Delete(fresh);
-        en_fail(op, "Cannot confirm Home recovery state");
-        return;
+    if (!is_app) {
+        en_fail(op, problem_raw(op->step == 0 ? tn("The default Home app changed outside Home+") :
+                                op->step == 3 ? tn("The TV did not retain the default Home setting") :
+                                tn("The default Home app changed during the check")));
+    } else if (op->step == 0) {
+        en_done(op, 1, NULL);
+    } else if (op->step == 3) {
+        if (!trial_goes_on(op)) return;
+        op->step = 4;
+        ask_with(op->dh, DH_MANAGER "launchDefaultApp", "category", "home", 0, en_on_luna, op);
+    } else {
+        en_confirm(op);
     }
-    cJSON_Delete(op->state);
-    op->state = fresh;
-
-    if (op->dh->resume_fn) op->dh->resume_fn(en_on_resume_done, op, op->dh->ctx);
-    else en_on_resume_done(1, NULL, op);
 }
 
-static void en_on_preflight(int ok, cJSON *before, const char *stock_home, const char *err, void *arg)
+static void en_on_preflight(int ok, cJSON *before, const char *stock_home, LangProblem *err, void *arg)
 {
     EnableOp *op = arg;
     if (!ok) { cJSON_Delete(before); en_fail(op, err); return; }
@@ -1087,7 +1100,7 @@ static void en_on_preflight(int ok, cJSON *before, const char *stock_home, const
     if (random_hex(tx, 12) < 0) {
         cJSON_Delete(before);
         cJSON_Delete(previous);
-        en_fail(op, "random failed");
+        en_fail(op, problem_raw("random failed"));
         return;
     }
 
@@ -1101,35 +1114,34 @@ static void en_on_preflight(int ok, cJSON *before, const char *stock_home, const
     cJSON_AddItemToObject(s, "previous", previous);
     cJSON_AddItemToObject(s, "before", before);
     cJSON_AddStringToObject(s, "stockHome", stock_home);
-
-    char serr[256] = "";
-    if (dh_stage(op->dh, s, serr, sizeof serr) < 0) {
-        cJSON_Delete(s);
-        en_fail(op, serr);
-        return;
-    }
     op->state = s;
+
+    if (dh_stage(op->dh, s, &err) < 0) { en_fail(op, err); return; }
     dh_start_guard(op->dh, s, en_on_guard_started, op);
 }
 
-static void on_disable_done(int ok, const char *err, void *arg)
+static void on_disable_done(int ok, LangProblem *err, void *arg)
 {
-    EnableOp *op = arg;
-    en_done(op, ok, err);
+    en_done(arg, ok, err);
+}
+
+/* A second change while one is under way is refused */
+static int refuse_busy(const DefaultHome *dh, DefaultHomeCb cb, void *ctx)
+{
+    if (!dh->busy) return 0;
+    LangProblem *p = problem_raw(tn("A Home change is already in progress"));
+    if (cb) cb(0, p, ctx);
+    problem_free(p);
+    return 1;
 }
 
 void default_home_set_enabled(DefaultHome *dh, int enabled, DefaultHomeCb cb, void *ctx)
 {
     if (!dh) { if (cb) cb(0, NULL, ctx); return; }
-    if (dh->busy) {
-        LangProblem *p = problem_raw(tn("A Home change is already in progress"));
-        if (cb) cb(0, p, ctx);
-        problem_free(p);
-        return;
-    }
-    dh->busy = 1;
+    if (refuse_busy(dh, cb, ctx)) return;
     EnableOp *op = calloc(1, sizeof *op);
-    if (!op) { dh->busy = 0; if (cb) cb(0, NULL, ctx); return; }
+    if (!op) { if (cb) cb(0, NULL, ctx); return; }
+    dh->busy = 1;
     op->dh = dh;
     op->cb = cb;
     op->ctx = ctx;
@@ -1143,19 +1155,14 @@ void default_home_set_enabled(DefaultHome *dh, int enabled, DefaultHomeCb cb, vo
     int errn = 0;
     cJSON *existing = dhg_load(dh->state_file, &errn);
     if (!existing && errn != ENOENT) {
-        en_done(op, 0, "Invalid default Home recovery state");
+        en_done(op, 0, problem_raw("Invalid default Home recovery state"));
         return;
     }
     cJSON_Delete(existing);
 
-    cJSON *cfg = dh_read_cfg(dh);
-    int already = cfg_bool_true(cfg, "defaultHomeEnabled");
-    cJSON_Delete(cfg);
-    if (already) {
+    if (default_home_on(dh)) {
         op->step = 0;
-        cJSON *p = make_get_defaults_params();
-        luna_call_obj(DH_SETTINGS "getSystemSettings", p, 0, en_on_luna, op);
-        cJSON_Delete(p);
+        ask_defaults(dh, 0, en_on_luna, op);
         return;
     }
 
@@ -1170,33 +1177,32 @@ typedef struct {
     void *ctx;
 } PowerOnOp;
 
+static int wants_direct_home(const DefaultHome *dh)
+{
+    cJSON *cfg = dh_read_cfg(dh);
+    int want = cfg_bool_true(cfg, "defaultHomeEnabled") && cfg_bool_true(cfg, "startupEnabled");
+    cJSON_Delete(cfg);
+    return want;
+}
+
 static void on_power_reason(const cJSON *r, void *arg)
 {
     PowerOnOp *op = arg;
-    int ok = 0;
-    if (r && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue"))) {
-        const char *reason = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "reason"));
-        if (reason && (!strcmp(reason, "remoteKey") || !strcmp(reason, "localKey") || !strcmp(reason, "lastPowerOn"))) {
-            cJSON *fresh = dh_read_cfg(op->dh);
-            ok = cfg_bool_true(fresh, "defaultHomeEnabled") && cfg_bool_true(fresh, "startupEnabled");
-            cJSON_Delete(fresh);
-        }
-    }
+    const char *reason = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "reason"));
+    /* (network and HDMI wakes belong to the app or the input that asked for them) */
+    int ok = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue")) && reason &&
+             (!strcmp(reason, "remoteKey") || !strcmp(reason, "localKey") || !strcmp(reason, "lastPowerOn")) &&
+             wants_direct_home(op->dh);
     DefaultHomeBoolCb cb = op->cb;
     void *ctx = op->ctx;
     free(op);
-    if (cb) cb(ok, ctx);
+    cb(ok, ctx);
 }
 
 void default_home_power_on_home(DefaultHome *dh, DefaultHomeBoolCb cb, void *ctx)
 {
-    if (!dh || !cb) return;
-    cJSON *cfg = dh_read_cfg(dh);
-    int want = cfg_bool_true(cfg, "defaultHomeEnabled") && cfg_bool_true(cfg, "startupEnabled");
-    cJSON_Delete(cfg);
-    if (!want) { cb(0, ctx); return; }
-
-    PowerOnOp *op = calloc(1, sizeof *op);
+    if (!cb) return;
+    PowerOnOp *op = dh && wants_direct_home(dh) ? calloc(1, sizeof *op) : NULL;
     if (!op) { cb(0, ctx); return; }
     op->dh = dh;
     op->cb = cb;
@@ -1210,113 +1216,107 @@ typedef struct {
     DefaultHome *dh;
     int64_t end_ms;
     int power_gen_before;
-    char cur_id[160];
-    int ready_blank;
-    char err_msg[256];
+    char *cur_id;     /* the app in front, NULL if none is */
+    int ready_blank;  /* none, and the TV is on: Home+ may open */
+    LangProblem *why;
     DefaultHomeStartupCb cb;
     void *ctx;
 } StartupOp;
 
-static void st_finish(StartupOp *op, int ok, int launched, const char *err)
+static void st_finish(StartupOp *op, int ok, int launched, LangProblem *err)
 {
     op->dh->busy = 0;
     DefaultHomeStartupCb cb = op->cb;
     void *ctx = op->ctx;
-    LangProblem *p = ok ? NULL : problem_raw(err ? err : "startup failed");
+    free(op->cur_id);
+    problem_free(op->why);
     free(op);
-    if (cb) cb(ok, launched, p, ctx);
-    problem_free(p);
+    if (cb) cb(ok, launched, err, ctx);
+    problem_free(err);
 }
 
-static void st_on_disable_after_err(int ok, const char *derr, void *arg)
+static void st_on_disable_after_err(int ok, LangProblem *derr, void *arg)
 {
-    (void)ok; (void)derr;
     StartupOp *op = arg;
-    st_finish(op, 0, 0, op->err_msg);
+    LangProblem *err = derr;
+    if (ok) {
+        err = op->why;
+        op->why = NULL;
+    }
+    st_finish(op, 0, 0, err);
 }
 
-static void st_fail(StartupOp *op, const char *err)
+/* A TV whose default Home can't be opened gets the one it had */
+static void st_fail(StartupOp *op, LangProblem *err)
 {
-    snprintf(op->err_msg, sizeof op->err_msg, "%s", err ? err : "startup failed");
-    cJSON *cfg = dh_read_cfg(op->dh);
-    int en = cfg_bool_true(cfg, "defaultHomeEnabled");
-    cJSON_Delete(cfg);
-    if (en) dh_disable_inner(op->dh, st_on_disable_after_err, op);
-    else st_finish(op, 0, 0, op->err_msg);
+    if (!default_home_on(op->dh)) { st_finish(op, 0, 0, err); return; }
+    op->why = err;
+    dh_disable_inner(op->dh, st_on_disable_after_err, op);
 }
 
 static void st_loop_step(StartupOp *op);
 
-static void st_on_wait(Loop *loop, void *arg)
+static void st_on_wait(const cJSON *none, void *arg)
 {
-    (void)loop;
+    (void)none;
     StartupOp *op = arg;
-    if (monotonic_ms() < op->end_ms) {
-        st_loop_step(op);
-    } else {
-        log_msg("startup screen not ready; keeping the confirmed Home setting");
-        st_finish(op, 1, 0, NULL);
-    }
+    if (op->dh->closing) { st_finish(op, 0, 0, NULL); return; }
+    if (monotonic_ms() < op->end_ms) { st_loop_step(op); return; }
+    /* A panel in standby, or still starting, hasn't failed to open Home+: the next power-on can */
+    log_msg("startup screen not ready; keeping the confirmed Home setting");
+    st_finish(op, 1, 0, NULL);
 }
 
-static void st_on_fg_after_launch(int ok, const char *err, void *arg)
+static void st_on_fg_after_launch(int ok, LangProblem *err, void *arg)
 {
     StartupOp *op = arg;
-    if (!ok) { st_fail(op, err); return; }
-    st_finish(op, 1, 1, NULL);
+    if (ok) st_finish(op, 1, 1, NULL);
+    else st_fail(op, err);
 }
 
 static void st_on_launch_reply(const cJSON *r, void *arg)
 {
     StartupOp *op = arg;
-    char err[256] = "";
-    if (!reply_accepted(r, err, sizeof err)) { st_fail(op, err); return; }
+    LangProblem *err = NULL;
+    if (!reply_accepted(r, &err)) { st_fail(op, err); return; }
     dh_wait_foreground(op->dh, DHG_APP_ID, st_on_fg_after_launch, op);
 }
 
 static void st_evaluate_fg(StartupOp *op)
 {
-    if (strcmp(op->cur_id, DHG_APP_ID) == 0) { st_finish(op, 1, 0, NULL); return; }
+    if (op->cur_id && strcmp(op->cur_id, DHG_APP_ID) == 0) { st_finish(op, 1, 0, NULL); return; }
     int p_on = 1, p_gen = 0;
     dh_power(op->dh, &p_on, &p_gen);
     cJSON *cfg = dh_read_cfg(op->dh);
     int st_en = cfg_bool_true(cfg, "startupEnabled");
     cJSON_Delete(cfg);
     if (!st_en || p_gen != op->power_gen_before) { st_finish(op, 1, 0, NULL); return; }
-    if (!p_on) {
-        if (monotonic_ms() < op->end_ms) loop_timer_add(op->dh->loop, 250, 0, st_on_wait, op);
-        else {
-            log_msg("startup screen not ready; keeping the confirmed Home setting");
-            st_finish(op, 1, 0, NULL);
-        }
-        return;
-    }
-    if (op->ready_blank || is_idle_startup_app(op->cur_id)) {
+    if (p_on && (op->ready_blank || is_idle_startup_app(op->cur_id))) {
         cJSON *p = cJSON_CreateObject();
         cJSON_AddStringToObject(p, "id", DHG_APP_ID);
-        cJSON *inner = cJSON_AddObjectToObject(p, "params");
-        cJSON_AddStringToObject(inner, "source", "homeplus-boot");
-        luna_call_obj(DH_MANAGER "launch", p, 0, st_on_launch_reply, op);
+        cJSON_AddStringToObject(cJSON_AddObjectToObject(p, "params"), "source", "homeplus-boot");
+        dh_call(op->dh, DH_MANAGER "launch", p, st_on_launch_reply, op);
         cJSON_Delete(p);
         return;
     }
-    if (op->cur_id[0]) { st_finish(op, 1, 0, NULL); return; } /* user opened an app */
-    if (monotonic_ms() < op->end_ms) loop_timer_add(op->dh->loop, 250, 0, st_on_wait, op);
-    else {
-        log_msg("startup screen not ready; keeping the confirmed Home setting");
-        st_finish(op, 1, 0, NULL);
-    }
+    if (p_on && op->cur_id) { st_finish(op, 1, 0, NULL); return; } /* somebody opened an app while the TV was starting */
+    dh_pause(op->dh, 250, st_on_wait, op);
 }
 
+static void st_in_front(StartupOp *op, const cJSON *r)
+{
+    const char *id = extract_fg_app(r);
+    free(op->cur_id);
+    op->cur_id = id ? strdup(id) : NULL;
+}
+
+/* (with LG's own app launch off, there may be no app in front at all: an app opened since the first look stays) */
 static void st_on_recheck_fg(const cJSON *r, void *arg)
 {
     StartupOp *op = arg;
-    if (r && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue"))) {
-        const char *id = extract_fg_app(r);
-        snprintf(op->cur_id, sizeof op->cur_id, "%s", id ? id : "");
-        cJSON *cfg = dh_read_cfg(op->dh);
-        op->ready_blank = (!op->cur_id[0]) && cfg_bool_true(cfg, "defaultHomeEnabled") && cfg_bool_true(cfg, "startupEnabled");
-        cJSON_Delete(cfg);
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue"))) {
+        st_in_front(op, r);
+        op->ready_blank = !op->cur_id && wants_direct_home(op->dh);
     }
     st_evaluate_fg(op);
 }
@@ -1324,45 +1324,29 @@ static void st_on_recheck_fg(const cJSON *r, void *arg)
 static void st_on_power_state(const cJSON *r, void *arg)
 {
     StartupOp *op = arg;
-    if (r && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue"))) {
-        const char *state = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "state"));
-        const cJSON *proc = cJSON_GetObjectItemCaseSensitive(r, "processing");
-        int is_proc = proc && ((cJSON_IsString(proc) && proc->valuestring[0]) || cJSON_IsTrue(proc));
-        if (state && strcmp(state, "Active") == 0 && !is_proc) {
-            dh_inspect(op->dh, DH_MANAGER "getForegroundAppInfo", NULL, st_on_recheck_fg, op);
-            return;
-        }
-    }
-    st_evaluate_fg(op);
-}
-
-static void st_on_power_on_home(int should_open, void *arg)
-{
-    StartupOp *op = arg;
-    if (should_open) {
-        dh_inspect(op->dh, DH_TVPOWER "getPowerState", NULL, st_on_power_state, op);
+    const char *state = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "state"));
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "returnValue")) && state && strcmp(state, "Active") == 0 &&
+        !js_yes(cJSON_GetObjectItemCaseSensitive(r, "processing"))) {
+        dh_inspect(op->dh, DH_MANAGER "getForegroundAppInfo", NULL, st_on_recheck_fg, op);
     } else {
         st_evaluate_fg(op);
     }
 }
 
+static void st_on_power_on_home(int should_open, void *arg)
+{
+    StartupOp *op = arg;
+    if (should_open) dh_inspect(op->dh, DH_TVPOWER "getPowerState", NULL, st_on_power_state, op);
+    else st_evaluate_fg(op);
+}
+
 static void st_on_fg_reply(const cJSON *r, void *arg)
 {
     StartupOp *op = arg;
-    const char *id = extract_fg_app(r);
-    snprintf(op->cur_id, sizeof op->cur_id, "%s", id ? id : "");
+    st_in_front(op, r);
     op->ready_blank = 0;
-
-    if (!op->cur_id[0]) {
-        cJSON *cfg = dh_read_cfg(op->dh);
-        int dhe = cfg_bool_true(cfg, "defaultHomeEnabled");
-        cJSON_Delete(cfg);
-        if (dhe) {
-            default_home_power_on_home(op->dh, st_on_power_on_home, op);
-            return;
-        }
-    }
-    st_evaluate_fg(op);
+    if (!op->cur_id) default_home_power_on_home(op->dh, st_on_power_on_home, op);
+    else st_evaluate_fg(op);
 }
 
 static void st_loop_step(StartupOp *op)
@@ -1371,7 +1355,7 @@ static void st_loop_step(StartupOp *op)
     int st_en = cfg_bool_true(cfg, "startupEnabled");
     cJSON_Delete(cfg);
     if (!st_en) { st_finish(op, 1, 0, NULL); return; }
-    luna_call(DH_MANAGER "getForegroundAppInfo", "{}", 0, st_on_fg_reply, op);
+    dh_call(op->dh, DH_MANAGER "getForegroundAppInfo", NULL, st_on_fg_reply, op);
 }
 
 static void st_begin(DefaultHome *dh, DefaultHomeStartupCb cb, void *ctx)
@@ -1383,27 +1367,20 @@ static void st_begin(DefaultHome *dh, DefaultHomeStartupCb cb, void *ctx)
         if (cb) cb(1, 0, NULL, ctx);
         return;
     }
+    StartupOp *op = calloc(1, sizeof *op);
+    if (!op) { if (cb) cb(0, 0, NULL, ctx); return; }
     dh->busy = 1;
+    op->dh = dh;
+    op->cb = cb;
+    op->ctx = ctx;
     char marker[1100];
     snprintf(marker, sizeof marker, "%s/homeplus-startup-requested", dh->runtime_dir);
     int claimed = tmp_claim(marker);
-    if (claimed == 0) {
-        dh->busy = 0;
-        if (cb) cb(1, 0, NULL, ctx);
-        return;
-    }
-    StartupOp *op = calloc(1, sizeof *op);
-    if (!op) { dh->busy = 0; if (cb) cb(0, 0, NULL, ctx); return; }
-    op->dh = dh;
+    if (claimed == 0) { st_finish(op, 1, 0, NULL); return; } /* (once a start-up of the TV: /tmp goes with it) */
+    if (claimed < 0) { st_fail(op, sys_problem("Cannot claim startup marker")); return; }
     op->end_ms = monotonic_ms() + dh->startup_timeout_ms;
     int p_on = 1;
     dh_power(dh, &p_on, &op->power_gen_before);
-    op->cb = cb;
-    op->ctx = ctx;
-    if (claimed < 0) {
-        st_fail(op, "Cannot claim startup marker");
-        return;
-    }
     st_loop_step(op);
 }
 
@@ -1415,16 +1392,10 @@ typedef struct {
 
 static void on_recover_before_startup(int ok, const LangProblem *err, void *arg)
 {
-    DelayedStartup *ds = arg;
-    DefaultHome *dh = ds->dh;
-    DefaultHomeStartupCb cb = ds->cb;
-    void *ctx = ds->ctx;
-    free(ds);
-    if (!ok) {
-        if (cb) cb(0, 0, err, ctx);
-        return;
-    }
-    st_begin(dh, cb, ctx);
+    DelayedStartup ds = *(DelayedStartup *)arg;
+    free(arg);
+    if (ok) st_begin(ds.dh, ds.cb, ds.ctx);
+    else if (ds.cb) ds.cb(0, 0, err, ds.ctx);
 }
 
 void default_home_startup(DefaultHome *dh, DefaultHomeStartupCb cb, void *ctx)
@@ -1448,43 +1419,37 @@ typedef struct {
     void *ctx;
 } RemoveOp;
 
-static void on_remove_disabled(int ok, const char *err, void *arg)
+static void on_remove_disabled(int ok, LangProblem *err, void *arg)
 {
     RemoveOp *op = arg;
     if (ok) {
         static const char *const FILES[] = {
             "state.json", "state.json.ready", "state.json.log", "guard", "guard.js", "boot.sh"
         };
-        for (size_t i = 0; i < sizeof FILES / sizeof FILES[0]; i++) {
+        for (size_t i = 0; i < sizeof FILES / sizeof FILES[0] && !err; i++) {
             char p[1120];
             snprintf(p, sizeof p, "%s/%s", op->dh->state_dir, FILES[i]);
-            (void)unlink(p);
+            if (unlink(p) < 0 && errno != ENOENT) err = sys_problem("Cannot remove Home recovery");
         }
-        (void)rmdir(op->dh->state_dir);
+        if (!err && rmdir(op->dh->state_dir) < 0 && errno != ENOENT && errno != ENOTEMPTY && errno != EEXIST)
+            err = sys_problem("Cannot remove Home recovery");
+        ok = !err;
     }
     op->dh->busy = 0;
     DefaultHomeCb cb = op->cb;
     void *ctx = op->ctx;
     free(op);
-    if (cb) {
-        LangProblem *p = ok ? NULL : problem_raw(err ? err : "remove failed");
-        cb(ok, p, ctx);
-        problem_free(p);
-    }
+    if (cb) cb(ok, err, ctx);
+    problem_free(err);
 }
 
 void default_home_remove(DefaultHome *dh, DefaultHomeCb cb, void *ctx)
 {
     if (!dh) { if (cb) cb(1, NULL, ctx); return; }
-    if (dh->busy) {
-        LangProblem *p = problem_raw(tn("A Home change is already in progress"));
-        if (cb) cb(0, p, ctx);
-        problem_free(p);
-        return;
-    }
-    dh->busy = 1;
+    if (refuse_busy(dh, cb, ctx)) return;
     RemoveOp *op = calloc(1, sizeof *op);
-    if (!op) { dh->busy = 0; if (cb) cb(0, NULL, ctx); return; }
+    if (!op) { if (cb) cb(0, NULL, ctx); return; }
+    dh->busy = 1;
     op->dh = dh;
     op->cb = cb;
     op->ctx = ctx;
@@ -1493,35 +1458,43 @@ void default_home_remove(DefaultHome *dh, DefaultHomeCb cb, void *ctx)
 
 /* ------------------------------------------------------------------ Public: recover() */
 
-static void finish_recover(DefaultHome *dh, int ok, const char *err)
+static void finish_recover(DefaultHome *dh, int ok, LangProblem *err)
 {
     dh->busy = 0;
     dh->recovering = 0;
     RecoverWaiter *list = dh->rec_waiters;
     dh->rec_waiters = NULL;
-    LangProblem *p = ok ? NULL : problem_raw(err ? err : "recovery failed");
     while (list) {
         RecoverWaiter *next = list->next;
-        if (list->cb) list->cb(ok, p, list->ctx);
+        if (list->cb) list->cb(ok, err, list->ctx);
         free(list);
         list = next;
     }
-    problem_free(p);
+    problem_free(err);
 }
 
-static void on_recover_done(int ok, const char *err, void *arg)
+static void on_recover_done(int ok, LangProblem *err, void *arg)
 {
     finish_recover((DefaultHome *)arg, ok, err);
+}
+
+static void wait_for_recovery(DefaultHome *dh, DefaultHomeCb cb, void *ctx)
+{
+    if (!cb) return;
+    RecoverWaiter *w = calloc(1, sizeof *w);
+    if (!w) { cb(0, NULL, ctx); return; }
+    w->cb = cb;
+    w->ctx = ctx;
+    RecoverWaiter **p = &dh->rec_waiters;
+    while (*p) p = &(*p)->next;
+    *p = w;
 }
 
 void default_home_recover(DefaultHome *dh, DefaultHomeCb cb, void *ctx)
 {
     if (!dh) { if (cb) cb(1, NULL, ctx); return; }
     if (dh->recovering) {
-        if (cb) {
-            RecoverWaiter *w = malloc(sizeof *w);
-            if (w) { w->cb = cb; w->ctx = ctx; w->next = dh->rec_waiters; dh->rec_waiters = w; }
-        }
+        wait_for_recovery(dh, cb, ctx);
         return;
     }
     if (dh->busy || !dh_is_root(dh)) {
@@ -1530,35 +1503,20 @@ void default_home_recover(DefaultHome *dh, DefaultHomeCb cb, void *ctx)
     }
     int errn = 0;
     cJSON *s = dhg_load(dh->state_file, &errn);
-    if (!s) {
-        if (errn == ENOENT) { if (cb) cb(1, NULL, ctx); return; }
-        LangProblem *p = problem_raw("Invalid default Home recovery state");
-        if (cb) cb(0, p, ctx);
-        problem_free(p);
-        return;
-    }
-    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "active"))) {
+    if (!s || !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "active"))) {
+        LangProblem *p = s || errn == ENOENT ? NULL : problem_raw("Invalid default Home recovery state");
         cJSON_Delete(s);
-        if (cb) cb(1, NULL, ctx);
+        if (cb) cb(!p, p, ctx);
+        problem_free(p);
         return;
     }
     dh->busy = 1;
     dh->recovering = 1;
-    if (cb) {
-        RecoverWaiter *w = malloc(sizeof *w);
-        if (w) { w->cb = cb; w->ctx = ctx; w->next = dh->rec_waiters; dh->rec_waiters = w; }
-    }
-
-    const cJSON *dl = cJSON_GetObjectItemCaseSensitive(s, "deadline");
-    cJSON *cfg = dh_read_cfg(dh);
-    int need_restore = (dl && !cJSON_IsNull(dl)) || !cfg_bool_true(cfg, "defaultHomeEnabled");
-    cJSON_Delete(cfg);
-
-    if (need_restore) {
+    wait_for_recovery(dh, cb, ctx);
+    if (!cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(s, "deadline")) || !default_home_on(dh))
         dh_restore(dh, s, on_recover_done, dh);
-    } else {
+    else
         dh_start_guard(dh, s, on_recover_done, dh);
-    }
     cJSON_Delete(s);
 }
 
@@ -1599,11 +1557,14 @@ DefaultHome *default_home_new(const DefaultHomeOpts *opts)
 void default_home_free(DefaultHome *dh)
 {
     if (!dh) return;
-    while (dh->rec_waiters) {
-        RecoverWaiter *n = dh->rec_waiters->next;
-        free(dh->rec_waiters);
-        dh->rec_waiters = n;
+    dh->closing = 1; /* (what's asked from here on is answered with nothing at once: each operation runs to its end) */
+    while (dh->waits) {
+        Wait *w = dh->waits;
+        luna_cancel(w->call);
+        wait_over(w, NULL);
     }
+    finish_recover(dh, 0, NULL); /* (one whose hook never came back) */
+    free(dh->cap_reason);
     free(dh);
 }
 

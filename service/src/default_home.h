@@ -1,4 +1,6 @@
-/* Home+ native service: opt-in System Default Home (service/default-home.js parity). */
+/* Home+'s service: Home+ as the TV's own default Home app, opt-in (service/default-home.js was the old one). A change
+ * is tried first, within 30 s, while a guard outside the package (default_home_guard.h) is ready to undo it.
+ * Each request calls back once, some before the function returns; the LangProblem a callback gets is only lent. */
 #ifndef HOMEPLUS_SVC_DEFAULT_HOME_H
 #define HOMEPLUS_SVC_DEFAULT_HOME_H
 
@@ -13,8 +15,8 @@ typedef void (*DefaultHomeStatusCb)(cJSON *status_obj, void *ctx);
 typedef void (*DefaultHomeBoolCb)(int val, void *ctx);
 typedef void (*DefaultHomeStartupCb)(int ok, int launched, const LangProblem *err, void *ctx);
 
-/* Async hook signature for suspend/resume/start_guard. Invoke done(ok, err_str, dctx). */
-typedef void (*DefaultHomeHookDone)(int ok, const char *err, void *dctx);
+/* What suspend, resume and start_guard call when they're done, once: done(ok, err, dctx), which takes err over. */
+typedef void (*DefaultHomeHookDone)(int ok, LangProblem *err, void *dctx);
 typedef void (*DefaultHomeHookFn)(DefaultHomeHookDone done, void *dctx, void *ctx);
 
 typedef struct {
@@ -26,11 +28,11 @@ typedef struct {
     int timeout_ms;          /* 0 -> default 4000 */
     int startup_timeout_ms;  /* 0 -> default 20000 */
 
-    /* Optional callbacks / test seams (NULL -> production defaults) */
-    void (*power_fn)(int *on, int *generation, void *ctx);
-    DefaultHomeHookFn suspend_fn;
-    DefaultHomeHookFn resume_fn;
-    DefaultHomeHookFn start_guard_fn; /* test seam to bypass real daemon spawn */
+    /* All may be NULL */
+    void (*power_fn)(int *on, int *generation, void *ctx); /* is the TV on, and how often that has changed */
+    DefaultHomeHookFn suspend_fn;     /* Home+'s own takeover of the Home button stops */
+    DefaultHomeHookFn resume_fn;      /* and is again what config.json says */
+    DefaultHomeHookFn start_guard_fn; /* tests: in place of a real guard */
     cJSON *(*read_config_fn)(void *ctx);
     int (*write_config_fn)(const cJSON *cfg, void *ctx);
     const char *(*config_path_fn)(void *ctx);
@@ -39,25 +41,28 @@ typedef struct {
 } DefaultHomeOpts;
 
 DefaultHome *default_home_new(const DefaultHomeOpts *opts);
+/* Whoever still waits is called first, with a failure. What suspend_fn, resume_fn or start_guard_fn still do must have
+ * ended before. The guard goes on: it's not this process's to stop. */
 void default_home_free(DefaultHome *dh);
 
-/* Queries (30s cached) compatibility and current enabled/startup flags.
- * Callback receives a newly allocated cJSON object (caller deletes). */
+/* defaultHomeEnabled, defaultHomeAvailable (asked of the TV at most every 30 s), defaultHomeReason and startupEnabled:
+ * a new object, the callback's to delete. */
 void default_home_status(DefaultHome *dh, DefaultHomeStatusCb cb, void *ctx);
 
-/* Enables (preflight + 30s guarded live trial) or disables (restores snapshot) System Default Home. */
+/* On: checks the TV, then tries it. Off: gives the TV the Home app it had. */
 void default_home_set_enabled(DefaultHome *dh, int enabled, DefaultHomeCb cb, void *ctx);
 
-/* Checks whether the TV woke from a user power-on (remoteKey/localKey/lastPowerOn). */
+/* 1 if Home+ should open now: startup and Default Home are on, and somebody turned the TV on (its remote or its own
+ * button, or its power came back; not an app or an input that woke it). */
 void default_home_power_on_home(DefaultHome *dh, DefaultHomeBoolCb cb, void *ctx);
 
-/* Boot script "startup" handler: opens Home+ once per boot if TV is idle/blank. */
+/* The boot script's "startup": opens Home+, once a start-up of the TV, unless an app is open already. */
 void default_home_startup(DefaultHome *dh, DefaultHomeStartupCb cb, void *ctx);
 
-/* Remove Home+: restores original Home and removes recovery state directory. */
+/* Remove Home+: gives the TV the Home app it had and deletes what was kept for that. */
 void default_home_remove(DefaultHome *dh, DefaultHomeCb cb, void *ctx);
 
-/* Startup recovery: finishes interrupted trial or ensures detached guard is running. */
+/* At the service's start: undoes a change that never finished, or sees to it that a confirmed one has its guard. */
 void default_home_recover(DefaultHome *dh, DefaultHomeCb cb, void *ctx);
 
 int default_home_is_busy(const DefaultHome *dh);

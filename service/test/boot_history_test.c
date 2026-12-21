@@ -1,4 +1,4 @@
-/* Unit tests for service/src/boot_history.c (100% parity with test/boot-history.test.js) */
+/* Tests of service/src/boot_history.c: a line for each start-up, and one Homebrew Channel skipped init.d in told apart */
 #include "boot_history.h"
 #include "util.h"
 
@@ -81,6 +81,8 @@ static int count_lines(const char *s)
     return n;
 }
 
+#define FAILSAFE "Home+'s boot script didn't run in this start-up: Homebrew Channel skips its init.d after a start-up that didn't finish (its failsafe mode)\n"
+
 static void test_basic_and_started(void)
 {
     TvFixture t;
@@ -92,7 +94,9 @@ static void test_basic_and_started(void)
     BootHistory *bh = boot_history_new(&opts);
     boot_history_note(bh, "something");
     char *raw = read_file_all(t.file, 65536, NULL);
-    CHECK(raw && strstr(raw, "Z boot 3f2a9c1e up 54s: something\n") != NULL, "note format: %s", raw ? raw : "null");
+    int when[6], len = 0;
+    CHECK(raw && sscanf(raw, "%4d-%2d-%2dT%2d:%2d:%2dZ boot 3f2a9c1e up 54s: something%n", &when[0], &when[1], &when[2], &when[3], &when[4], &when[5], &len) == 6 &&
+          len == 52 && !strcmp(raw + len, "\n"), "note format: %s", raw ? raw : "null");
     free(raw);
     boot_history_free(bh);
     tv_free(&t);
@@ -127,32 +131,29 @@ static void test_failsafe_immediate_and_delayed(void)
     boot_history_start(bh, "0.26.0");
     char *raw = read_file_all(t.file, 65536, NULL);
     CHECK(raw && count_lines(raw) == 3, "3 lines on failsafe (%d)", raw ? count_lines(raw) : -1);
-    CHECK(raw && strstr(raw, "service 0.26.0 started with no boot script in this start-up yet\n"), "no boot script yet");
-    CHECK(raw && strstr(raw, "failsafe mode)\n"), "failsafe noted");
-    CHECK(t.logs.data && strstr(t.logs.data, "failsafe mode"), "failsafe logged");
+    CHECK(raw && strstr(raw, " up 4000s: service 0.26.0 started with no boot script in this start-up yet\n"), "no boot script yet");
+    CHECK(raw && strstr(raw, " up 4000s: " FAILSAFE), "failsafe noted: %s", raw);
+    CHECK(t.logs.data && !strcmp(t.logs.data, FAILSAFE), "failsafe logged: %s", t.logs.data);
     free(raw);
     boot_history_free(bh);
     tv_free(&t);
 
-    /* Early start: timer fires -> failsafe if script still absent, quiet if script ran late */
+    /* Early start: it looks again 180 s into the start-up (here a second away) -> failsafe if the script is still absent,
+     * quiet if it ran late */
     for (int late = 0; late <= 1; late++) {
-        tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "1.0 1.0\n",
+        tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "179.9 1.0\n",
                 "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n");
         opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
-        opts.grace_s = 2; /* 1s timer so test runs quickly! */
-        /* Note: grace_s=2 with up=1 -> delay 1000ms; let's verify exact behavior */
-        opts.grace_s = 1; /* wait: up=0 -> 1s? Let's use up="0.9" and grace_s=1 -> 1s timer? Better: up="0.9" -> floor=0, grace_s=1 -> 1000ms. */
-        write_file_atomic(t.up_file, "0.9 1.0\n", 8, 0644);
         bh = boot_history_new(&opts);
+        int64_t start = monotonic_ms();
         boot_history_start(bh, "0.26.0");
         if (late) {
             FILE *f = fopen(t.file, "a");
-            fputs("2026-11-28T14:05:00Z boot 3f2a9c1e up 1s: boot script started\n", f);
+            fputs("2026-11-28T14:05:00Z boot 3f2a9c1e up 95s: boot script started\n", f);
             fclose(f);
         }
-        /* Step loop past 1000ms */
-        int64_t end = monotonic_ms() + 1200;
-        while (monotonic_ms() < end) loop_step(t.loop, 50);
+        while (monotonic_ms() - start < (late ? 1200 : 5000) && !t.logs.len) loop_step(t.loop, 50);
+        CHECK(late || monotonic_ms() - start >= 990, "after %d ms", (int)(monotonic_ms() - start));
         raw = read_file_all(t.file, 65536, NULL);
         CHECK(raw && count_lines(raw) == 3, "delayed late=%d lines=%d", late, raw ? count_lines(raw) : -1);
         if (late) CHECK(raw && !strstr(raw, "failsafe mode"), "late script suppresses failsafe");
@@ -161,6 +162,16 @@ static void test_failsafe_immediate_and_delayed(void)
         boot_history_free(bh);
         tv_free(&t);
     }
+
+    /* 180 s in, it needn't wait */
+    tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "180.0 1.0\n",
+            "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n");
+    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    bh = boot_history_new(&opts);
+    boot_history_start(bh, "0.26.0");
+    CHECK(t.logs.data && strstr(t.logs.data, "failsafe mode"), "at once");
+    boot_history_free(bh);
+    tv_free(&t);
 }
 
 static void test_unknown_install_and_trim(void)
@@ -176,6 +187,9 @@ static void test_unknown_install_and_trim(void)
     boot_history_start(bh, "0.26.0");
     CHECK(boot_history_script_ran(bh) == -1, "unknown without prior script line");
     CHECK(t.logs.len == 0, "no log");
+    char *raw = read_file_all(t.file, 65536, NULL);
+    CHECK(raw && count_lines(raw) == 1 && strstr(raw, " up 4000s: service 0.26.0 started\n"), "no failsafe line: %s", raw ? raw : "null");
+    free(raw);
     boot_history_free(bh);
     tv_free(&t);
 
@@ -197,6 +211,9 @@ static void test_unknown_install_and_trim(void)
     bh = boot_history_new(&opts);
     boot_history_start(bh, "0.26.0");
     CHECK(boot_history_script_ran(bh) == -1, "installed this boot -> -1");
+    raw = read_file_all(t.file, 65536, NULL);
+    CHECK(raw && count_lines(raw) == 2 && strstr(raw, " service 0.26.0 started\n"), "no failsafe line: %s", raw ? raw : "null");
+    free(raw);
     t.fake_now = ctime_ms + 4001 * 1000;
     CHECK(boot_history_script_ran(bh) == 0, "installed before boot -> 0");
     boot_history_free(bh);
@@ -208,8 +225,8 @@ static void test_unknown_install_and_trim(void)
     opts.script_file = NULL; opts.now_ms = NULL;
     bh = boot_history_new(&opts);
     boot_history_start(bh, "0.26.0");
-    char *raw = read_file_all(t.file, 65536, NULL);
-    CHECK(raw && strstr(raw, " boot ? up ?s: service 0.26.0 started\n") != NULL, "no /proc format");
+    raw = read_file_all(t.file, 65536, NULL);
+    CHECK(raw && count_lines(raw) == 1 && strstr(raw, " boot ? up ?s: service 0.26.0 started\n") != NULL, "no /proc format");
     free(raw);
     boot_history_free(bh);
     tv_free(&t);
@@ -229,7 +246,25 @@ static void test_unknown_install_and_trim(void)
     CHECK(raw && count_lines(raw) == 10 && strstr(raw, ": old 3\n") && strstr(raw, ": new\n"), "trimmed to last 10");
     free(raw);
     boot_history_note(bh, "newer");
-    CHECK(t.writes == 1, "not trimmed again at 11 lines");
+    raw = read_file_all(t.file, 65536, NULL);
+    CHECK(t.writes == 1 && raw && count_lines(raw) == 11, "not trimmed again at 11 lines");
+    free(raw);
+    boot_history_free(bh);
+    tv_free(&t);
+
+    /* However long it has become (400 lines are kept) */
+    sb_init(&old);
+    for (int i = 0; i < 20000; i++) sb_printf(&old, "2026-11-01T00:00:00Z boot 0badc0de up 9s: an old start-up, one of many: %d\n", i);
+    tv_init(&t, "3f2a9c1e\n", "10.0 10.0\n", old.data);
+    CHECK(old.len > 1024 * 1024, "%zu", old.len);
+    sb_free(&old);
+    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    opts.keep = 0;
+    bh = boot_history_new(&opts);
+    boot_history_note(bh, "new");
+    raw = read_file_all(t.file, 0, NULL);
+    CHECK(raw && count_lines(raw) == 400 && strstr(raw, " many: 19601\n") && !strstr(raw, " many: 19600\n") && strstr(raw, ": new\n"), "trimmed: %d lines", raw ? count_lines(raw) : -1);
+    free(raw);
     boot_history_free(bh);
     tv_free(&t);
 
@@ -237,7 +272,6 @@ static void test_unknown_install_and_trim(void)
     tv_init(&t, "3f2a9c1e\n", "10.0 10.0\n", NULL);
     CHECK(mkdir(t.file, 0755) == 0, "mkdir blocking file");
     opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
-    opts.keep = 0;
     bh = boot_history_new(&opts);
     boot_history_note(bh, "something");
     CHECK(t.logs.data && strncmp(t.logs.data, "start-up history: ", 18) == 0, "logged write error");

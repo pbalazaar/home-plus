@@ -1,5 +1,7 @@
-/* Home+ native service: reload guard. See reload_guard.h. */
+/* Home+'s service: LG's panels that open by themselves. See reload_guard.h. */
 #include "reload_guard.h"
+#include "js.h"
+#include "lang.h"
 #include "luna_bus.h"
 #include "util.h"
 
@@ -20,6 +22,16 @@ static const char *const PANEL_NAMES[NPANELS] = {
     "LG's Input picker"
 };
 
+/* A panel being closed, till LG has answered */
+typedef struct Closing {
+    ReloadGuard *rg;
+    int panel;
+    LunaCallId id;
+    int asking; /* in the call: it may be answered before its id is known */
+    int over;
+    struct Closing *next;
+} Closing;
+
 struct ReloadGuard {
     Loop *loop;
     int64_t (*now_ms)(void *ctx);
@@ -29,14 +41,15 @@ struct ReloadGuard {
     int64_t armed[NPANELS];
     int64_t asked[NPANELS];
     int has_asked[NPANELS];
-    int64_t since;
+    int64_t since;       /* the last rebuild, and what it was */
     char why[128];
 
-    int has_shown;
-    char **shown;
+    int has_shown;       /* (what's there as Home+ starts watching was there before) */
+    char **shown;        /* the system UIs on screen, as LG last said */
     int nshown;
+    Closing *closing;
 
-    char refused[256];
+    char *refused;       /* why LG didn't say, said once in the log (NULL: it did) */
     LunaSubId sub_id;
     LoopTimerId retry_timer;
     int watch_over;
@@ -79,23 +92,37 @@ static int in_list(char *const *list, int n, const char *id)
     return 0;
 }
 
-typedef struct {
-    ReloadGuard *rg;
-    int pindex;
-} CloseCtx;
-
-static void on_close_reply(const cJSON *payload, void *arg)
+static void on_closed(const cJSON *payload, void *arg)
 {
-    CloseCtx *cc = arg;
-    const cJSON *rv = payload ? cJSON_GetObjectItemCaseSensitive(payload, "returnValue") : NULL;
-    if (!payload || cJSON_IsFalse(rv)) {
-        const char *et = payload ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(payload, "errorText")) : NULL;
-        char buf[300];
-        snprintf(buf, sizeof buf, "key filters rebuilt: %s didn't close: %s",
-                 PANEL_NAMES[cc->pindex], (et && *et) ? et : "no answer");
-        rg_log(cc->rg, buf);
+    Closing *c = arg, **p = &c->rg->closing;
+    if (!payload || cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(payload, "returnValue"))) {
+        const char *why = js_str(payload, "errorText");
+        char *msg = lang_fmt_dup("key filters rebuilt: %s didn't close: %s", PANEL_NAMES[c->panel], *why ? why : "no answer");
+        if (msg) rg_log(c->rg, msg);
+        free(msg);
     }
-    free(cc);
+    while (*p && *p != c) p = &(*p)->next;
+    if (*p) *p = c->next;
+    if (c->asking) c->over = 1;
+    else free(c);
+}
+
+static void close_panel(ReloadGuard *rg, int panel)
+{
+    Closing *c = calloc(1, sizeof *c);
+    if (!c) return;
+    c->rg = rg;
+    c->panel = panel;
+    c->next = rg->closing;
+    rg->closing = c;
+    cJSON *p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "appId", PANEL_IDS[panel]);
+    c->asking = 1;
+    c->id = luna_call_obj(SYSUI_URI "/closeByAppId", p, 0, on_closed, c);
+    cJSON_Delete(p);
+    c->asking = 0;
+    if (c->over) free(c);
+    else if (!c->id) on_closed(NULL, c);
 }
 
 static void on_screen(ReloadGuard *rg, const cJSON *apps)
@@ -134,16 +161,7 @@ static void on_screen(ReloadGuard *rg, const cJSON *apps)
                      "key filters rebuilt: %s came on screen by itself %lld ms after %s; closing it",
                      PANEL_NAMES[pi], (long long)(now - rg->since), rg->why);
             rg_log(rg, msg);
-
-            cJSON *p = cJSON_CreateObject();
-            cJSON_AddStringToObject(p, "appId", id);
-            CloseCtx *cc = malloc(sizeof *cc);
-            if (cc) {
-                cc->rg = rg;
-                cc->pindex = pi;
-                if (luna_call_obj(SYSUI_URI "/closeByAppId", p, 0, on_close_reply, cc) == 0) free(cc);
-            }
-            cJSON_Delete(p);
+            close_panel(rg, pi);
         }
     }
 
@@ -175,28 +193,25 @@ static void rg_again(ReloadGuard *rg, int ms)
 static void on_sub_msg(const cJSON *payload, void *ctx)
 {
     ReloadGuard *rg = ctx;
-    const cJSON *fg = payload ? cJSON_GetObjectItemCaseSensitive(payload, "foregroundAppInfo") : NULL;
+    const cJSON *fg = js_get(payload, "foregroundAppInfo");
     if (cJSON_IsArray(fg)) {
-        rg->refused[0] = '\0';
+        free(rg->refused);
+        rg->refused = NULL;
         on_screen(rg, fg);
         return;
     }
-    const cJSON *rv = payload ? cJSON_GetObjectItemCaseSensitive(payload, "returnValue") : NULL;
-    if (!cJSON_IsFalse(rv)) return;
-    const char *et = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(payload, "errorText"));
-    const char *text = (et && *et) ? et : "refused";
-    if (strcmp(text, rg->refused) != 0) {
-        char msg[320];
-        snprintf(msg, sizeof msg, "LG's system UIs on screen: can't watch them: %s", text);
-        rg_log(rg, msg);
-        snprintf(rg->refused, sizeof rg->refused, "%s", text);
+    if (!cJSON_IsFalse(js_get(payload, "returnValue"))) return;
+    const char *said = js_str(payload, "errorText"), *text = *said ? said : "refused";
+    if (!rg->refused || strcmp(text, rg->refused) != 0) { /* (a TV without the method: asked again each minute) */
+        char *msg = lang_fmt_dup("LG's system UIs on screen: can't watch them: %s", text);
+        if (msg) rg_log(rg, msg);
+        free(msg);
+        free(rg->refused);
+        rg->refused = strdup(text);
     }
     rg_again(rg, 60000);
-    if (rg->sub_id) {
-        LunaSubId s = rg->sub_id;
-        rg->sub_id = 0;
-        luna_cancel(s);
-    }
+    luna_cancel(rg->sub_id);
+    rg->sub_id = 0;
 }
 
 static void on_sub_cancel(void *ctx)
@@ -209,9 +224,13 @@ static void on_sub_cancel(void *ctx)
 static void rg_watch(ReloadGuard *rg)
 {
     rg->watch_over = 0;
-    rg->sub_id = luna_subscribe(SYSUI_URI "/getForegroundAppInfo", "{\"subscribe\":true}",
-                                on_sub_msg, on_sub_cancel, rg);
-    if (rg->sub_id == 0) {
+    LunaSubId id = luna_subscribe(SYSUI_URI "/getForegroundAppInfo", "{\"subscribe\":true}",
+                                  on_sub_msg, on_sub_cancel, rg);
+    if (rg->watch_over) { /* (refused at once) */
+        luna_cancel(id);
+    } else if (id) {
+        rg->sub_id = id;
+    } else {
         rg_log(rg, "LG's system UIs on screen: watch failed");
         rg_again(rg, 10000);
     }
@@ -232,15 +251,16 @@ ReloadGuard *reload_guard_new(const ReloadGuardOpts *opts)
 void reload_guard_free(ReloadGuard *rg)
 {
     if (!rg) return;
-    if (rg->sub_id) {
-        luna_cancel(rg->sub_id);
-        rg->sub_id = 0;
-    }
-    if (rg->loop && rg->retry_timer) {
-        loop_timer_cancel(rg->loop, rg->retry_timer);
-        rg->retry_timer = 0;
+    luna_cancel(rg->sub_id);
+    if (rg->loop) loop_timer_cancel(rg->loop, rg->retry_timer);
+    while (rg->closing) {
+        Closing *c = rg->closing;
+        rg->closing = c->next;
+        luna_cancel(c->id);
+        free(c);
     }
     free_shown(rg);
+    free(rg->refused);
     free(rg);
 }
 

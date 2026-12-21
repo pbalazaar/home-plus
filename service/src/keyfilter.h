@@ -1,4 +1,7 @@
-/* Home+ native service: LG compositor JS key filter (service/keyfilter.js parity). */
+/* Home+'s service: the remote's Home, Settings and Input keys without LG Input Hook. LG's compositor runs each key
+ * through a list of small JavaScript filters, configd's com.webos.surfacemanager.keyFilters; Home+ writes one of its
+ * own and puts it in that list, before LG's for Home. It's a volatile value: a reboot clears it. CLAUDE.md has the
+ * rest (Known TV quirks). */
 #ifndef HOMEPLUS_SVC_KEYFILTER_H
 #define HOMEPLUS_SVC_KEYFILTER_H
 
@@ -10,16 +13,17 @@
 
 typedef struct KeyFilter KeyFilter;
 
+/* error_text: why configd refused it or didn't answer (NULL when ok), good until the callback returns */
 typedef void (*KeyFilterCb)(int ok, const char *error_text, void *ctx);
 
 typedef struct {
     Loop *loop;
     const char *(*dir_fn)(void *ctx);   /* config dir where keyfilter-*.js is written */
-    const char *(*token_fn)(void *ctx); /* persistent 48-hex key-token */
+    const char *(*token_fn)(void *ctx); /* the one the filter sends, kept across restarts: a new one is a new file */
     const char *api;                    /* e.g. http://127.0.0.1:47823/api/key */
     const char *app_id;                 /* com.github.pbalazaar.homeplus */
     const char *lg_home;                /* com.webos.app.home */
-    void (*rebuilt_fn)(const char *what, void *ctx);
+    void (*rebuilt_fn)(const char *what, void *ctx); /* the list changes now: the compositor rebuilds its filters */
     void (*log_fn)(const char *msg, void *ctx); /* NULL -> log_msg */
     void *ctx;
 } KeyFilterOpts;
@@ -34,6 +38,7 @@ char *keyfilter_source(int home, int settings, int input,
                        const char *app_id, const char *lg_home);
 
 KeyFilter *keyfilter_new(const KeyFilterOpts *opts);
+/* Whoever still waits is called first, with a failure. Not from one of its own callbacks. */
 void keyfilter_free(KeyFilter *kf);
 
 void keyfilter_start(KeyFilter *kf);
@@ -41,10 +46,11 @@ int keyfilter_available(const KeyFilter *kf);
 /* key is "home", "settings", or "input". */
 int keyfilter_takes(const KeyFilter *kf, const char *key);
 
-/* Updates keys taken by the filter. cb(ok, err, ctx) runs once settled (err is NULL when ok==1). */
+/* The keys to take now. One change to the list at a time, in the order they're asked for, each with what's wanted by
+ * then. cb runs once, maybe before this returns; ok too while the TV has no list to put a filter in. */
 void keyfilter_set(KeyFilter *kf, int home, int settings, int input,
                    KeyFilterCb cb, void *ctx);
-/* Removes Home+'s filter from configd and deletes all keyfilter-*.js files. */
+/* Remove Home+: out of the list, and its files gone */
 void keyfilter_remove(KeyFilter *kf, KeyFilterCb cb, void *ctx);
 
 #endif /* HOMEPLUS_SVC_KEYFILTER_H */

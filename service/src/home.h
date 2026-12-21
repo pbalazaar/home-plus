@@ -1,6 +1,9 @@
-/* Home+ native service: Home button takeover, No Flash redirect, keybinds,
- * 60s Home trial, standby wake, quit-return, boot script & uninstall teardown
- * (service/service.js Home subsystem parity). */
+/* Home+'s service: the Home button. LG's home screen replaced as it comes up ("watch") or before it does (No Flash: its
+ * start page redirected, or the key filter), a minute's trial of either, Home+ back when an app quits and as the TV wakes;
+ * the Settings and Input keys; the boot script; and Remove Home+, which undoes all of it.
+ *
+ * All of it is the loop's thread's. Each request calls back once, maybe before the function returns; a LangProblem a
+ * callback gets is only lent, unless it says otherwise. */
 #ifndef HOMEPLUS_SVC_HOME_H
 #define HOMEPLUS_SVC_HOME_H
 
@@ -39,11 +42,11 @@ typedef void (*HomePiccapDone)(int available, void *dctx);
 
 typedef struct {
     Loop *loop;
-    WorkPool *work; /* optional: runs blocking mount/umount/ls-control off the Loop thread */
+    WorkPool *work; /* mount, umount and ls-control run there; NULL: here, and they block */
     int port;       /* 0 -> HOMEPLUS_PORT or 47823 */
     const char *version;          /* NULL -> HOMEPLUS_VERSION */
-    const char *app_dir;          /* NULL -> HOMEPLUS_APP_DIR or default */
-    const char *service_dir;      /* NULL -> HOMEPLUS_SERVICE_DIR or exe_dir() */
+    const char *app_dir;          /* NULL -> HOMEPLUS_APP_DIR or the launcher's folder beside the service's */
+    const char *service_dir;      /* NULL -> HOMEPLUS_SERVICE_DIR or exe_dir(): where settings-key.sh and input-key.sh are */
     const char *initd_dir;        /* NULL -> HOMEPLUS_INITD_DIR or /var/lib/webosbrew/init.d */
     const char *inputhook_binds;  /* NULL -> HOMEPLUS_INPUTHOOK_BINDS or /home/root/.config/lginputhook/keybinds.json */
     const char *elevation_dir;    /* NULL -> HOMEPLUS_ELEVATION_DIR or /var/luna-service2-dev */
@@ -52,8 +55,8 @@ typedef struct {
     const char *mount_bin;        /* NULL -> HOMEPLUS_MOUNT_BIN or "mount" */
     const char *umount_bin;       /* NULL -> HOMEPLUS_UMOUNT_BIN or "umount" */
     const char *ls_control_bin;   /* NULL -> HOMEPLUS_LS_CONTROL_BIN or "ls-control" */
-    const char *default_home_dir; /* NULL -> HOMEPLUS_DEFAULT_HOME_DIR or default */
-    const char *runtime_dir;      /* NULL -> HOMEPLUS_RUNTIME_DIR or /tmp */
+    const char *default_home_dir; /* NULL -> as default_home.h says, */
+    const char *runtime_dir;      /* and this */
     const char *boot_id_file;     /* NULL -> HOMEPLUS_BOOT_ID_FILE */
     const char *uptime_file;      /* NULL -> HOMEPLUS_UPTIME_FILE */
     const char *release_file;     /* NULL -> HOMEPLUS_STARFISH_RELEASE or /etc/starfish-release */
@@ -61,20 +64,20 @@ typedef struct {
     int home_chooser_check_ms; /* 0 -> HOMEPLUS_HOME_CHOOSER_CHECK_MS or 60000 */
     int binds_retry_ms;        /* 0 -> HOMEPLUS_BINDS_RETRY_MS or 60000 */
     int trial_ms;              /* 0 -> HOMEPLUS_HOME_TRIAL_MS or 60000 */
-    int uninstall_delay_ms;    /* 0 -> HOMEPLUS_UNINSTALL_DELAY_MS or 800; <0 -> 0ms */
+    int uninstall_delay_ms;    /* 0 -> HOMEPLUS_UNINSTALL_DELAY_MS or 800; less -> none */
     int uninstall_wait_ms;     /* 0 -> HOMEPLUS_UNINSTALL_WAIT_MS or 15000 */
     int uninstall_poll_ms;     /* 0 -> HOMEPLUS_UNINSTALL_POLL_MS or 250 */
-    int skip_startup_timers;   /* nonzero for deterministic unit tests */
+    int skip_startup_timers;   /* tests: nothing by itself 0, 1.5 and 2 s after home_start() */
 
-    /* Integration hooks for main.c / overlay / events / recents / stremio-server */
+    /* What the rest of the service does with what's seen here; all may be NULL */
     void (*on_emit)(const char *event, void *ctx);
-    void (*on_foreground_changed)(const char *app_id, void *ctx);
+    void (*on_foreground_changed)(const char *app_id, void *ctx); /* another app came to the front */
     void (*on_app_life)(const char *app_id, const char *event, void *ctx);
-    void (*on_life_subscribed)(void *ctx);
-    void (*on_stop_overlay)(void *ctx);
+    void (*on_life_subscribed)(void *ctx); /* each time: what happened while it wasn't is to be caught up */
+    void (*on_stop_overlay)(void *ctx);    /* Remove Home+ */
     void (*probe_piccap)(HomePiccapDone done, void *dctx, void *ctx);
 
-    /* Optional config/root seams (NULL -> util.h production defaults) */
+    /* In place of config.json's own functions and is_root() (util.h), where they're not NULL */
     int (*is_root_fn)(void *ctx);
     cJSON *(*read_config_fn)(void *ctx);
     int (*write_config_fn)(const cJSON *cfg, void *ctx);
@@ -85,53 +88,49 @@ typedef struct {
 
 Home *home_new(const HomeOpts *opts);
 void home_start(Home *h);
-void home_stop(Home *h);
+/* Whoever still waits is called first, with a failure (a panel's launch with no answer). A probe_piccap under way must have
+ * ended before; and not from one of its own callbacks. */
 void home_free(Home *h);
 
-/* Registers trusted Luna methods "startup" and "setHomeOverride" on luna_bus. */
+/* The luna methods "startup" (the boot script's) and "setHomeOverride", for root alone */
 void home_register_luna(Home *h);
 
-/* Synchronous queries & helpers */
-const char *home_mode(const Home *h, const cJSON *cfg);
+const char *home_mode(const Home *h, const cJSON *cfg); /* what the Home button does, by config.json: good for as long as cfg */
 int home_onboarded(const cJSON *cfg);
 int home_boot_script_exists(const Home *h);
 const char *home_key_token(Home *h);
-const char *home_last_foreground(const Home *h);
+const char *home_last_foreground(const Home *h); /* the app in front, "" for none: good until another is */
 int home_is_uninstalling(const Home *h);
-void home_clear_wake(Home *h);
-HomeKeyState home_key_state(const Home *h, const char *key);
-HomeKeyState home_settings_key_state(const Home *h);
+void home_clear_wake(Home *h); /* the owner has done something: the TV isn't just waking any more */
+HomeKeyState home_key_state(Home *h, const char *key);
+HomeKeyState home_settings_key_state(Home *h);
 int home_install_boot_script(Home *h);
-int home_drop_elevation(const Home *h, const char *const *ids, int nids);
 
-/* System UI helpers (marks reload_guard before launching) */
+/* LG's own panels. cb's answer is NULL when the bus couldn't be asked. */
 void home_quick_settings(Home *h, LunaCallCb cb, void *ctx);
 void home_input_picker(Home *h, LunaCallCb cb, void *ctx);
 void home_reload_guard_asked(Home *h, const char *app_id);
 
-/* Sub-module accessors */
 HomeChooser *home_get_chooser(Home *h);
-KeyFilter *home_get_keyfilter(Home *h);
-ReloadGuard *home_get_reload_guard(Home *h);
-DefaultHome *home_get_default_home(Home *h);
 
-/* Async operations (HTTP /api/home, /api/uninstall, Luna startup & setHomeOverride) */
+/* GET and POST /api/home, the luna methods, and Remove Home+. A cJSON a callback gets is its to delete. */
 void home_state(Home *h, HomeJsonCb cb, void *ctx);
 void home_set(Home *h, const cJSON *body, HomeDoneCb cb, void *ctx);
 void home_set_override(Home *h, const cJSON *payload, HomeJsonCb cb, void *ctx);
 void home_startup(Home *h, HomeJsonCb cb, void *ctx);
 void home_uninstall(Home *h, HomeJsonCb cb, void *ctx);
-void home_apply_mode(Home *h, HomeDoneCb cb, void *ctx);
 
-/* Event feeders (called by internal subscriptions, also exposed for unit tests) */
+/* The TV made to do what config.json says; cb takes err over */
+void home_apply_mode(Home *h, DefaultHomeHookDone cb, void *ctx);
+
+/* What webOS says, as the subscriptions of home_start() hear it */
 void home_on_foreground(Home *h, const char *app_id);
 void home_on_no_foreground(Home *h);
 void home_on_app_life_event(Home *h, const char *app_id, const char *event);
 void home_on_power_state(Home *h, const char *state, int processing);
 
-/* Pure / testable utilities */
-int home_unoctal(const char *src, char *dst, size_t cap);
-char *home_redirect_page(const char *target);
-int home_upgrade_binds(Home *h);
+int home_unoctal(const char *src, char *dst, size_t cap); /* "\040" and the like, as the mount tables write a space; dst may be src */
+char *home_redirect_page(const char *target);             /* the page that opens target; the caller frees it */
+int home_upgrade_binds(Home *h);                          /* how many of LG Input Hook's binds were made Home+'s own */
 
 #endif /* HOMEPLUS_SVC_HOME_H */

@@ -1,9 +1,9 @@
-/* Home+ native service: Home button takeover, No Flash, keybinds, trials, wake, uninstall.
- * See home.h and service/service.js. */
+/* Home+'s service: the Home button, and what else Home+ changes on the TV. See home.h; CLAUDE.md has what was found out
+ * on the TV (Known TV quirks). */
 #include "home.h"
+#include "js.h"
 #include "util.h"
 
-#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -21,58 +21,99 @@
 
 #define APPMGR "luna://com.webos.applicationManager"
 #define SYSUI  "luna://com.webos.service.systemUIManager"
-#define QUIT_GRACE_MS 50
+#define ENDING "the service is ending" /* what whoever still waits is told as Home is freed */
+
+/* How a step ended: ok, or err, which is the callee's to free */
+typedef DefaultHomeHookDone StepCb;
+typedef void (*YesNoCb)(int yes, void *ctx);
+typedef void (*JobCb)(int ok, const char *said, void *ctx); /* said: what it wrote, or why it failed */
+
+/* A call to the bus. Its cb runs once, with NULL when the call couldn't be made or Home is freed first. */
+typedef struct BusCall {
+    Home *h;
+    LunaCallId id;
+    LunaCallCb cb;
+    void *ctx;
+    int asking; /* in luna_call(): it may be answered before its id is known */
+    int over;
+    struct BusCall *next;
+} BusCall;
+
+/* A command of the TV's, on a thread of its own. h is NULL once nobody waits for it (Home has been freed). */
+typedef struct Job {
+    Home *h;
+    char *argv[5];
+    char *out;
+    int ran, status, error;
+    JobCb cb;
+    void *ctx;
+    struct Job *next;
+} Job;
+
+/* A timer nothing calls off but Home's end */
+typedef struct Later {
+    Home *h;
+    LoopTimerId id;
+    void (*fn)(void *ctx);
+    void *ctx;
+    struct Later *next;
+} Later;
+
+typedef struct Waiter {
+    YesNoCb cb;
+    void *ctx;
+    struct Waiter *next;
+} Waiter;
+
+typedef struct Apply {
+    StepCb cb;
+    void *ctx;
+    struct Apply *next;
+} Apply;
+
+/* An app, and when something was last heard of it */
+typedef struct Stamp {
+    char *app;
+    int64_t at;
+    struct Stamp *next;
+} Stamp;
 
 typedef struct {
-    char id[160];
-    int64_t at;
-} AppStamp;
+    Home *h;
+    const char *name, *uri;
+    int quiet; /* its end isn't said in the log */
+    LunaSubMsgCb on_msg;
+    void (*on_start)(void *ctx);
+    LunaSubId id;
+} Watch;
 
-typedef struct ApplyReq {
-    HomeDoneCb cb;
-    void *ctx;
-    struct ApplyReq *next;
-} ApplyReq;
+/* The Home button tried for a minute, until its owner keeps it. mode is NULL when there's none; until is 0 while it's
+ * still being put in place. */
+typedef struct {
+    char id[33];
+    const char *mode;
+    int welcome; /* asked on the welcome steps, which go on after it */
+    int64_t until;
+    LoopTimerId timer;
+} Trial;
 
-typedef struct LeftWaiter {
-    void (*cb)(void *ctx);
-    void *ctx;
-    struct LeftWaiter *next;
-} LeftWaiter;
-
-typedef struct LgEntryWaiter {
-    void (*cb)(int ok, const char *main_path, const char *err, void *ctx);
-    void *ctx;
-    struct LgEntryWaiter *next;
-} LgEntryWaiter;
+/* Where things are, each its own memory (nothing else goes in here: home_free() goes through them) */
+typedef struct {
+    char *app;                                          /* the folder the launcher is installed in */
+    char *initd, *boot_script;                          /* Homebrew Channel's init.d, and the link in it */
+    char *boot_log, *boot_log_before, *boots_log;       /* what the boot script writes, and the start-ups' history */
+    char *hook, *binds;                                 /* LG Input Hook's folder, and its binds in it */
+    char *home_script, *settings_script, *input_script; /* what Home+'s binds run, beside them */
+    char *settings_key, *input_key;                     /* Home+'s own scripts, in its service, which those run while it's installed */
+    char *elevation, *mounts, *mountinfo;
+    char *mount_bin, *umount_bin, *ls_control_bin;
+} Paths;
 
 struct Home {
     Loop *loop;
     WorkPool *work;
-    int port;
-    char version[64];
-    char app_dir[1024];
-    char service_dir[1024];
-    char initd_dir[1024];
-    char initd_link[1080];
-    char boot_log[1080];
-    char boots_log[1080];
-    char inputhook_binds[1024];
-    char inputhook_dir[1024];
-    char home_script[1080];
-    char settings_script[1080];
-    char input_script[1080];
-    char settings_key_script[1080];
-    char input_key_script[1080];
-    char elevation_dir[1024];
-    char mounts_file[1024];
-    char mountinfo_file[1024];
-    char mount_bin[1024];
-    char umount_bin[1024];
-    char ls_control_bin[1024];
-    char default_home_dir[1024];
-    char runtime_dir[1024];
-
+    Paths at;
+    char *version;
     int binds_retry_ms;
     int trial_ms;
     int uninstall_delay_ms;
@@ -83,10 +124,8 @@ struct Home {
     void (*on_emit)(const char *event, void *ctx);
     void (*on_foreground_changed)(const char *app_id, void *ctx);
     void (*on_app_life)(const char *app_id, const char *event, void *ctx);
-    void (*on_life_subscribed)(void *ctx);
     void (*on_stop_overlay)(void *ctx);
     void (*probe_piccap)(HomePiccapDone done, void *dctx, void *ctx);
-
     int (*is_root_fn)(void *ctx);
     cJSON *(*read_config_fn)(void *ctx);
     int (*write_config_fn)(const cJSON *cfg, void *ctx);
@@ -94,220 +133,348 @@ struct Home {
     const char *(*config_path_fn)(void *ctx);
     void *ctx;
 
-    /* Owned sub-modules */
     BootHistory *boot_history;
     ReloadGuard *reload_guard;
     KeyFilter *keyfilter;
     HomeChooser *chooser;
     DefaultHome *default_home;
 
-    /* Key token (persistent 48-hex) */
-    char key_token[64];
+    /* What's under way. closing: Home is being freed, so all of it ends now, and nothing new starts. */
+    BusCall *calls;
+    Job *jobs;
+    Later *laters;
+    int closing;
 
-    /* Foreground / takeover / quit-return / standby-wake state */
-    char last_foreground[160];
-    int uninstalling;
+    char key_token[49];
+    int uninstalling; /* Remove Home+ has run: never take the Home button or make setup files again */
+
+    /* the app in front ("" for none), and the takeover of LG's home screen */
+    char *last_foreground;
     int64_t last_takeover;
-    int takeover_landed;
+    int takeover_landed; /* did the launcher reach the front after the last one? */
 
-    AppStamp coming[64];
-    int ncoming;
-    AppStamp quit[64];
-    int nquit;
-    char emptied_app[160];
+    Stamp *coming;     /* apps SAM is starting or bringing back to the front */
+    Stamp *quit;       /* apps that closed */
+    char *emptied_app; /* the app that left the front with nothing after it, and when */
     int64_t emptied_at;
-    LoopTimerId quit_timer;
 
     int tv_on;
-    char power_state[64];
+    char *power_state;
     int power_generation;
     int64_t wake_until;
     int home_before_standby;
     int wake_from_home;
-    LoopTimerId wake_timer;
-    LoopTimerId wake_init_timer;
-    LoopTimerId wake_end_timer;
-    char wake_timer_app[160];
+    LoopTimerId wake_timer, wake_look_timer, wake_end_timer;
+    char *wake_timer_app;
     int wake_generation;
     int wake_pending;
     int wake_direct;
-    char wake_input[160];
+    char *wake_input;
 
-    /* No Flash redirect state */
-    int lg_home_checked;
-    int lg_home_ok;
-    int lg_home_probing;
-    char lg_home_main[1080];
-    char lg_home_err[256];
-    LgEntryWaiter *lg_waiters;
+    /* LG Home's page, looked at once: it doesn't change while the service runs. NULL when it can't be redirected. */
+    int lg_checked, lg_checking;
+    char *lg_page;
+    Waiter *lg_waiters;
 
-    char redirect_target[1080];
-    int left_unmount_running;
-    LeftWaiter *left_waiters;
+    char *redirect_target; /* the page Home+'s is mounted over, if it is */
+    int left_running;
+    Waiter *left_waiters;
 
-    /* Serialized applyHomeMode queue */
-    int apply_running;
-    ApplyReq *apply_head;
-    ApplyReq *apply_tail;
+    Apply *applies; /* the first is under way while applying */
+    int applying;
 
-    /* Home button 60s trial state */
-    int trial_active;
-    char trial_id[64];
-    char trial_mode[32];
-    int trial_welcome;
-    int64_t trial_until; /* monotonic_ms deadline */
-    LoopTimerId trial_timer;
-    LoopTimerId trial_retry_timer;
+    Trial trial;
     int changing_home;
 
-    /* Keybinds watcher state */
-    char binds_bad[256];
-    int binds_watch_fd;
+    char *binds_bad; /* why LG Input Hook's binds couldn't be read, said once in the log */
+    int binds_fd;
 #ifdef __APPLE__
-    int binds_dir_fd;
-    int binds_file_fd;
+    int binds_dir_fd, binds_file_fd;
 #endif
-    LoopTimerId binds_debounce_timer;
-    LoopTimerId binds_retry_timer;
+    LoopTimerId binds_timer, binds_retry_timer;
 
-    /* Startup & subscription timers / handles */
-    LoopTimerId home_mode_timer;
-    LoopTimerId boot_script_timer;
-    LoopTimerId recover_timer;
-    LoopTimerId uninstall_timer;
-    LoopTimerId uninstall_poll_timer;
-    void *uninstall_poll_op;
-    LunaSubId sub_life;
-    LunaSubId sub_power;
-    LunaSubId sub_fg;
-    LoopTimerId retry_life_timer;
-    LoopTimerId retry_power_timer;
-    LoopTimerId retry_fg_timer;
+    LoopTimerId home_mode_timer, boot_script_timer;
+    int64_t uninstall_until;
+    int elevation_left; /* files of it that went after the package */
+    Watch life, power, foreground;
 };
 
-static const char *const OUR_IDS[] = {
-    HOME_NATIVE_ID,
-    HOME_OLD_ID,
-    "com.atvlauncher.native",
-    "com.atvlauncher.app"
-};
+static const char *const OUR_IDS[] = { HOME_NATIVE_ID, HOME_OLD_ID, "com.atvlauncher.native", "com.atvlauncher.app" };
 
-/* ------------------------------------------------------------------ Config / path helpers */
+/* ------------------------------------------------------------------ texts, files and config.json */
 
-static int h_is_root(const Home *h)
+static const char *text(const char *s)
+{
+    return s ? s : "";
+}
+
+static void set_text(char **to, const char *s)
+{
+    char *copy = s ? strdup(s) : NULL;
+    free(*to);
+    *to = copy;
+}
+
+static int exists(const char *path)
+{
+    return access(path, F_OK) == 0;
+}
+
+static char *parent_dir(const char *path)
+{
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') n--;
+    while (n && path[n - 1] != '/') n--;
+    while (n > 1 && path[n - 1] == '/') n--;
+    return n ? strndup(path, n) : strdup(".");
+}
+
+/* "what: why", from errno */
+static LangProblem *sys_problem(const char *what)
+{
+    char *said = lang_fmt_dup("%s: %s", what, strerror(errno));
+    LangProblem *p = problem_raw(said ? said : what);
+    free(said);
+    return p;
+}
+
+static int as_root(const Home *h)
 {
     return h->is_root_fn ? h->is_root_fn(h->ctx) : is_root();
 }
 
-static cJSON *h_read_cfg(const Home *h)
+static const char *cfg_dir(const Home *h)
 {
-    cJSON *c = h->read_config_fn ? h->read_config_fn(h->ctx) : config_read();
-    return c ? c : cJSON_CreateObject();
+    return text(h->config_dir_fn ? h->config_dir_fn(h->ctx) : config_dir_path());
 }
 
-static int h_write_cfg(const Home *h, const cJSON *cfg)
+static cJSON *read_cfg(const Home *h)
 {
-    return h->write_config_fn ? h->write_config_fn(cfg, h->ctx) : config_write(cfg);
+    cJSON *cfg = h->read_config_fn ? h->read_config_fn(h->ctx) : config_read();
+    return cfg ? cfg : cJSON_CreateObject();
 }
 
-static const char *h_cfg_dir(const Home *h)
+/* These return 1, or 0 and why in *err */
+static int save_cfg(const Home *h, const cJSON *cfg, LangProblem **err)
 {
-    return h->config_dir_fn ? h->config_dir_fn(h->ctx) : config_dir_path();
+    if ((h->write_config_fn ? h->write_config_fn(cfg, h->ctx) : config_write(cfg)) == 0) return 1;
+    *err = sys_problem("cannot write config.json");
+    return 0;
 }
 
-static const char *h_cfg_path(const Home *h)
+static int remove_files(char *const files[], int n, LangProblem **err)
 {
-    return h->config_path_fn ? h->config_path_fn(h->ctx) : config_file_path();
-}
-
-static int cfg_bool_true(const cJSON *cfg, const char *key)
-{
-    return cfg && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cfg, key));
-}
-
-static int cfg_bool_false(const cJSON *cfg, const char *key)
-{
-    return cfg && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cfg, key));
-}
-
-static const char *home_target_for(const cJSON *cfg)
-{
-    const char *t = cfg ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "homeTarget")) : NULL;
-    return (t && *t) ? t : HOME_NATIVE_ID;
-}
-
-static int is_home_app(const cJSON *cfg, const char *app_id)
-{
-    if (!app_id || !*app_id) return 0;
-    const cJSON *arr = cfg ? cJSON_GetObjectItemCaseSensitive(cfg, "homeApps") : NULL;
-    if (cJSON_IsArray(arr) && cJSON_GetArraySize(arr) > 0) {
-        int n = cJSON_GetArraySize(arr);
-        for (int i = 0; i < n; i++) {
-            const char *s = cJSON_GetStringValue(cJSON_GetArrayItem(arr, i));
-            if (s && strcmp(s, app_id) == 0) return 1;
-        }
+    for (int i = 0; i < n; i++) {
+        if (unlink(files[i]) == 0 || errno == ENOENT) continue;
+        *err = sys_problem(files[i]);
         return 0;
-    }
-    return strcmp(app_id, HOME_LG_ID) == 0;
-}
-
-static int is_hdmi_app(const char *id)
-{
-    if (!id || strncmp(id, "com.webos.app.hdmi", 18) != 0) return 0;
-    if (!isdigit((unsigned char)id[18])) return 0;
-    for (const char *p = id + 18; *p; p++) {
-        if (!isdigit((unsigned char)*p)) return 0;
     }
     return 1;
 }
 
-static int is_wake_idle(const char *id)
+static const char *target_of(const cJSON *cfg)
 {
-    if (!id || !*id) return 1;
-    if (strcmp(id, HOME_LG_ID) == 0 || strcmp(id, "com.webos.app.livetv") == 0) return 1;
-    return is_hdmi_app(id);
+    const char *target = js_str(cfg, "homeTarget");
+    return *target ? target : HOME_NATIVE_ID;
 }
 
-static int is_standby_state(const char *st)
+/* One of the apps that count as LG's home screen (homeApps) */
+static int is_home_app(const cJSON *cfg, const char *app)
 {
-    if (!st) return 0;
-    return strcmp(st, "Active Standby") == 0 ||
-           strcmp(st, "Suspend") == 0 ||
-           strcmp(st, "Power Off") == 0;
+    const cJSON *apps = js_get(cfg, "homeApps"), *a;
+    if (!cJSON_IsArray(apps) || !apps->child) return !strcmp(app, HOME_LG_ID);
+    cJSON_ArrayForEach(a, apps) {
+        if (cJSON_IsString(a) && !strcmp(a->valuestring, app)) return 1;
+    }
+    return 0;
 }
 
-static int dir_exists(const char *path)
+/* ------------------------------------------------------------------ the bus, commands and timers */
+
+static void call_over(const cJSON *answer, void *arg)
 {
-    struct stat st;
-    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    BusCall *c = arg, **p = &c->h->calls;
+    while (*p && *p != c) p = &(*p)->next;
+    if (*p) *p = c->next;
+    if (c->cb) c->cb(answer, c->ctx);
+    if (c->asking) c->over = 1;
+    else free(c);
 }
 
-static void parent_dir(const char *path, char *out, size_t cap)
+/* uri with {key: id}, or {} without a key */
+static void ask(Home *h, const char *uri, const char *key, const char *id, LunaCallCb cb, void *ctx)
 {
-    snprintf(out, cap, "%s", path ? path : "");
-    size_t len = strlen(out);
-    while (len > 1 && out[len - 1] == '/') out[--len] = '\0';
-    char *slash = strrchr(out, '/');
-    if (!slash) {
-        snprintf(out, cap, ".");
-    } else if (slash == out) {
-        out[1] = '\0';
-    } else {
-        *slash = '\0';
+    BusCall *c = h->closing ? NULL : calloc(1, sizeof *c);
+    if (!c) {
+        if (cb) cb(NULL, ctx);
+        return;
+    }
+    *c = (BusCall){ .h = h, .cb = cb, .ctx = ctx, .asking = 1, .next = h->calls };
+    h->calls = c;
+    cJSON *params = cJSON_CreateObject();
+    if (key) cJSON_AddStringToObject(params, key, id);
+    c->id = luna_call_obj(uri, params, 0, call_over, c);
+    cJSON_Delete(params);
+    c->asking = 0;
+    if (c->over) free(c);
+    else if (!c->id) call_over(NULL, c);
+}
+
+/* Why the TV said no, or NULL when it didn't */
+static const char *refusal(const cJSON *answer)
+{
+    if (answer && !cJSON_IsFalse(js_get(answer, "returnValue"))) return NULL;
+    const char *why = js_str(answer, "errorText");
+    return *why ? why : "no answer";
+}
+
+static void run_job(WorkTask *task, void *arg)
+{
+    Job *j = arg;
+    j->ran = run_exec_capture(j->argv[0], j->argv, 0, &j->out, &j->status) == 0;
+    j->error = errno;
+}
+
+/* why: it never ran, or nobody waits for its end any more */
+static void job_over(Job *j, const char *why)
+{
+    if (!j->h) return;
+    Job **p = &j->h->jobs;
+    while (*p && *p != j) p = &(*p)->next;
+    if (*p) *p = j->next;
+    j->h = NULL;
+    if (why) { /* (its thread may still be at it: the rest of j isn't ours yet) */
+        j->cb(0, why, j->ctx);
+        return;
+    }
+
+    if (j->out) js_trim(j->out);
+    int ok = j->ran && j->status == 0;
+    StrBuf said;
+    sb_init(&said);
+    if (ok) sb_puts(&said, text(j->out));
+    else if (!j->ran) sb_printf(&said, "spawn %s: %s", j->argv[0], strerror(j->error));
+    else if (*text(j->out)) sb_puts(&said, j->out);
+    else if (j->status == 127) sb_printf(&said, "spawn %s ENOENT", j->argv[0]);
+    else {
+        sb_puts(&said, "Command failed:");
+        for (int i = 0; j->argv[i]; i++) sb_printf(&said, " %s", j->argv[i]);
+    }
+    j->cb(ok, text(said.data), j->ctx);
+    sb_free(&said);
+}
+
+static void on_job_done(Loop *loop, void *arg, int cancelled)
+{
+    Job *j = arg;
+    job_over(j, cancelled ? ENDING : NULL);
+    for (int i = 0; j->argv[i]; i++) free(j->argv[i]);
+    free(j->out);
+    free(j);
+}
+
+/* Runs a command with up to three arguments */
+static void run(Home *h, const char *cmd, const char *a, const char *b, const char *c, JobCb cb, void *ctx)
+{
+    const char *argv[] = { cmd, a, b, c };
+    Job *j = h->closing ? NULL : calloc(1, sizeof *j);
+    if (!j) {
+        cb(0, h->closing ? ENDING : strerror(ENOMEM), ctx);
+        return;
+    }
+    j->h = h;
+    j->cb = cb;
+    j->ctx = ctx;
+    for (int i = 0; i < 4 && argv[i]; i++) j->argv[i] = strdup(argv[i]);
+    j->next = h->jobs;
+    h->jobs = j;
+    if (!h->work) {
+        run_job(NULL, j);
+        on_job_done(h->loop, j, 0);
+    } else if (!work_submit(h->work, run_job, on_job_done, j)) {
+        job_over(j, "there's no thread to run it");
+        on_job_done(h->loop, j, 1);
     }
 }
 
-static void trim_ws_inplace(char *s)
+static void on_later(Loop *loop, void *arg)
 {
-    if (!s) return;
-    char *start = s;
-    while (*start && isspace((unsigned char)*start)) start++;
-    if (start != s) memmove(s, start, strlen(start) + 1);
-    size_t len = strlen(s);
-    while (len > 0 && isspace((unsigned char)s[len - 1])) s[--len] = '\0';
+    Later *l = arg, **p = &l->h->laters;
+    while (*p && *p != l) p = &(*p)->next;
+    if (*p) *p = l->next;
+    void (*fn)(void *) = l->fn;
+    void *ctx = l->ctx;
+    free(l);
+    fn(ctx);
 }
 
-/* ------------------------------------------------------------------ Pure utilities */
+static void later(Home *h, int ms, void (*fn)(void *ctx), void *ctx)
+{
+    Later *l = h->closing ? NULL : calloc(1, sizeof *l);
+    if (!l) return;
+    *l = (Later){ .h = h, .fn = fn, .ctx = ctx, .next = h->laters };
+    l->id = loop_timer_add(h->loop, ms, 0, on_later, l);
+    h->laters = l;
+}
+
+static void stop_timer(Home *h, LoopTimerId *id)
+{
+    loop_timer_cancel(h->loop, *id);
+    *id = 0;
+}
+
+/* Several can wait for one answer; each is called in the order it came */
+static void wait_in(Waiter **list, YesNoCb cb, void *ctx)
+{
+    Waiter *w = calloc(1, sizeof *w);
+    if (!w) {
+        cb(0, ctx);
+        return;
+    }
+    w->cb = cb;
+    w->ctx = ctx;
+    while (*list) list = &(*list)->next;
+    *list = w;
+}
+
+static void call_waiters(Waiter **list, int yes)
+{
+    Waiter *w = *list;
+    *list = NULL;
+    while (w) {
+        Waiter *next = w->next;
+        w->cb(yes, w->ctx);
+        free(w);
+        w = next;
+    }
+}
+
+/* What to call once a step of Home's is over, kept while it's under way */
+typedef struct {
+    Home *h;
+    char *page; /* the start page it's about, if it's about one */
+    StepCb cb;
+    void *ctx;
+} Step;
+
+/* NULL when there's no memory for it: cb has been called then */
+static Step *step(Home *h, StepCb cb, void *ctx)
+{
+    Step *s = malloc(sizeof *s);
+    if (s) *s = (Step){ .h = h, .cb = cb, .ctx = ctx };
+    else cb(0, problem_raw(strerror(ENOMEM)), ctx);
+    return s;
+}
+
+static void step_over(Step *s, int ok, LangProblem *err)
+{
+    Step was = *s;
+    free(s->page);
+    free(s);
+    was.cb(ok, err, was.ctx);
+}
+
+/* ------------------------------------------------------------------ the page that opens Home+, and the key filter's token */
 
 int home_unoctal(const char *src, char *dst, size_t cap)
 {
@@ -340,7 +507,7 @@ char *home_redirect_page(const char *target)
 
     StrBuf ids;
     sb_init(&ids);
-    for (const char *p = raw_ids; *p; p++) {
+    for (const char *p = raw_ids; *p; p++) { /* (no "</script>" from an id) */
         if (*p == '<') sb_puts(&ids, "\\u003c");
         else sb_putc(&ids, *p);
     }
@@ -371,1066 +538,900 @@ char *home_redirect_page(const char *target)
     return sb_take(&page);
 }
 
-/* ------------------------------------------------------------------ Key token */
-
-static int is_valid_key_token(const char *s)
-{
-    if (!s || strlen(s) != 48) return 0;
-    for (int i = 0; i < 48; i++) {
-        char c = s[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
-    }
-    return 1;
-}
-
+/* The key filter's own token (keyfilter.h), good for POST /api/key only. It's in the filter's file, which the compositor
+ * reads as root. Kept beside config.json (root's alone), so a restart writes the same filter: one under a new name is a
+ * change to the compositor's list, which rebuilds its filters (reload_guard.h). */
 const char *home_key_token(Home *h)
 {
     if (!h) return "";
     if (h->key_token[0]) return h->key_token;
-    const char *cdir = h_cfg_dir(h);
-    char file[1120] = "";
-    if (cdir && *cdir) {
-        snprintf(file, sizeof file, "%s/key-token", cdir);
-        char *kept = read_file_all(file, 256, NULL);
-        if (kept) {
-            trim_ws_inplace(kept);
-            if (is_valid_key_token(kept)) {
-                snprintf(h->key_token, sizeof h->key_token, "%s", kept);
-                free(kept);
-                return h->key_token;
-            }
-            free(kept);
-        }
+    char *file = lang_fmt_dup("%s/key-token", cfg_dir(h)), *kept = file ? read_file_all(file, 0, NULL) : NULL;
+    if (kept) {
+        js_trim(kept);
+        if (strlen(kept) == 48 && strspn(kept, "0123456789abcdef") == 48) memcpy(h->key_token, kept, 49);
+        free(kept);
     }
-    char made[49];
-    if (random_hex(made, 24) == 0) {
-        snprintf(h->key_token, sizeof h->key_token, "%s", made);
-        if (file[0] && write_file_atomic(file, h->key_token, strlen(h->key_token), 0600) < 0) {
-            log_msg("key filter: its token not kept: %s", strerror(errno));
-        }
+    if (!h->key_token[0]) {
+        if (random_hex(h->key_token, 24) < 0) h->key_token[0] = '\0';
+        else if (!file || write_file_atomic(file, h->key_token, 48, 0600) < 0) log_msg("key filter: its token not kept: %s", strerror(errno));
     }
+    free(file);
     return h->key_token;
 }
 
-/* ------------------------------------------------------------------ Subprocess helper (async via WorkPool) */
+/* ------------------------------------------------------------------ LG Input Hook's binds */
 
-typedef struct {
-    char cmd[1024];
-    char args[4][1080];
-    int nargs;
-    int rc;
-    int exit_code;
-    char *out;
-    void (*cb)(int ok, const char *out, void *ctx);
-    void *ctx;
-} ExecJob;
-
-static void exec_job_run(WorkTask *task, void *arg)
+/* The number a key of an object is, where JavaScript puts such keys first (an array's index), or -1 */
+static int64_t key_number(const char *key)
 {
-    (void)task;
-    ExecJob *j = arg;
-    char *argv[6];
-    argv[0] = j->cmd;
-    for (int i = 0; i < j->nargs && i < 4; i++) argv[i + 1] = j->args[i];
-    argv[j->nargs + 1] = NULL;
-    j->rc = run_exec_capture(j->cmd, argv, 10000, &j->out, &j->exit_code);
+    size_t n = strlen(key);
+    if (!n || n > 10 || strspn(key, "0123456789") != n || (n > 1 && key[0] == '0')) return -1;
+    int64_t v = strtoll(key, NULL, 10);
+    return v < 4294967295LL ? v : -1;
 }
 
-static void exec_job_done(Loop *loop, void *arg, int cancelled)
+/* The one after `was` (NULL: the first), in the order JavaScript has them: an object's numbers first, by number */
+static const cJSON *next_item(const cJSON *of, const cJSON *was)
 {
-    (void)loop; (void)cancelled;
-    ExecJob *j = arg;
-    int ok = (j->rc == 0 && j->exit_code == 0);
-    if (j->out) trim_ws_inplace(j->out);
-    char fallback[128];
-    const char *msg = (j->out && j->out[0]) ? j->out : fallback;
-    if (!j->out || !j->out[0]) snprintf(fallback, sizeof fallback, "exit %d", j->exit_code);
-    void (*cb)(int, const char *, void *) = j->cb;
-    void *ctx = j->ctx;
-    if (cb) cb(ok, msg, ctx);
-    free(j->out);
-    free(j);
+    const cJSON *next = NULL, *c;
+    if (!cJSON_IsObject(of)) return was ? was->next : of->child;
+    int64_t last = was ? key_number(was->string) : -1;
+    if (!was || last >= 0) {
+        cJSON_ArrayForEach(c, of) {
+            int64_t n = key_number(c->string);
+            if (n > last && (!next || n < key_number(next->string))) next = c;
+        }
+        if (next) return next;
+        was = NULL;
+    }
+    for (c = was ? was->next : of->child; c && key_number(c->string) >= 0; c = c->next) {
+    }
+    return c;
 }
 
-static void run_cmd_async(Home *h, const char *cmd, const char *a1, const char *a2, const char *a3,
-                          void (*cb)(int ok, const char *out, void *ctx), void *ctx)
+/* v as JSON.stringify(v, null, 2) has it: LG Input Hook's file stays as readable as it was */
+static void put_json(StrBuf *out, const cJSON *v, int depth)
 {
-    ExecJob *j = calloc(1, sizeof *j);
-    if (!j) { if (cb) cb(0, "out of memory", ctx); return; }
-    snprintf(j->cmd, sizeof j->cmd, "%s", cmd);
-    if (a1) { snprintf(j->args[j->nargs++], sizeof j->args[0], "%s", a1); }
-    if (a2) { snprintf(j->args[j->nargs++], sizeof j->args[0], "%s", a2); }
-    if (a3) { snprintf(j->args[j->nargs++], sizeof j->args[0], "%s", a3); }
-    j->cb = cb;
-    j->ctx = ctx;
-
-    if (h->work && work_submit(h->work, exec_job_run, exec_job_done, j)) return;
-    exec_job_run(NULL, j);
-    exec_job_done(h->loop, j, 0);
+    if ((!cJSON_IsObject(v) && !cJSON_IsArray(v)) || !v->child) {
+        char *plain = cJSON_PrintUnformatted(v);
+        sb_puts(out, text(plain));
+        free(plain);
+        return;
+    }
+    int object = cJSON_IsObject(v);
+    sb_putc(out, object ? '{' : '[');
+    for (const cJSON *c = next_item(v, NULL), *first = c; c; c = next_item(v, c)) {
+        sb_printf(out, "%s\n%*s", c == first ? "" : ",", 2 * depth + 2, "");
+        if (object) {
+            cJSON *key = cJSON_CreateStringReference(c->string);
+            put_json(out, key, 0);
+            sb_puts(out, ": ");
+            cJSON_Delete(key);
+        }
+        put_json(out, c, depth + 1);
+    }
+    sb_printf(out, "\n%*s%c", 2 * depth, "", object ? '}' : ']');
 }
 
-/* ------------------------------------------------------------------ Keybinds & wrapper scripts */
-
-static cJSON *read_binds(Home *h, int *valid_out)
+/* LG Input Hook's binds ({} while it has none), the caller's to delete. NULL when the file can't be read or isn't JSON
+ * (its app may be writing it, or a comma's astray): then it's left as it is, never written over with only Home+'s binds
+ * in it. */
+static cJSON *read_binds(Home *h)
 {
-    if (valid_out) *valid_out = 1;
-    errno = 0;
-    char *raw = read_file_all(h->inputhook_binds, 1024 * 1024, NULL);
+    size_t len = 0;
+    char *raw = read_file_all(h->at.binds, 0, &len), why[128] = "";
+    if (!raw && errno == ENOENT) return cJSON_CreateObject();
+    cJSON *binds = NULL;
     if (!raw) {
-        if (errno == ENOENT) return cJSON_CreateObject();
-        const char *msg = strerror(errno);
-        if (strcmp(h->binds_bad, msg) != 0) {
-            log_msg("keybinds.json isn't valid JSON; leaving it alone: %s", msg);
-            snprintf(h->binds_bad, sizeof h->binds_bad, "%s", msg);
-        }
-        if (valid_out) *valid_out = 0;
-        return NULL;
+        snprintf(why, sizeof why, "%s", strerror(errno));
+    } else {
+        const char *end = raw;
+        if (strncmp(raw, "\xEF\xBB\xBF", 3)) binds = cJSON_ParseWithOpts(raw, &end, 1); /* (no byte order mark in JSON) */
+        if (!binds || strlen(raw) != len) snprintf(why, sizeof why, "it goes wrong at byte %d", (int)(end - raw));
+        else if (!cJSON_IsObject(binds)) snprintf(why, sizeof why, "not an object of binds");
     }
-    cJSON *binds = cJSON_Parse(raw);
     free(raw);
-    if (!cJSON_IsObject(binds)) {
+    if (*why) {
         cJSON_Delete(binds);
-        const char *msg = "not an object of binds";
-        if (strcmp(h->binds_bad, msg) != 0) {
-            log_msg("keybinds.json isn't valid JSON; leaving it alone: %s", msg);
-            snprintf(h->binds_bad, sizeof h->binds_bad, "%s", msg);
-        }
-        if (valid_out) *valid_out = 0;
+        if (strcmp(text(h->binds_bad), why)) log_msg("keybinds.json isn't valid JSON; leaving it alone: %s", why);
+        set_text(&h->binds_bad, why);
         return NULL;
     }
-    h->binds_bad[0] = '\0';
+    set_text(&h->binds_bad, NULL);
+    for (cJSON *b = binds->child, *next; b; b = next) { /* a key that's there twice: the last one counts */
+        next = b->next;
+        const cJSON *again = next;
+        while (again && strcmp(again->string, b->string)) again = again->next;
+        if (again) cJSON_Delete(cJSON_DetachItemViaPointer(binds, b));
+    }
     return binds;
 }
 
-static int write_binds(const Home *h, const cJSON *binds)
+/* The hook rereads the file whenever it changes, so it's written whole */
+static int write_binds(const Home *h, const cJSON *binds, LangProblem **err)
 {
-    mode_t mode = 0644;
     struct stat st;
-    if (stat(h->inputhook_binds, &st) == 0) mode = st.st_mode & 0777;
-    char *json = cJSON_Print(binds);
-    if (!json) return -1;
-    int rc = write_file_atomic(h->inputhook_binds, json, strlen(json), mode);
-    free(json);
-    return rc;
+    mode_t mode = stat(h->at.binds, &st) == 0 ? st.st_mode & 0777 : 0644;
+    StrBuf out;
+    sb_init(&out);
+    put_json(&out, binds, 0);
+    int ok = write_file_atomic(h->at.binds, text(out.data), out.len, mode) == 0;
+    if (!ok) *err = sys_problem("cannot write keybinds.json");
+    sb_free(&out);
+    return ok;
 }
 
-static void our_bind_command(const Home *h, const char *key, char *out, size_t cap)
+/* The script Home+'s bind of a key runs, or NULL for a key that's never Home+'s */
+static const char *key_script(const Home *h, const char *key)
 {
-    if (strcmp(key, HOME_KEY_HOME) == 0) snprintf(out, cap, "sh %s", h->home_script);
-    else if (strcmp(key, HOME_KEY_SETTINGS) == 0) snprintf(out, cap, "sh %s", h->settings_script);
-    else if (strcmp(key, HOME_KEY_INPUT) == 0) snprintf(out, cap, "sh %s", h->input_script);
-    else out[0] = '\0';
+    if (!strcmp(key, HOME_KEY_HOME)) return h->at.home_script;
+    if (!strcmp(key, HOME_KEY_SETTINGS)) return h->at.settings_script;
+    if (!strcmp(key, HOME_KEY_INPUT)) return h->at.input_script;
+    return NULL;
 }
 
-static int is_old_bind(const Home *h, const cJSON *b, const char *key)
+/* The bind is {"action": "exec", "command": "sh <script>"} */
+static int runs(const cJSON *bind, const char *script)
 {
-    if (!cJSON_IsObject(b) || !key) return 0;
-    const char *act = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "action"));
-    if (!act) return 0;
-    if (strcmp(key, HOME_KEY_HOME) == 0) {
-        if (strcmp(act, "launch") != 0) return 0;
-        const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "id"));
-        if (!id) return 0;
-        for (size_t i = 0; i < sizeof OUR_IDS / sizeof OUR_IDS[0]; i++) {
-            if (strcmp(id, OUR_IDS[i]) == 0) return 1;
+    const char *command = js_str(bind, "command");
+    return !strcmp(js_str(bind, "action"), "exec") && !strncmp(command, "sh ", 3) && !strcmp(command + 3, script);
+}
+
+/* The binds Home+ turns into its own: the Home key's "Launch App: Home+", which LG Input Hook's app makes (Home+'s older
+ * ids too), and the Settings key's from Home+ 0.11, which ran its script itself */
+static int is_old_bind(const Home *h, const cJSON *bind, const char *key)
+{
+    if (!strcmp(key, HOME_KEY_SETTINGS)) return runs(bind, h->at.settings_key);
+    if (strcmp(key, HOME_KEY_HOME) || strcmp(js_str(bind, "action"), "launch")) return 0;
+    for (size_t i = 0; i < sizeof OUR_IDS / sizeof *OUR_IDS; i++) {
+        if (!strcmp(js_str(bind, "id"), OUR_IDS[i])) return 1;
+    }
+    return 0;
+}
+
+/* A key's bind is Home+'s: the one Home+ makes there, or one it turns into that. Matched whole: a bind of the owner's
+ * that only mentions Home+ stays theirs. */
+static int is_our_bind(const Home *h, const cJSON *bind, const char *key)
+{
+    const char *script = key_script(h, key);
+    return script && (runs(bind, script) || is_old_bind(h, bind, key));
+}
+
+static cJSON *our_bind(const Home *h, const char *key)
+{
+    char *command = lang_fmt_dup("sh %s", key_script(h, key));
+    cJSON *bind = cJSON_CreateObject();
+    cJSON_AddStringToObject(bind, "action", "exec");
+    cJSON_AddStringToObject(bind, "command", text(command));
+    free(command);
+    return bind;
+}
+
+/* Home+'s binds outlive it when it's removed without Remove Home+ (from the Homebrew Channel, say). So each runs a small
+ * script beside LG Input Hook's binds, which outlives Home+ as they do: it checks that Home+ is still installed, by a
+ * file of its package (its folders can outlive it), and otherwise does what the key does without Home+. The binds
+ * themselves are plain commands: LG Input Hook runs one without a shell (on the C3, a bind starting with `[` or `{` did
+ * nothing). */
+static int write_key_scripts(const Home *h, LangProblem **err)
+{
+    struct { const char *file; char *want; } scripts[] = {
+        { h->at.home_script, lang_fmt_dup(
+            "#!/bin/sh\n"
+            "# Home+'s Home button, run by LG Input Hook: Home+, or LG's home screen once Home+ is gone.\n"
+            "[ -f %s/appinfo.json ] && exec luna-send -n 1 " APPMGR "/launch '{\"id\":\"" HOME_NATIVE_ID "\"}'\n"
+            "exec luna-send -n 1 " APPMGR "/launch '{\"id\":\"" HOME_LG_ID "\"}'\n", h->at.app) },
+        { h->at.settings_script, lang_fmt_dup(
+            "#!/bin/sh\n"
+            "# Home+'s Settings button, run by LG Input Hook: Home+'s Control Center, or LG's Quick Settings once Home+ is gone.\n"
+            "[ -f %s ] && exec sh %s\n"
+            "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_QUICK_SETTINGS "\"}'\n", h->at.settings_key, h->at.settings_key) },
+        { h->at.input_script, lang_fmt_dup(
+            "#!/bin/sh\n"
+            "# Home+'s Input button, run by LG Input Hook: Home+'s inputs, or LG's Input picker once Home+ is gone.\n"
+            "[ -f %s ] && exec sh %s\n"
+            "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_INPUT_PICKER "\"}'\n", h->at.input_key, h->at.input_key) },
+    };
+    int ok = 1;
+    for (size_t i = 0; i < sizeof scripts / sizeof *scripts; i++) {
+        const char *want = text(scripts[i].want);
+        char *had = read_file_all(scripts[i].file, 0, NULL);
+        if (ok && strcmp(text(had), want) && write_file_atomic(scripts[i].file, want, strlen(want), 0755) < 0) { /* (a key's bind runs it: never half of one) */
+            char *what = lang_fmt_dup("cannot write %s", scripts[i].file);
+            *err = sys_problem(text(what));
+            free(what);
+            ok = 0;
         }
+        free(had);
+        free(scripts[i].want);
+    }
+    return ok;
+}
+
+/* LG Input Hook's bind for a key is Home+'s */
+static int hook_has(Home *h, const char *key)
+{
+    cJSON *binds = read_binds(h);
+    int ours = is_our_bind(h, js_get(binds, key), key);
+    cJSON_Delete(binds);
+    return ours;
+}
+
+static int drop_home_bind(Home *h, LangProblem **err)
+{
+    cJSON *binds = read_binds(h);
+    if (!binds) {
+        *err = problem_raw(tn("LG Input Hook's keybinds.json isn't valid JSON"));
         return 0;
     }
-    if (strcmp(key, HOME_KEY_SETTINGS) == 0) {
-        if (strcmp(act, "exec") != 0) return 0;
-        const char *cmd = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "command"));
-        char want[1120];
-        snprintf(want, sizeof want, "sh %s", h->settings_key_script);
-        return cmd && strcmp(cmd, want) == 0;
-    }
-    return 0;
-}
-
-static int is_our_bind(const Home *h, const cJSON *b, const char *key)
-{
-    if (!cJSON_IsObject(b) || !key) return 0;
-    char want_cmd[1120];
-    our_bind_command(h, key, want_cmd, sizeof want_cmd);
-    if (!want_cmd[0]) return 0;
-    const char *act = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "action"));
-    const char *cmd = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "command"));
-    if (act && strcmp(act, "exec") == 0 && cmd && strcmp(cmd, want_cmd) == 0) return 1;
-    return is_old_bind(h, b, key);
-}
-
-static cJSON *make_our_bind_obj(const Home *h, const char *key)
-{
-    char cmd[1120];
-    our_bind_command(h, key, cmd, sizeof cmd);
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "action", "exec");
-    cJSON_AddStringToObject(o, "command", cmd);
-    return o;
-}
-
-static int write_script_if_changed(const char *path, const char *text)
-{
-    char *had = read_file_all(path, 65536, NULL);
-    int same = had && strcmp(had, text) == 0;
-    free(had);
-    if (same) return 0;
-    return write_file_atomic(path, text, strlen(text), 0755);
-}
-
-static int write_key_scripts(const Home *h)
-{
-    char buf[2048];
-    int rc = 0;
-
-    snprintf(buf, sizeof buf,
-             "#!/bin/sh\n"
-             "# Home+'s Home button, run by LG Input Hook: Home+, or LG's home screen once Home+ is gone.\n"
-             "[ -f %s/appinfo.json ] && exec luna-send -n 1 " APPMGR "/launch '{\"id\":\"" HOME_NATIVE_ID "\"}'\n"
-             "exec luna-send -n 1 " APPMGR "/launch '{\"id\":\"" HOME_LG_ID "\"}'\n",
-             h->app_dir);
-    if (write_script_if_changed(h->home_script, buf) < 0) rc = -1;
-
-    snprintf(buf, sizeof buf,
-             "#!/bin/sh\n"
-             "# Home+'s Settings button, run by LG Input Hook: Home+'s Control Center, or LG's Quick Settings once Home+ is gone.\n"
-             "[ -f %s ] && exec sh %s\n"
-             "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_QUICK_SETTINGS "\"}'\n",
-             h->settings_key_script, h->settings_key_script);
-    if (write_script_if_changed(h->settings_script, buf) < 0) rc = -1;
-
-    snprintf(buf, sizeof buf,
-             "#!/bin/sh\n"
-             "# Home+'s Input button, run by LG Input Hook: Home+'s inputs, or LG's Input picker once Home+ is gone.\n"
-             "[ -f %s ] && exec sh %s\n"
-             "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_INPUT_PICKER "\"}'\n",
-             h->input_key_script, h->input_key_script);
-    if (write_script_if_changed(h->input_script, buf) < 0) rc = -1;
-
-    return rc;
-}
-
-static int hook_home(const Home *h)
-{
-    cJSON *binds = read_binds((Home *)h, NULL);
-    if (!binds) return 0;
-    int yes = is_our_bind(h, cJSON_GetObjectItemCaseSensitive(binds, HOME_KEY_HOME), HOME_KEY_HOME);
-    cJSON_Delete(binds);
-    return yes;
-}
-
-static const char *key_pref_name(const char *key)
-{
-    if (strcmp(key, HOME_KEY_SETTINGS) == 0) return "settingsKey";
-    if (strcmp(key, HOME_KEY_INPUT) == 0) return "inputKey";
-    return NULL;
-}
-
-static const char *filter_key_name(const char *key)
-{
-    if (strcmp(key, HOME_KEY_SETTINGS) == 0) return "settings";
-    if (strcmp(key, HOME_KEY_INPUT) == 0) return "input";
-    return NULL;
-}
-
-static int key_on(const Home *h, const char *key, const cJSON *cfg)
-{
-    cJSON *binds = read_binds((Home *)h, NULL);
-    int in_binds = binds && is_our_bind(h, cJSON_GetObjectItemCaseSensitive(binds, key), key);
-    cJSON_Delete(binds);
-    if (in_binds) return 1;
-    const char *pref = key_pref_name(key);
-    return pref && cfg_bool_true(cfg, pref);
-}
-
-static int keyfilter_usable(const Home *h)
-{
-    return h->keyfilter && keyfilter_available(h->keyfilter) &&
-           !(h->chooser && home_chooser_owns_key_filters(h->chooser));
-}
-
-HomeKeyState home_key_state(const Home *h, const char *key)
-{
-    HomeKeyState st = { 0, 0 };
-    if (!h || !key) return st;
-    int hook = dir_exists(h->inputhook_dir);
-    st.available = hook || keyfilter_usable(h);
-    cJSON *cfg = h_read_cfg(h);
-    int on = key_on(h, key, cfg);
-    cJSON_Delete(cfg);
-    const char *fk = filter_key_name(key);
-    st.on = on && (hook || (fk && h->keyfilter && keyfilter_takes(h->keyfilter, fk)));
-    return st;
-}
-
-HomeKeyState home_settings_key_state(const Home *h)
-{
-    return home_key_state(h, HOME_KEY_SETTINGS);
-}
-
-static int drop_home_bind(Home *h, char *err, size_t errcap)
-{
-    int valid = 1;
-    cJSON *binds = read_binds(h, &valid);
-    if (!binds) {
-        snprintf(err, errcap, "%s", tn("LG Input Hook's keybinds.json isn't valid JSON"));
-        return -1;
-    }
-    const cJSON *cur = cJSON_GetObjectItemCaseSensitive(binds, HOME_KEY_HOME);
-    if (is_our_bind(h, cur, HOME_KEY_HOME)) {
+    int ok = 1;
+    if (is_our_bind(h, js_get(binds, HOME_KEY_HOME), HOME_KEY_HOME)) {
         cJSON_DeleteItemFromObjectCaseSensitive(binds, HOME_KEY_HOME);
-        if (write_binds(h, binds) < 0) {
-            snprintf(err, errcap, "cannot write keybinds.json: %s", strerror(errno));
-            cJSON_Delete(binds);
-            return -1;
-        }
+        ok = write_binds(h, binds, err);
     }
     cJSON_Delete(binds);
-    return 0;
+    return ok;
 }
 
-static int drop_inputhook_binds(Home *h, char *err, size_t errcap)
+/* Home+'s binds go, other binds stay. *n: how many there were. */
+static int drop_our_binds(Home *h, int *n, LangProblem **err)
 {
-    int valid = 1;
-    cJSON *binds = read_binds(h, &valid);
+    cJSON *binds = read_binds(h);
     if (!binds) {
-        snprintf(err, errcap, "keybinds.json isn't valid JSON: its binds were left alone");
-        return -1;
+        *err = problem_raw("keybinds.json isn't valid JSON: its binds were left alone");
+        return 0;
     }
-    int n = 0;
-    cJSON *child = binds->child;
-    while (child) {
-        cJSON *next = child->next;
-        if (child->string && is_our_bind(h, child, child->string)) {
-            cJSON_DeleteItemFromObjectCaseSensitive(binds, child->string);
+    *n = 0;
+    for (cJSON *b = binds->child, *next; b; b = next) {
+        next = b->next;
+        if (!is_our_bind(h, b, b->string)) continue;
+        cJSON_Delete(cJSON_DetachItemViaPointer(binds, b));
+        ++*n;
+    }
+    int ok = !*n || write_binds(h, binds, err);
+    cJSON_Delete(binds);
+    return ok;
+}
+
+/* At start, and whenever the binds change, so a Home bind just made in LG Input Hook's app is upgraded at once (the hook
+ * rereads the file by itself). Returns how many were. */
+int home_upgrade_binds(Home *h)
+{
+    static const char *const KEYS[] = { HOME_KEY_SETTINGS, HOME_KEY_INPUT, HOME_KEY_HOME };
+    cJSON *binds = read_binds(h);
+    if (!binds) return 0; /* not JSON (being written, say): left alone */
+    LangProblem *err = NULL;
+    const cJSON *b;
+    int ours = 0, n = 0;
+    cJSON_ArrayForEach(b, binds) ours |= is_our_bind(h, b, b->string);
+    if (!ours || write_key_scripts(h, &err)) { /* (an update may change them) */
+        cJSON *names = cJSON_CreateArray();
+        for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++) {
+            const char *key = KEYS[i];
+            if (!is_old_bind(h, js_get(binds, key), key)) continue;
+            if (!strcmp(key, HOME_KEY_HOME) && home_chooser_installed(h->chooser)) continue; /* the button is Home Chooser's: a bind made there for Home+ stays as it was made */
+            js_set(binds, key, our_bind(h, key));
+            cJSON_AddItemToArray(names, cJSON_CreateString(key));
             n++;
         }
-        child = next;
+        if (n && !write_binds(h, binds, &err)) n = 0;
+        char *list = cJSON_PrintUnformatted(names);
+        if (n) log_msg("LG Input Hook binds now work without Home+: %s", text(list));
+        free(list);
+        cJSON_Delete(names);
     }
-    if (n > 0 && write_binds(h, binds) < 0) {
-        snprintf(err, errcap, "cannot write keybinds.json: %s", strerror(errno));
-        cJSON_Delete(binds);
-        return -1;
-    }
+    if (err) log_msg("LG Input Hook binds: %s", problem_message(err));
+    problem_free(err);
     cJSON_Delete(binds);
     return n;
 }
 
-int home_upgrade_binds(Home *h)
+/* ------------------------------------------------------------------ the remote's keys, and who has them */
+
+static const char *key_pref(const char *key)
 {
-    if (!h) return 0;
-    cJSON *binds = read_binds(h, NULL);
-    if (!binds) return 0;
-
-    int any_ours = 0;
-    for (cJSON *c = binds->child; c; c = c->next) {
-        if (c->string && is_our_bind(h, c, c->string)) { any_ours = 1; break; }
-    }
-    if (any_ours) (void)write_key_scripts(h);
-
-    static const char *const CHECK_KEYS[3] = { HOME_KEY_HOME, HOME_KEY_SETTINGS, HOME_KEY_INPUT };
-    int chooser_on = h->chooser && home_chooser_installed(h->chooser);
-    int upgraded = 0;
-    char upgraded_list[64] = "";
-    for (int i = 0; i < 3; i++) {
-        const char *k = CHECK_KEYS[i];
-        if (strcmp(k, HOME_KEY_HOME) == 0 && chooser_on) continue;
-        const cJSON *b = cJSON_GetObjectItemCaseSensitive(binds, k);
-        if (b && is_old_bind(h, b, k)) {
-            cJSON_DeleteItemFromObjectCaseSensitive(binds, k);
-            cJSON_AddItemToObject(binds, k, make_our_bind_obj(h, k));
-            if (upgraded > 0) strncat(upgraded_list, ",", sizeof upgraded_list - strlen(upgraded_list) - 1);
-            strncat(upgraded_list, k, sizeof upgraded_list - strlen(upgraded_list) - 1);
-            upgraded++;
-        }
-    }
-    if (upgraded > 0) {
-        if (write_binds(h, binds) == 0) {
-            log_msg("LG Input Hook binds now work without Home+: [%s]", upgraded_list);
-        }
-    }
-    cJSON_Delete(binds);
-    return upgraded;
+    return !strcmp(key, HOME_KEY_INPUT) ? "inputKey" : "settingsKey";
 }
 
-static int set_key_bind(Home *h, const char *key, int on, cJSON *cfg, char *err, size_t errcap)
+/* The Settings and Input keys are Home+'s when its bind in LG Input Hook is, or config.json says so (kept there for the
+ * key filter) */
+static int key_on(Home *h, const char *key, const cJSON *cfg)
 {
-    int hook = dir_exists(h->inputhook_dir);
+    return hook_has(h, key) || cJSON_IsTrue(js_get(cfg, key_pref(key)));
+}
+
+/* Home+'s key filter can be in the compositor's list: it has one, and it isn't Home Chooser's to keep */
+static int keyfilter_usable(const Home *h)
+{
+    return keyfilter_available(h->keyfilter) && !home_chooser_owns_key_filters(h->chooser);
+}
+
+/* A key's button: LG Input Hook or Home+'s key filter is there to take the key, and it's Home+'s. Without LG Input Hook,
+ * what the compositor's list has: a change configd didn't take isn't on. */
+HomeKeyState home_key_state(Home *h, const char *key)
+{
+    HomeKeyState st = { 0, 0 };
+    if (!h || !key) return st;
+    int hook = exists(h->at.hook);
+    cJSON *cfg = read_cfg(h);
+    st.available = hook || keyfilter_usable(h);
+    st.on = key_on(h, key, cfg) && (hook || keyfilter_takes(h->keyfilter, !strcmp(key, HOME_KEY_INPUT) ? "input" : "settings"));
+    cJSON_Delete(cfg);
+    return st;
+}
+
+HomeKeyState home_settings_key_state(Home *h)
+{
+    return home_key_state(h, HOME_KEY_SETTINGS);
+}
+
+/* Kept in cfg, which is written here; then apply_key_filter() */
+static int set_key_bind(Home *h, const char *key, int on, cJSON *cfg, LangProblem **err)
+{
+    int hook = exists(h->at.hook);
     if (!hook && !keyfilter_usable(h)) {
-        snprintf(err, errcap, "%s", tn("LG Input Hook isn't installed"));
-        return -1;
+        *err = problem_raw(tn("LG Input Hook isn't installed"));
+        return 0;
     }
-    if (hook) {
-        cJSON *binds = read_binds(h, NULL);
+    if (hook) { /* its bind too: the hook takes the key before the compositor sees it */
+        cJSON *binds = read_binds(h);
         if (!binds) {
-            snprintf(err, errcap, "%s", tn("LG Input Hook's keybinds.json isn't valid JSON"));
-            return -1;
+            *err = problem_raw(tn("LG Input Hook's keybinds.json isn't valid JSON")); /* (Settings says so; the file stays as it is) */
+            return 0;
         }
-        if (on) {
-            (void)write_key_scripts(h);
-            cJSON_DeleteItemFromObjectCaseSensitive(binds, key);
-            cJSON_AddItemToObject(binds, key, make_our_bind_obj(h, key));
-        } else if (is_our_bind(h, cJSON_GetObjectItemCaseSensitive(binds, key), key)) {
-            cJSON_DeleteItemFromObjectCaseSensitive(binds, key);
-        }
-        if (write_binds(h, binds) < 0) {
-            snprintf(err, errcap, "cannot write keybinds.json: %s", strerror(errno));
-            cJSON_Delete(binds);
-            return -1;
+        int ok = !on || write_key_scripts(h, err);
+        if (ok) {
+            if (on) js_set(binds, key, our_bind(h, key));
+            else if (is_our_bind(h, js_get(binds, key), key)) cJSON_DeleteItemFromObjectCaseSensitive(binds, key); /* someone else's bind stays */
+            ok = write_binds(h, binds, err);
         }
         cJSON_Delete(binds);
+        if (!ok) return 0;
     }
-    const char *pref = key_pref_name(key);
-    if (pref) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, pref);
-        cJSON_AddBoolToObject(cfg, pref, on);
-    }
-    (void)h_write_cfg(h, cfg);
-    log_msg("%s %s", strcmp(key, HOME_KEY_INPUT) == 0 ? "input key:" : "settings key:", on ? "Home+" : "LG");
-    return 0;
+    js_set(cfg, key_pref(key), cJSON_CreateBool(on));
+    if (!save_cfg(h, cfg, err)) return 0;
+    log_msg("%s %s", !strcmp(key, HOME_KEY_INPUT) ? "input key:" : "settings key:", on ? "Home+" : "LG");
+    return 1;
 }
 
-/* ------------------------------------------------------------------ Mode / Onboarding */
+/* ------------------------------------------------------------------ what the Home button does */
 
+/* "off", "watch", "redirect" (No Flash), "system" (the TV's default Home app is Home+) or "chooser": Home Chooser goes
+ * before all of it, also when it comes during a trial. It may be a text of cfg's. */
 const char *home_mode(const Home *h, const cJSON *cfg)
 {
-    if (h && h->chooser && home_chooser_installed(h->chooser)) return "chooser";
-    if (h && h->trial_active) return h->trial_mode;
-    if (!cfg) return "off";
-    if (cfg_bool_false(cfg, "homeOverride") ||
-        (!cfg_bool_true(cfg, "homeAsked") && !cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "homeMode")))) {
-        return "off";
-    }
-    if (cfg_bool_true(cfg, "defaultHomeEnabled")) return "system";
-    const char *hm = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "homeMode"));
-    return (hm && *hm) ? hm : "watch";
+    if (!h) return "off";
+    if (home_chooser_installed(h->chooser)) return "chooser";
+    if (h->trial.mode) return h->trial.mode;
+    const char *mode = js_str(cfg, "homeMode");
+    if (cJSON_IsFalse(js_get(cfg, "homeOverride")) || (!js_yes(js_get(cfg, "homeAsked")) && !*mode)) return "off";
+    if (js_yes(js_get(cfg, "defaultHomeEnabled"))) return "system";
+    return *mode ? mode : "watch";
 }
 
+static int mode_is(const Home *h, const cJSON *cfg, const char *mode)
+{
+    return !strcmp(home_mode(h, cfg), mode);
+}
+
+/* The Home button isn't Home+'s to take: a fresh install, turned off, or Home Chooser's */
+static int left_alone(const Home *h, const cJSON *cfg)
+{
+    return mode_is(h, cfg, "off") || mode_is(h, cfg, "chooser");
+}
+
+/* The launcher's welcome steps are done, or skipped. Home+ before them asked only about the Home button: answered there, it
+ * counts as done, so an update doesn't welcome you again. */
 int home_onboarded(const cJSON *cfg)
 {
-    if (!cfg) return 0;
-    const cJSON *ob = cJSON_GetObjectItemCaseSensitive(cfg, "onboarded");
-    if (cJSON_IsBool(ob)) return cJSON_IsTrue(ob);
-    return cfg_bool_true(cfg, "homeAsked");
+    const cJSON *done = js_get(cfg, "onboarded");
+    return cJSON_IsBool(done) ? cJSON_IsTrue(done) : js_yes(js_get(cfg, "homeAsked"));
 }
 
-int home_boot_script_exists(const Home *h)
+int home_is_uninstalling(const Home *h)
 {
-    return h && access(h->initd_link, F_OK) == 0;
+    return h && h->uninstalling;
 }
 
-const char *home_last_foreground(const Home *h) { return h ? h->last_foreground : ""; }
-int home_is_uninstalling(const Home *h) { return h ? h->uninstalling : 0; }
-HomeChooser *home_get_chooser(Home *h) { return h ? h->chooser : NULL; }
-KeyFilter *home_get_keyfilter(Home *h) { return h ? h->keyfilter : NULL; }
-ReloadGuard *home_get_reload_guard(Home *h) { return h ? h->reload_guard : NULL; }
-DefaultHome *home_get_default_home(Home *h) { return h ? h->default_home : NULL; }
-
-/* ------------------------------------------------------------------ LG Home redirect probe */
-
-static void notify_lg_waiters(Home *h)
+const char *home_last_foreground(const Home *h)
 {
-    LgEntryWaiter *list = h->lg_waiters;
-    h->lg_waiters = NULL;
-    h->lg_home_probing = 0;
-    while (list) {
-        LgEntryWaiter *next = list->next;
-        if (list->cb) list->cb(h->lg_home_ok, h->lg_home_main, h->lg_home_err, list->ctx);
-        free(list);
-        list = next;
-    }
+    return h ? text(h->last_foreground) : "";
 }
 
-static void on_lg_list_apps(const cJSON *r, void *arg)
+HomeChooser *home_get_chooser(Home *h)
 {
-    Home *h = arg;
-    char folder[1080];
-    snprintf(folder, sizeof folder, "/usr/palm/applications/%s", HOME_LG_ID);
-    const cJSON *apps = r ? cJSON_GetObjectItemCaseSensitive(r, "apps") : NULL;
-    if (cJSON_IsArray(apps)) {
-        int n = cJSON_GetArraySize(apps);
-        for (int i = 0; i < n; i++) {
-            const cJSON *a = cJSON_GetArrayItem(apps, i);
-            const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(a, "id"));
-            if (id && strcmp(id, HOME_LG_ID) == 0) {
-                const char *fp = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(a, "folderPath"));
-                if (fp && *fp) snprintf(folder, sizeof folder, "%s", fp);
-                break;
+    return h ? h->chooser : NULL;
+}
+
+/* ------------------------------------------------------------------ No Flash: another start page for LG's home */
+
+/* The page LG's home app loads is bind-mounted (in memory only, nothing on disk changes) with a black page that opens
+ * Home+ at once. A restart of the TV without the service, or another mode, gives LG's home back. */
+
+typedef void (*PageCb)(const char *page, const char *why, void *ctx); /* page NULL: it can't be redirected, and why */
+
+typedef struct {
+    Home *h;
+    PageCb cb;
+    void *ctx;
+} PageAsk;
+
+/* folder/name without a "//", "." or ".." in it, as the mount tables name it. The caller frees it. */
+static char *join_path(const char *folder, const char *name)
+{
+    char *raw = lang_fmt_dup("%s/%s", folder, name), *path = raw ? malloc(strlen(raw) + 2) : NULL;
+    size_t len = 0;
+    for (const char *p = raw; path && *p; p += *p == '/') {
+        size_t n = strcspn(p, "/");
+        if (n == 2 && !strncmp(p, "..", n)) {
+            while (len && path[--len] != '/') {
             }
+        } else if (n && !(n == 1 && *p == '.')) {
+            path[len++] = '/';
+            memcpy(path + len, p, n);
+            len += n;
         }
+        p += n;
     }
-
-    char info_path[1120];
-    snprintf(info_path, sizeof info_path, "%s/appinfo.json", folder);
-    char *raw = read_file_all(info_path, 256 * 1024, NULL);
-    cJSON *info = raw ? cJSON_Parse(raw) : NULL;
+    if (path) path[len] = '\0';
     free(raw);
-
-    h->lg_home_checked = 1;
-    h->lg_home_ok = 0;
-    h->lg_home_main[0] = '\0';
-    h->lg_home_err[0] = '\0';
-
-    if (!cJSON_IsObject(info)) {
-        snprintf(h->lg_home_err, sizeof h->lg_home_err, "no appinfo in %s", folder);
-    } else {
-        const char *type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(info, "type"));
-        if (type && *type && strcmp(type, "web") != 0) {
-            snprintf(h->lg_home_err, sizeof h->lg_home_err, "LG home is a %s app", type);
-        } else {
-            const char *main_rel = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(info, "main"));
-            if (!main_rel || !*main_rel) main_rel = "index.html";
-            char main_full[1080];
-            if (main_rel[0] == '/') snprintf(main_full, sizeof main_full, "%s", main_rel);
-            else snprintf(main_full, sizeof main_full, "%s/%s", folder, main_rel);
-            if (access(main_full, F_OK) != 0) {
-                snprintf(h->lg_home_err, sizeof h->lg_home_err, "missing %s", main_full);
-            } else {
-                snprintf(h->lg_home_main, sizeof h->lg_home_main, "%s", main_full);
-                h->lg_home_ok = 1;
-            }
-        }
-    }
-    cJSON_Delete(info);
-    notify_lg_waiters(h);
+    return path;
 }
 
-static void lg_home_entry_get(Home *h, int force_fresh,
-                              void (*cb)(int ok, const char *main_path, const char *err, void *ctx), void *ctx)
+static cJSON *read_json(const char *file)
 {
-    if (!force_fresh && h->lg_home_checked) {
-        cb(h->lg_home_ok, h->lg_home_main, h->lg_home_err, ctx);
+    size_t len = 0;
+    char *raw = read_file_all(file, 0, &len);
+    cJSON *v = raw && strncmp(raw, "\xEF\xBB\xBF", 3) ? js_parse(raw, len) : NULL; /* (no byte order mark in JSON) */
+    free(raw);
+    return v;
+}
+
+static void on_lg_apps(const cJSON *answer, void *arg)
+{
+    PageAsk a = *(PageAsk *)arg;
+    free(arg);
+    if (a.h->closing) {
+        a.cb(NULL, ENDING, a.ctx);
         return;
     }
-    LgEntryWaiter *w = malloc(sizeof *w);
-    if (!w) { cb(0, "", "out of memory", ctx); return; }
-    w->cb = cb;
-    w->ctx = ctx;
-    w->next = h->lg_waiters;
-    h->lg_waiters = w;
-    if (!h->lg_home_probing) {
-        h->lg_home_probing = 1;
-        luna_call(APPMGR "/listApps", "{}", 0, on_lg_list_apps, h);
+    const cJSON *apps = js_get(answer, "apps"), *app;
+    const char *folder = "";
+    cJSON_ArrayForEach(app, apps) {
+        if (strcmp(js_str(app, "id"), HOME_LG_ID)) continue;
+        folder = js_str(app, "folderPath");
+        break;
     }
+    if (!*folder) folder = "/usr/palm/applications/" HOME_LG_ID;
+
+    char *file = join_path(folder, "appinfo.json"), *page = NULL, *why = NULL;
+    cJSON *info = file ? read_json(file) : NULL;
+    const char *type = js_str(info, "type"), *start = js_str(info, "main");
+    if (!info) why = lang_fmt_dup("no appinfo in %s", folder);
+    else if (*type && strcmp(type, "web")) why = lang_fmt_dup("LG home is a %s app", type);
+    else page = join_path(folder, *start ? start : "index.html");
+    int there = page && exists(page);
+    if (page && !there) why = lang_fmt_dup("missing %s", page);
+    a.cb(there ? page : NULL, text(why), a.ctx);
+    cJSON_Delete(info);
+    free(file);
+    free(page);
+    free(why);
 }
 
-static int left_redirect_sync(const Home *h, int include_others)
+static void find_lg_page(Home *h, PageCb cb, void *ctx)
 {
-    if (!h->lg_home_checked || !h->lg_home_ok) return 0;
-    char *table = read_file_all(h->mountinfo_file, 2 * 1024 * 1024, NULL);
-    if (!table) return 0;
+    PageAsk *a = malloc(sizeof *a);
+    if (!a) {
+        cb(NULL, strerror(ENOMEM), ctx);
+        return;
+    }
+    *a = (PageAsk){ h, cb, ctx };
+    ask(h, APPMGR "/listApps", NULL, NULL, on_lg_apps, a);
+}
 
-    char top_root[1080] = "";
+static void on_lg_page_known(const char *page, const char *why, void *arg)
+{
+    Home *h = arg;
+    h->lg_checking = 0;
+    h->lg_checked = 1;
+    set_text(&h->lg_page, page);
+    call_waiters(&h->lg_waiters, page != NULL);
+}
+
+/* Whether LG Home's page can be redirected, h->lg_page then: looked at once */
+static void redirect_available(Home *h, YesNoCb cb, void *ctx)
+{
+    if (h->lg_checked || h->closing) {
+        cb(h->lg_page != NULL, ctx);
+        return;
+    }
+    wait_in(&h->lg_waiters, cb, ctx);
+    if (h->lg_checking) return;
+    h->lg_checking = 1;
+    find_lg_page(h, on_lg_page_known, h);
+}
+
+/* In place: the page may be mounted already, from the run before, and another file put here wouldn't be the one on show */
+static int write_in_place(const char *file, const char *page, LangProblem **err)
+{
+    int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    size_t len = strlen(page), done = 0;
+    while (fd >= 0 && done < len) {
+        ssize_t n = write(fd, page + done, len - done);
+        if (n > 0) done += (size_t)n;
+        else if (errno != EINTR) break;
+    }
+    int ok = fd >= 0 && done == len;
+    if (!ok) *err = sys_problem(file);
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
+static void on_redirect_shown(const cJSON *answer, void *arg)
+{
+    Step *s = arg;
+    log_msg("no-flash mode on: %s", s->page);
+    step_over(s, 1, NULL);
+}
+
+static void redirect_is_on(Step *s)
+{
+    set_text(&s->h->redirect_target, s->page);
+    ask(s->h, APPMGR "/closeByAppId", "id", HOME_LG_ID, on_redirect_shown, s); /* LG's home loads the page as it next starts */
+}
+
+static void on_mounted(int ok, const char *said, void *arg)
+{
+    Step *s = arg;
+    if (ok) {
+        redirect_is_on(s);
+        return;
+    }
+    log_msg("no-flash mount failed: %s", said);
+    step_over(s, 0, NULL);
+}
+
+static void on_page_to_mount(const char *page, const char *why, void *arg)
+{
+    Step *s = arg;
+    Home *h = s->h;
+    if (!page) {
+        log_msg("no-flash mode unavailable: %s", why);
+        step_over(s, 0, NULL);
+        return;
+    }
+    s->page = strdup(page);
+    cJSON *cfg = read_cfg(h);
+    char *ours = lang_fmt_dup("%s/home-redirect.html", cfg_dir(h)), *html = home_redirect_page(target_of(cfg));
+    char *field = lang_fmt_dup(" %s ", page), *mounts = NULL;
+    cJSON_Delete(cfg);
+    LangProblem *err = NULL;
+    if (!s->page || !ours || !html || !field) err = problem_raw(strerror(ENOMEM));
+    else if (write_in_place(ours, html, &err) && !(mounts = read_file_all(h->at.mounts, 0, NULL))) err = sys_problem(h->at.mounts);
+    if (!mounts) step_over(s, 0, err);
+    else if (strstr(mounts, field)) redirect_is_on(s);
+    else run(h, h->at.mount_bin, "--bind", ours, page, on_mounted, s);
+    free(ours);
+    free(html);
+    free(field);
+    free(mounts);
+}
+
+/* ok 0 and no err: it can't be redirected, which is said in the log */
+static void mount_redirect(Home *h, StepCb cb, void *ctx)
+{
+    if (h->redirect_target) {
+        cb(1, NULL, ctx);
+        return;
+    }
+    Step *s = step(h, cb, ctx);
+    if (s) find_lg_page(h, on_page_to_mount, s);
+}
+
+/* A redirect an earlier run of the service left: an update stops the service without unmounting it (a restart of the TV
+ * drops it), and this run may not use No Flash (Home Chooser came meanwhile, say). It's Home+'s by the page it shows: in
+ * /proc/self/mountinfo, the bind on top at LG Home's page has Home+'s home-redirect.html for its root (the path in its
+ * file system). Anyone else's bind stays, and so does Home+'s under someone else's (umount takes the top one); others: is
+ * there one of anybody's? */
+static int left_redirect(const Home *h, int others)
+{
+    char *table = h->lg_page ? read_file_all(h->at.mountinfo, 0, NULL) : NULL, *lines = table, *line;
     int found = 0;
-
-    char *p = table;
-    while (*p) {
-        char *nl = strchr(p, '\n');
-        if (nl) *nl = '\0';
-        /* Split first 5 space-separated fields */
-        char *f[5] = { NULL, NULL, NULL, NULL, NULL };
-        int nf = 0;
-        char *q = p;
-        while (*q && nf < 5) {
-            f[nf++] = q;
-            char *sp = strchr(q, ' ');
-            if (!sp) break;
-            *sp = '\0';
-            q = sp + 1;
-        }
-        if (nf == 5) {
-            char mnt[1080];
-            if (home_unoctal(f[4], mnt, sizeof mnt) == 0 && strcmp(mnt, h->lg_home_main) == 0) {
-                (void)home_unoctal(f[3], top_root, sizeof top_root);
-                found = 1;
-            }
-        }
-        if (!nl) break;
-        p = nl + 1;
+    /* "36 25 179:12 /lib/homeplus/home-redirect.html <LG Home's page> rw,relatime - ext4 /dev/... rw", in mount order */
+    while (table && (line = strsep(&lines, "\n"))) {
+        char *field[5] = { 0 };
+        int n = 0;
+        while (n < 5 && (field[n] = strsep(&line, " "))) n++;
+        if (n < 5) continue;
+        home_unoctal(field[4], field[4], strlen(field[4]) + 1);
+        if (strcmp(field[4], h->lg_page)) continue;
+        home_unoctal(field[3], field[3], strlen(field[3]) + 1);
+        const char *name = strrchr(field[3], '/');
+        found = others || !strcmp(name ? name + 1 : field[3], "home-redirect.html");
     }
     free(table);
-    if (!found) return 0;
-    if (include_others) return 1;
-    const char *base = strrchr(top_root, '/');
-    base = base ? base + 1 : top_root;
-    return strcmp(base, "home-redirect.html") == 0;
+    return found;
 }
 
-/* ------------------------------------------------------------------ Mount / Unmount Redirect */
-
-static void on_close_lg_home_noop(const cJSON *r, void *arg) { (void)r; (void)arg; }
-
-static void close_lg_home(void)
+static void left_over(Home *h)
 {
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "id", HOME_LG_ID);
-    luna_call_obj(APPMGR "/closeByAppId", p, 0, on_close_lg_home_noop, NULL);
-    cJSON_Delete(p);
+    h->left_running = 0;
+    call_waiters(&h->left_waiters, 1);
 }
 
-static void finish_left_unmount(Home *h)
+static void on_left_closed(const cJSON *answer, void *arg)
 {
-    h->left_unmount_running = 0;
-    LeftWaiter *list = h->left_waiters;
-    h->left_waiters = NULL;
-    while (list) {
-        LeftWaiter *next = list->next;
-        if (list->cb) list->cb(list->ctx);
-        free(list);
-        list = next;
-    }
+    left_over(arg);
 }
 
-static void on_left_umount_done(int ok, const char *out, void *arg)
+static void on_left_unmounted(int ok, const char *said, void *arg)
 {
     Home *h = arg;
     if (!ok) {
-        log_msg("no-flash: the redirect an earlier run left stays mounted: %s", out);
-    } else {
-        log_msg("no-flash: unmounted the redirect an earlier run left on %s", h->lg_home_main);
-        close_lg_home();
+        log_msg("no-flash: the redirect an earlier run left stays mounted: %s", said); /* (tried again at the next change) */
+        left_over(h);
+        return;
     }
-    finish_left_unmount(h);
+    log_msg("no-flash: unmounted the redirect an earlier run left on %s", h->lg_page);
+    ask(h, APPMGR "/closeByAppId", "id", HOME_LG_ID, on_left_closed, h); /* (its next start loads its own page) */
 }
 
-static void on_left_lg_entry(int ok, const char *main_path, const char *err, void *arg)
+static void on_left_looked(int yes, void *arg)
 {
-    (void)err;
     Home *h = arg;
-    if (!ok || !left_redirect_sync(h, 0)) {
-        finish_left_unmount(h);
-        return;
-    }
-    run_cmd_async(h, h->umount_bin, main_path, NULL, NULL, on_left_umount_done, h);
+    if (yes && !h->closing && left_redirect(h, 0)) run(h, h->at.umount_bin, h->lg_page, NULL, NULL, on_left_unmounted, h);
+    else left_over(h);
 }
 
-static void unmount_left_redirect(Home *h, void (*cb)(void *ctx), void *ctx)
+/* One look at a time: at the start, Home Chooser's word and the start's own can come together (LG's app list can take
+ * seconds then), and two looks would unmount twice */
+static void unmount_left(Home *h, YesNoCb cb, void *ctx)
 {
-    LeftWaiter *w = malloc(sizeof *w);
-    if (!w) { if (cb) cb(ctx); return; }
-    w->cb = cb;
-    w->ctx = ctx;
-    w->next = h->left_waiters;
-    h->left_waiters = w;
-    if (h->left_unmount_running) return;
-    h->left_unmount_running = 1;
-    lg_home_entry_get(h, 0, on_left_lg_entry, h);
+    wait_in(&h->left_waiters, cb, ctx);
+    if (h->left_running) return;
+    h->left_running = 1;
+    redirect_available(h, on_left_looked, h);
 }
 
-typedef struct {
-    Home *h;
-    char target_main[1080];
-    void (*cb)(int ok, void *ctx);
-    void *ctx;
-} MountOp;
-
-static void on_mount_cmd(int ok, const char *out, void *arg)
+static void on_left_gone(int yes, void *arg)
 {
-    MountOp *op = arg;
-    Home *h = op->h;
+    step_over(arg, 1, NULL);
+}
+
+static void on_redirect_gone(const cJSON *answer, void *arg)
+{
+    step_over(arg, 1, NULL);
+}
+
+static void on_unmounted(int ok, const char *said, void *arg)
+{
+    Step *s = arg;
     if (!ok) {
-        log_msg("no-flash mount failed: %s", out);
-        void (*cb)(int, void *) = op->cb;
-        void *ctx = op->ctx;
-        free(op);
-        if (cb) cb(0, ctx);
-        return;
-    }
-    snprintf(h->redirect_target, sizeof h->redirect_target, "%s", op->target_main);
-    close_lg_home();
-    log_msg("no-flash mode on: %s", op->target_main);
-    void (*cb)(int, void *) = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (cb) cb(1, ctx);
-}
-
-static void on_mount_lg_entry(int ok, const char *main_path, const char *err, void *arg)
-{
-    MountOp *op = arg;
-    Home *h = op->h;
-    if (!ok) {
-        log_msg("no-flash mode unavailable: %s", err);
-        void (*cb)(int, void *) = op->cb;
-        void *ctx = op->ctx;
-        free(op);
-        if (cb) cb(0, ctx);
-        return;
-    }
-    const char *cdir = h_cfg_dir(h);
-    if (!cdir) {
-        void (*cb)(int, void *) = op->cb;
-        void *ctx = op->ctx;
-        free(op);
-        if (cb) cb(0, ctx);
-        return;
-    }
-    char src[1120];
-    snprintf(src, sizeof src, "%s/home-redirect.html", cdir);
-    cJSON *cfg = h_read_cfg(h);
-    char *html = home_redirect_page(home_target_for(cfg));
-    cJSON_Delete(cfg);
-    if (!html || write_file_atomic(src, html, strlen(html), 0644) < 0) {
-        free(html);
-        log_msg("no-flash mount failed: cannot write redirect page");
-        void (*cb)(int, void *) = op->cb;
-        void *ctx = op->ctx;
-        free(op);
-        if (cb) cb(0, ctx);
-        return;
-    }
-    free(html);
-
-    snprintf(op->target_main, sizeof op->target_main, "%s", main_path);
-    char *mounts = read_file_all(h->mounts_file, 1024 * 1024, NULL);
-    char needle[1100];
-    snprintf(needle, sizeof needle, " %s ", main_path);
-    int already = mounts && strstr(mounts, needle) != NULL;
-    free(mounts);
-
-    if (already) {
-        on_mount_cmd(1, "", op);
-    } else {
-        run_cmd_async(h, h->mount_bin, "--bind", src, main_path, on_mount_cmd, op);
-    }
-}
-
-static void mount_redirect(Home *h, void (*cb)(int ok, void *ctx), void *ctx)
-{
-    if (h->redirect_target[0]) {
-        if (cb) cb(1, ctx);
-        return;
-    }
-    MountOp *op = calloc(1, sizeof *op);
-    if (!op) { if (cb) cb(0, ctx); return; }
-    op->h = h;
-    op->cb = cb;
-    op->ctx = ctx;
-    lg_home_entry_get(h, 0, on_mount_lg_entry, op);
-}
-
-typedef struct {
-    Home *h;
-    HomeDoneCb cb;
-    void *ctx;
-} UnmountOp;
-
-static void on_unmount_left_wrap(void *arg)
-{
-    UnmountOp *op = arg;
-    HomeDoneCb cb = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (cb) cb(1, NULL, ctx);
-}
-
-static void on_unmount_cmd(int ok, const char *out, void *arg)
-{
-    UnmountOp *op = arg;
-    Home *h = op->h;
-    HomeDoneCb cb = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (!ok) {
-        LangProblem *p = problem("could not unmount LG Home redirect: %s", out ? out : "error");
-        if (cb) cb(0, p, ctx);
-        problem_free(p);
+        step_over(s, 0, problem("could not unmount LG Home redirect: %s", said));
         return;
     }
     log_msg("no-flash mode off");
-    h->redirect_target[0] = '\0';
-    close_lg_home();
-    if (cb) cb(1, NULL, ctx);
+    set_text(&s->h->redirect_target, NULL);
+    ask(s->h, APPMGR "/closeByAppId", "id", HOME_LG_ID, on_redirect_gone, s);
 }
 
-static void unmount_redirect(Home *h, HomeDoneCb cb, void *ctx)
+static void unmount_redirect(Home *h, StepCb cb, void *ctx)
 {
-    UnmountOp *op = calloc(1, sizeof *op);
-    if (!op) { if (cb) cb(0, NULL, ctx); return; }
-    op->h = h;
-    op->cb = cb;
-    op->ctx = ctx;
-    if (!h->redirect_target[0]) {
-        unmount_left_redirect(h, on_unmount_left_wrap, op);
-        return;
-    }
-    run_cmd_async(h, h->umount_bin, h->redirect_target, NULL, NULL, on_unmount_cmd, op);
+    Step *s = step(h, cb, ctx);
+    if (!s) return;
+    if (h->redirect_target) run(h, h->at.umount_bin, h->redirect_target, NULL, NULL, on_unmounted, s);
+    else unmount_left(h, on_left_gone, s);
 }
 
-/* ------------------------------------------------------------------ Apply KeyFilter & HomeMode Queue */
+/* ------------------------------------------------------------------ the TV made to do what config.json says */
+
+/* No Flash without the redirect is the key filter's: it takes the Home key where LG Home's page can't be redirected (the
+ * C3's home is a native app). It takes the Settings and Input keys while their buttons are Home+'s, and none in a list
+ * that's Home Chooser's: Home+'s filter leaves that one. */
+static void set_filter(Home *h, KeyFilterCb cb, void *ctx)
+{
+    cJSON *cfg = read_cfg(h);
+    int ours = !home_chooser_owns_key_filters(h->chooser);
+    int home = ours && mode_is(h, cfg, "redirect") && !h->lg_page;
+    int settings = ours && key_on(h, HOME_KEY_SETTINGS, cfg), input = ours && key_on(h, HOME_KEY_INPUT, cfg);
+    cJSON_Delete(cfg);
+    keyfilter_set(h->keyfilter, home, settings, input, cb, ctx);
+}
 
 typedef struct {
     Home *h;
-    void (*cb)(int ok, const char *err, void *ctx);
+    KeyFilterCb cb;
     void *ctx;
-} ApplyKfOp;
+} FilterAsk;
 
-static void on_kf_set_done(int ok, const char *err, void *arg)
+static void on_filter_looked(int yes, void *arg)
 {
-    ApplyKfOp *op = arg;
-    void (*cb)(int, const char *, void *) = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (cb) cb(ok, err, ctx);
+    FilterAsk f = *(FilterAsk *)arg;
+    free(arg);
+    if (f.h->closing) f.cb(0, ENDING, f.ctx);
+    else set_filter(f.h, f.cb, f.ctx); /* (config.json is read again: it was a while) */
 }
 
-static void on_kf_lg_entry(int redirect_avail, const char *main_path, const char *err, void *arg)
+/* Each time what the key filter takes may have changed. cb hears why, if the TV didn't take it. */
+static void apply_key_filter(Home *h, KeyFilterCb cb, void *ctx)
 {
-    (void)main_path; (void)err;
-    ApplyKfOp *op = arg;
-    Home *h = op->h;
-    cJSON *cfg = h_read_cfg(h);
-    int home = strcmp(home_mode(h, cfg), "redirect") == 0 && !redirect_avail;
-    int settings = key_on(h, HOME_KEY_SETTINGS, cfg), input = key_on(h, HOME_KEY_INPUT, cfg);
+    cJSON *cfg = read_cfg(h);
+    int look = mode_is(h, cfg, "redirect") && !home_chooser_owns_key_filters(h->chooser);
     cJSON_Delete(cfg);
-    keyfilter_set(h->keyfilter, home, settings, input, on_kf_set_done, op);
-}
-
-static void apply_key_filter(Home *h, void (*cb)(int ok, const char *err, void *ctx), void *ctx)
-{
-    if (!h->keyfilter) { if (cb) cb(1, NULL, ctx); return; }
-    ApplyKfOp *op = calloc(1, sizeof *op);
-    if (!op) { if (cb) cb(0, "out of memory", ctx); return; }
-    op->h = h;
-    op->cb = cb;
-    op->ctx = ctx;
-    if (h->chooser && home_chooser_owns_key_filters(h->chooser)) {
-        keyfilter_set(h->keyfilter, 0, 0, 0, on_kf_set_done, op);
+    FilterAsk *f = malloc(sizeof *f);
+    if (!f) {
+        cb(0, strerror(ENOMEM), ctx);
         return;
     }
-    lg_home_entry_get(h, 0, on_kf_lg_entry, op);
+    *f = (FilterAsk){ h, cb, ctx };
+    if (look) redirect_available(h, on_filter_looked, f);
+    else on_filter_looked(0, f);
 }
 
-static void run_next_apply(Home *h);
+static void apply_next(Home *h);
 
-static void finish_current_apply(Home *h, int ok, const LangProblem *err)
+static void apply_over(Home *h, int ok, LangProblem *err)
 {
-    ApplyReq *req = h->apply_head;
-    if (req) {
-        h->apply_head = req->next;
-        if (!h->apply_head) h->apply_tail = NULL;
-    }
-    h->apply_running = 0;
-    if (req) {
-        HomeDoneCb cb = req->cb;
-        void *ctx = req->ctx;
-        free(req);
-        if (cb) cb(ok, err, ctx);
-    }
-    run_next_apply(h);
+    Apply *a = h->applies;
+    h->applies = a->next;
+    a->cb(ok, err, a->ctx);
+    free(a);
+    h->applying = 0;
+    apply_next(h);
 }
 
-static void on_apply_kf_done(int ok, const char *err, void *arg)
+static void on_apply_filter(int ok, const char *why, void *arg)
+{
+    apply_over(arg, ok, ok ? NULL : problem("the TV didn't take Home+'s key filter: %s", why));
+}
+
+static void on_apply_mounted(int ok, LangProblem *err, void *arg)
 {
     Home *h = arg;
-    if (!ok) {
-        LangProblem *p = problem("the TV didn't take Home+'s key filter: %s", err ? err : "error");
-        finish_current_apply(h, 0, p);
-        problem_free(p);
+    if (err) {
+        apply_over(h, 0, err);
         return;
     }
-    finish_current_apply(h, 1, NULL);
-}
-
-static void on_apply_mount_done(int ok, void *arg)
-{
-    Home *h = arg;
     if (!ok) log_msg("no-flash unavailable; using watch mode");
-    apply_key_filter(h, on_apply_kf_done, h);
+    apply_key_filter(h, on_apply_filter, h);
 }
 
-static void on_apply_unmount_done(int ok, const LangProblem *err, void *arg)
+static void on_apply_unmounted(int ok, LangProblem *err, void *arg)
 {
     Home *h = arg;
-    if (!ok) {
-        finish_current_apply(h, 0, err);
-        return;
-    }
-    apply_key_filter(h, on_apply_kf_done, h);
+    if (ok) apply_key_filter(h, on_apply_filter, h);
+    else apply_over(h, 0, err);
 }
 
-static void on_apply_lg_entry(int redirect_avail, const char *main_path, const char *err, void *arg)
+static void on_apply_looked(int yes, void *arg)
 {
-    (void)main_path; (void)err;
     Home *h = arg;
-    if (h->uninstalling) { finish_current_apply(h, 1, NULL); return; }
-    cJSON *cfg = h_read_cfg(h);
-    int want_redirect = (strcmp(home_mode(h, cfg), "redirect") == 0);
-    cJSON_Delete(cfg);
-    if (want_redirect && redirect_avail) {
-        mount_redirect(h, on_apply_mount_done, h);
-    } else {
-        unmount_redirect(h, on_apply_unmount_done, h);
-    }
+    if (yes) mount_redirect(h, on_apply_mounted, h);
+    else unmount_redirect(h, on_apply_unmounted, h);
 }
 
-static void run_next_apply(Home *h)
+static void apply_next(Home *h)
 {
-    if (h->apply_running || !h->apply_head) return;
-    h->apply_running = 1;
-    if (h->uninstalling) {
-        finish_current_apply(h, 1, NULL);
+    if (h->applying || !h->applies) return;
+    h->applying = 1;
+    if (h->closing || h->uninstalling) {
+        apply_over(h, !h->closing, h->closing ? problem_raw(ENDING) : NULL);
         return;
     }
-    cJSON *cfg = h_read_cfg(h);
-    int want_redirect = (strcmp(home_mode(h, cfg), "redirect") == 0);
+    cJSON *cfg = read_cfg(h);
+    int redirect = mode_is(h, cfg, "redirect");
     cJSON_Delete(cfg);
-    if (want_redirect) {
-        lg_home_entry_get(h, 0, on_apply_lg_entry, h);
-    } else {
-        unmount_redirect(h, on_apply_unmount_done, h);
-    }
+    if (redirect) redirect_available(h, on_apply_looked, h);
+    else on_apply_looked(0, h);
 }
 
-void home_apply_mode(Home *h, HomeDoneCb cb, void *ctx)
+/* The start, a trial and Home Chooser's coming can overlap: one at a time, in the order they're asked for, so nothing is
+ * mounted while a change before it still lets go of the key, or the other way around */
+void home_apply_mode(Home *h, DefaultHomeHookDone cb, void *ctx)
 {
-    if (!h) { if (cb) cb(1, NULL, ctx); return; }
-    ApplyReq *req = calloc(1, sizeof *req);
-    if (!req) { if (cb) cb(0, NULL, ctx); return; }
-    req->cb = cb;
-    req->ctx = ctx;
-    if (h->apply_tail) h->apply_tail->next = req;
-    else h->apply_head = req;
-    h->apply_tail = req;
-    run_next_apply(h);
+    Apply *a = malloc(sizeof *a), **p = &h->applies;
+    if (!a) {
+        cb(0, problem_raw(strerror(ENOMEM)), ctx);
+        return;
+    }
+    *a = (Apply){ cb, ctx, NULL };
+    while (*p) p = &(*p)->next;
+    *p = a;
+    apply_next(h);
 }
 
-/* ------------------------------------------------------------------ Home Trial (60s monotonic) */
+/* ------------------------------------------------------------------ the Home button tried for a minute */
+
+/* Until its owner keeps the change, config.json stays as it was: after a restart of the service, applying the mode takes
+ * away what the trial left behind. The deadline runs on the monotonic clock: setting the TV's date, losing the launcher or
+ * a late Keep must never make a trial permanent. */
 
 static void clear_trial(Home *h)
 {
-    if (h->trial_timer) {
-        loop_timer_cancel(h->loop, h->trial_timer);
-        h->trial_timer = 0;
-    }
-    h->trial_active = 0;
-    h->trial_id[0] = '\0';
-    h->trial_mode[0] = '\0';
-    h->trial_welcome = 0;
-    h->trial_until = 0;
+    stop_timer(h, &h->trial.timer);
+    memset(&h->trial, 0, sizeof h->trial);
 }
 
-static void restore_trial(Home *h, HomeDoneCb cb, void *ctx);
+static void restore_trial(Home *h, StepCb cb, void *ctx);
 
-static void on_trial_retry_timer(Loop *loop, void *arg)
+static void on_trial_put_back(int ok, LangProblem *err, void *ctx)
 {
-    (void)loop;
+    if (!ok) log_msg("Home trial: %s", problem_message(err));
+    problem_free(err);
+}
+
+static void restore_again(void *arg)
+{
     Home *h = arg;
-    h->trial_retry_timer = 0;
-    if (h->uninstalling || h->trial_active) return;
-    cJSON *cfg = h_read_cfg(h);
-    int is_off = (strcmp(home_mode(h, cfg), "off") == 0);
+    cJSON *cfg = read_cfg(h);
+    if (!h->uninstalling && !h->trial.mode && mode_is(h, cfg, "off")) restore_trial(h, on_trial_put_back, NULL);
     cJSON_Delete(cfg);
-    if (is_off) restore_trial(h, NULL, NULL);
 }
 
-typedef struct {
-    Home *h;
-    HomeDoneCb cb;
-    void *ctx;
-} RestoreTrialOp;
-
-static void on_restore_trial_applied(int ok, const LangProblem *err, void *arg)
+static void on_trial_undone(int ok, LangProblem *err, void *arg)
 {
-    RestoreTrialOp *op = arg;
-    Home *h = op->h;
-    HomeDoneCb cb = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (!ok) {
-        if (err) log_msg("Home trial: %s", problem_message(err));
-        if (!h->trial_retry_timer && h->loop) {
-            h->trial_retry_timer = loop_timer_add(h->loop, 2000, 0, on_trial_retry_timer, h);
-        }
-    }
-    if (cb) cb(ok, err, ctx);
+    Step *s = arg;
+    if (!ok) later(s->h, 2000, restore_again, s->h); /* even a redirect that won't go for now mustn't strand the Home button */
+    step_over(s, ok, err);
 }
 
-static void restore_trial(Home *h, HomeDoneCb cb, void *ctx)
+static void restore_trial(Home *h, StepCb cb, void *ctx)
 {
     clear_trial(h);
-    RestoreTrialOp *op = calloc(1, sizeof *op);
-    if (!op) { if (cb) cb(0, NULL, ctx); return; }
-    op->h = h;
-    op->cb = cb;
-    op->ctx = ctx;
-    home_apply_mode(h, on_restore_trial_applied, op);
+    Step *s = step(h, cb, ctx);
+    if (s) home_apply_mode(h, on_trial_undone, s);
 }
 
-static void on_trial_expired(Loop *loop, void *arg)
+static void on_trial_end(Loop *loop, void *arg)
 {
-    (void)loop;
     Home *h = arg;
-    h->trial_timer = 0;
-    if (h->trial_active) restore_trial(h, NULL, NULL);
+    h->trial.timer = 0;
+    restore_trial(h, on_trial_put_back, NULL);
 }
 
 static void renew_trial(Home *h)
 {
-    if (!h->trial_active) return;
-    if (h->trial_timer) loop_timer_cancel(h->loop, h->trial_timer);
-    h->trial_until = monotonic_ms() + h->trial_ms;
-    h->trial_timer = loop_timer_add(h->loop, h->trial_ms, 0, on_trial_expired, h);
+    stop_timer(h, &h->trial.timer);
+    h->trial.until = monotonic_ms() + h->trial_ms;
+    h->trial.timer = loop_timer_add(h->loop, h->trial_ms, 0, on_trial_end, h);
 }
 
-/* ------------------------------------------------------------------ Takeover, Quit-Return & Standby Wake */
+/* ------------------------------------------------------------------ Home+ brought to the front */
 
-static void on_takeover_reply(const cJSON *r, void *arg)
+static void on_taken_over(const cJSON *answer, void *arg)
 {
-    char *label = arg;
-    int ok = !r || !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "returnValue"));
-    const char *et = r ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "errorText")) : NULL;
-    log_msg("home takeover%s %s", label ? label : "", ok ? "ok" : (et ? et : "failed"));
-    free(label);
+    const char *why = refusal(answer);
+    log_msg("home takeover%s %s", text(arg), why ? why : "ok");
+    free(arg);
 }
 
-static void do_takeover(Home *h, const char *target, const char *why)
+static void takeover(Home *h, const char *target, const char *why)
 {
     if (h->uninstalling) return;
     int64_t now = clock_now_ms();
-    if (!h->takeover_landed && now - h->last_takeover < 3000) return;
+    if (!h->takeover_landed && now - h->last_takeover < 3000) return; /* it never came up after one moments ago: don't keep trying */
     h->last_takeover = now;
     h->takeover_landed = 0;
-
-    char label[256];
-    snprintf(label, sizeof label, "%s -> %s", why ? why : "", target);
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "id", target);
-    luna_call_obj(APPMGR "/launch", p, 0, on_takeover_reply, strdup(label));
-    cJSON_Delete(p);
+    ask(h, APPMGR "/launch", "id", target, on_taken_over, lang_fmt_dup("%s -> %s", why, target));
 }
 
-static void stamp_set(AppStamp *arr, int *n, int cap, const char *id, int64_t now)
+static int is_hdmi(const char *app)
 {
-    for (int i = 0; i < *n; i++) {
-        if (strcmp(arr[i].id, id) == 0) { arr[i].at = now; return; }
-    }
-    int idx = (*n < cap) ? (*n)++ : 0;
-    if (idx == 0 && *n == cap) {
-        /* Evict oldest entry */
-        int oldest = 0;
-        for (int i = 1; i < cap; i++) if (arr[i].at < arr[oldest].at) oldest = i;
-        idx = oldest;
-    }
-    snprintf(arr[idx].id, sizeof arr[idx].id, "%s", id);
-    arr[idx].at = now;
+    static const char HDMI[] = "com.webos.app.hdmi";
+    const char *n = app + sizeof HDMI - 1;
+    return !strncmp(app, HDMI, sizeof HDMI - 1) && *n && strspn(n, "0123456789") == strlen(n);
 }
 
-static void stamp_del(AppStamp *arr, int *n, const char *id)
+/* What a TV shows as it comes on, before anybody opened anything */
+static int is_idle_app(const char *app)
 {
-    for (int i = 0; i < *n; i++) {
-        if (strcmp(arr[i].id, id) == 0) {
-            arr[i] = arr[--(*n)];
-            return;
-        }
-    }
+    return !*app || !strcmp(app, HOME_LG_ID) || !strcmp(app, "com.webos.app.livetv") || is_hdmi(app);
 }
 
-static int64_t stamp_get(const AppStamp *arr, int n, const char *id)
+/* Home+ opens as the TV is turned on (a default Home app that starts with it) */
+static int opens_with_tv(const cJSON *cfg)
 {
-    for (int i = 0; i < n; i++) {
-        if (strcmp(arr[i].id, id) == 0) return arr[i].at;
-    }
-    return 0;
+    return cJSON_IsTrue(js_get(cfg, "defaultHomeEnabled")) && cJSON_IsTrue(js_get(cfg, "startupEnabled"));
 }
 
 void home_clear_wake(Home *h)
@@ -1441,1903 +1442,1561 @@ void home_clear_wake(Home *h)
     h->wake_from_home = 0;
     h->wake_pending = 0;
     h->wake_direct = 0;
-    h->wake_input[0] = '\0';
-    h->wake_timer_app[0] = '\0';
-    if (h->wake_timer) {
-        loop_timer_cancel(h->loop, h->wake_timer);
-        h->wake_timer = 0;
-    }
-    if (h->wake_init_timer) {
-        loop_timer_cancel(h->loop, h->wake_init_timer);
-        h->wake_init_timer = 0;
-    }
-    if (h->wake_end_timer) {
-        loop_timer_cancel(h->loop, h->wake_end_timer);
-        h->wake_end_timer = 0;
-    }
+    set_text(&h->wake_input, NULL);
+    set_text(&h->wake_timer_app, NULL);
+    stop_timer(h, &h->wake_timer);
+    stop_timer(h, &h->wake_look_timer);
+    stop_timer(h, &h->wake_end_timer);
 }
 
-static int wake_fallback(const Home *h, const char *app_id, const cJSON *cfg)
+/* app is only what the TV woke into, so Home+ goes over it */
+static int wake_fallback(const Home *h, const char *app, const cJSON *cfg)
 {
-    if (h->wake_from_home && app_id && strcmp(app_id, "com.webos.app.livetv") == 0) return 1;
-    if (cfg_bool_true(cfg, "defaultHomeEnabled") && cfg_bool_true(cfg, "startupEnabled")) {
-        if (app_id && strcmp(app_id, HOME_LG_ID) == 0) return 1;
-        if (h->wake_direct && is_wake_idle(app_id)) {
-            if (!is_hdmi_app(app_id) || !h->wake_input[0] || strcmp(app_id, h->wake_input) == 0) return 1;
-        }
-    }
-    return 0;
+    if (h->wake_from_home && !strcmp(app, "com.webos.app.livetv")) return 1;
+    return opens_with_tv(cfg) && (!strcmp(app, HOME_LG_ID) || (h->wake_direct && is_idle_app(app) &&
+        (!is_hdmi(app) || !h->wake_input || !strcmp(app, h->wake_input))));
 }
 
-static void on_wake_fire(Loop *loop, void *arg)
+static void on_wake_timer(Loop *loop, void *arg)
 {
-    (void)loop;
     Home *h = arg;
     h->wake_timer = 0;
-    if (!h->wake_until || !h->tv_on || strcmp(h->last_foreground, h->wake_timer_app) != 0) return;
-    cJSON *cfg = h_read_cfg(h);
-    const char *mode = home_mode(h, cfg);
-    int ok = wake_fallback(h, h->wake_timer_app, cfg) &&
-             strcmp(mode, "off") != 0 && strcmp(mode, "chooser") != 0;
-    char target[160];
-    snprintf(target, sizeof target, "%s", home_target_for(cfg));
-    cJSON_Delete(cfg);
-    if (!ok) {
-        home_clear_wake(h);
-        return;
-    }
+    if (!h->wake_until || !h->tv_on || strcmp(text(h->last_foreground), text(h->wake_timer_app))) return;
+    cJSON *cfg = read_cfg(h);
+    int take = wake_fallback(h, text(h->wake_timer_app), cfg) && !left_alone(h, cfg);
     home_clear_wake(h);
-    do_takeover(h, target, " (power on)");
+    if (take) takeover(h, target_of(cfg), " (power on)");
+    cJSON_Delete(cfg);
 }
 
-static void maybe_home_after_wake(Home *h, const char *app_id)
+static void home_after_wake(Home *h, const char *app)
 {
     if (h->uninstalling || !h->wake_until || !h->tv_on) return;
-    if (clock_now_ms() > h->wake_until) { home_clear_wake(h); return; }
-    const char *id = app_id ? app_id : "";
-    cJSON *cfg = h_read_cfg(h);
-    const char *target = home_target_for(cfg);
-    const char *mode = home_mode(h, cfg);
-
-    if (is_hdmi_app(id)) {
-        if (h->wake_input[0] && strcmp(h->wake_input, id) != 0) {
-            cJSON_Delete(cfg);
-            home_clear_wake(h);
-            return;
-        }
-        snprintf(h->wake_input, sizeof h->wake_input, "%s", id);
-    }
-    if (h->wake_pending && strcmp(id, target) != 0 && is_wake_idle(id)) {
-        cJSON_Delete(cfg);
-        return;
-    }
-    if (!*id && !h->wake_direct) {
-        cJSON_Delete(cfg);
-        return;
-    }
-    int cancel = (strcmp(id, target) == 0) || !wake_fallback(h, id, cfg) ||
-                 strcmp(mode, "off") == 0 || strcmp(mode, "chooser") == 0;
-    cJSON_Delete(cfg);
-    if (cancel) {
+    if (clock_now_ms() > h->wake_until || (is_hdmi(app) && h->wake_input && strcmp(h->wake_input, app))) {
         home_clear_wake(h);
         return;
     }
-    if (h->wake_timer) {
-        if (strcmp(h->last_foreground, id) == 0) return;
-        loop_timer_cancel(h->loop, h->wake_timer);
-        h->wake_timer = 0;
-    }
-    snprintf(h->wake_timer_app, sizeof h->wake_timer_app, "%s", id);
-    h->wake_timer = loop_timer_add(h->loop, 650, 0, on_wake_fire, h);
-}
-
-static void home_after_quit(Home *h)
-{
-    char left[160];
-    snprintf(left, sizeof left, "%s", h->emptied_app);
-    int64_t now = clock_now_ms();
-    if (!left[0] || h->last_foreground[0] || now - h->emptied_at > 900) return;
-    int64_t qat = stamp_get(h->quit, h->nquit, left);
-    if (!qat || !(now - qat < 3000)) return;
-
-    cJSON *cfg = h_read_cfg(h);
-    const char *target = home_target_for(cfg);
-    if (strcmp(left, target) == 0 && !h->tv_on) {
-        cJSON_Delete(cfg);
-        return; /* standby still needs the recent Home+ foreground */
-    }
-    h->emptied_app[0] = '\0';
-
-    const char *mode = home_mode(h, cfg);
-    int skip = h->uninstalling || strcmp(left, target) == 0 || is_home_app(cfg, left) ||
-               strcmp(mode, "off") == 0 || strcmp(mode, "chooser") == 0 ||
-               h->redirect_target[0] != '\0' || !h->tv_on;
-    char target_copy[160];
-    snprintf(target_copy, sizeof target_copy, "%s", target);
+    if (is_hdmi(app)) set_text(&h->wake_input, app);
+    cJSON *cfg = read_cfg(h);
+    int home = !strcmp(app, target_of(cfg)), wait = (h->wake_pending && !home && is_idle_app(app)) || (!*app && !h->wake_direct);
+    int take = !home && wake_fallback(h, app, cfg) && !left_alone(h, cfg);
     cJSON_Delete(cfg);
-    if (skip) return;
-
-    for (int i = 0; i < h->ncoming; i++) {
-        if (strcmp(h->coming[i].id, target_copy) != 0 && now - h->coming[i].at < 10000) return;
+    if (wait) return;
+    if (!take) {
+        home_clear_wake(h);
+        return;
     }
-    char why[200];
-    snprintf(why, sizeof why, " (%s quit)", left);
-    do_takeover(h, target_copy, why);
+    if (h->wake_timer && !strcmp(text(h->last_foreground), app)) return;
+    stop_timer(h, &h->wake_timer);
+    set_text(&h->wake_timer_app, app);
+    h->wake_timer = loop_timer_add(h->loop, 650, 0, on_wake_timer, h);
 }
 
-static void on_quit_grace(Loop *loop, void *arg)
+/* What's in front may be what the TV woke into: nothing says so again */
+static void look_after_wake(Home *h)
 {
-    (void)loop;
+    cJSON *cfg = read_cfg(h);
+    int fallback = wake_fallback(h, text(h->last_foreground), cfg);
+    cJSON_Delete(cfg);
+    if (fallback) home_after_wake(h, text(h->last_foreground));
+}
+
+/* ---- Back to Home+ when an app quits. With no app in front, SAM's last-app handler brings up its idle app a second later
+ * (settingsservice's lastAppHandlerPolicy "idleApp": configd's profile.idleApp, LG's home), and only then would the
+ * takeover replace it: LG's home would show for a moment at every exit. Home+, waiting in the background, is launched as
+ * soon as the app in front has quit and nothing's there, and SAM finds it in front when its second is up. Not for an app
+ * sent to the background (LG's compositor brings back the app before it), nor when another app is on its way to the front
+ * (50 ms are left for one to say so), nor for Home+ itself (closed, or being removed), nor while the TV isn't on. */
+
+static Stamp *stamp_of(Stamp *list, const char *app)
+{
+    while (list && strcmp(list->app, app)) list = list->next;
+    return list;
+}
+
+static void stamp(Stamp **list, const char *app)
+{
+    Stamp *s = stamp_of(*list, app);
+    if (!s) {
+        s = calloc(1, sizeof *s);
+        if (!s || !(s->app = strdup(app))) {
+            free(s);
+            return;
+        }
+        s->next = *list;
+        *list = s;
+    }
+    s->at = clock_now_ms();
+}
+
+static void unstamp(Stamp **list, const char *app)
+{
+    while (*list && strcmp((*list)->app, app)) list = &(*list)->next;
+    Stamp *s = *list;
+    if (!s) return;
+    *list = s->next;
+    free(s->app);
+    free(s);
+}
+
+/* (SAM says that an app closed and that the screen has no app, in either order) */
+static void home_after_quit(void *arg)
+{
     Home *h = arg;
-    h->quit_timer = 0;
-    home_after_quit(h);
+    int64_t now = clock_now_ms();
+    if (!h->emptied_app || h->last_foreground || now - h->emptied_at > 900) return;
+    const Stamp *closed = stamp_of(h->quit, h->emptied_app);
+    if (!closed || now - closed->at >= 3000) return;
+    cJSON *cfg = read_cfg(h);
+    const char *target = target_of(cfg);
+    int home = !strcmp(h->emptied_app, target);
+    if (!home || h->tv_on) { /* (going to standby: whether Home+ was in front is still asked) */
+        char *left = h->emptied_app, *why = lang_fmt_dup(" (%s quit)", left);
+        h->emptied_app = NULL;
+        int take = !h->uninstalling && !home && !is_home_app(cfg, left) && !left_alone(h, cfg) && !h->redirect_target && h->tv_on;
+        for (const Stamp *s = h->coming; s; s = s->next) {
+            if (strcmp(s->app, target) && now - s->at < 10000) take = 0; /* (it'll be in front) */
+        }
+        if (take) takeover(h, target, text(why));
+        free(why);
+        free(left);
+    }
+    cJSON_Delete(cfg);
 }
 
 static void check_home_after_quit(Home *h)
 {
-    cJSON *cfg = h_read_cfg(h);
-    int is_target = (strcmp(h->emptied_app, home_target_for(cfg)) == 0);
+    cJSON *cfg = read_cfg(h);
+    /* Home+ itself isn't launched again: its close is dealt with before a standby that's next could take it for the app in front */
+    if (!strcmp(text(h->emptied_app), target_of(cfg))) home_after_quit(h);
+    else later(h, 50, home_after_quit, h);
     cJSON_Delete(cfg);
-    if (is_target) {
-        home_after_quit(h);
-    } else {
-        if (h->quit_timer) loop_timer_cancel(h->loop, h->quit_timer);
-        h->quit_timer = loop_timer_add(h->loop, QUIT_GRACE_MS, 0, on_quit_grace, h);
-    }
 }
 
 void home_on_foreground(Home *h, const char *app_id)
 {
-    if (!h || h->uninstalling) return;
-    maybe_home_after_wake(h, app_id);
-    if (!app_id || !*app_id || strcmp(app_id, h->last_foreground) == 0) return;
-    log_msg("foreground %s -> %s", h->last_foreground[0] ? h->last_foreground : "-", app_id);
-    snprintf(h->last_foreground, sizeof h->last_foreground, "%s", app_id);
+    if (!h || h->uninstalling || !app_id || !*app_id) return;
+    home_after_wake(h, app_id);
+    if (!strcmp(app_id, text(h->last_foreground))) return;
+    log_msg("foreground %s -> %s", h->last_foreground ? h->last_foreground : "-", app_id);
+    set_text(&h->last_foreground, app_id);
     if (h->on_foreground_changed) h->on_foreground_changed(app_id, h->ctx);
 
-    cJSON *cfg = h_read_cfg(h);
-    const char *target = home_target_for(cfg);
-    if (strcmp(app_id, target) == 0) h->takeover_landed = 1;
-    int skip = cfg_bool_true(cfg, "defaultHomeEnabled") ||
-               strcmp(home_mode(h, cfg), "off") == 0 ||
-               strcmp(home_mode(h, cfg), "chooser") == 0 ||
-               !is_home_app(cfg, app_id) ||
-               h->redirect_target[0] != '\0';
-    char target_copy[160];
-    snprintf(target_copy, sizeof target_copy, "%s", target);
+    cJSON *cfg = read_cfg(h);
+    const char *target = target_of(cfg);
+    if (!strcmp(app_id, target)) h->takeover_landed = 1;
+    /* the TV itself opens a default Home app, and the no-flash page opens Home+: LG's home opened then was asked for */
+    if (!js_yes(js_get(cfg, "defaultHomeEnabled")) && !left_alone(h, cfg) && is_home_app(cfg, app_id) && !h->redirect_target)
+        takeover(h, target, "");
     cJSON_Delete(cfg);
-    if (skip) return;
-    do_takeover(h, target_copy, "");
 }
 
 void home_on_no_foreground(Home *h)
 {
-    if (!h || !h->last_foreground[0]) return;
+    if (!h || !h->last_foreground) return;
     log_msg("foreground %s -> (none)", h->last_foreground);
-    snprintf(h->emptied_app, sizeof h->emptied_app, "%s", h->last_foreground);
+    free(h->emptied_app);
+    h->emptied_app = h->last_foreground;
     h->emptied_at = clock_now_ms();
-    h->last_foreground[0] = '\0';
-    maybe_home_after_wake(h, "");
+    h->last_foreground = NULL;
+    home_after_wake(h, "");
     check_home_after_quit(h);
 }
 
 void home_on_app_life_event(Home *h, const char *app_id, const char *event)
 {
     if (!h || !app_id || !*app_id) return;
-    if (h->on_app_life) h->on_app_life(app_id, event ? event : "", h->ctx);
-    if (event && (strcmp(event, "close") == 0 || strcmp(event, "stop") == 0)) {
-        stamp_set(h->quit, &h->nquit, 64, app_id, clock_now_ms());
-        if (strcmp(app_id, h->emptied_app) == 0) check_home_after_quit(h);
+    event = text(event);
+    if (h->on_app_life) h->on_app_life(app_id, event, h->ctx);
+    if (!strcmp(event, "close") || !strcmp(event, "stop")) {
+        stamp(&h->quit, app_id);
+        if (!strcmp(app_id, text(h->emptied_app))) check_home_after_quit(h);
     }
-    if (!event || (strcmp(event, "launch") != 0 && strcmp(event, "splash") != 0)) {
-        stamp_del(h->coming, &h->ncoming, app_id);
+    if (strcmp(event, "launch") && strcmp(event, "splash")) {
+        unstamp(&h->coming, app_id);
         return;
     }
-    stamp_set(h->coming, &h->ncoming, 64, app_id, clock_now_ms());
-    if (strcmp(app_id, HOME_NATIVE_ID) == 0 && strcmp(h->last_foreground, HOME_NATIVE_ID) != 0) {
-        if (h->on_emit) h->on_emit("wake", h->ctx);
-    }
+    stamp(&h->coming, app_id);
+    /* Home+ on its way back (the Home button, a takeover): the launcher, which only checks for that every 100 ms while it's
+     * hidden, hears it now */
+    if (!strcmp(app_id, HOME_NATIVE_ID) && strcmp(text(h->last_foreground), HOME_NATIVE_ID) && h->on_emit) h->on_emit("wake", h->ctx);
+}
+
+static int is_standby(const char *state)
+{
+    return !strcmp(state, "Active Standby") || !strcmp(state, "Suspend") || !strcmp(state, "Power Off");
 }
 
 typedef struct {
     Home *h;
     int generation;
-    int64_t until;
-} WakeCheckCtx;
+} WakeAsk;
 
-static void on_wake_power_reason(int direct, void *arg)
+static void on_power_on_home(int direct, void *arg)
 {
-    WakeCheckCtx *wc = arg;
-    Home *h = wc->h;
-    int gen = wc->generation;
-    free(wc);
-    if (h->wake_generation != gen || !h->wake_until || !h->tv_on) return;
-    h->wake_pending = 0;
-    h->wake_direct = direct;
-    cJSON *cfg = h_read_cfg(h);
-    int fb = wake_fallback(h, h->last_foreground, cfg);
-    cJSON_Delete(cfg);
-    if (fb) maybe_home_after_wake(h, h->last_foreground);
+    WakeAsk w = *(WakeAsk *)arg;
+    free(arg);
+    if (w.h->wake_generation != w.generation || !w.h->wake_until || !w.h->tv_on) return;
+    w.h->wake_pending = 0;
+    w.h->wake_direct = direct;
+    look_after_wake(w.h);
 }
 
-static void on_wake_initial_check(Loop *loop, void *arg)
+static void on_wake_look(Loop *loop, void *arg)
 {
-    (void)loop;
     Home *h = arg;
-    h->wake_init_timer = 0;
-    if (!h->wake_until) return;
-    cJSON *cfg = h_read_cfg(h);
-    int fb = wake_fallback(h, h->last_foreground, cfg);
-    cJSON_Delete(cfg);
-    if (fb) maybe_home_after_wake(h, h->last_foreground);
+    h->wake_look_timer = 0;
+    look_after_wake(h);
 }
 
-static void on_wake_window_end(Loop *loop, void *arg)
+static void on_wake_end(Loop *loop, void *arg)
 {
-    (void)loop;
     Home *h = arg;
     h->wake_end_timer = 0;
     home_clear_wake(h);
 }
 
+/* Some TVs wake straight into LG's home without looking for the default Home app */
+static void tv_woke(Home *h)
+{
+    int from_home = h->home_before_standby;
+    h->home_before_standby = 0;
+    cJSON *cfg = read_cfg(h);
+    int chooser = mode_is(h, cfg, "chooser"), starts = opens_with_tv(cfg);
+    cJSON_Delete(cfg);
+    if (chooser || (!from_home && !starts)) return; /* (with Home Chooser, what the TV wakes into is its to say) */
+    h->wake_from_home = from_home;
+    h->wake_until = clock_now_ms() + 5000;
+    stop_timer(h, &h->wake_look_timer);
+    stop_timer(h, &h->wake_end_timer);
+    h->wake_look_timer = loop_timer_add(h->loop, 100, 0, on_wake_look, h);
+    h->wake_end_timer = loop_timer_add(h->loop, 5000, 0, on_wake_end, h);
+    WakeAsk *w = starts ? malloc(sizeof *w) : NULL;
+    if (!w) return;
+    *w = (WakeAsk){ h, h->wake_generation };
+    h->wake_pending = 1;
+    set_text(&h->wake_input, is_hdmi(text(h->last_foreground)) ? h->last_foreground : NULL);
+    default_home_power_on_home(h->default_home, on_power_on_home, w);
+}
+
 void home_on_power_state(Home *h, const char *state, int processing)
 {
     if (!h || !state || !*state) return;
-    int was_on = h->tv_on;
-    h->tv_on = (strcmp(state, "Active") == 0 && !processing);
-    if (was_on && !h->tv_on && h->power_state[0]) h->power_generation++;
-    char previous[64];
-    snprintf(previous, sizeof previous, "%s", h->power_state);
-    if (strcmp(state, "Active") != 0 || !processing) {
-        snprintf(h->power_state, sizeof h->power_state, "%s", state);
-    }
-
-    if (is_standby_state(state) && !is_standby_state(previous)) {
-        cJSON *cfg = h_read_cfg(h);
-        const char *target = home_target_for(cfg);
-        h->home_before_standby =
-            (strcmp(h->last_foreground, target) == 0) ||
-            (!h->last_foreground[0] && strcmp(h->emptied_app, target) == 0 &&
-             clock_now_ms() - h->emptied_at < 2000);
+    int was_on = h->tv_on, was_standby = is_standby(text(h->power_state));
+    h->tv_on = !strcmp(state, "Active") && !processing; /* (not turning off, nor its screen) */
+    if (was_on && !h->tv_on && h->power_state) h->power_generation++;
+    if (is_standby(state) && !was_standby) {
+        cJSON *cfg = read_cfg(h);
+        const char *target = target_of(cfg);
+        /* webOS may take the app off the screen just before it says standby */
+        h->home_before_standby = !strcmp(text(h->last_foreground), target) ||
+            (!h->last_foreground && !strcmp(text(h->emptied_app), target) && clock_now_ms() - h->emptied_at < 2000);
         cJSON_Delete(cfg);
         home_clear_wake(h);
     }
-
-    if (h->uninstalling || !h->tv_on || !is_standby_state(previous)) return;
-    log_msg("power wake %s -> Active", previous);
-
-    int from_home = h->home_before_standby;
-    h->home_before_standby = 0;
-    cJSON *cfg = h_read_cfg(h);
-    int is_chooser = (strcmp(home_mode(h, cfg), "chooser") == 0);
-    int sys_startup = cfg_bool_true(cfg, "defaultHomeEnabled") && cfg_bool_true(cfg, "startupEnabled");
-    cJSON_Delete(cfg);
-    if (is_chooser) return;
-    if (!from_home && !sys_startup) return;
-
-    h->wake_from_home = from_home;
-    h->wake_until = clock_now_ms() + 5000;
-
-    if (sys_startup) {
-        h->wake_pending = 1;
-        if (is_hdmi_app(h->last_foreground)) {
-            snprintf(h->wake_input, sizeof h->wake_input, "%s", h->last_foreground);
-        } else {
-            h->wake_input[0] = '\0';
-        }
-        WakeCheckCtx *wc = calloc(1, sizeof *wc);
-        if (wc) {
-            wc->h = h;
-            wc->generation = h->wake_generation;
-            default_home_power_on_home(h->default_home, on_wake_power_reason, wc);
-        }
-    }
-
-    if (h->wake_init_timer) loop_timer_cancel(h->loop, h->wake_init_timer);
-    if (h->wake_end_timer) loop_timer_cancel(h->loop, h->wake_end_timer);
-    h->wake_init_timer = loop_timer_add(h->loop, 100, 0, on_wake_initial_check, h);
-    h->wake_end_timer = loop_timer_add(h->loop, 5000, 0, on_wake_window_end, h);
+    int woke = was_standby && h->tv_on && !h->uninstalling;
+    if (woke) log_msg("power wake %s -> Active", h->power_state);
+    if (strcmp(state, "Active") || !processing) set_text(&h->power_state, state);
+    if (woke) tv_woke(h);
 }
 
-/* ------------------------------------------------------------------ Boot script & Elevation */
+/* ------------------------------------------------------------------ the boot script, and Homebrew Channel's elevation */
 
+/* Once elevated, the service links the script in its package into Homebrew Channel's init.d, so Homebrew Channel elevates
+ * and starts it again at every start-up of the TV. A link, not a copy (Homebrew Channel's rules): it goes with the
+ * package, and run-parts skips the dead link. */
 int home_install_boot_script(Home *h)
 {
-    if (!h || !h_is_root(h) || h->uninstalling) return 0;
-    char script[1080];
-    snprintf(script, sizeof script, "%s/init.d/50-homeplus", h->app_dir);
-
-    char have[1080];
-    ssize_t n = readlink(h->initd_link, have, sizeof have - 1);
-    if (n > 0) {
-        have[n] = '\0';
-        if (strcmp(have, script) == 0) return 1;
-    }
-    if (access(script, F_OK) != 0) {
+    if (!h || !as_root(h) || h->uninstalling) return 0;
+    char *script = lang_fmt_dup("%s/init.d/50-homeplus", h->at.app);
+    size_t len = strlen(text(script));
+    char *have = script ? malloc(len + 1) : NULL;
+    int linked = 0;
+    if (!have) {
+        log_msg("boot script failed: %s", strerror(ENOMEM));
+    } else if (readlink(h->at.boot_script, have, len + 1) == (ssize_t)len && !memcmp(have, script, len)) {
+        linked = 1;
+    } else if (!exists(script)) {
         log_msg("boot script: no %s", script);
-        return 0;
-    }
-    if (mkdir_p(h->initd_dir, 0755) < 0) {
+    } else if (mkdir_p(h->at.initd, 0755) < 0 || /* some ways of rooting never made it */
+               (unlink(h->at.boot_script) < 0 && errno != ENOENT) || /* the copy Home+ 0.11 and older made */
+               symlink(script, h->at.boot_script) < 0) {
         log_msg("boot script failed: %s", strerror(errno));
-        return 0;
+    } else {
+        log_msg("boot script linked: %s -> %s", h->at.boot_script, script);
+        linked = 1;
     }
-    (void)unlink(h->initd_link);
-    if (symlink(script, h->initd_link) < 0) {
-        log_msg("boot script failed: %s", strerror(errno));
-        return 0;
-    }
-    log_msg("boot script linked: %s -> %s", h->initd_link, script);
-    return 1;
+    free(have);
+    free(script);
+    return linked;
 }
 
-int home_drop_elevation(const Home *h, const char *const *ids, int nids)
+int home_boot_script_exists(const Home *h)
 {
-    if (!h || !ids || nids <= 0) return 0;
-    DIR *root = opendir(h->elevation_dir);
-    if (!root) return 0;
-    int removed = 0;
-    struct dirent *de;
-    while ((de = readdir(root)) != NULL) {
-        if (de->d_name[0] == '.' && (!de->d_name[1] || (de->d_name[1] == '.' && !de->d_name[2]))) continue;
-        char sub[1200];
-        snprintf(sub, sizeof sub, "%s/%s", h->elevation_dir, de->d_name);
-        struct stat st;
-        if (stat(sub, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        DIR *sd = opendir(sub);
-        if (!sd) continue;
-        struct dirent *fe;
-        while ((fe = readdir(sd)) != NULL) {
-            if (fe->d_name[0] == '.' && (!fe->d_name[1] || (fe->d_name[1] == '.' && !fe->d_name[2]))) continue;
-            int match = 0;
-            for (int i = 0; i < nids; i++) {
-                if (ids[i] && strncmp(fe->d_name, ids[i], strlen(ids[i])) == 0) { match = 1; break; }
-            }
-            if (match) {
-                char fp[1400];
-                snprintf(fp, sizeof fp, "%s/%s", sub, fe->d_name);
-                if (unlink(fp) == 0 || rm_rf(fp) == 0) removed++;
-            }
-        }
-        closedir(sd);
-    }
-    closedir(root);
-    return removed;
+    return h && exists(h->at.boot_script);
 }
 
-/* ------------------------------------------------------------------ System UI helpers */
+static int starts_with(const char *s, const char *start)
+{
+    return !strncmp(s, start, strlen(start));
+}
 
+/* What Homebrew Channel's elevation left for Home+'s older id, and for this one too if ours: files of its services in the
+ * folders under /var/luna-service2-dev. Returns how many went. */
+static int drop_elevation(const Home *h, int ours)
+{
+    int n = 0, ok = 1;
+    DIR *root = opendir(h->at.elevation);
+    for (struct dirent *d; ok && root && (d = readdir(root)); ) {
+        if (!strcmp(d->d_name, ".") || !strcmp(d->d_name, "..")) continue;
+        char *folder = lang_fmt_dup("%s/%s", h->at.elevation, d->d_name);
+        struct stat st;
+        DIR *files = NULL;
+        ok = folder && stat(folder, &st) == 0 && (!S_ISDIR(st.st_mode) || (files = opendir(folder)));
+        for (struct dirent *f; ok && files && (f = readdir(files)); ) {
+            if (!starts_with(f->d_name, HOME_OLD_ID) && !(ours && starts_with(f->d_name, HOME_NATIVE_ID))) continue;
+            char *file = lang_fmt_dup("%s/%s", folder, f->d_name);
+            ok = file && (unlink(file) == 0 || errno == ENOENT);
+            n += ok;
+            free(file);
+        }
+        if (files) closedir(files);
+        free(folder);
+    }
+    if (root) closedir(root);
+    return n;
+}
+
+/* ------------------------------------------------------------------ LG's own panels */
+
+/* One that comes up now was asked for: it's not the compositor's doing (reload_guard.h) */
 void home_reload_guard_asked(Home *h, const char *app_id)
 {
-    if (h && h->reload_guard && app_id) reload_guard_asked(h->reload_guard, app_id);
+    if (h && app_id) reload_guard_asked(h->reload_guard, app_id);
 }
 
 void home_quick_settings(Home *h, LunaCallCb cb, void *ctx)
 {
     home_reload_guard_asked(h, HOME_QUICK_SETTINGS);
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "appId", HOME_QUICK_SETTINGS);
-    luna_call_obj(SYSUI "/launch", p, 0, cb, ctx);
-    cJSON_Delete(p);
+    ask(h, SYSUI "/launch", "appId", HOME_QUICK_SETTINGS, cb, ctx);
 }
 
 void home_input_picker(Home *h, LunaCallCb cb, void *ctx)
 {
     home_reload_guard_asked(h, HOME_INPUT_PICKER);
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "appId", HOME_INPUT_PICKER);
-    luna_call_obj(SYSUI "/launch", p, 0, cb, ctx);
-    cJSON_Delete(p);
+    ask(h, SYSUI "/launch", "appId", HOME_INPUT_PICKER, cb, ctx);
 }
 
-/* ------------------------------------------------------------------ Keybinds Watcher */
+/* ------------------------------------------------------------------ LG Input Hook's binds, watched */
 
-static void binds_watch_close(Home *h)
+static void on_filter_set(int ok, const char *why, void *ctx)
 {
-    if (h->binds_debounce_timer) { loop_timer_cancel(h->loop, h->binds_debounce_timer); h->binds_debounce_timer = 0; }
-    if (h->binds_retry_timer) { loop_timer_cancel(h->loop, h->binds_retry_timer); h->binds_retry_timer = 0; }
-    if (h->binds_watch_fd >= 0) {
-        loop_del_fd(h->loop, h->binds_watch_fd);
-        close(h->binds_watch_fd);
-        h->binds_watch_fd = -1;
-    }
-#ifdef __APPLE__
-    if (h->binds_dir_fd >= 0) { close(h->binds_dir_fd); h->binds_dir_fd = -1; }
-    if (h->binds_file_fd >= 0) { close(h->binds_file_fd); h->binds_file_fd = -1; }
-#endif
+    /* (what the TV didn't take is in the log already) */
 }
 
-static void on_binds_apply_kf_noop(int ok, const char *err, void *arg)
+static void on_binds_settled(Loop *loop, void *arg)
 {
-    (void)arg;
-    if (!ok && err) log_msg("key filter: %s", err);
-}
-
-static void run_binds_upgrade(Home *h)
-{
-    if (h->uninstalling) return;
-    (void)home_upgrade_binds(h);
-    apply_key_filter(h, on_binds_apply_kf_noop, h);
-}
-
-#ifdef __APPLE__
-static void arm_kqueue_binds_file(Home *h)
-{
-    if (h->binds_watch_fd < 0) return;
-    if (h->binds_file_fd >= 0) { close(h->binds_file_fd); h->binds_file_fd = -1; }
-    int ffd = open(h->inputhook_binds, O_EVTONLY | O_CLOEXEC);
-    if (ffd >= 0) {
-        h->binds_file_fd = ffd;
-        struct kevent ev;
-        EV_SET(&ev, (uintptr_t)ffd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
-               NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_ATTRIB | NOTE_EXTEND, 0, NULL);
-        (void)kevent(h->binds_watch_fd, &ev, 1, NULL, 0, NULL);
-    }
-}
-#endif
-
-static void on_binds_debounce(Loop *loop, void *arg)
-{
-    (void)loop;
     Home *h = arg;
-    h->binds_debounce_timer = 0;
-#ifdef __APPLE__
-    arm_kqueue_binds_file(h);
-#endif
-    run_binds_upgrade(h);
+    h->binds_timer = 0;
+    if (h->uninstalling) return;
+    home_upgrade_binds(h);
+    apply_key_filter(h, on_filter_set, NULL); /* (a key's bind may have come or gone) */
 }
 
-static void on_binds_fd_event(Loop *loop, int fd, int events, void *arg)
+#ifdef __APPLE__
+/* A Mac says when a folder's names change, but not when a file in it is written to: the binds are watched too */
+static void watch_binds_file(Home *h)
 {
-    (void)loop; (void)events;
+    if (h->binds_file_fd >= 0) close(h->binds_file_fd);
+    h->binds_file_fd = open(h->at.binds, O_EVTONLY | O_CLOEXEC);
+    if (h->binds_file_fd < 0) return;
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)h->binds_file_fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+           NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_ATTRIB | NOTE_EXTEND, 0, NULL);
+    (void)kevent(h->binds_fd, &ev, 1, NULL, 0, NULL);
+}
+#endif
+
+static void on_binds_event(Loop *loop, int fd, int events, void *arg)
+{
     Home *h = arg;
 #ifdef __linux__
-    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
-    while (read(fd, buf, sizeof buf) > 0) {}
+    char buf[4096];
+    while (read(fd, buf, sizeof buf) > 0) {
+    }
 #elif defined(__APPLE__)
     struct kevent evs[8];
-    struct timespec ts = { 0, 0 };
-    while (kevent(fd, NULL, 0, evs, 8, &ts) > 0) {}
-    arm_kqueue_binds_file(h);
-#else
-    (void)fd;
-#endif
-    if (h->uninstalling) return;
-    if (h->binds_debounce_timer) loop_timer_cancel(h->loop, h->binds_debounce_timer);
-    h->binds_debounce_timer = loop_timer_add(h->loop, 500, 0, on_binds_debounce, h);
-}
-
-static void start_binds_watch(Home *h);
-
-static void on_binds_retry(Loop *loop, void *arg)
-{
-    (void)loop;
-    Home *h = arg;
-    h->binds_retry_timer = 0;
-    start_binds_watch(h);
-}
-
-static void start_binds_watch(Home *h)
-{
-    if (!h || h->uninstalling || !h_is_root(h) || !h->loop) return;
-    if (!dir_exists(h->inputhook_dir)) {
-        if (!h->binds_retry_timer) {
-            h->binds_retry_timer = loop_timer_add(h->loop, h->binds_retry_ms, 0, on_binds_retry, h);
-        }
-        return;
+    struct timespec none = { 0, 0 };
+    while (kevent(fd, NULL, 0, evs, 8, &none) > 0) {
     }
-    int ok = 0;
+    watch_binds_file(h);
+#endif
+    stop_timer(h, &h->binds_timer);
+    h->binds_timer = loop_timer_add(h->loop, 500, 0, on_binds_settled, h);
+}
+
+/* An fd that can be read when something in LG Input Hook's folder changes, or -1: there's no such folder (yet) */
+static int open_binds_watch(Home *h)
+{
+    int fd = -1;
 #ifdef __linux__
-    int ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (ifd >= 0) {
-        int wd = inotify_add_watch(ifd, h->inputhook_dir,
-                                   IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE | IN_MODIFY | IN_DELETE | IN_MOVED_FROM);
-        if (wd >= 0) {
-            h->binds_watch_fd = ifd;
-            loop_add_fd(h->loop, ifd, LOOP_READ, on_binds_fd_event, h);
-            ok = 1;
-        } else {
-            close(ifd);
-        }
+    fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd >= 0 && inotify_add_watch(fd, h->at.hook, IN_ATTRIB | IN_CREATE | IN_MODIFY | IN_DELETE | IN_DELETE_SELF |
+                                     IN_MOVE_SELF | IN_MOVED_FROM | IN_MOVED_TO) < 0) {
+        close(fd);
+        fd = -1;
     }
 #elif defined(__APPLE__)
-    int kq = kqueue();
-    if (kq >= 0) {
-        (void)fcntl(kq, F_SETFD, FD_CLOEXEC);
-        int dfd = open(h->inputhook_dir, O_EVTONLY | O_CLOEXEC);
-        if (dfd >= 0) {
-            struct kevent ev;
-            EV_SET(&ev, (uintptr_t)dfd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
-                   NOTE_WRITE | NOTE_RENAME | NOTE_DELETE | NOTE_EXTEND | NOTE_ATTRIB, 0, NULL);
-            if (kevent(kq, &ev, 1, NULL, 0, NULL) == 0) {
-                h->binds_watch_fd = kq;
-                h->binds_dir_fd = dfd;
-                arm_kqueue_binds_file(h);
-                loop_add_fd(h->loop, kq, LOOP_READ, on_binds_fd_event, h);
-                ok = 1;
-            } else {
-                close(dfd);
-                close(kq);
-            }
-        } else {
-            close(kq);
-        }
+    h->binds_dir_fd = open(h->at.hook, O_EVTONLY | O_CLOEXEC);
+    if (h->binds_dir_fd < 0) return -1;
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)h->binds_dir_fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+           NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_ATTRIB | NOTE_EXTEND, 0, NULL);
+    fd = kqueue();
+    if (fd >= 0) (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (fd >= 0 && kevent(fd, &ev, 1, NULL, 0, NULL) < 0) {
+        close(fd);
+        fd = -1;
+    }
+    if (fd < 0) {
+        close(h->binds_dir_fd);
+        h->binds_dir_fd = -1;
     }
 #endif
-    if (!ok) {
-        h->binds_retry_timer = loop_timer_add(h->loop, h->binds_retry_ms, 0, on_binds_retry, h);
-        return;
-    }
-    run_binds_upgrade(h);
+    return fd;
 }
 
-/* ------------------------------------------------------------------ home_state() (GET /api/home) */
+/* LG Input Hook may be installed after the service started: looked for every minute */
+static void watch_binds(Loop *loop, void *arg)
+{
+    Home *h = arg;
+    h->binds_retry_timer = 0;
+    if (h->uninstalling) return;
+    h->binds_fd = open_binds_watch(h);
+    if (h->binds_fd < 0) {
+        h->binds_retry_timer = loop_timer_add(h->loop, h->binds_retry_ms, 0, watch_binds, h);
+        return;
+    }
+    loop_add_fd(h->loop, h->binds_fd, LOOP_READ, on_binds_event, h);
+#ifdef __APPLE__
+    watch_binds_file(h);
+#endif
+    on_binds_settled(h->loop, h); /* (binds it may have come with) */
+}
+
+static void stop_watching_binds(Home *h)
+{
+    stop_timer(h, &h->binds_timer);
+    stop_timer(h, &h->binds_retry_timer);
+    if (h->binds_fd < 0) return;
+    loop_del_fd(h->loop, h->binds_fd);
+    close(h->binds_fd);
+    h->binds_fd = -1;
+#ifdef __APPLE__
+    close(h->binds_dir_fd);
+    if (h->binds_file_fd >= 0) close(h->binds_file_fd);
+    h->binds_dir_fd = h->binds_file_fd = -1;
+#endif
+}
+
+/* ------------------------------------------------------------------ GET /api/home */
 
 typedef struct {
     Home *h;
-    int redirect_avail;
-    int piccap;
+    int look; /* No Flash is looked at: neither the TV's own default Home app nor Home Chooser rules it out */
+    int available, piccap;
+    cJSON *system;
     HomeJsonCb cb;
     void *ctx;
-} StateOp;
+} StateAsk;
 
-static void on_state_dh_status(cJSON *sys, void *arg)
+/* No Flash is on: LG Home's page is redirected, or the key filter takes the Home key */
+static int no_flash_on(const Home *h)
 {
-    StateOp *op = arg;
-    Home *h = op->h;
-    cJSON *cfg = h_read_cfg(h);
+    return h->redirect_target || keyfilter_takes(h->keyfilter, "home");
+}
 
-    int chooser_on = h->chooser && home_chooser_installed(h->chooser);
-    int no_flash_avail = !cfg_bool_true(cfg, "defaultHomeEnabled") && !chooser_on &&
-                         (op->redirect_avail || (h->keyfilter && keyfilter_available(h->keyfilter))) &&
-                         !hook_home(h);
+/* A trial of the Home button can start: nothing of Home+'s is on it. (Nor anybody's redirect on LG Home's page, which is
+ * left_redirect()'s to say, once that page is known.) */
+static int can_try(Home *h, const cJSON *cfg)
+{
+    return mode_is(h, cfg, "off") && !h->trial.mode && !js_yes(js_get(cfg, "defaultHomeEnabled")) &&
+        !no_flash_on(h) && !hook_has(h, HOME_KEY_HOME);
+}
 
+static cJSON *key_json(HomeKeyState key)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "available", key.available);
+    cJSON_AddBoolToObject(o, "on", key.on);
+    return o;
+}
+
+static void state_ready(int yes, void *arg)
+{
+    StateAsk a = *(StateAsk *)arg;
+    Home *h = a.h;
+    free(arg);
+    cJSON *cfg = read_cfg(h), *o = cJSON_CreateObject();
     const char *mode = home_mode(h, cfg);
-    int active = (h->redirect_target[0] != '\0') || (h->keyfilter && keyfilter_takes(h->keyfilter, "home"));
-    int has_trial = strcmp(mode, "chooser") != 0 && h->trial_active && h->trial_until > 0;
-    int trial_secs = 0;
-    if (has_trial) {
-        int64_t rem = h->trial_until - monotonic_ms();
-        trial_secs = rem > 0 ? (int)((rem + 999) / 1000) : 0;
-    }
-    int left_other = left_redirect_sync(h, 1);
-    int trial_avail = (strcmp(mode, "off") == 0 && !h->trial_active &&
-                       !cfg_bool_true(cfg, "defaultHomeEnabled") && !active &&
-                       !hook_home(h) && !left_other);
-
-    cJSON *out = cJSON_CreateObject();
-    cJSON_AddStringToObject(out, "mode", (strcmp(mode, "off") == 0 && active) ? "redirect" : mode);
-    cJSON_AddStringToObject(out, "trialId", has_trial ? h->trial_id : "");
-    cJSON_AddNumberToObject(out, "trialSeconds", trial_secs);
-    cJSON_AddBoolToObject(out, "trialAvailable", trial_avail);
-    cJSON_AddBoolToObject(out, "noFlashActive", active);
-    cJSON_AddBoolToObject(out, "noFlashAvailable", no_flash_avail && strcmp(mode, "chooser") != 0);
-
-    HomeKeyState sk = home_settings_key_state(h);
-    cJSON *skj = cJSON_AddObjectToObject(out, "settingsKey");
-    cJSON_AddBoolToObject(skj, "available", sk.available);
-    cJSON_AddBoolToObject(skj, "on", sk.on);
-
-    HomeKeyState ik = home_key_state(h, HOME_KEY_INPUT);
-    cJSON *ikj = cJSON_AddObjectToObject(out, "inputKey");
-    cJSON_AddBoolToObject(ikj, "available", ik.available);
-    cJSON_AddBoolToObject(ikj, "on", ik.on);
-
-    cJSON_AddBoolToObject(out, "piccap", op->piccap);
-
-    if (cJSON_IsObject(sys)) {
-        for (cJSON *c = sys->child; c; c = c->next) {
-            cJSON_DeleteItemFromObjectCaseSensitive(out, c->string);
-            cJSON_AddItemToObject(out, c->string, cJSON_Duplicate(c, 1));
-        }
-    }
-    cJSON_Delete(sys);
+    int active = no_flash_on(h), chooser = !strcmp(mode, "chooser"), trial = !chooser && h->trial.mode && h->trial.until;
+    int64_t rest = trial ? h->trial.until - monotonic_ms() : 0;
+    cJSON_AddStringToObject(o, "mode", !strcmp(mode, "off") && active ? "redirect" : mode);
+    cJSON_AddStringToObject(o, "trialId", trial ? h->trial.id : "");
+    cJSON_AddNumberToObject(o, "trialSeconds", rest > 0 ? (double)((rest + 999) / 1000) : 0);
+    cJSON_AddBoolToObject(o, "trialAvailable", h->lg_checked && can_try(h, cfg) && !left_redirect(h, 1));
+    cJSON_AddBoolToObject(o, "noFlashActive", active);
+    cJSON_AddBoolToObject(o, "noFlashAvailable", a.available && !chooser);
+    cJSON_AddItemToObject(o, "settingsKey", key_json(home_key_state(h, HOME_KEY_SETTINGS)));
+    cJSON_AddItemToObject(o, "inputKey", key_json(home_key_state(h, HOME_KEY_INPUT)));
+    cJSON_AddBoolToObject(o, "piccap", a.piccap);
+    const cJSON *v;
+    cJSON_ArrayForEach(v, a.system) js_set(o, v->string, cJSON_Duplicate(v, 1));
+    cJSON_Delete(a.system);
     cJSON_Delete(cfg);
-
-    HomeJsonCb cb = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (cb) cb(1, out, NULL, ctx);
-    else cJSON_Delete(out);
+    a.cb(1, o, NULL, a.ctx);
 }
 
-static void on_state_piccap(int avail, void *arg)
+static void on_state_system(cJSON *system, void *arg)
 {
-    StateOp *op = arg;
-    op->piccap = avail;
-    default_home_status(op->h->default_home, on_state_dh_status, op);
+    StateAsk *a = arg;
+    if (!system || a->h->closing) {
+        StateAsk was = *a;
+        LangProblem *err = problem_raw(was.h->closing ? ENDING : strerror(ENOMEM));
+        free(a);
+        cJSON_Delete(system);
+        was.cb(0, NULL, err, was.ctx);
+        problem_free(err);
+        return;
+    }
+    a->system = system;
+    cJSON *cfg = read_cfg(a->h);
+    int look = can_try(a->h, cfg);
+    cJSON_Delete(cfg);
+    if (look) redirect_available(a->h, state_ready, a);
+    else state_ready(0, a);
 }
 
-static void on_state_lg(int redirect_avail, const char *main_path, const char *err, void *arg)
+static void on_state_piccap(int available, void *arg)
 {
-    (void)main_path; (void)err;
-    StateOp *op = arg;
-    op->redirect_avail = redirect_avail;
-    if (op->h->probe_piccap) op->h->probe_piccap(on_state_piccap, op, op->h->ctx);
-    else on_state_piccap(0, op);
+    StateAsk *a = arg;
+    a->piccap = available;
+    default_home_status(a->h->default_home, on_state_system, a);
 }
 
+static void on_state_page(int yes, void *arg)
+{
+    StateAsk *a = arg;
+    Home *h = a->h;
+    /* (not while LG Input Hook's Home bind, Home+'s, takes the key) */
+    a->available = a->look && (yes || keyfilter_available(h->keyfilter)) && !hook_has(h, HOME_KEY_HOME);
+    if (h->probe_piccap) h->probe_piccap(on_state_piccap, a, h->ctx);
+    else on_state_piccap(0, a);
+}
+
+/* What the TV can do is asked first: a slow one may outlast the trial's countdown */
 void home_state(Home *h, HomeJsonCb cb, void *ctx)
 {
-    if (!h || !cb) return;
-    StateOp *op = calloc(1, sizeof *op);
-    if (!op) { cb(0, NULL, NULL, ctx); return; }
-    op->h = h;
-    op->cb = cb;
-    op->ctx = ctx;
-    lg_home_entry_get(h, 0, on_state_lg, op);
+    StateAsk *a = calloc(1, sizeof *a);
+    if (!a) {
+        cb(0, NULL, NULL, ctx);
+        return;
+    }
+    cJSON *cfg = read_cfg(h);
+    *a = (StateAsk){ .h = h, .cb = cb, .ctx = ctx, .look = !js_yes(js_get(cfg, "defaultHomeEnabled")) && !home_chooser_installed(h->chooser) };
+    cJSON_Delete(cfg);
+    if (a->look) redirect_available(h, on_state_page, a);
+    else on_state_page(0, a);
 }
 
-/* ------------------------------------------------------------------ home_set() (POST /api/home) */
+/* ------------------------------------------------------------------ POST /api/home */
 
+/* What Settings' Remote page changes: the Home button's mode, and the Settings and Input buttons. config.json is read
+ * again after each wait, then changed and written at once: written as it was before, it would undo what was saved
+ * meanwhile. */
 typedef struct {
     Home *h;
     cJSON *body;
-    int step;
-    int had_settings_key;
-    int was_settings_key;
-    int had_input_key;
-    int was_input_key;
-    char saved_err[256];
-    LangProblem *saved_prob;
+    cJSON *settings_was, *input_was; /* config.json's settingsKey and inputKey before, NULL for one it hasn't */
+    LangProblem *why;                /* what went wrong, while it's being undone */
     HomeDoneCb cb;
     void *ctx;
-} SetHomeOp;
+} Change;
 
-static void sh_finish(SetHomeOp *op, int ok, const LangProblem *err)
+static void change_over(Change *c, int ok, const LangProblem *err)
 {
-    op->h->changing_home = 0;
-    HomeDoneCb cb = op->cb;
-    void *ctx = op->ctx;
-    cJSON_Delete(op->body);
-    problem_free(op->saved_prob);
-    free(op);
-    if (cb) cb(ok, err, ctx);
+    c->h->changing_home = 0;
+    if (c->cb) c->cb(ok, err, c->ctx);
+    cJSON_Delete(c->body);
+    cJSON_Delete(c->settings_was);
+    cJSON_Delete(c->input_was);
+    problem_free(c->why);
+    free(c);
 }
 
-static void sh_fail_raw(SetHomeOp *op, const char *msg)
+/* Takes err over */
+static void change_failed(Change *c, LangProblem *err)
 {
-    LangProblem *p = problem_raw(msg ? msg : "Home change failed");
-    sh_finish(op, 0, p);
-    problem_free(p);
+    change_over(c, 0, err);
+    problem_free(err);
 }
 
-/* ---- Trial branch (checkHome) ---- */
-
-static void on_trial_restore_then_fail(int ok, const LangProblem *err, void *arg)
+static int save_pref(Home *h, const char *key, cJSON *value, LangProblem **err)
 {
-    (void)ok; (void)err;
-    SetHomeOp *op = arg;
-    if (op->saved_prob) {
-        LangProblem *p = op->saved_prob;
-        op->saved_prob = NULL;
-        sh_finish(op, 0, p);
-        problem_free(p);
-    } else {
-        sh_fail_raw(op, op->saved_err[0] ? op->saved_err : tn("This Home button check is no longer available."));
+    cJSON *cfg = read_cfg(h);
+    js_set(cfg, key, value);
+    int ok = save_cfg(h, cfg, err);
+    cJSON_Delete(cfg);
+    return ok;
+}
+
+static void on_change_applied(int ok, LangProblem *err, void *arg)
+{
+    if (ok) change_over(arg, 1, NULL);
+    else change_failed(arg, err);
+}
+
+static void on_change_unmounted(int ok, LangProblem *err, void *arg)
+{
+    Change *c = arg;
+    if (ok) home_apply_mode(c->h, on_change_applied, c);
+    else change_failed(c, err);
+}
+
+static void change_button(Change *c)
+{
+    Home *h = c->h;
+    const cJSON *onboarded = js_get(c->body, "onboarded"), *given = js_get(c->body, "mode");
+    const char *mode = js_str(c->body, "mode");
+    int asked = js_yes(js_get(c->body, "asked")), off = !strcmp(mode, "off"), ok = 1;
+    LangProblem *err = NULL;
+    cJSON *cfg = read_cfg(h);
+    if (cJSON_IsBool(onboarded)) js_set(cfg, "onboarded", cJSON_CreateBool(cJSON_IsTrue(onboarded))); /* false while the welcome steps are on, true once they're done or skipped */
+    if (off) {
+        ok = drop_home_bind(h, &err);
+        js_set(cfg, "homeOverride", cJSON_CreateFalse());
+    } else if (!strcmp(mode, "redirect") || !strcmp(mode, "watch")) {
+        js_set(cfg, "homeMode", cJSON_CreateString(mode));
+        js_set(cfg, "homeOverride", cJSON_CreateTrue());
     }
+    if (asked) js_set(cfg, "homeAsked", cJSON_CreateTrue());
+    if (ok && (given || asked || cJSON_IsBool(onboarded))) ok = save_cfg(h, cfg, &err);
+    cJSON_Delete(cfg);
+    if (!ok) change_failed(c, err);
+    else if (given || asked) unmount_redirect(h, on_change_unmounted, c);
+    else change_over(c, 1, NULL);
 }
 
-static void on_trial_start_applied(int ok, const LangProblem *err, void *arg)
+static void on_keys_undone(int ok, const char *why, void *arg)
 {
-    SetHomeOp *op = arg;
+    change_over(arg, 0, ((Change *)arg)->why);
+}
+
+static void put_back(cJSON *cfg, const char *key, cJSON **was)
+{
+    if (*was) js_set(cfg, key, *was);
+    else cJSON_DeleteItemFromObjectCaseSensitive(cfg, key);
+    *was = NULL;
+}
+
+static void on_keys_applied(int ok, const char *why, void *arg)
+{
+    Change *c = arg;
+    if (ok || exists(c->h->at.hook)) {
+        change_button(c);
+        return;
+    }
+    c->why = problem("the TV didn't take Home+'s key filter: %s", why); /* (Settings says so) */
+    LangProblem *err = NULL;
+    int ok_again = 1;
+    if (!c->h->closing) { /* the key filter is all that catches them: as they were */
+        cJSON *cfg = read_cfg(c->h);
+        put_back(cfg, "settingsKey", &c->settings_was);
+        put_back(cfg, "inputKey", &c->input_was);
+        ok_again = save_cfg(c->h, cfg, &err);
+        cJSON_Delete(cfg);
+    }
+    if (ok_again) apply_key_filter(c->h, on_keys_undone, c);
+    else change_failed(c, err);
+}
+
+static void change_keys(Change *c)
+{
+    const cJSON *settings = js_get(c->body, "settingsKey"), *input = js_get(c->body, "inputKey");
+    if (!cJSON_IsBool(settings) && !cJSON_IsBool(input)) {
+        change_button(c);
+        return;
+    }
+    LangProblem *err = NULL;
+    cJSON *cfg = read_cfg(c->h);
+    c->settings_was = cJSON_Duplicate(js_get(cfg, "settingsKey"), 1);
+    c->input_was = cJSON_Duplicate(js_get(cfg, "inputKey"), 1);
+    int ok = (!cJSON_IsBool(settings) || set_key_bind(c->h, HOME_KEY_SETTINGS, cJSON_IsTrue(settings), cfg, &err)) &&
+             (!cJSON_IsBool(input) || set_key_bind(c->h, HOME_KEY_INPUT, cJSON_IsTrue(input), cfg, &err));
+    cJSON_Delete(cfg);
+    if (ok) apply_key_filter(c->h, on_keys_applied, c);
+    else change_failed(c, err);
+}
+
+static void on_mode_free(int ok, const LangProblem *err, void *arg)
+{
+    if (ok) change_keys(arg);
+    else change_over(arg, 0, err);
+}
+
+static void change_startup(Change *c)
+{
+    const cJSON *on = js_get(c->body, "startupEnabled");
+    LangProblem *err = NULL;
+    if (cJSON_IsBool(on) && !save_pref(c->h, "startupEnabled", cJSON_CreateBool(cJSON_IsTrue(on)), &err)) change_failed(c, err);
+    else if (js_get(c->body, "mode")) default_home_set_enabled(c->h->default_home, 0, on_mode_free, c);
+    else change_keys(c);
+}
+
+static void on_default_home_off(int ok, LangProblem *err, void *arg)
+{
+    if (ok) change_startup(arg);
+    else change_failed(arg, err);
+}
+
+static void on_default_home_set(int ok, const LangProblem *err, void *arg)
+{
+    Change *c = arg;
+    LangProblem *why = NULL;
+    if (!ok) change_over(c, 0, err);
+    else if (cJSON_IsTrue(js_get(c->body, "defaultHome"))) change_startup(c);
+    else if (!drop_home_bind(c->h, &why) || !save_pref(c->h, "homeOverride", cJSON_CreateFalse(), &why)) change_failed(c, why);
+    else home_apply_mode(c->h, on_default_home_off, c);
+}
+
+static void change_default_home(Change *c)
+{
+    const cJSON *on = js_get(c->body, "defaultHome");
+    if (cJSON_IsBool(on)) default_home_set_enabled(c->h->default_home, cJSON_IsTrue(on), on_default_home_set, c);
+    else change_startup(c);
+}
+
+static void on_chooser_asked(int ok, const LangProblem *err, void *arg)
+{
+    if (ok) change_default_home(arg);
+    else change_over(arg, 0, err);
+}
+
+/* With Home Chooser, the Home button is asked of it (chooser: true) */
+static void change_home(Change *c)
+{
+    cJSON *cfg = read_cfg(c->h);
+    int chooser = mode_is(c->h, cfg, "chooser");
+    cJSON_Delete(cfg);
+    if (chooser && cJSON_IsTrue(js_get(c->body, "defaultHome")))
+        change_failed(c, problem_raw(tn("Home Chooser sets what the Home button opens")));
+    else if (cJSON_IsTrue(js_get(c->body, "chooser")))
+        home_chooser_request(c->h->chooser, HOME_NATIVE_ID, on_chooser_asked, c); /* (it asks the owner "Use Home+ as Home?") */
+    else
+        change_default_home(c);
+}
+
+static void trial_gone(Change *c)
+{
+    change_failed(c, problem_raw(tn("This Home button check is no longer available.")));
+}
+
+static void on_trial_not_started(int ok, LangProblem *err, void *arg)
+{
+    if (ok) change_over(arg, 0, ((Change *)arg)->why);
+    else change_failed(arg, err);
+}
+
+static void on_trial_applied(int ok, LangProblem *err, void *arg)
+{
+    Change *c = arg;
     if (!ok) {
-        if (err) snprintf(op->saved_err, sizeof op->saved_err, "%s", problem_message(err));
-        restore_trial(op->h, on_trial_restore_then_fail, op);
+        c->why = err;
+        restore_trial(c->h, on_trial_not_started, c);
         return;
     }
-    if (op->h->trial_active) renew_trial(op->h);
-    sh_finish(op, 1, NULL);
+    if (c->h->trial.mode) renew_trial(c->h); /* (Home Chooser may have come meanwhile) */
+    change_over(c, 1, NULL);
 }
 
-static void on_trial_start_lg(int redirect_avail, const char *main_path, const char *err, void *arg)
+static void on_trial_looked(int yes, void *arg)
 {
-    (void)redirect_avail; (void)main_path; (void)err;
-    SetHomeOp *op = arg;
-    Home *h = op->h;
-    cJSON *cfg = h_read_cfg(h);
-    const char *mode_req = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->body, "mode"));
-    int valid_mode = mode_req && (strcmp(mode_req, "watch") == 0 || strcmp(mode_req, "redirect") == 0);
-    int left_other = left_redirect_sync(h, 1);
-    int blocked = h->trial_active || cfg_bool_true(cfg, "defaultHomeEnabled") ||
-                  strcmp(home_mode(h, cfg), "off") != 0 || !valid_mode ||
-                  h->redirect_target[0] != '\0' ||
-                  (h->keyfilter && keyfilter_takes(h->keyfilter, "home")) ||
-                  hook_home(h) || left_other ||
-                  (h->chooser && home_chooser_installed(h->chooser)) || h->uninstalling;
+    Change *c = arg;
+    Home *h = c->h;
+    if (left_redirect(h, 1) || home_chooser_installed(h->chooser) || h->uninstalling || h->closing || random_hex(h->trial.id, 16) < 0) {
+        trial_gone(c);
+        return;
+    }
+    h->trial.mode = !strcmp(js_str(c->body, "mode"), "watch") ? "watch" : "redirect";
+    h->trial.welcome = cJSON_IsFalse(js_get(c->body, "onboarded"));
+    home_apply_mode(h, on_trial_applied, c);
+}
+
+static void on_trial_late(int ok, LangProblem *err, void *arg)
+{
+    if (ok) trial_gone(arg);
+    else change_failed(arg, err);
+}
+
+static void on_trial_for_chooser(int ok, LangProblem *err, void *arg)
+{
+    change_failed(arg, ok ? problem_raw(tn("Home Chooser sets what the Home button opens")) : err);
+}
+
+/* Only what was tried is written: what Settings saved meanwhile stays */
+static int keep_trial(Home *h, LangProblem **err)
+{
+    cJSON *cfg = read_cfg(h);
+    js_set(cfg, "homeMode", cJSON_CreateString(h->trial.mode));
+    js_set(cfg, "homeAsked", cJSON_CreateTrue());
+    js_set(cfg, "homeOverride", cJSON_CreateTrue());
+    if (h->trial.welcome) js_set(cfg, "onboarded", cJSON_CreateFalse());
+    int ok = save_cfg(h, cfg, err);
     cJSON_Delete(cfg);
-    if (blocked) {
-        sh_fail_raw(op, tn("This Home button check is no longer available."));
-        return;
-    }
-    char tid[33];
-    if (random_hex(tid, 16) < 0) { sh_fail_raw(op, "random failed"); return; }
-    h->trial_active = 1;
-    snprintf(h->trial_id, sizeof h->trial_id, "%s", tid);
-    snprintf(h->trial_mode, sizeof h->trial_mode, "%s", mode_req);
-    h->trial_welcome = cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(op->body, "onboarded"));
-    h->trial_until = 0;
-    home_apply_mode(h, on_trial_start_applied, op);
+    if (ok) clear_trial(h);
+    return ok;
 }
 
-static void on_trial_restore_ok(int ok, const LangProblem *err, void *arg)
+static void change_trial(Change *c)
 {
-    SetHomeOp *op = arg;
-    sh_finish(op, ok, err);
-}
-
-static void run_check_home(SetHomeOp *op)
-{
-    Home *h = op->h;
-    if (h->chooser && home_chooser_installed(h->chooser)) {
-        snprintf(op->saved_err, sizeof op->saved_err, "%s", tn("Home Chooser sets what the Home button opens"));
-        if (h->trial_active) restore_trial(h, on_trial_restore_then_fail, op);
-        else sh_fail_raw(op, op->saved_err);
-        return;
-    }
-    const char *trial = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->body, "trial"));
-    if (trial && strcmp(trial, "start") == 0) {
-        lg_home_entry_get(h, 0, on_trial_start_lg, op);
-        return;
-    }
-    const char *tid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->body, "trialId"));
-    int valid_act = trial && (strcmp(trial, "extend") == 0 || strcmp(trial, "restore") == 0 || strcmp(trial, "keep") == 0);
-    if (!h->trial_active || !tid || strcmp(tid, h->trial_id) != 0 || !valid_act) {
-        sh_fail_raw(op, tn("This Home button check is no longer available."));
-        return;
-    }
-    if (strcmp(trial, "restore") == 0) {
-        restore_trial(h, on_trial_restore_ok, op);
-        return;
-    }
-    if (monotonic_ms() >= h->trial_until) {
-        snprintf(op->saved_err, sizeof op->saved_err, "%s", tn("This Home button check is no longer available."));
-        restore_trial(h, on_trial_restore_then_fail, op);
-        return;
-    }
-    if (strcmp(trial, "extend") == 0) {
-        renew_trial(h);
-        sh_finish(op, 1, NULL);
-        return;
-    }
-    /* keep */
-    cJSON *cfg = h_read_cfg(h);
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeMode");
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeOverride");
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeAsked");
-    cJSON_AddStringToObject(cfg, "homeMode", h->trial_mode);
-    cJSON_AddTrueToObject(cfg, "homeOverride");
-    cJSON_AddTrueToObject(cfg, "homeAsked");
-    if (h->trial_welcome) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "onboarded");
-        cJSON_AddFalseToObject(cfg, "onboarded");
-    }
-    (void)h_write_cfg(h, cfg);
-    cJSON_Delete(cfg);
-    clear_trial(h);
-    sh_finish(op, 1, NULL);
-}
-
-/* ---- Normal changeHome state machine ---- */
-
-static void ch_advance(SetHomeOp *op);
-
-static void on_ch_chooser_req(int ok, const LangProblem *err, void *arg)
-{
-    SetHomeOp *op = arg;
-    if (!ok) { sh_finish(op, 0, err); return; }
-    op->step = 2;
-    ch_advance(op);
-}
-
-static void on_ch_apply_after_dh_off(int ok, const LangProblem *err, void *arg)
-{
-    SetHomeOp *op = arg;
-    if (!ok) { sh_finish(op, 0, err); return; }
-    op->step = 3;
-    ch_advance(op);
-}
-
-static void on_ch_dh_set(int ok, const LangProblem *err, void *arg)
-{
-    SetHomeOp *op = arg;
-    if (!ok) { sh_finish(op, 0, err); return; }
-    const cJSON *dh = cJSON_GetObjectItemCaseSensitive(op->body, "defaultHome");
-    if (cJSON_IsFalse(dh)) {
-        char berr[256] = "";
-        if (drop_home_bind(op->h, berr, sizeof berr) < 0) { sh_fail_raw(op, berr); return; }
-        cJSON *cfg = h_read_cfg(op->h);
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeOverride");
-        cJSON_AddFalseToObject(cfg, "homeOverride");
-        (void)h_write_cfg(op->h, cfg);
+    Home *h = c->h;
+    const char *what = js_str(c->body, "trial"), *mode = js_str(c->body, "mode");
+    int extend = !strcmp(what, "extend"), restore = !strcmp(what, "restore"), keep = !strcmp(what, "keep");
+    LangProblem *err = NULL;
+    if (home_chooser_installed(h->chooser)) {
+        if (h->trial.mode) restore_trial(h, on_trial_for_chooser, c);
+        else on_trial_for_chooser(1, NULL, c);
+    } else if (!strcmp(what, "start")) {
+        cJSON *cfg = read_cfg(h);
+        int can = can_try(h, cfg) && (!strcmp(mode, "watch") || !strcmp(mode, "redirect"));
         cJSON_Delete(cfg);
-        home_apply_mode(op->h, on_ch_apply_after_dh_off, op);
-        return;
+        if (can) redirect_available(h, on_trial_looked, c);
+        else trial_gone(c);
+    } else if (!h->trial.mode || strcmp(js_str(c->body, "trialId"), h->trial.id) || (!extend && !restore && !keep)) {
+        trial_gone(c);
+    } else if (restore) {
+        restore_trial(h, on_change_applied, c);
+    } else if (monotonic_ms() >= h->trial.until) {
+        restore_trial(h, on_trial_late, c);
+    } else if (keep && !keep_trial(h, &err)) {
+        change_failed(c, err);
+    } else {
+        if (extend) renew_trial(h);
+        change_over(c, 1, NULL);
     }
-    op->step = 3;
-    ch_advance(op);
 }
 
-static void on_ch_dh_off_for_mode(int ok, const LangProblem *err, void *arg)
-{
-    SetHomeOp *op = arg;
-    if (!ok) { sh_finish(op, 0, err); return; }
-    op->step = 5;
-    ch_advance(op);
-}
-
-static void on_ch_kf_revert_done(int ok, const char *err, void *arg)
-{
-    (void)ok; (void)err;
-    SetHomeOp *op = arg;
-    LangProblem *p = op->saved_prob;
-    op->saved_prob = NULL;
-    sh_finish(op, 0, p);
-    problem_free(p);
-}
-
-static void on_ch_kf_done(int ok, const char *err, void *arg)
-{
-    SetHomeOp *op = arg;
-    if (!ok && !dir_exists(op->h->inputhook_dir)) {
-        cJSON *cfg = h_read_cfg(op->h);
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "settingsKey");
-        if (op->had_settings_key) cJSON_AddBoolToObject(cfg, "settingsKey", op->was_settings_key);
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "inputKey");
-        if (op->had_input_key) cJSON_AddBoolToObject(cfg, "inputKey", op->was_input_key);
-        (void)h_write_cfg(op->h, cfg);
-        cJSON_Delete(cfg);
-        op->saved_prob = problem("the TV didn't take Home+'s key filter: %s", err ? err : "error");
-        apply_key_filter(op->h, on_ch_kf_revert_done, op);
-        return;
-    }
-    op->step = 6;
-    ch_advance(op);
-}
-
-static void on_ch_final_apply(int ok, const LangProblem *err, void *arg)
-{
-    SetHomeOp *op = arg;
-    sh_finish(op, ok, err);
-}
-
-static void on_ch_unmount_done(int ok, const LangProblem *err, void *arg)
-{
-    SetHomeOp *op = arg;
-    if (!ok) { sh_finish(op, 0, err); return; }
-    home_apply_mode(op->h, on_ch_final_apply, op);
-}
-
-static void ch_advance(SetHomeOp *op)
-{
-    Home *h = op->h;
-    const cJSON *b = op->body;
-
-    if (op->step == 0) {
-        cJSON *cfg = h_read_cfg(h);
-        int is_chooser = (strcmp(home_mode(h, cfg), "chooser") == 0);
-        cJSON_Delete(cfg);
-        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(b, "defaultHome")) && is_chooser) {
-            sh_fail_raw(op, tn("Home Chooser sets what the Home button opens"));
-            return;
-        }
-        op->step = 1;
-        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(b, "chooser")) && h->chooser) {
-            home_chooser_request(h->chooser, HOME_NATIVE_ID, on_ch_chooser_req, op);
-            return;
-        }
-    }
-
-    if (op->step == 1) op->step = 2;
-
-    if (op->step == 2) {
-        const cJSON *dh = cJSON_GetObjectItemCaseSensitive(b, "defaultHome");
-        if (cJSON_IsBool(dh)) {
-            default_home_set_enabled(h->default_home, cJSON_IsTrue(dh), on_ch_dh_set, op);
-            return;
-        }
-        op->step = 3;
-    }
-
-    if (op->step == 3) {
-        const cJSON *se = cJSON_GetObjectItemCaseSensitive(b, "startupEnabled");
-        if (cJSON_IsBool(se)) {
-            cJSON *cfg = h_read_cfg(h);
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "startupEnabled");
-            cJSON_AddBoolToObject(cfg, "startupEnabled", cJSON_IsTrue(se));
-            (void)h_write_cfg(h, cfg);
-            cJSON_Delete(cfg);
-        }
-        op->step = 4;
-    }
-
-    if (op->step == 4) {
-        if (cJSON_GetObjectItemCaseSensitive(b, "mode") != NULL) {
-            default_home_set_enabled(h->default_home, 0, on_ch_dh_off_for_mode, op);
-            return;
-        }
-        op->step = 5;
-    }
-
-    if (op->step == 5) {
-        const cJSON *sk = cJSON_GetObjectItemCaseSensitive(b, "settingsKey");
-        const cJSON *ik = cJSON_GetObjectItemCaseSensitive(b, "inputKey");
-        if (cJSON_IsBool(sk) || cJSON_IsBool(ik)) {
-            cJSON *cfg = h_read_cfg(h);
-            const cJSON *wsk = cJSON_GetObjectItemCaseSensitive(cfg, "settingsKey");
-            const cJSON *wik = cJSON_GetObjectItemCaseSensitive(cfg, "inputKey");
-            op->had_settings_key = cJSON_IsBool(wsk);
-            op->was_settings_key = cJSON_IsTrue(wsk);
-            op->had_input_key = cJSON_IsBool(wik);
-            op->was_input_key = cJSON_IsTrue(wik);
-
-            char kerr[256] = "";
-            if (cJSON_IsBool(sk) && set_key_bind(h, HOME_KEY_SETTINGS, cJSON_IsTrue(sk), cfg, kerr, sizeof kerr) < 0) {
-                cJSON_Delete(cfg);
-                sh_fail_raw(op, kerr);
-                return;
-            }
-            if (cJSON_IsBool(ik) && set_key_bind(h, HOME_KEY_INPUT, cJSON_IsTrue(ik), cfg, kerr, sizeof kerr) < 0) {
-                cJSON_Delete(cfg);
-                sh_fail_raw(op, kerr);
-                return;
-            }
-            cJSON_Delete(cfg);
-            apply_key_filter(h, on_ch_kf_done, op);
-            return;
-        }
-        op->step = 6;
-    }
-
-    /* step 6: onboarded + mode / asked */
-    const cJSON *ob = cJSON_GetObjectItemCaseSensitive(b, "onboarded");
-    const cJSON *mode_item = cJSON_GetObjectItemCaseSensitive(b, "mode");
-    const cJSON *asked_item = cJSON_GetObjectItemCaseSensitive(b, "asked");
-    int has_mode = mode_item != NULL;
-    int asked = cJSON_IsTrue(asked_item);
-
-    cJSON *cfg = h_read_cfg(h);
-    if (cJSON_IsBool(ob)) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "onboarded");
-        cJSON_AddBoolToObject(cfg, "onboarded", cJSON_IsTrue(ob));
-        if (!has_mode && !asked) (void)h_write_cfg(h, cfg);
-    }
-    if (has_mode || asked) {
-        const char *m = cJSON_GetStringValue(mode_item);
-        if (m && strcmp(m, "off") == 0) {
-            char berr[256] = "";
-            if (drop_home_bind(h, berr, sizeof berr) < 0) {
-                cJSON_Delete(cfg);
-                sh_fail_raw(op, berr);
-                return;
-            }
-        }
-        if (m && (strcmp(m, "redirect") == 0 || strcmp(m, "watch") == 0)) {
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeMode");
-            cJSON_AddStringToObject(cfg, "homeMode", m);
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeOverride");
-            cJSON_AddTrueToObject(cfg, "homeOverride");
-        }
-        if (m && strcmp(m, "off") == 0) {
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeOverride");
-            cJSON_AddFalseToObject(cfg, "homeOverride");
-        }
-        if (asked) {
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeAsked");
-            cJSON_AddTrueToObject(cfg, "homeAsked");
-        }
-        (void)h_write_cfg(h, cfg);
-        cJSON_Delete(cfg);
-        unmount_redirect(h, on_ch_unmount_done, op);
-        return;
-    }
-    cJSON_Delete(cfg);
-    sh_finish(op, 1, NULL);
-}
-
+/* One at a time: another is refused, not queued behind a check of the default Home app */
 void home_set(Home *h, const cJSON *body, HomeDoneCb cb, void *ctx)
 {
-    if (!h) { if (cb) cb(0, NULL, ctx); return; }
-    if (h->changing_home || h->uninstalling) {
-        LangProblem *p = problem_raw(tn("A Home change is already in progress"));
-        if (cb) cb(0, p, ctx);
-        problem_free(p);
+    const cJSON *trial = js_get(body, "trial");
+    int busy = h->closing || h->changing_home || h->uninstalling || (h->trial.mode && !trial);
+    Change *c = busy ? NULL : calloc(1, sizeof *c);
+    if (!c) {
+        LangProblem *err = problem_raw(busy ? tn("A Home change is already in progress") : strerror(ENOMEM));
+        if (cb) cb(0, err, ctx);
+        problem_free(err);
         return;
     }
+    *c = (Change){ .h = h, .body = cJSON_Duplicate(body, 1), .cb = cb, .ctx = ctx };
     h->changing_home = 1;
-    SetHomeOp *op = calloc(1, sizeof *op);
-    if (!op) { h->changing_home = 0; if (cb) cb(0, NULL, ctx); return; }
-    op->h = h;
-    op->body = body ? cJSON_Duplicate(body, 1) : cJSON_CreateObject();
-    op->cb = cb;
-    op->ctx = ctx;
-
-    if (cJSON_GetObjectItemCaseSensitive(op->body, "trial") != NULL) {
-        run_check_home(op);
-        return;
-    }
-    if (h->trial_active) {
-        sh_fail_raw(op, tn("A Home change is already in progress"));
-        return;
-    }
-    ch_advance(op);
+    if (trial) change_trial(c);
+    else change_home(c);
 }
 
-/* ------------------------------------------------------------------ Luna: setHomeOverride & startup */
+/* ------------------------------------------------------------------ the luna methods: setHomeOverride and startup */
 
 typedef struct {
     Home *h;
-    cJSON *payload;
+    cJSON *asked, *cfg;
     HomeJsonCb cb;
     void *ctx;
-} OverrideOp;
+} Override;
 
-static void ov_finish(OverrideOp *op, int ok, cJSON *reply, const LangProblem *err)
+static void override_over(Override *o, cJSON *answer, const LangProblem *err)
 {
-    op->h->changing_home = 0;
-    HomeJsonCb cb = op->cb;
-    void *ctx = op->ctx;
-    cJSON_Delete(op->payload);
-    free(op);
-    if (cb) cb(ok, reply, err, ctx);
-    else cJSON_Delete(reply);
+    o->h->changing_home = 0;
+    o->cb(answer != NULL, answer, err, o->ctx);
+    cJSON_Delete(o->asked);
+    cJSON_Delete(o->cfg);
+    free(o);
 }
 
-static void on_ov_apply_done(int ok, const LangProblem *err, void *arg)
+static void on_override_applied(int ok, LangProblem *err, void *arg)
 {
-    OverrideOp *op = arg;
-    if (!ok) { ov_finish(op, 0, NULL, err); return; }
-    cJSON *cfg = h_read_cfg(op->h);
-    cJSON *res = cJSON_CreateObject();
-    cJSON_AddTrueToObject(res, "returnValue");
-    cJSON_AddBoolToObject(res, "enabled", !cfg_bool_false(cfg, "homeOverride"));
-    cJSON_AddStringToObject(res, "mode", home_mode(op->h, cfg));
-    const cJSON *ha = cJSON_GetObjectItemCaseSensitive(cfg, "homeApps");
-    if (cJSON_IsArray(ha) && cJSON_GetArraySize(ha) > 0) {
-        cJSON_AddItemToObject(res, "homeApps", cJSON_Duplicate(ha, 1));
-    } else {
-        cJSON *def = cJSON_AddArrayToObject(res, "homeApps");
-        cJSON_AddItemToArray(def, cJSON_CreateString(HOME_LG_ID));
+    Override *o = arg;
+    cJSON *answer = NULL;
+    if (ok) {
+        const cJSON *apps = js_get(o->cfg, "homeApps");
+        const char *lg = HOME_LG_ID, *target = js_str(o->cfg, "homeTarget");
+        answer = cJSON_CreateObject();
+        cJSON_AddTrueToObject(answer, "returnValue");
+        cJSON_AddBoolToObject(answer, "enabled", !cJSON_IsFalse(js_get(o->cfg, "homeOverride")));
+        cJSON_AddStringToObject(answer, "mode", home_mode(o->h, o->cfg));
+        cJSON_AddItemToObject(answer, "homeApps", js_yes(apps) ? cJSON_Duplicate(apps, 1) : cJSON_CreateStringArray(&lg, 1));
+        cJSON_AddStringToObject(answer, "target", *target ? target : "auto");
+        cJSON_AddStringToObject(answer, "lastForeground", text(o->h->last_foreground));
     }
-    const char *tgt = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "homeTarget"));
-    cJSON_AddStringToObject(res, "target", (tgt && *tgt) ? tgt : "auto");
-    cJSON_AddStringToObject(res, "lastForeground", op->h->last_foreground);
-    cJSON_Delete(cfg);
-    ov_finish(op, 1, res, NULL);
+    override_over(o, answer, err);
+    problem_free(err);
 }
 
-static void on_ov_unmount_done(int ok, const LangProblem *err, void *arg)
+static void on_override_unmounted(int ok, LangProblem *err, void *arg)
 {
-    OverrideOp *op = arg;
-    if (!ok) { ov_finish(op, 0, NULL, err); return; }
-    home_apply_mode(op->h, on_ov_apply_done, op);
+    Override *o = arg;
+    if (ok) home_apply_mode(o->h, on_override_applied, o);
+    else on_override_applied(0, err, o);
 }
 
-static void ov_after_dh_off(int ok, const LangProblem *err, void *arg)
+static void on_override_free(int free_now, const LangProblem *why, void *arg)
 {
-    OverrideOp *op = arg;
-    if (!ok) { ov_finish(op, 0, NULL, err); return; }
-    const cJSON *p = op->payload;
-    if (cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(p, "enabled"))) {
-        char berr[256] = "";
-        if (drop_home_bind(op->h, berr, sizeof berr) < 0) {
-            LangProblem *pr = problem_raw(berr);
-            ov_finish(op, 0, NULL, pr);
-            problem_free(pr);
-            return;
+    Override *o = arg;
+    if (!free_now) {
+        override_over(o, NULL, why);
+        return;
+    }
+    const cJSON *enabled = js_get(o->asked, "enabled"), *apps = js_get(o->asked, "homeApps"), *target = js_get(o->asked, "target"), *a;
+    const char *mode = js_str(o->asked, "mode");
+    LangProblem *err = NULL;
+    o->cfg = read_cfg(o->h);
+    int ok = !cJSON_IsFalse(enabled) || drop_home_bind(o->h, &err);
+    if (cJSON_IsBool(enabled)) js_set(o->cfg, "homeOverride", cJSON_CreateBool(cJSON_IsTrue(enabled)));
+    if (cJSON_IsArray(apps)) {
+        cJSON *ids = cJSON_CreateArray();
+        cJSON_ArrayForEach(a, apps) {
+            char *plain = cJSON_IsString(a) ? strdup(a->valuestring) : cJSON_PrintUnformatted(a);
+            cJSON_AddItemToArray(ids, cJSON_CreateString(text(plain)));
+            free(plain);
         }
+        js_set(o->cfg, "homeApps", ids);
     }
-    cJSON *cfg = h_read_cfg(op->h);
-    const cJSON *en = cJSON_GetObjectItemCaseSensitive(p, "enabled");
-    if (cJSON_IsBool(en)) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeOverride");
-        cJSON_AddBoolToObject(cfg, "homeOverride", cJSON_IsTrue(en));
+    if (cJSON_IsString(target)) {
+        if (*target->valuestring) js_set(o->cfg, "homeTarget", cJSON_CreateString(target->valuestring));
+        else cJSON_DeleteItemFromObjectCaseSensitive(o->cfg, "homeTarget");
     }
-    const cJSON *ha = cJSON_GetObjectItemCaseSensitive(p, "homeApps");
-    if (cJSON_IsArray(ha)) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeApps");
-        cJSON *arr = cJSON_AddArrayToObject(cfg, "homeApps");
-        int n = cJSON_GetArraySize(ha);
-        for (int i = 0; i < n; i++) {
-            const cJSON *it = cJSON_GetArrayItem(ha, i);
-            if (cJSON_IsString(it)) cJSON_AddItemToArray(arr, cJSON_CreateString(it->valuestring));
-        }
-    }
-    const cJSON *tgt = cJSON_GetObjectItemCaseSensitive(p, "target");
-    if (cJSON_IsString(tgt)) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeTarget");
-        if (tgt->valuestring[0]) cJSON_AddStringToObject(cfg, "homeTarget", tgt->valuestring);
-    }
-    const char *m = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "mode"));
-    if (m && (strcmp(m, "redirect") == 0 || strcmp(m, "watch") == 0)) {
-        cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeMode");
-        cJSON_AddStringToObject(cfg, "homeMode", m);
-    }
-    (void)h_write_cfg(op->h, cfg);
-    cJSON_Delete(cfg);
-    unmount_redirect(op->h, on_ov_unmount_done, op);
+    if (!strcmp(mode, "redirect") || !strcmp(mode, "watch")) js_set(o->cfg, "homeMode", cJSON_CreateString(mode));
+    if (ok && save_cfg(o->h, o->cfg, &err)) unmount_redirect(o->h, on_override_unmounted, o); /* the no-flash page has the target written in it: made again */
+    else on_override_applied(0, err, o);
 }
 
 void home_set_override(Home *h, const cJSON *payload, HomeJsonCb cb, void *ctx)
 {
-    if (!h) { if (cb) cb(0, NULL, NULL, ctx); return; }
-    if (h->changing_home || h->trial_active || h->uninstalling) {
-        LangProblem *p = problem_raw(tr("A Home change is already in progress"));
-        if (cb) cb(0, NULL, p, ctx);
-        problem_free(p);
+    int busy = h->closing || h->changing_home || h->trial.mode || h->uninstalling;
+    Override *o = busy ? NULL : calloc(1, sizeof *o);
+    if (!o) {
+        LangProblem *err = problem_raw(busy ? tr("A Home change is already in progress") : strerror(ENOMEM));
+        cb(0, NULL, err, ctx);
+        problem_free(err);
         return;
     }
+    *o = (Override){ .h = h, .asked = cJSON_Duplicate(payload, 1), .cb = cb, .ctx = ctx };
     h->changing_home = 1;
-    OverrideOp *op = calloc(1, sizeof *op);
-    if (!op) { h->changing_home = 0; if (cb) cb(0, NULL, NULL, ctx); return; }
-    op->h = h;
-    op->payload = payload ? cJSON_Duplicate(payload, 1) : cJSON_CreateObject();
-    op->cb = cb;
-    op->ctx = ctx;
-
-    const cJSON *en = cJSON_GetObjectItemCaseSensitive(op->payload, "enabled");
-    const char *m = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(op->payload, "mode"));
-    int disable_dh = cJSON_IsFalse(en) || (m && (strcmp(m, "redirect") == 0 || strcmp(m, "watch") == 0));
-    if (disable_dh) {
-        default_home_set_enabled(h->default_home, 0, ov_after_dh_off, op);
-    } else {
-        ov_after_dh_off(1, NULL, op);
-    }
+    const char *mode = js_str(payload, "mode");
+    if (cJSON_IsFalse(js_get(payload, "enabled")) || !strcmp(mode, "redirect") || !strcmp(mode, "watch"))
+        default_home_set_enabled(h->default_home, 0, on_override_free, o);
+    else
+        on_override_free(1, NULL, o);
 }
 
 typedef struct {
     HomeJsonCb cb;
     void *ctx;
-} StartupWrap;
+} StartupAsk;
 
-static void on_dh_startup_wrap(int ok, int launched, const LangProblem *err, void *arg)
+static void on_startup(int ok, int launched, const LangProblem *err, void *arg)
 {
-    StartupWrap *w = arg;
-    HomeJsonCb cb = w->cb;
-    void *ctx = w->ctx;
-    free(w);
-    if (!ok) {
-        if (cb) cb(0, NULL, err, ctx);
-        return;
+    StartupAsk a = *(StartupAsk *)arg;
+    free(arg);
+    cJSON *answer = NULL;
+    if (ok) {
+        answer = cJSON_CreateObject();
+        cJSON_AddTrueToObject(answer, "returnValue");
+        cJSON_AddBoolToObject(answer, "launched", launched);
     }
-    cJSON *res = cJSON_CreateObject();
-    cJSON_AddTrueToObject(res, "returnValue");
-    cJSON_AddBoolToObject(res, "launched", launched);
-    if (cb) cb(1, res, NULL, ctx);
-    else cJSON_Delete(res);
+    a.cb(ok, answer, err, a.ctx);
 }
 
+/* The boot script's, once a start-up. With Home Chooser, the TV opens what it would, and Home Chooser what the owner chose. */
 void home_startup(Home *h, HomeJsonCb cb, void *ctx)
 {
-    if (!h || !cb) return;
-    if (h->chooser && home_chooser_installed(h->chooser)) {
-        cJSON *res = cJSON_CreateObject();
-        cJSON_AddTrueToObject(res, "returnValue");
-        cJSON_AddFalseToObject(res, "launched");
-        cb(1, res, NULL, ctx);
+    StartupAsk *a = malloc(sizeof *a);
+    if (!a) {
+        cb(0, NULL, NULL, ctx);
         return;
     }
-    StartupWrap *w = malloc(sizeof *w);
-    if (!w) { cb(0, NULL, NULL, ctx); return; }
-    w->cb = cb;
-    w->ctx = ctx;
-    default_home_startup(h->default_home, on_dh_startup_wrap, w);
+    *a = (StartupAsk){ cb, ctx };
+    if (home_chooser_installed(h->chooser)) on_startup(1, 0, NULL, a);
+    else default_home_startup(h->default_home, on_startup, a);
 }
 
-/* ------------------------------------------------------------------ Uninstall Teardown */
-
-typedef struct {
-    Home *h;
-    int64_t deadline;
-    char manifest[1120];
-} FinishUninstallOp;
-
-static void on_ls_control_done(int ok, const char *out, void *arg)
+static void on_method_done(int ok, cJSON *answer, const LangProblem *err, void *arg)
 {
-    (void)ok; (void)out;
-    int *count = arg;
-    log_msg("uninstall: cleaned up leftover elevation files: %d", *count);
-    free(count);
+    if (ok) luna_reply_obj(arg, answer);
+    else luna_reply_fail(arg, problem_message(err));
+    cJSON_Delete(answer);
 }
 
-static void fu_poll_manifest(Loop *loop, void *arg)
+static void startup_method(LunaReq *req, const cJSON *payload, void *arg)
 {
-    FinishUninstallOp *op = arg;
-    Home *h = op->h;
-    h->uninstall_poll_timer = 0;
-    if (access(op->manifest, F_OK) == 0 && monotonic_ms() < op->deadline) {
-        h->uninstall_poll_timer = loop_timer_add(loop, h->uninstall_poll_ms, 0, fu_poll_manifest, op);
-        return;
-    }
-    int gone = (access(op->manifest, F_OK) != 0);
-    h->uninstall_poll_op = NULL;
-    free(op);
-    if (gone) {
-        static const char *const BOTH[2] = { HOME_NATIVE_ID, HOME_OLD_ID };
-        int left = home_drop_elevation(h, BOTH, 2);
-        if (left > 0) {
-            int *cnt = malloc(sizeof *cnt);
-            if (cnt) {
-                *cnt = left;
-                run_cmd_async(h, h->ls_control_bin, "scan-services", NULL, NULL, on_ls_control_done, cnt);
-            }
-        }
-    }
+    home_startup(arg, on_method_done, req);
 }
 
-static void on_dev_remove_reply(const cJSON *r, void *arg)
+static void set_home_override_method(LunaReq *req, const cJSON *payload, void *arg)
 {
-    Home *h = arg;
-    int refused = r && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "returnValue"));
-    const char *et = r ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "errorText")) : NULL;
-    log_msg("uninstall: remove package %s", refused ? (et ? et : "failed") : "requested");
-    if (refused) return;
-
-    FinishUninstallOp *op = calloc(1, sizeof *op);
-    if (!op) return;
-    op->h = h;
-    snprintf(op->manifest, sizeof op->manifest, "%s/appinfo.json", h->app_dir);
-    op->deadline = monotonic_ms() + h->uninstall_wait_ms;
-    h->uninstall_poll_op = op;
-    fu_poll_manifest(h->loop, op);
-}
-
-static void on_close_native_done(const cJSON *r, void *arg)
-{
-    (void)r;
-    Home *h = arg;
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "id", HOME_NATIVE_ID);
-    luna_call_obj("luna://com.webos.appInstallService/dev/remove", p, 0, on_dev_remove_reply, h);
-    cJSON_Delete(p);
-}
-
-static void on_launch_lg_before_remove(const cJSON *r, void *arg)
-{
-    (void)r;
-    Home *h = arg;
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "id", HOME_NATIVE_ID);
-    luna_call_obj(APPMGR "/closeByAppId", p, 0, on_close_native_done, h);
-    cJSON_Delete(p);
-}
-
-static void on_uninstall_delay(Loop *loop, void *arg)
-{
-    (void)loop;
-    Home *h = arg;
-    h->uninstall_timer = 0;
-    if (strcmp(h->last_foreground, HOME_NATIVE_ID) == 0) {
-        cJSON *p = cJSON_CreateObject();
-        cJSON_AddStringToObject(p, "id", HOME_LG_ID);
-        luna_call_obj(APPMGR "/launch", p, 0, on_launch_lg_before_remove, h);
-        cJSON_Delete(p);
-    } else {
-        on_launch_lg_before_remove(NULL, h);
-    }
-}
-
-typedef struct {
-    Home *h;
-    cJSON *steps;
-    HomeJsonCb cb;
-    void *ctx;
-} UninstallOp;
-
-static void stop_background_setup(Home *h)
-{
-    if (h->home_mode_timer) { loop_timer_cancel(h->loop, h->home_mode_timer); h->home_mode_timer = 0; }
-    if (h->boot_script_timer) { loop_timer_cancel(h->loop, h->boot_script_timer); h->boot_script_timer = 0; }
-    if (h->trial_retry_timer) { loop_timer_cancel(h->loop, h->trial_retry_timer); h->trial_retry_timer = 0; }
-    binds_watch_close(h);
-    if (h->on_stop_overlay) h->on_stop_overlay(h->ctx);
-}
-
-static void on_un_kf_removed(int ok, const char *err, void *arg)
-{
-    UninstallOp *op = arg;
-    Home *h = op->h;
-    if (ok) cJSON_AddTrueToObject(op->steps, "keyFilter");
-    else cJSON_AddStringToObject(op->steps, "keyFilter", err ? err : "failed");
-
-    /* Boot script & logs */
-    char boot_log1[1100];
-    snprintf(boot_log1, sizeof boot_log1, "%s.1", h->boot_log);
-    (void)unlink(h->initd_link);
-    (void)unlink(h->boot_log);
-    (void)unlink(boot_log1);
-    (void)unlink(h->boots_log);
-    cJSON_AddTrueToObject(op->steps, "bootScript");
-
-    /* Input Hook binds & wrapper scripts */
-    char berr[256] = "";
-    int dropped = drop_inputhook_binds(h, berr, sizeof berr);
-    if (dropped < 0) {
-        cJSON_AddStringToObject(op->steps, "inputhookBinds", berr);
-    } else {
-        cJSON_AddNumberToObject(op->steps, "inputhookBinds", dropped);
-        (void)unlink(h->home_script);
-        (void)unlink(h->settings_script);
-        (void)unlink(h->input_script);
-    }
-
-    /* Config dir */
-    const char *cdir = h_cfg_dir(h);
-    if (cdir && *cdir && rm_rf(cdir) == 0) cJSON_AddTrueToObject(op->steps, "settings");
-    else cJSON_AddStringToObject(op->steps, "settings", strerror(errno));
-
-    /* Old elevation files only; own stay until dev/remove completes */
-    static const char *const OLD_ONLY[1] = { HOME_OLD_ID };
-    int elev = home_drop_elevation(h, OLD_ONLY, 1);
-    cJSON_AddNumberToObject(op->steps, "elevationFiles", elev);
-
-    char *sjson = cJSON_PrintUnformatted(op->steps);
-    log_msg("uninstall: %s", sjson ? sjson : "{}");
-    free(sjson);
-
-    h->uninstall_timer = loop_timer_add(h->loop, h->uninstall_delay_ms, 0, on_uninstall_delay, h);
-
-    cJSON *res = op->steps;
-    HomeJsonCb cb = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    if (cb) cb(1, res, NULL, ctx);
-    else cJSON_Delete(res);
-}
-
-static void on_un_unmount_done(int ok, const LangProblem *err, void *arg)
-{
-    (void)ok; (void)err;
-    UninstallOp *op = arg;
-    if (op->h->keyfilter) keyfilter_remove(op->h->keyfilter, on_un_kf_removed, op);
-    else on_un_kf_removed(1, NULL, op);
-}
-
-static void on_un_apply_drained(int ok, const LangProblem *err, void *arg)
-{
-    (void)ok; (void)err;
-    UninstallOp *op = arg;
-    home_clear_wake(op->h);
-    stop_background_setup(op->h);
-    unmount_redirect(op->h, on_un_unmount_done, op);
-}
-
-static void on_un_dh_removed(int ok, const LangProblem *err, void *arg)
-{
-    UninstallOp *op = arg;
-    if (!ok) {
-        HomeJsonCb cb = op->cb;
-        void *ctx = op->ctx;
-        cJSON_Delete(op->steps);
-        free(op);
-        if (cb) cb(0, NULL, err, ctx);
-        return;
-    }
-    cJSON_AddTrueToObject(op->steps, "defaultHome");
-    op->h->uninstalling = 1;
-    clear_trial(op->h);
-    home_apply_mode(op->h, on_un_apply_drained, op);
-}
-
-void home_uninstall(Home *h, HomeJsonCb cb, void *ctx)
-{
-    if (!h) { if (cb) cb(0, NULL, NULL, ctx); return; }
-    UninstallOp *op = calloc(1, sizeof *op);
-    if (!op) { if (cb) cb(0, NULL, NULL, ctx); return; }
-    op->h = h;
-    op->steps = cJSON_CreateObject();
-    op->cb = cb;
-    op->ctx = ctx;
-    default_home_remove(h->default_home, on_un_dh_removed, op);
-}
-
-/* ------------------------------------------------------------------ Luna Subscriptions & Handlers */
-
-static void watch_life(Home *h);
-static void watch_power(Home *h);
-static void watch_foreground(Home *h);
-
-static void on_retry_life(Loop *loop, void *arg) { (void)loop; Home *h = arg; h->retry_life_timer = 0; watch_life(h); }
-static void on_retry_power(Loop *loop, void *arg) { (void)loop; Home *h = arg; h->retry_power_timer = 0; watch_power(h); }
-static void on_retry_fg(Loop *loop, void *arg) { (void)loop; Home *h = arg; h->retry_fg_timer = 0; watch_foreground(h); }
-
-static void on_life_msg(const cJSON *p, void *arg)
-{
-    Home *h = arg;
-    if (!p) return;
-    const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "appId"));
-    const char *ev = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "event"));
-    if (id && *id) home_on_app_life_event(h, id, ev);
-}
-
-static void on_life_cancel(void *arg)
-{
-    Home *h = arg;
-    h->sub_life = 0;
-    if (h->uninstalling) return;
-    log_msg("app life subscription cancelled; retrying");
-    h->retry_life_timer = loop_timer_add(h->loop, 3000, 0, on_retry_life, h);
-}
-
-static void watch_life(Home *h)
-{
-    if (h->uninstalling) return;
-    h->sub_life = luna_subscribe(APPMGR "/getAppLifeEvents", "{\"subscribe\":true}", on_life_msg, on_life_cancel, h);
-    if (h->sub_life == 0) {
-        h->retry_life_timer = loop_timer_add(h->loop, 10000, 0, on_retry_life, h);
-        return;
-    }
-    if (h->on_life_subscribed) h->on_life_subscribed(h->ctx);
-}
-
-static void on_power_msg(const cJSON *p, void *arg)
-{
-    Home *h = arg;
-    if (!p) return;
-    const char *st = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "state"));
-    if (!st || !*st) return;
-    const cJSON *proc = cJSON_GetObjectItemCaseSensitive(p, "processing");
-    int is_proc = proc && (cJSON_IsTrue(proc) || (cJSON_IsString(proc) && proc->valuestring[0] != '\0'));
-    home_on_power_state(h, st, is_proc);
-}
-
-static void on_power_cancel(void *arg)
-{
-    Home *h = arg;
-    h->sub_power = 0;
-    if (h->uninstalling) return;
-    h->retry_power_timer = loop_timer_add(h->loop, 3000, 0, on_retry_power, h);
-}
-
-static void watch_power(Home *h)
-{
-    if (h->uninstalling) return;
-    h->sub_power = luna_subscribe("luna://com.webos.service.tvpower/power/getPowerState",
-                                  "{\"subscribe\":true}", on_power_msg, on_power_cancel, h);
-    if (h->sub_power == 0) {
-        h->retry_power_timer = loop_timer_add(h->loop, 10000, 0, on_retry_power, h);
-    }
-}
-
-static void on_fg_msg(const cJSON *p, void *arg)
-{
-    Home *h = arg;
-    if (!p) return;
-    const cJSON *aid = cJSON_GetObjectItemCaseSensitive(p, "appId");
-    const cJSON *info = cJSON_GetObjectItemCaseSensitive(p, "foregroundAppInfo");
-    if ((cJSON_IsString(aid) && aid->valuestring[0] == '\0') ||
-        (cJSON_IsArray(info) && cJSON_GetArraySize(info) == 0)) {
-        home_on_no_foreground(h);
-        return;
-    }
-    const char *id = cJSON_GetStringValue(aid);
-    if ((!id || !*id) && cJSON_IsArray(info) && cJSON_GetArraySize(info) > 0) {
-        id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(info, 0), "appId"));
-    }
-    if (id && *id) home_on_foreground(h, id);
-}
-
-static void on_fg_cancel(void *arg)
-{
-    Home *h = arg;
-    h->sub_fg = 0;
-    if (h->uninstalling) return;
-    log_msg("foreground subscription cancelled; retrying");
-    h->retry_fg_timer = loop_timer_add(h->loop, 3000, 0, on_retry_fg, h);
-}
-
-static void watch_foreground(Home *h)
-{
-    if (h->uninstalling) return;
-    h->sub_fg = luna_subscribe(APPMGR "/getForegroundAppInfo", "{\"subscribe\":true}", on_fg_msg, on_fg_cancel, h);
-    if (h->sub_fg == 0) {
-        h->retry_fg_timer = loop_timer_add(h->loop, 10000, 0, on_retry_fg, h);
-    }
-}
-
-/* ------------------------------------------------------------------ Sub-module callbacks */
-
-static void on_chooser_apply_noop(int ok, const LangProblem *err, void *arg)
-{
-    (void)arg;
-    if (!ok && err) log_msg("home mode error: %s", problem_message(err));
-}
-
-static void on_chooser_dh_off(int ok, const LangProblem *err, void *arg)
-{
-    Home *h = arg;
-    if (!ok && err) log_msg("Home Chooser: default Home: %s", problem_message(err));
-    home_apply_mode(h, on_chooser_apply_noop, h);
-}
-
-static void on_home_chooser_change(int installed, void *arg)
-{
-    Home *h = arg;
-    if (h->uninstalling) return;
-    if (installed) {
-        clear_trial(h);
-        char berr[256] = "";
-        if (drop_home_bind(h, berr, sizeof berr) < 0) log_msg("Home Chooser: LG Input Hook binds: %s", berr);
-        cJSON *cfg = h_read_cfg(h);
-        int dhe = cfg_bool_true(cfg, "defaultHomeEnabled");
-        cJSON_Delete(cfg);
-        if (dhe) {
-            default_home_set_enabled(h->default_home, 0, on_chooser_dh_off, h);
-            return;
-        }
-    }
-    home_apply_mode(h, on_chooser_apply_noop, h);
-}
-
-static void dh_power_cb(int *on, int *gen, void *arg)
-{
-    Home *h = arg;
-    *on = h->tv_on;
-    *gen = h->power_generation;
-}
-
-typedef struct {
-    Home *h;
-    DefaultHomeHookDone done;
-    void *dctx;
-} DhHookCtx;
-
-static void on_dh_suspend_kf(int ok, const char *err, void *arg)
-{
-    (void)ok; (void)err;
-    DhHookCtx *c = arg;
-    DefaultHomeHookDone done = c->done;
-    void *dctx = c->dctx;
-    free(c);
-    done(1, NULL, dctx);
-}
-
-static void on_dh_suspend_unmount(int ok, const LangProblem *err, void *arg)
-{
-    DhHookCtx *c = arg;
-    if (!ok) {
-        DefaultHomeHookDone done = c->done;
-        void *dctx = c->dctx;
-        free(c);
-        done(0, err ? problem_message(err) : "unmount failed", dctx);
-        return;
-    }
-    apply_key_filter(c->h, on_dh_suspend_kf, c);
-}
-
-static void dh_suspend_cb(DefaultHomeHookDone done, void *dctx, void *arg)
-{
-    Home *h = arg;
-    cJSON *cfg = h_read_cfg(h);
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "homeOverride");
-    cJSON_AddFalseToObject(cfg, "homeOverride");
-    (void)h_write_cfg(h, cfg);
-    cJSON_Delete(cfg);
-
-    DhHookCtx *c = malloc(sizeof *c);
-    if (!c) { done(0, "out of memory", dctx); return; }
-    c->h = h; c->done = done; c->dctx = dctx;
-    unmount_redirect(h, on_dh_suspend_unmount, c);
-}
-
-static void on_dh_resume_apply(int ok, const LangProblem *err, void *arg)
-{
-    DhHookCtx *c = arg;
-    DefaultHomeHookDone done = c->done;
-    void *dctx = c->dctx;
-    free(c);
-    done(ok, ok ? NULL : (err ? problem_message(err) : "apply failed"), dctx);
-}
-
-static void dh_resume_cb(DefaultHomeHookDone done, void *dctx, void *arg)
-{
-    Home *h = arg;
-    DhHookCtx *c = malloc(sizeof *c);
-    if (!c) { done(0, "out of memory", dctx); return; }
-    c->h = h; c->done = done; c->dctx = dctx;
-    home_apply_mode(h, on_dh_resume_apply, c);
-}
-
-static const char *kf_dir_cb(void *arg) { return h_cfg_dir((Home *)arg); }
-static const char *kf_token_cb(void *arg) { return home_key_token((Home *)arg); }
-
-static void kf_rebuilt_cb(const char *what, void *arg)
-{
-    Home *h = arg;
-    if (h->reload_guard) reload_guard_rebuilt(h->reload_guard, what);
-}
-
-static int dh_is_root_cb(void *arg) { return h_is_root((Home *)arg); }
-static cJSON *dh_read_cfg_cb(void *arg) { return h_read_cfg((Home *)arg); }
-static int dh_write_cfg_cb(const cJSON *cfg, void *arg) { return h_write_cfg((Home *)arg, cfg); }
-static const char *dh_cfg_path_cb(void *arg) { return h_cfg_path((Home *)arg); }
-
-/* ------------------------------------------------------------------ Luna method registration */
-
-static void on_luna_json_reply(int ok, cJSON *json, const LangProblem *err, void *arg)
-{
-    LunaReq *req = arg;
-    if (!ok) {
-        char *shown = lang_shown(err);
-        luna_reply_fail(req, shown ? shown : "failed");
-        free(shown);
-        cJSON_Delete(json);
-        return;
-    }
-    luna_reply_obj(req, json);
-    cJSON_Delete(json);
-}
-
-static void luna_handle_startup(LunaReq *req, const cJSON *payload, void *arg)
-{
-    (void)payload;
-    home_startup((Home *)arg, on_luna_json_reply, req);
-}
-
-static void luna_handle_set_home_override(LunaReq *req, const cJSON *payload, void *arg)
-{
-    home_set_override((Home *)arg, payload, on_luna_json_reply, req);
+    home_set_override(arg, payload, on_method_done, req);
 }
 
 void home_register_luna(Home *h)
 {
     if (!h) return;
-    luna_register("startup", 1, luna_handle_startup, h);
-    luna_register("setHomeOverride", 1, luna_handle_set_home_override, h);
+    luna_register("startup", 1, startup_method, h);
+    luna_register("setHomeOverride", 1, set_home_override_method, h);
 }
 
-/* ------------------------------------------------------------------ Startup timers & Lifecycle */
+/* ------------------------------------------------------------------ Remove Home+ */
 
-static void on_startup_home_mode(Loop *loop, void *arg)
+/* What Home+ set up on the TV is undone, then the package goes. That stops this service, so it's last, after the answer. */
+typedef struct {
+    Home *h;
+    cJSON *steps;
+    HomeJsonCb cb;
+    void *ctx;
+} Uninstall;
+
+static void on_scanned(int ok, const char *said, void *arg)
 {
-    (void)loop;
+    log_msg("uninstall: cleaned up leftover elevation files: %d", ((Home *)arg)->elevation_left);
+}
+
+static void wait_for_removal(void *arg)
+{
     Home *h = arg;
-    h->home_mode_timer = 0;
-    home_apply_mode(h, on_chooser_apply_noop, h);
+    char *manifest = lang_fmt_dup("%s/appinfo.json", h->at.app);
+    int there = !manifest || exists(manifest);
+    free(manifest);
+    if (there) {
+        if (monotonic_ms() < h->uninstall_until) later(h, h->uninstall_poll_ms, wait_for_removal, h);
+        return;
+    }
+    h->elevation_left = drop_elevation(h, 1);
+    if (h->elevation_left) run(h, h->at.ls_control_bin, "scan-services", NULL, NULL, on_scanned, h);
 }
 
-static void on_startup_boot_script(Loop *loop, void *arg)
+static void on_removing(const cJSON *answer, void *arg)
 {
-    (void)loop;
     Home *h = arg;
-    h->boot_script_timer = 0;
-    (void)home_install_boot_script(h);
+    const char *why = refusal(answer);
+    log_msg("uninstall: remove package %s", why ? why : "requested");
+    if (why) return;
+    h->uninstall_until = monotonic_ms() + h->uninstall_wait_ms;
+    wait_for_removal(h);
 }
 
-static void on_startup_recover_done(int ok, const LangProblem *err, void *arg)
+static void on_launcher_closed(const cJSON *answer, void *arg)
 {
-    (void)arg;
-    if (!ok && err) log_msg("default Home recovery: %s", problem_message(err));
+    /* the package goes while the service is still elevated: without its elevation files it may no longer ask for this */
+    ask(arg, "luna://com.webos.appInstallService/dev/remove", "id", HOME_NATIVE_ID, on_removing, arg);
 }
 
-static void on_startup_recover(Loop *loop, void *arg)
+static void on_lg_home_open(const cJSON *answer, void *arg)
 {
-    (void)loop;
+    ask(arg, APPMGR "/closeByAppId", "id", HOME_NATIVE_ID, on_launcher_closed, arg);
+}
+
+static void finish_uninstall(void *arg)
+{
     Home *h = arg;
-    h->recover_timer = 0;
-    default_home_recover(h->default_home, on_startup_recover_done, h);
+    if (!strcmp(text(h->last_foreground), HOME_NATIVE_ID)) ask(h, APPMGR "/launch", "id", HOME_LG_ID, on_lg_home_open, h);
+    else on_lg_home_open(NULL, h);
 }
 
-static void resolve_service_dir(const char *opt, char *out, size_t cap)
+/* How a step went: value, or err's words (it's freed) */
+static void note_step(cJSON *steps, const char *name, cJSON *value, LangProblem *err)
 {
-    if (opt && *opt) { snprintf(out, cap, "%s", opt); return; }
-    const char *env = env_str("HOMEPLUS_SERVICE_DIR", NULL);
-    if (env) { snprintf(out, cap, "%s", env); return; }
-    const char *ed = exe_dir();
-    char probe[1120];
-    snprintf(probe, sizeof probe, "%s/settings-key.sh", ed);
-    if (access(probe, F_OK) == 0) { snprintf(out, cap, "%s", ed); return; }
-    char parent[1024];
-    parent_dir(ed, parent, sizeof parent);
-    snprintf(probe, sizeof probe, "%s/settings-key.sh", parent);
-    if (access(probe, F_OK) == 0) { snprintf(out, cap, "%s", parent); return; }
-    snprintf(out, cap, "%s", ed);
+    if (err) {
+        cJSON_Delete(value);
+        value = cJSON_CreateString(problem_message(err));
+    }
+    cJSON_AddItemToObject(steps, name, value);
+    problem_free(err);
 }
 
-Home *home_new(const HomeOpts *opts)
+static void uninstall_over(Uninstall *u, int ok, const LangProblem *err)
 {
-    if (!opts || !opts->loop) return NULL;
-    Home *h = calloc(1, sizeof *h);
+    if (!ok) {
+        cJSON_Delete(u->steps);
+        u->steps = NULL;
+    }
+    u->cb(ok, u->steps, err, u->ctx);
+    free(u);
+}
+
+static void on_uninstall_filter(int ok, const char *why, void *arg)
+{
+    Uninstall *u = arg;
+    Home *h = u->h;
+    LangProblem *err = NULL;
+    if (h->closing) {
+        err = problem_raw(ENDING);
+        uninstall_over(u, 0, err);
+        problem_free(err);
+        return;
+    }
+    note_step(u->steps, "keyFilter", cJSON_CreateTrue(), ok ? NULL : problem_raw(why)); /* (out of the compositor's list: a restart would do it too) */
+
+    remove_files((char *[]){ h->at.boot_script, h->at.boot_log, h->at.boot_log_before, h->at.boots_log }, 4, &err);
+    note_step(u->steps, "bootScript", cJSON_CreateTrue(), err);
+
+    int binds = 0;
+    err = NULL;
+    if (drop_our_binds(h, &binds, &err)) /* (binds left alone keep their scripts: they may run one) */
+        remove_files((char *[]){ h->at.home_script, h->at.settings_script, h->at.input_script }, 3, &err);
+    note_step(u->steps, "inputhookBinds", cJSON_CreateNumber(binds), err);
+
+    err = rm_rf(cfg_dir(h)) == 0 ? NULL : sys_problem(cfg_dir(h));
+    note_step(u->steps, "settings", cJSON_CreateTrue(), err);
+    cJSON_AddNumberToObject(u->steps, "elevationFiles", drop_elevation(h, 0)); /* (this version's stay until the package has gone) */
+
+    char *steps = cJSON_PrintUnformatted(u->steps);
+    log_msg("uninstall: %s", text(steps));
+    free(steps);
+    later(h, h->uninstall_delay_ms, finish_uninstall, h);
+    uninstall_over(u, 1, NULL);
+}
+
+static void on_uninstall_unmounted(int ok, LangProblem *err, void *arg)
+{
+    problem_free(err);
+    keyfilter_remove(((Uninstall *)arg)->h->keyfilter, on_uninstall_filter, arg);
+}
+
+/* What starts by itself, or runs all along */
+static void stop_background(Home *h)
+{
+    stop_timer(h, &h->home_mode_timer);
+    stop_timer(h, &h->boot_script_timer);
+    stop_watching_binds(h);
+}
+
+static void on_uninstall_applied(int ok, LangProblem *err, void *arg)
+{
+    Uninstall *u = arg;
+    problem_free(err);
+    home_clear_wake(u->h);
+    stop_background(u->h);
+    if (u->h->on_stop_overlay) u->h->on_stop_overlay(u->h->ctx);
+    unmount_redirect(u->h, on_uninstall_unmounted, u);
+}
+
+static void on_uninstall_default_home(int ok, const LangProblem *err, void *arg)
+{
+    Uninstall *u = arg;
+    if (!ok) { /* what Home was before couldn't be put back: going on would strand the Home button */
+        uninstall_over(u, 0, err);
+        return;
+    }
+    cJSON_AddTrueToObject(u->steps, "defaultHome");
+    u->h->uninstalling = 1;
+    clear_trial(u->h);
+    home_apply_mode(u->h, on_uninstall_applied, u); /* (once those under way are over) */
+}
+
+void home_uninstall(Home *h, HomeJsonCb cb, void *ctx)
+{
+    Uninstall *u = malloc(sizeof *u);
+    if (!u) {
+        cb(0, NULL, NULL, ctx);
+        return;
+    }
+    *u = (Uninstall){ h, cJSON_CreateObject(), cb, ctx };
+    default_home_remove(h->default_home, on_uninstall_default_home, u);
+}
+
+/* ------------------------------------------------------------------ what webOS says as it happens */
+
+static void watch(void *arg);
+
+static void on_watch_end(void *arg)
+{
+    Watch *w = arg;
+    w->id = 0;
+    if (!w->quiet) log_msg("%s subscription cancelled; retrying", w->name);
+    later(w->h, 3000, watch, w);
+}
+
+static void watch(void *arg)
+{
+    Watch *w = arg;
+    w->id = luna_subscribe(w->uri, "{\"subscribe\":true}", w->on_msg, on_watch_end, w);
+    if (w->id) {
+        if (w->on_start) w->on_start(w->h->ctx);
+        return;
+    }
+    log_msg("%s watch failed", w->name);
+    later(w->h, 10000, watch, w);
+}
+
+static void on_life(const cJSON *m, void *arg)
+{
+    home_on_app_life_event(((Watch *)arg)->h, js_str(m, "appId"), js_str(m, "event"));
+}
+
+static void on_power(const cJSON *m, void *arg)
+{
+    home_on_power_state(((Watch *)arg)->h, js_str(m, "state"), js_yes(js_get(m, "processing")));
+}
+
+static void on_front(const cJSON *m, void *arg)
+{
+    Home *h = ((Watch *)arg)->h;
+    const cJSON *app = js_get(m, "appId"), *info = js_get(m, "foregroundAppInfo");
+    const char *id = js_str(m, "appId");
+    if ((cJSON_IsString(app) && !*id) || (cJSON_IsArray(info) && !info->child)) home_on_no_foreground(h); /* (one may have quit) */
+    else home_on_foreground(h, *id || !cJSON_IsArray(info) ? id : js_str(info->child, "appId"));
+}
+
+/* ------------------------------------------------------------------ Home Chooser, the default Home app, the key filter */
+
+static void on_chooser_applied(int ok, LangProblem *err, void *arg)
+{
+    if (!ok) log_msg("Home Chooser: %s", problem_message(err));
+    problem_free(err);
+}
+
+static void on_chooser_default_home(int ok, const LangProblem *err, void *arg)
+{
+    if (!ok) log_msg("Home Chooser: default Home: %s", problem_message(err));
+    home_apply_mode(arg, on_chooser_applied, NULL);
+}
+
+/* Installed beside Home+: what Home+ did to the Home button is undone (its LG Input Hook bind, the default Home app, No
+ * Flash, its key filter in Home Chooser's list), and its own takeovers stop. Once it's removed, Home+ does again what it's
+ * set to. */
+static void on_chooser_change(int installed, void *arg)
+{
+    Home *h = arg;
+    if (h->uninstalling) return;
+    int system = 0;
+    if (installed) {
+        LangProblem *err = NULL;
+        clear_trial(h);
+        if (!drop_home_bind(h, &err)) log_msg("Home Chooser: LG Input Hook binds: %s", problem_message(err));
+        problem_free(err);
+        cJSON *cfg = read_cfg(h);
+        system = js_yes(js_get(cfg, "defaultHomeEnabled"));
+        cJSON_Delete(cfg);
+    }
+    if (system) default_home_set_enabled(h->default_home, 0, on_chooser_default_home, h);
+    else home_apply_mode(h, on_chooser_applied, NULL);
+}
+
+static void power_now(int *on, int *generation, void *arg)
+{
+    Home *h = arg;
+    *on = h->tv_on;
+    *generation = h->power_generation;
+}
+
+static void on_suspend_filter(int ok, const char *why, void *arg)
+{
+    step_over(arg, 1, NULL);
+}
+
+static void on_suspend_unmounted(int ok, LangProblem *err, void *arg)
+{
+    Step *s = arg;
+    if (ok) apply_key_filter(s->h, on_suspend_filter, s);
+    else step_over(s, 0, err);
+}
+
+/* Home+ leaves the Home button to the TV, which opens Home+ for it */
+static void suspend(DefaultHomeHookDone done, void *dctx, void *arg)
+{
+    Home *h = arg;
+    LangProblem *err = NULL;
+    if (h->closing || !save_pref(h, "homeOverride", cJSON_CreateFalse(), &err)) {
+        done(0, h->closing ? problem_raw(ENDING) : err, dctx);
+        return;
+    }
+    Step *s = step(h, done, dctx);
+    if (s) unmount_redirect(h, on_suspend_unmounted, s);
+}
+
+static void resume(DefaultHomeHookDone done, void *dctx, void *arg)
+{
+    home_apply_mode(arg, done, dctx);
+}
+
+static cJSON *read_cfg_for(void *arg)
+{
+    return read_cfg(arg);
+}
+
+static int write_cfg_for(const cJSON *cfg, void *arg)
+{
+    const Home *h = arg;
+    return h->write_config_fn ? h->write_config_fn(cfg, h->ctx) : config_write(cfg);
+}
+
+static const char *cfg_file_for(void *arg)
+{
+    const Home *h = arg;
+    return h->config_path_fn ? h->config_path_fn(h->ctx) : config_file_path();
+}
+
+static int as_root_for(void *arg)
+{
+    return as_root(arg);
+}
+
+static const char *cfg_dir_for(void *arg)
+{
+    return cfg_dir(arg);
+}
+
+static const char *key_token_for(void *arg)
+{
+    return home_key_token(arg);
+}
+
+static void on_filters_rebuilt(const char *what, void *arg)
+{
+    reload_guard_rebuilt(((Home *)arg)->reload_guard, what);
+}
+
+/* ------------------------------------------------------------------ its start and its end */
+
+static char *path_of(const char *given, const char *env, const char *otherwise)
+{
+    return strdup(given ? given : env_str(env, otherwise));
+}
+
+/* NULL has to stay NULL: a path that couldn't be made is found by looking through them all */
+static char *path_in(const char *folder, const char *name)
+{
+    return folder ? lang_fmt_dup("%s/%s", folder, name) : NULL;
+}
+
+static int set_paths(Home *h, const HomeOpts *o)
+{
+    Paths *p = &h->at;
+    char *service = path_of(o->service_dir, "HOMEPLUS_SERVICE_DIR", exe_dir());
+    char *services = service ? parent_dir(service) : NULL, *usr = services ? parent_dir(services) : NULL;
+    char *app = path_in(usr, "applications/" HOME_NATIVE_ID);
+    p->app = app ? path_of(o->app_dir, "HOMEPLUS_APP_DIR", app) : NULL;
+    p->initd = path_of(o->initd_dir, "HOMEPLUS_INITD_DIR", "/var/lib/webosbrew/init.d");
+    char *webosbrew = p->initd ? parent_dir(p->initd) : NULL;
+    p->boot_script = path_in(p->initd, "50-homeplus");
+    p->boot_log = path_in(webosbrew, "homeplus-boot.log");
+    p->boot_log_before = path_in(webosbrew, "homeplus-boot.log.1");
+    p->boots_log = path_in(webosbrew, "homeplus-boots.log");
+    p->binds = path_of(o->inputhook_binds, "HOMEPLUS_INPUTHOOK_BINDS", "/home/root/.config/lginputhook/keybinds.json");
+    p->hook = p->binds ? parent_dir(p->binds) : NULL;
+    p->home_script = path_in(p->hook, "homeplus-home.sh");
+    p->settings_script = path_in(p->hook, "homeplus-settings.sh");
+    p->input_script = path_in(p->hook, "homeplus-input.sh");
+    p->settings_key = path_in(service, "settings-key.sh");
+    p->input_key = path_in(service, "input-key.sh");
+    p->elevation = path_of(o->elevation_dir, "HOMEPLUS_ELEVATION_DIR", "/var/luna-service2-dev");
+    p->mounts = path_of(o->mounts_file, "HOMEPLUS_MOUNTS_FILE", "/proc/mounts");
+    p->mountinfo = path_of(o->mountinfo_file, "HOMEPLUS_MOUNTINFO_FILE", "/proc/self/mountinfo");
+    p->mount_bin = path_of(o->mount_bin, "HOMEPLUS_MOUNT_BIN", "mount");
+    p->umount_bin = path_of(o->umount_bin, "HOMEPLUS_UMOUNT_BIN", "umount");
+    p->ls_control_bin = path_of(o->ls_control_bin, "HOMEPLUS_LS_CONTROL_BIN", "ls-control");
+    free(service);
+    free(services);
+    free(usr);
+    free(app);
+    free(webosbrew);
+    for (size_t i = 0; i < sizeof *p / sizeof(char *); i++) {
+        if (!((char **)p)[i]) return 0;
+    }
+    return 1;
+}
+
+static int ms_of(int given, const char *env, int otherwise)
+{
+    int ms = given > 0 ? given : env_int(env, otherwise);
+    return ms > 0 ? ms : otherwise;
+}
+
+static int uninstall_delay(int given)
+{
+    if (given) return given > 0 ? given : 0;
+    const char *set = env_str_raw("HOMEPLUS_UNINSTALL_DELAY_MS", NULL);
+    char *end = NULL;
+    long ms = set ? strtol(set, &end, 10) : 800;
+    return set && *end ? 800 : ms > 0 ? (int)ms : 0;
+}
+
+/* The parts of its own that Home has */
+static int make_parts(Home *h, const HomeOpts *o)
+{
+    char *script = path_in(h->at.app, "init.d/50-homeplus"), *apps = parent_dir(h->at.app);
+    int port = ms_of(o->port, "HOMEPLUS_PORT", 47823);
+    char *api = lang_fmt_dup("http://127.0.0.1:%d/api/key", port);
+    if (script && apps && api) {
+        h->boot_history = boot_history_new(&(BootHistoryOpts){
+            .loop = h->loop, .file = h->at.boots_log, .script_file = script, .boot_id_file = o->boot_id_file, .uptime_file = o->uptime_file,
+        });
+        h->reload_guard = reload_guard_new(&(ReloadGuardOpts){ .loop = h->loop });
+        h->keyfilter = keyfilter_new(&(KeyFilterOpts){
+            .loop = h->loop, .api = api, .app_id = HOME_NATIVE_ID, .lg_home = HOME_LG_ID, .dir_fn = cfg_dir_for, .token_fn = key_token_for,
+            .rebuilt_fn = on_filters_rebuilt, .ctx = h,
+        });
+        h->chooser = home_chooser_new(&(HomeChooserOpts){
+            .loop = h->loop, .apps_dir = apps, .release_file = o->release_file, .check_ms = o->home_chooser_check_ms, .on_change = on_chooser_change, .ctx = h,
+        });
+        h->default_home = default_home_new(&(DefaultHomeOpts){
+            .loop = h->loop, .app_dir = h->at.app, .init_dir = h->at.initd, .state_dir = o->default_home_dir, .runtime_dir = o->runtime_dir,
+            .power_fn = power_now, .suspend_fn = suspend, .resume_fn = resume, .read_config_fn = read_cfg_for, .write_config_fn = write_cfg_for,
+            .config_path_fn = cfg_file_for, .is_root_fn = as_root_for, .ctx = h,
+        });
+    }
+    free(script);
+    free(apps);
+    free(api);
+    return h->boot_history && h->reload_guard && h->keyfilter && h->chooser && h->default_home;
+}
+
+Home *home_new(const HomeOpts *o)
+{
+    Home *h = o && o->loop ? calloc(1, sizeof *h) : NULL;
     if (!h) return NULL;
-    h->loop = opts->loop;
-    h->work = opts->work;
-    h->port = opts->port > 0 ? opts->port : env_int("HOMEPLUS_PORT", 47823);
-    snprintf(h->version, sizeof h->version, "%s", opts->version ? opts->version : HOMEPLUS_VERSION);
-
-    resolve_service_dir(opts->service_dir, h->service_dir, sizeof h->service_dir);
-    snprintf(h->settings_key_script, sizeof h->settings_key_script, "%s/settings-key.sh", h->service_dir);
-    snprintf(h->input_key_script, sizeof h->input_key_script, "%s/input-key.sh", h->service_dir);
-
-    const char *ad = opts->app_dir ? opts->app_dir : env_str("HOMEPLUS_APP_DIR", NULL);
-    if (ad) {
-        snprintf(h->app_dir, sizeof h->app_dir, "%s", ad);
-    } else {
-        char p1[1024], p2[1024];
-        parent_dir(h->service_dir, p1, sizeof p1);
-        parent_dir(p1, p2, sizeof p2);
-        snprintf(h->app_dir, sizeof h->app_dir, "%s/applications/%s", p2, HOME_NATIVE_ID);
-    }
-
-    snprintf(h->initd_dir, sizeof h->initd_dir, "%s",
-             opts->initd_dir ? opts->initd_dir : env_str("HOMEPLUS_INITD_DIR", "/var/lib/webosbrew/init.d"));
-    snprintf(h->initd_link, sizeof h->initd_link, "%s/50-homeplus", h->initd_dir);
-    char webosbrew_dir[1024];
-    parent_dir(h->initd_dir, webosbrew_dir, sizeof webosbrew_dir);
-    snprintf(h->boot_log, sizeof h->boot_log, "%s/homeplus-boot.log", webosbrew_dir);
-    snprintf(h->boots_log, sizeof h->boots_log, "%s/homeplus-boots.log", webosbrew_dir);
-
-    snprintf(h->inputhook_binds, sizeof h->inputhook_binds, "%s",
-             opts->inputhook_binds ? opts->inputhook_binds
-                                   : env_str("HOMEPLUS_INPUTHOOK_BINDS", "/home/root/.config/lginputhook/keybinds.json"));
-    parent_dir(h->inputhook_binds, h->inputhook_dir, sizeof h->inputhook_dir);
-    snprintf(h->home_script, sizeof h->home_script, "%s/homeplus-home.sh", h->inputhook_dir);
-    snprintf(h->settings_script, sizeof h->settings_script, "%s/homeplus-settings.sh", h->inputhook_dir);
-    snprintf(h->input_script, sizeof h->input_script, "%s/homeplus-input.sh", h->inputhook_dir);
-
-    snprintf(h->elevation_dir, sizeof h->elevation_dir, "%s",
-             opts->elevation_dir ? opts->elevation_dir : env_str("HOMEPLUS_ELEVATION_DIR", "/var/luna-service2-dev"));
-    snprintf(h->mounts_file, sizeof h->mounts_file, "%s",
-             opts->mounts_file ? opts->mounts_file : env_str("HOMEPLUS_MOUNTS_FILE", "/proc/mounts"));
-    snprintf(h->mountinfo_file, sizeof h->mountinfo_file, "%s",
-             opts->mountinfo_file ? opts->mountinfo_file : env_str("HOMEPLUS_MOUNTINFO_FILE", "/proc/self/mountinfo"));
-    snprintf(h->mount_bin, sizeof h->mount_bin, "%s",
-             opts->mount_bin ? opts->mount_bin : env_str("HOMEPLUS_MOUNT_BIN", "mount"));
-    snprintf(h->umount_bin, sizeof h->umount_bin, "%s",
-             opts->umount_bin ? opts->umount_bin : env_str("HOMEPLUS_UMOUNT_BIN", "umount"));
-    snprintf(h->ls_control_bin, sizeof h->ls_control_bin, "%s",
-             opts->ls_control_bin ? opts->ls_control_bin : env_str("HOMEPLUS_LS_CONTROL_BIN", "ls-control"));
-    snprintf(h->default_home_dir, sizeof h->default_home_dir, "%s",
-             opts->default_home_dir ? opts->default_home_dir
-                                    : env_str("HOMEPLUS_DEFAULT_HOME_DIR", "/var/lib/webosbrew/homeplus-default-home"));
-    snprintf(h->runtime_dir, sizeof h->runtime_dir, "%s",
-             opts->runtime_dir ? opts->runtime_dir : env_str("HOMEPLUS_RUNTIME_DIR", "/tmp"));
-
-    h->binds_retry_ms = opts->binds_retry_ms > 0 ? opts->binds_retry_ms : env_int("HOMEPLUS_BINDS_RETRY_MS", 60000);
-    h->trial_ms = opts->trial_ms > 0 ? opts->trial_ms : env_int("HOMEPLUS_HOME_TRIAL_MS", 60000);
-    if (opts->uninstall_delay_ms > 0) {
-        h->uninstall_delay_ms = opts->uninstall_delay_ms;
-    } else if (opts->uninstall_delay_ms < 0) {
-        h->uninstall_delay_ms = 0;
-    } else {
-        const char *ud = env_str_raw("HOMEPLUS_UNINSTALL_DELAY_MS", NULL);
-        h->uninstall_delay_ms = (ud && *ud) ? atoi(ud) : 800;
-        if (h->uninstall_delay_ms < 0) h->uninstall_delay_ms = 800;
-    }
-    h->uninstall_wait_ms = opts->uninstall_wait_ms > 0 ? opts->uninstall_wait_ms : env_int("HOMEPLUS_UNINSTALL_WAIT_MS", 15000);
-    h->uninstall_poll_ms = opts->uninstall_poll_ms > 0 ? opts->uninstall_poll_ms : env_int("HOMEPLUS_UNINSTALL_POLL_MS", 250);
-    h->skip_startup_timers = opts->skip_startup_timers;
-
-    h->on_emit = opts->on_emit;
-    h->on_foreground_changed = opts->on_foreground_changed;
-    h->on_app_life = opts->on_app_life;
-    h->on_life_subscribed = opts->on_life_subscribed;
-    h->on_stop_overlay = opts->on_stop_overlay;
-    h->probe_piccap = opts->probe_piccap;
-    h->is_root_fn = opts->is_root_fn;
-    h->read_config_fn = opts->read_config_fn;
-    h->write_config_fn = opts->write_config_fn;
-    h->config_dir_fn = opts->config_dir_fn;
-    h->config_path_fn = opts->config_path_fn;
-    h->ctx = opts->ctx;
-
+    h->loop = o->loop;
+    h->work = o->work;
+    h->version = strdup(o->version ? o->version : HOMEPLUS_VERSION);
+    h->binds_retry_ms = ms_of(o->binds_retry_ms, "HOMEPLUS_BINDS_RETRY_MS", 60000);
+    h->trial_ms = ms_of(o->trial_ms, "HOMEPLUS_HOME_TRIAL_MS", 60000);
+    h->uninstall_delay_ms = uninstall_delay(o->uninstall_delay_ms);
+    h->uninstall_wait_ms = ms_of(o->uninstall_wait_ms, "HOMEPLUS_UNINSTALL_WAIT_MS", 15000);
+    h->uninstall_poll_ms = ms_of(o->uninstall_poll_ms, "HOMEPLUS_UNINSTALL_POLL_MS", 250);
+    h->skip_startup_timers = o->skip_startup_timers;
+    h->on_emit = o->on_emit;
+    h->on_foreground_changed = o->on_foreground_changed;
+    h->on_app_life = o->on_app_life;
+    h->on_stop_overlay = o->on_stop_overlay;
+    h->probe_piccap = o->probe_piccap;
+    h->is_root_fn = o->is_root_fn;
+    h->read_config_fn = o->read_config_fn;
+    h->write_config_fn = o->write_config_fn;
+    h->config_dir_fn = o->config_dir_fn;
+    h->config_path_fn = o->config_path_fn;
+    h->ctx = o->ctx;
     h->tv_on = 1;
     h->takeover_landed = 1;
-    h->binds_watch_fd = -1;
+    h->binds_fd = -1;
 #ifdef __APPLE__
-    h->binds_dir_fd = -1;
-    h->binds_file_fd = -1;
+    h->binds_dir_fd = h->binds_file_fd = -1;
 #endif
-
-    /* Initialize owned sub-modules */
-    char boot_script[1080];
-    snprintf(boot_script, sizeof boot_script, "%s/init.d/50-homeplus", h->app_dir);
-    BootHistoryOpts bh_opts = {
-        .file = h->boots_log,
-        .script_file = boot_script,
-        .boot_id_file = opts->boot_id_file,
-        .uptime_file = opts->uptime_file
-    };
-    h->boot_history = boot_history_new(&bh_opts);
-
-    ReloadGuardOpts rg_opts = { .loop = h->loop };
-    h->reload_guard = reload_guard_new(&rg_opts);
-
-    char api_url[128];
-    snprintf(api_url, sizeof api_url, "http://127.0.0.1:%d/api/key", h->port);
-    KeyFilterOpts kf_opts = {
-        .loop = h->loop,
-        .api = api_url,
-        .app_id = HOME_NATIVE_ID,
-        .lg_home = HOME_LG_ID,
-        .dir_fn = kf_dir_cb,
-        .token_fn = kf_token_cb,
-        .rebuilt_fn = kf_rebuilt_cb,
-        .ctx = h
-    };
-    h->keyfilter = keyfilter_new(&kf_opts);
-
-    char apps_dir[1024];
-    parent_dir(h->app_dir, apps_dir, sizeof apps_dir);
-    HomeChooserOpts hc_opts = {
-        .loop = h->loop,
-        .apps_dir = apps_dir,
-        .release_file = opts->release_file,
-        .check_ms = opts->home_chooser_check_ms,
-        .on_change = on_home_chooser_change,
-        .ctx = h
-    };
-    h->chooser = home_chooser_new(&hc_opts);
-
-    DefaultHomeOpts dh_opts = {
-        .loop = h->loop,
-        .app_dir = h->app_dir,
-        .init_dir = h->initd_dir,
-        .state_dir = h->default_home_dir,
-        .runtime_dir = h->runtime_dir,
-        .power_fn = dh_power_cb,
-        .suspend_fn = dh_suspend_cb,
-        .resume_fn = dh_resume_cb,
-        .read_config_fn = dh_read_cfg_cb,
-        .write_config_fn = dh_write_cfg_cb,
-        .config_path_fn = dh_cfg_path_cb,
-        .is_root_fn = dh_is_root_cb,
-        .ctx = h
-    };
-    h->default_home = default_home_new(&dh_opts);
-
+    h->life = (Watch){ .h = h, .name = "app life", .uri = APPMGR "/getAppLifeEvents", .on_msg = on_life, .on_start = o->on_life_subscribed };
+    h->power = (Watch){ .h = h, .name = "power", .uri = "luna://com.webos.service.tvpower/power/getPowerState", .quiet = 1, .on_msg = on_power };
+    h->foreground = (Watch){ .h = h, .name = "foreground", .uri = APPMGR "/getForegroundAppInfo", .on_msg = on_front };
+    if (!h->version || !set_paths(h, o) || !make_parts(h, o)) {
+        home_free(h);
+        return NULL;
+    }
     return h;
+}
+
+static void on_recovered(int ok, const LangProblem *err, void *ctx)
+{
+    if (!ok) log_msg("default Home recovery: %s", problem_message(err));
+}
+
+static void recover(void *arg)
+{
+    default_home_recover(((Home *)arg)->default_home, on_recovered, NULL);
+}
+
+static void on_started_mode(int ok, LangProblem *err, void *ctx)
+{
+    if (!ok) log_msg("home mode error %s", problem_message(err));
+    problem_free(err);
+}
+
+static void on_home_mode_timer(Loop *loop, void *arg)
+{
+    Home *h = arg;
+    h->home_mode_timer = 0;
+    home_apply_mode(h, on_started_mode, NULL);
+}
+
+static void on_boot_script_timer(Loop *loop, void *arg)
+{
+    Home *h = arg;
+    h->boot_script_timer = 0;
+    home_install_boot_script(h);
 }
 
 void home_start(Home *h)
 {
     if (!h) return;
-    if (h_is_root(h)) {
-        if (h->boot_history) boot_history_start(h->boot_history, h->version);
-        if (h->reload_guard) reload_guard_start(h->reload_guard);
-        if (h->keyfilter) keyfilter_start(h->keyfilter);
-        if (h->chooser) home_chooser_start(h->chooser);
-        start_binds_watch(h);
+    if (as_root(h)) {
+        boot_history_start(h->boot_history, h->version);
+        reload_guard_start(h->reload_guard); /* (watching before the key filter's first change) */
+        keyfilter_start(h->keyfilter);
+        home_chooser_start(h->chooser); /* (once the key filter is: Home Chooser there takes Home+'s out of its list) */
+        watch_binds(h->loop, h);
     }
     if (!h->skip_startup_timers) {
-        h->recover_timer = loop_timer_add(h->loop, 0, 0, on_startup_recover, h);
-        h->home_mode_timer = loop_timer_add(h->loop, 1500, 0, on_startup_home_mode, h);
-        h->boot_script_timer = loop_timer_add(h->loop, 2000, 0, on_startup_boot_script, h);
+        later(h, 0, recover, h);
+        h->home_mode_timer = loop_timer_add(h->loop, 1500, 0, on_home_mode_timer, h);
+        h->boot_script_timer = loop_timer_add(h->loop, 2000, 0, on_boot_script_timer, h);
     }
-    watch_life(h);
-    watch_power(h);
-    watch_foreground(h);
-}
-
-void home_stop(Home *h)
-{
-    if (!h) return;
-    clear_trial(h);
-    home_clear_wake(h);
-    stop_background_setup(h);
-    if (h->recover_timer) { loop_timer_cancel(h->loop, h->recover_timer); h->recover_timer = 0; }
-    if (h->quit_timer) { loop_timer_cancel(h->loop, h->quit_timer); h->quit_timer = 0; }
-    if (h->uninstall_timer) { loop_timer_cancel(h->loop, h->uninstall_timer); h->uninstall_timer = 0; }
-    if (h->uninstall_poll_timer) { loop_timer_cancel(h->loop, h->uninstall_poll_timer); h->uninstall_poll_timer = 0; }
-    if (h->uninstall_poll_op) { free(h->uninstall_poll_op); h->uninstall_poll_op = NULL; }
-    if (h->retry_life_timer) { loop_timer_cancel(h->loop, h->retry_life_timer); h->retry_life_timer = 0; }
-    if (h->retry_power_timer) { loop_timer_cancel(h->loop, h->retry_power_timer); h->retry_power_timer = 0; }
-    if (h->retry_fg_timer) { loop_timer_cancel(h->loop, h->retry_fg_timer); h->retry_fg_timer = 0; }
-    if (h->sub_life) { luna_cancel(h->sub_life); h->sub_life = 0; }
-    if (h->sub_power) { luna_cancel(h->sub_power); h->sub_power = 0; }
-    if (h->sub_fg) { luna_cancel(h->sub_fg); h->sub_fg = 0; }
-    if (h->chooser) home_chooser_stop(h->chooser);
+    watch(&h->life);
+    watch(&h->power);
+    watch(&h->foreground);
 }
 
 void home_free(Home *h)
 {
     if (!h) return;
-    home_stop(h);
-    while (h->apply_head) { ApplyReq *n = h->apply_head->next; free(h->apply_head); h->apply_head = n; }
-    while (h->left_waiters) { LeftWaiter *n = h->left_waiters->next; free(h->left_waiters); h->left_waiters = n; }
-    while (h->lg_waiters) { LgEntryWaiter *n = h->lg_waiters->next; free(h->lg_waiters); h->lg_waiters = n; }
-    default_home_free(h->default_home);
-    home_chooser_free(h->chooser);
-    keyfilter_free(h->keyfilter);
-    reload_guard_free(h->reload_guard);
+    luna_cancel(h->life.id);
+    luna_cancel(h->power.id);
+    luna_cancel(h->foreground.id);
+    clear_trial(h);
+    home_clear_wake(h);
+    stop_background(h);
+    h->closing = 1; /* what's asked from here on fails at once: whatever is under way runs to its end */
+    while (h->laters) {
+        Later *l = h->laters;
+        h->laters = l->next;
+        loop_timer_cancel(h->loop, l->id);
+        free(l);
+    }
+    while (h->calls) {
+        luna_cancel(h->calls->id);
+        call_over(NULL, h->calls);
+    }
+    while (h->jobs) job_over(h->jobs, ENDING);
+
+    /* Each part calls whoever waits for it, who may ask another: one that's gone is NULL, and says no */
+    KeyFilter *filter = h->keyfilter;
+    HomeChooser *chooser = h->chooser;
+    DefaultHome *system = h->default_home;
+    ReloadGuard *guard = h->reload_guard;
+    h->keyfilter = NULL;
+    keyfilter_free(filter);
+    h->chooser = NULL;
+    home_chooser_free(chooser);
+    h->default_home = NULL;
+    default_home_free(system);
+    h->reload_guard = NULL;
+    reload_guard_free(guard);
     boot_history_free(h->boot_history);
+
+    for (size_t i = 0; i < sizeof h->at / sizeof(char *); i++) free(((char **)&h->at)[i]);
+    while (h->coming) unstamp(&h->coming, h->coming->app);
+    while (h->quit) unstamp(&h->quit, h->quit->app);
+    free(h->version);
+    free(h->last_foreground);
+    free(h->emptied_app);
+    free(h->power_state);
+    free(h->wake_input);
+    free(h->wake_timer_app);
+    free(h->lg_page);
+    free(h->redirect_target);
+    free(h->binds_bad);
     free(h);
 }

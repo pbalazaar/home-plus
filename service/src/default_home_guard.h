@@ -1,6 +1,6 @@
-/* Home+ native service: independent Default Home recovery guard (service/default-home-guard.js parity).
- * Compiled into the same native binary (invoked via "--default-home-guard --start|--watch|--restore <state.json>")
- * and copied durably to <stateDir>/guard so it survives app removal with zero Node.js dependency. */
+/* Home+'s service: the independent recovery of Default Home (service/default-home-guard.js was the old one).
+ * It's this same program, started as "--default-home-guard --start|--watch|--restore <state.json>" from a copy beside
+ * the state, <stateDir>/guard: outside the package, it survives Home+'s removal, and needs neither the service nor Node. */
 #ifndef HOMEPLUS_SVC_DEFAULT_HOME_GUARD_H
 #define HOMEPLUS_SVC_DEFAULT_HOME_GUARD_H
 
@@ -11,32 +11,37 @@
 
 #define DHG_APP_ID "com.github.pbalazaar.homeplus"
 
-/* Validates an app id matching /^[a-zA-Z0-9._-]+$/. */
+/* An app's id: /^[a-zA-Z0-9._-]+$/ */
 int dhg_valid_id(const char *s);
-/* Validates defaultApps object: "home" absent, null, or valid app id. */
+/* A defaultApps object whose "home" is absent, null, or an app's id */
 int dhg_valid_home_obj(const cJSON *apps);
-/* Compares the "home" property of two defaultApps objects (distinguishing absent vs null vs string). */
+/* Whether two defaultApps objects have the same "home": absent, null and an id all differ */
 int dhg_home_val_eq(const cJSON *a, const cJSON *b);
+/* Whether two states are of the same change of Home (their "transaction") */
+int dhg_same_transaction(const cJSON *a, const cJSON *b);
 
-/* Loads and validates state.json v1 schema. Returns NULL on error (sets *out_errno if non-NULL). */
+/* Reads state.json (the caller deletes it). NULL if it can't be read, with errno's value in *out_errno, or isn't a
+ * state (EINVAL). */
 cJSON *dhg_load(const char *file, int *out_errno);
-/* Durable atomic JSON write (0600, O_EXCL temp, fsync file, rename, fsync parent dir). */
+/* Writes a JSON file (0600) so that a power cut leaves the old one or the new one. 0 ok, else -1 and errno. */
 int dhg_atomic(const char *file, const cJSON *value);
-/* Durable copy of the currently running executable to dst_path (mode 0755). */
+/* Copies the program that's running to dst_path (0755), as durably. 0 ok, else -1 and errno. */
 int dhg_copy_self_durable(const char *dst_path);
-/* Restores Home+ config.json fields saved in state.previous without losing unrelated keys. */
+/* Puts back in Home+'s config.json what state.previous says it had, and leaves the rest. 0 ok (also with no
+ * config.json), else -1 and why in err. */
 int dhg_restore_config(const cJSON *state, char *err, size_t errcap);
-/* Syncs directory metadata to disk (Linux). */
-void dhg_sync_dir(const char *dir);
+/* 0 ok, else -1 and errno (Linux; nothing to do elsewhere) */
+int dhg_sync_dir(const char *dir);
 
-/* Spawns detached "<helper_bin> --default-home-guard <mode> <state_file>", closing all FDs > 2
- * directly in C (no shell), redirecting stdin to /dev/null and stdout/stderr to <state_file>.log. */
+/* Starts "<helper_bin> --default-home-guard <mode> <state_file>" in a session of its own, with none of this process's
+ * descriptors: its output goes to <state_file>.log. The caller reaps it. -1 if it can't be started. */
 pid_t dhg_spawn(const char *helper_bin, const char *mode, const char *state_file);
 
-/* Blocking PTY luna-send call for the standalone recovery daemon (honors HOMEPLUS_RECOVERY_LUNA). */
+/* Asks webOS with luna-send (or HOMEPLUS_RECOVERY_LUNA) and waits for the answer (the caller deletes it). NULL if there
+ * was none, and why in err. */
 cJSON *dhg_luna_exec(const char *uri, const cJSON *params, char *err, size_t errcap);
 
-/* Standalone CLI entrypoint when argv[1] is "--default-home-guard". Returns process exit code. */
+/* The program's main() when argv[1] is "--default-home-guard": returns its exit code. */
 int default_home_guard_main(int argc, char **argv);
 
 #endif /* HOMEPLUS_SVC_DEFAULT_HOME_GUARD_H */

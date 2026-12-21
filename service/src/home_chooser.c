@@ -1,5 +1,6 @@
-/* Home+ native service: Home Chooser detection & integration. See home_chooser.h. */
+/* Home+'s service: Home Chooser. See home_chooser.h. */
 #include "home_chooser.h"
+#include "js.h"
 #include "luna_bus.h"
 #include "util.h"
 
@@ -18,17 +19,32 @@
 #include <sys/event.h>
 #endif
 
+/* Asked to use an app, and not answered yet */
+typedef struct Request {
+    HomeChooser *hc;
+    char *app_id;
+    HomeChooserReqCb cb;
+    void *ctx;
+    LunaCallId id;
+    int asking; /* in the call: it may be answered before its id is known */
+    int over;
+    struct Request *next;
+} Request;
+
 struct HomeChooser {
     Loop *loop;
-    char apps_dir[1024];
-    char release_file[1024];
+    char *apps_dir;
+    char *folder;       /* its own there, and its appinfo.json: what counts, as an app's folders can outlive it */
+    char *appinfo;
+    char *release_file;
     int check_ms;
     void (*on_change)(int installed, void *ctx);
     void *ctx;
 
-    int major_cached;
+    int major_cached;   /* (the release doesn't change while the service runs) */
     int major_val;
     int was;
+    Request *requests;
 
     int watch_fd;
 #ifdef __APPLE__
@@ -36,6 +52,7 @@ struct HomeChooser {
 #endif
     LoopTimerId poll_timer;
     LoopTimerId soon_timer;
+    LoopTimerId change_timer;
     int soon_tries;
 };
 
@@ -67,10 +84,11 @@ HomeChooser *home_chooser_new(const HomeChooserOpts *opts)
     HomeChooser *hc = calloc(1, sizeof *hc);
     if (!hc) return NULL;
     hc->loop = opts->loop;
-    snprintf(hc->apps_dir, sizeof hc->apps_dir, "%s", opts->apps_dir);
-    const char *rf = opts->release_file ? opts->release_file
-                                        : env_str("HOMEPLUS_STARFISH_RELEASE", "/etc/starfish-release");
-    snprintf(hc->release_file, sizeof hc->release_file, "%s", rf);
+    hc->apps_dir = strdup(opts->apps_dir);
+    hc->folder = lang_fmt_dup("%s/" HOME_CHOOSER_ID, opts->apps_dir);
+    hc->appinfo = lang_fmt_dup("%s/" HOME_CHOOSER_ID "/appinfo.json", opts->apps_dir);
+    hc->release_file = strdup(opts->release_file ? opts->release_file
+                                                 : env_str("HOMEPLUS_STARFISH_RELEASE", "/etc/starfish-release"));
     hc->check_ms = opts->check_ms > 0 ? opts->check_ms
                                       : env_int("HOMEPLUS_HOME_CHOOSER_CHECK_MS", 60000);
     hc->on_change = opts->on_change;
@@ -79,22 +97,16 @@ HomeChooser *home_chooser_new(const HomeChooserOpts *opts)
 #ifdef __APPLE__
     hc->dir_fd = -1;
 #endif
+    if (!hc->apps_dir || !hc->folder || !hc->appinfo || !hc->release_file) {
+        home_chooser_free(hc);
+        return NULL;
+    }
     return hc;
 }
 
 int home_chooser_installed(const HomeChooser *hc)
 {
-    if (!hc) return 0;
-    char p[1100];
-    snprintf(p, sizeof p, "%s/%s/appinfo.json", hc->apps_dir, HOME_CHOOSER_ID);
-    return access(p, F_OK) == 0 ? 1 : 0;
-}
-
-static int hc_dir_exists(const HomeChooser *hc)
-{
-    char p[1080];
-    snprintf(p, sizeof p, "%s/%s", hc->apps_dir, HOME_CHOOSER_ID);
-    return access(p, F_OK) == 0 ? 1 : 0;
+    return hc && access(hc->appinfo, F_OK) == 0;
 }
 
 int home_chooser_release(HomeChooser *hc)
@@ -102,7 +114,7 @@ int home_chooser_release(HomeChooser *hc)
     if (!hc) return 0;
     if (!hc->major_cached) {
         hc->major_cached = 1;
-        char *raw = read_file_all(hc->release_file, 4096, NULL);
+        char *raw = read_file_all(hc->release_file, 0, NULL);
         hc->major_val = raw ? home_chooser_release_major(raw) : 0;
         free(raw);
     }
@@ -116,19 +128,12 @@ int home_chooser_owns_key_filters(HomeChooser *hc)
     return !(rel == 5 || rel >= 10);
 }
 
-typedef struct {
-    HomeChooser *hc;
-    int installed;
-} ChangeEv;
-
-static void fire_change(Loop *loop, void *arg)
+static void on_change_timer(Loop *loop, void *ctx)
 {
     (void)loop;
-    ChangeEv *ev = arg;
-    HomeChooser *hc = ev->hc;
-    int installed = ev->installed;
-    free(ev);
-    if (hc->on_change) hc->on_change(installed, hc->ctx);
+    HomeChooser *hc = ctx;
+    hc->change_timer = 0;
+    if (hc->on_change) hc->on_change(hc->was, hc->ctx);
 }
 
 static void hc_check(HomeChooser *hc)
@@ -137,22 +142,15 @@ static void hc_check(HomeChooser *hc)
     if (now == hc->was) return;
     hc->was = now;
     log_msg("Home Chooser %s", now ? "is installed: it sets what the Home button opens" : "was removed");
-    if (hc->on_change) {
-        if (hc->loop) {
-            ChangeEv *ev = malloc(sizeof *ev);
-            if (ev) {
-                ev->hc = hc;
-                ev->installed = now;
-                if (loop_post(hc->loop, fire_change, ev) < 0) free(ev);
-            }
-        } else {
-            hc->on_change(now, hc->ctx);
-        }
-    }
+    if (!hc->loop) return;
+    loop_timer_cancel(hc->loop, hc->change_timer);
+    hc->change_timer = loop_timer_add(hc->loop, 0, 0, on_change_timer, hc);
 }
 
 static void on_soon_timer(Loop *loop, void *ctx);
 
+/* 0.5 s after the apps' folder changes; then each second while Home Chooser's folder is there without its appinfo.json
+ * (an install that's still unpacking), for up to 30 s */
 static void hc_soon(HomeChooser *hc, int tries)
 {
     if (!hc->loop) return;
@@ -167,9 +165,7 @@ static void on_soon_timer(Loop *loop, void *ctx)
     HomeChooser *hc = ctx;
     hc->soon_timer = 0;
     hc_check(hc);
-    if (!hc->was && hc->soon_tries < 30 && hc_dir_exists(hc)) {
-        hc_soon(hc, hc->soon_tries + 1);
-    }
+    if (!hc->was && hc->soon_tries < 30 && access(hc->folder, F_OK) == 0) hc_soon(hc, hc->soon_tries + 1);
 }
 
 static void on_poll_timer(Loop *loop, void *ctx)
@@ -204,8 +200,8 @@ static void start_fs_watch(HomeChooser *hc)
 #ifdef __linux__
     int ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (ifd < 0) return;
-    if (inotify_add_watch(ifd, hc->apps_dir,
-                          IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM | IN_ATTRIB) < 0) {
+    if (inotify_add_watch(ifd, hc->apps_dir, IN_ATTRIB | IN_CREATE | IN_MODIFY | IN_DELETE | IN_DELETE_SELF |
+                          IN_MOVE_SELF | IN_MOVED_FROM | IN_MOVED_TO) < 0) {
         close(ifd);
         return;
     }
@@ -258,36 +254,43 @@ void home_chooser_stop(HomeChooser *hc)
     if (hc->loop) {
         if (hc->poll_timer) { loop_timer_cancel(hc->loop, hc->poll_timer); hc->poll_timer = 0; }
         if (hc->soon_timer) { loop_timer_cancel(hc->loop, hc->soon_timer); hc->soon_timer = 0; }
+        if (hc->change_timer) { loop_timer_cancel(hc->loop, hc->change_timer); hc->change_timer = 0; }
     }
+}
+
+static void on_request_reply(const cJSON *payload, void *arg)
+{
+    Request *r = arg, **p = &r->hc->requests;
+    while (*p && *p != r) p = &(*p)->next;
+    if (*p) *p = r->next;
+    LangProblem *err = NULL;
+    if (!payload || cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(payload, "returnValue"))) {
+        const char *why = js_str(payload, "errorText");
+        err = problem("Home Chooser didn't open: %s", *why ? why : "no answer");
+    } else {
+        log_msg("Home Chooser asked to use %s", r->app_id);
+    }
+    if (r->cb) r->cb(!err, err, r->ctx);
+    problem_free(err);
+    free(r->app_id);
+    r->app_id = NULL;
+    if (r->asking) r->over = 1;
+    else free(r);
 }
 
 void home_chooser_free(HomeChooser *hc)
 {
     if (!hc) return;
     home_chooser_stop(hc);
-    free(hc);
-}
-
-typedef struct {
-    char app_id[160];
-    HomeChooserReqCb cb;
-    void *ctx;
-} ReqCtx;
-
-static void on_request_reply(const cJSON *payload, void *arg)
-{
-    ReqCtx *rc = arg;
-    const cJSON *rv = payload ? cJSON_GetObjectItemCaseSensitive(payload, "returnValue") : NULL;
-    if (!payload || cJSON_IsFalse(rv)) {
-        const char *et = payload ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(payload, "errorText")) : NULL;
-        LangProblem *err = problem("Home Chooser didn't open: %s", (et && *et) ? et : "no answer");
-        if (rc->cb) rc->cb(0, err, rc->ctx);
-        problem_free(err);
-    } else {
-        log_msg("Home Chooser asked to use %s", rc->app_id);
-        if (rc->cb) rc->cb(1, NULL, rc->ctx);
+    while (hc->requests) {
+        luna_cancel(hc->requests->id);
+        on_request_reply(NULL, hc->requests);
     }
-    free(rc);
+    free(hc->apps_dir);
+    free(hc->folder);
+    free(hc->appinfo);
+    free(hc->release_file);
+    free(hc);
 }
 
 void home_chooser_request(HomeChooser *hc, const char *app_id, HomeChooserReqCb cb, void *ctx)
@@ -298,27 +301,30 @@ void home_chooser_request(HomeChooser *hc, const char *app_id, HomeChooserReqCb 
         problem_free(err);
         return;
     }
-    ReqCtx *rc = calloc(1, sizeof *rc);
-    if (!rc) {
+    Request *r = calloc(1, sizeof *r);
+    char *id = strdup(app_id ? app_id : "");
+    if (!r || !id) {
+        free(r);
+        free(id);
         LangProblem *err = problem_raw("out of memory");
         if (cb) cb(0, err, ctx);
         problem_free(err);
         return;
     }
-    snprintf(rc->app_id, sizeof rc->app_id, "%s", app_id ? app_id : "");
-    rc->cb = cb;
-    rc->ctx = ctx;
+    r->hc = hc;
+    r->app_id = id;
+    r->cb = cb;
+    r->ctx = ctx;
+    r->next = hc->requests;
+    hc->requests = r;
 
     cJSON *params = cJSON_CreateObject();
     cJSON_AddStringToObject(params, "id", HOME_CHOOSER_ID);
-    cJSON *inner = cJSON_AddObjectToObject(params, "params");
-    cJSON_AddStringToObject(inner, "request", rc->app_id);
-    LunaCallId cid = luna_call_obj("luna://com.webos.applicationManager/launch", params, 0, on_request_reply, rc);
+    cJSON_AddStringToObject(cJSON_AddObjectToObject(params, "params"), "request", id);
+    r->asking = 1;
+    r->id = luna_call_obj("luna://com.webos.applicationManager/launch", params, 0, on_request_reply, r);
     cJSON_Delete(params);
-    if (cid == 0) {
-        LangProblem *err = problem("Home Chooser didn't open: %s", "no answer");
-        if (cb) cb(0, err, ctx);
-        problem_free(err);
-        free(rc);
-    }
+    r->asking = 0;
+    if (r->over) free(r);
+    else if (!r->id) on_request_reply(NULL, r);
 }

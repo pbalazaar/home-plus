@@ -1,9 +1,12 @@
-/* Home+ native service: LG compositor JS key filter. See keyfilter.h. */
+/* Home+'s service: its key filter in LG's compositor. See keyfilter.h. */
 #include "keyfilter.h"
+#include "js.h"
+#include "lang.h"
 #include "luna_bus.h"
 #include "util.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,39 +16,41 @@
 #define BEFORE_HANDLER "handleSystemKeys"
 #define FILE_PREFIX "keyfilter-"
 
-typedef struct Waiter {
+/* A change to make: what's wanted once its turn comes. cb is NULL for one that configd's own word brought. */
+typedef struct Change {
     KeyFilterCb cb;
     void *ctx;
-    int tidy_all; /* set by keyfilter_remove */
-    struct Waiter *next;
-} Waiter;
+    int removing; /* its files go too */
+    struct Change *next;
+} Change;
 
 struct KeyFilter {
     Loop *loop;
     const char *(*dir_fn)(void *ctx);
     const char *(*token_fn)(void *ctx);
-    char api[256];
-    char app_id[160];
-    char lg_home[160];
+    char *api;
+    char *app_id;
+    char *lg_home;
     void (*rebuilt_fn)(const char *what, void *ctx);
     void (*log_fn)(const char *msg, void *ctx);
     void *ctx;
 
-    cJSON *list;           /* last keyFilters array from configd */
+    cJSON *list;           /* the compositor's, as configd last said (NULL: it hasn't, or has none) */
     int has_wanted;
     int want_home, want_settings, want_input;
 
-    int has_placed;
-    char placed_file[1024];
+    char *placed_file;     /* the filter Home+ put in the list, and the keys it takes (NULL: none) */
     int placed_home, placed_settings, placed_input;
 
-    char failed[256];
-    char *mine_json;       /* serialized list we set, until configd echoes it */
+    char *failed;          /* why the last change wasn't made (NULL: it was) */
+    char *mine_json;       /* the list Home+ set, until configd says it back */
 
-    int settling;          /* setConfigs Luna call in flight */
-    int need_rescan;       /* wanted or list changed while settling */
-    Waiter *wait_head, *wait_tail;
-    Waiter *cur_head, *cur_tail;
+    Change *changes;       /* the first is the one under way */
+    int running;           /* in run_changes(), or in a change's callback: the next one waits */
+    int asked;             /* configd is asked to set the list */
+    LunaCallId call;
+    char *next_file;       /* what the list will have then (NULL: none of Home+'s), and its keys */
+    int next_home, next_settings, next_input;
 
     LunaSubId sub_id;
     LoopTimerId retry_timer;
@@ -236,22 +241,27 @@ char *keyfilter_source(int home, int settings, int input,
     return sb_take(&sb);
 }
 
+static void set_text(char **to, const char *text)
+{
+    char *copy = text ? strdup(text) : NULL;
+    free(*to);
+    *to = copy;
+}
+
+/* Its files but the one in the list (keep): those the compositor no longer runs */
 static void kf_tidy(const KeyFilter *kf, const char *keep)
 {
     const char *dir = kf->dir_fn ? kf->dir_fn(kf->ctx) : config_dir_path();
-    if (!dir || !*dir) return;
-    DIR *d = opendir(dir);
+    DIR *d = dir && *dir ? opendir(dir) : NULL;
     if (!d) return;
     struct dirent *de;
     size_t plen = strlen(FILE_PREFIX);
     while ((de = readdir(d)) != NULL) {
         size_t n = strlen(de->d_name);
-        if (n <= plen + 3) continue;
-        if (strncmp(de->d_name, FILE_PREFIX, plen) != 0) continue;
-        if (strcmp(de->d_name + n - 3, ".js") != 0) continue;
-        char full[1200];
-        snprintf(full, sizeof full, "%s/%s", dir, de->d_name);
-        if (!keep || strcmp(full, keep) != 0) (void)unlink(full);
+        if (n < plen + 3 || strncmp(de->d_name, FILE_PREFIX, plen) != 0 || strcmp(de->d_name + n - 3, ".js") != 0) continue;
+        char *full = lang_fmt_dup("%s/%s", dir, de->d_name);
+        if (full && (!keep || strcmp(full, keep) != 0)) (void)unlink(full);
+        free(full);
     }
     closedir(d);
 }
@@ -267,210 +277,169 @@ int keyfilter_available(const KeyFilter *kf)
 
 int keyfilter_takes(const KeyFilter *kf, const char *key)
 {
-    if (!kf || !kf->has_placed || !key) return 0;
+    if (!kf || !kf->placed_file || !key) return 0;
     if (!strcmp(key, "home")) return kf->placed_home;
     if (!strcmp(key, "settings")) return kf->placed_settings;
     if (!strcmp(key, "input")) return kf->placed_input;
     return 0;
 }
 
-static void flush_waiters(KeyFilter *kf, Waiter *list)
+/* The list has file (NULL: none of Home+'s) */
+static void set_placed(KeyFilter *kf, const char *file, int home, int settings, int input)
 {
-    int ok = kf->failed[0] == '\0';
-    const char *err = ok ? NULL : kf->failed;
-    while (list) {
-        Waiter *next = list->next;
-        if (list->tidy_all) kf_tidy(kf, NULL);
-        if (list->cb) list->cb(ok, err, list->ctx);
-        free(list);
-        list = next;
-    }
+    set_text(&kf->placed_file, file);
+    kf->placed_home = home;
+    kf->placed_settings = settings;
+    kf->placed_input = input;
 }
 
-static void kf_settle(KeyFilter *kf);
+static void change_over(KeyFilter *kf)
+{
+    Change *c = kf->changes;
+    kf->changes = c->next;
+    if (c->removing) kf_tidy(kf, NULL);
+    if (c->cb) c->cb(!kf->failed, kf->failed, c->ctx);
+    free(c);
+}
 
-typedef struct {
-    KeyFilter *kf;
-    char file[1024];
-    int has_file;
-    int home, settings, input;
-    cJSON *next_list;
-} SettleCtx;
+static void run_changes(KeyFilter *kf);
 
 static void on_set_configs_reply(const cJSON *payload, void *arg)
 {
-    SettleCtx *sc = arg;
-    KeyFilter *kf = sc->kf;
-    const cJSON *rv = payload ? cJSON_GetObjectItemCaseSensitive(payload, "returnValue") : NULL;
-    if (!payload || cJSON_IsFalse(rv)) {
+    KeyFilter *kf = arg;
+    int outer = kf->running;
+    kf->running = 1;
+    kf->asked = 0;
+    kf->call = 0;
+    if (!payload || cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(payload, "returnValue"))) {
         free(kf->mine_json);
         kf->mine_json = NULL;
-        const char *et = payload ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(payload, "errorText")) : NULL;
-        snprintf(kf->failed, sizeof kf->failed, "%s", (et && *et) ? et : "no answer");
-        char msg[320];
-        snprintf(msg, sizeof msg, "key filter: configd refused it: %s", kf->failed);
-        kf_log(kf, msg);
-        cJSON_Delete(sc->next_list);
+        const char *why = js_str(payload, "errorText");
+        set_text(&kf->failed, *why ? why : "no answer");
+        char *msg = lang_fmt_dup("key filter: configd refused it: %s", kf->failed ? kf->failed : "");
+        if (msg) kf_log(kf, msg);
+        free(msg);
     } else {
-        kf->failed[0] = '\0';
+        cJSON *now = keyfilter_with_filter(kf->list, kf->next_file); /* (the list may have changed meanwhile) */
         cJSON_Delete(kf->list);
-        kf->list = sc->next_list;
-        if (sc->has_file) {
-            kf->has_placed = 1;
-            snprintf(kf->placed_file, sizeof kf->placed_file, "%s", sc->file);
-            kf->placed_home = sc->home;
-            kf->placed_settings = sc->settings;
-            kf->placed_input = sc->input;
-            char names[64] = "";
-            if (sc->home) strcat(names, "home");
-            if (sc->settings) { if (names[0]) strcat(names, ", "); strcat(names, "settings"); }
-            if (sc->input) { if (names[0]) strcat(names, ", "); strcat(names, "input"); }
-            char msg[128];
-            snprintf(msg, sizeof msg, "key filter: %s", names);
-            kf_log(kf, msg);
-            kf_tidy(kf, sc->file);
-        } else {
-            kf->has_placed = 0;
-            kf->placed_file[0] = '\0';
-            kf->placed_home = kf->placed_settings = kf->placed_input = 0;
-            kf_log(kf, "key filter: off");
-            kf_tidy(kf, NULL);
-        }
+        kf->list = now;
+        set_placed(kf, kf->next_file, kf->next_home, kf->next_settings, kf->next_input);
+        char msg[64];
+        snprintf(msg, sizeof msg, "key filter: %s%s%s%s%s%s", kf->next_file ? "" : "off", kf->next_home ? "home" : "",
+                 kf->next_home && (kf->next_settings || kf->next_input) ? ", " : "", kf->next_settings ? "settings" : "",
+                 kf->next_settings && kf->next_input ? ", " : "", kf->next_input ? "input" : "");
+        kf_log(kf, msg);
+        kf_tidy(kf, kf->next_file);
     }
-    free(sc);
-
-    Waiter *done = kf->cur_head;
-    kf->cur_head = kf->cur_tail = NULL;
-    kf->settling = 0;
-
-    if (kf->need_rescan || kf->wait_head) {
-        /* Deliver completed batch's waiters, then settle next queued request */
-        flush_waiters(kf, done);
-        kf->need_rescan = 0;
-        kf_settle(kf);
-    } else {
-        flush_waiters(kf, done);
-    }
+    change_over(kf);
+    kf->running = outer;
+    run_changes(kf);
 }
 
-static void kf_settle(KeyFilter *kf)
+/* The filter for these keys, written if it isn't there yet (its name is its contents). NULL if it can't be, and why in
+ * kf->failed. */
+static char *write_filter(KeyFilter *kf, int home, int settings, int input)
 {
-    if (kf->settling) {
-        kf->need_rescan = 1;
-        return;
-    }
-
-    /* Promote queued waiters to current batch */
-    Waiter *batch = kf->wait_head;
-    kf->wait_head = kf->wait_tail = NULL;
-
-    kf->failed[0] = '\0';
-    if (!kf->has_wanted || !keyfilter_available(kf)) {
-        flush_waiters(kf, batch);
-        return;
-    }
-
-    int h = kf->want_home, s = kf->want_settings, inp = kf->want_input;
-    char file[1024] = "";
-    int has_file = 0;
-
-    if (h || s || inp) {
-        const char *dir = kf->dir_fn ? kf->dir_fn(kf->ctx) : config_dir_path();
-        const char *tok = kf->token_fn ? kf->token_fn(kf->ctx) : "";
-        char *text = keyfilter_source(h, s, inp, kf->api, tok, kf->app_id, kf->lg_home);
-        if (!dir || !text) {
-            free(text);
-            snprintf(kf->failed, sizeof kf->failed, "could not write key filter");
-            flush_waiters(kf, batch);
-            return;
-        }
+    const char *dir = kf->dir_fn ? kf->dir_fn(kf->ctx) : config_dir_path();
+    const char *token = kf->token_fn ? kf->token_fn(kf->ctx) : "";
+    char *text = keyfilter_source(home, settings, input, kf->api, token, kf->app_id, kf->lg_home), *file = NULL;
+    if (text && dir) {
         char sha[41];
         sha1_hex(text, strlen(text), sha);
-        snprintf(file, sizeof file, "%s/%s%.12s.js", dir, FILE_PREFIX, sha);
-        if (access(file, F_OK) != 0) {
-            if (write_file_atomic(file, text, strlen(text), 0600) < 0) {
-                free(text);
-                snprintf(kf->failed, sizeof kf->failed, "could not write key filter");
-                kf_log(kf, "key filter: write failed");
-                flush_waiters(kf, batch);
-                return;
-            }
-        }
-        free(text);
-        has_file = 1;
+        file = lang_fmt_dup("%s/" FILE_PREFIX "%.12s.js", dir, sha);
     }
+    if (!file) {
+        set_text(&kf->failed, "out of memory");
+    } else if (access(file, F_OK) != 0 && write_file_atomic(file, text, strlen(text), 0600) < 0) {
+        free(kf->failed);
+        kf->failed = lang_fmt_dup("could not write %s: %s", file, strerror(errno));
+        free(file);
+        file = NULL;
+    }
+    free(text);
+    if (!file) {
+        char *msg = lang_fmt_dup("key filter: %s", kf->failed ? kf->failed : "");
+        if (msg) kf_log(kf, msg);
+        free(msg);
+    }
+    return file;
+}
 
-    /* Check whether configd's current list already matches */
-    const char *there_file = NULL;
-    int n = cJSON_GetArraySize(kf->list);
-    for (int i = 0; i < n; i++) {
-        const cJSON *f = cJSON_GetArrayItem(kf->list, i);
-        if (is_ours_entry(f)) {
-            there_file = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(f, "file"));
-            break;
-        }
+/* The first change of the queue: over by the time this returns, or once configd has answered */
+static void settle(KeyFilter *kf)
+{
+    set_text(&kf->failed, NULL);
+    if (!kf->has_wanted || !keyfilter_available(kf)) {
+        change_over(kf);
+        return;
     }
-    int matches = there_file ? (has_file && strcmp(there_file, file) == 0) : !has_file;
-    if (matches) {
-        if (has_file) {
-            kf->has_placed = 1;
-            snprintf(kf->placed_file, sizeof kf->placed_file, "%s", file);
-            kf->placed_home = h;
-            kf->placed_settings = s;
-            kf->placed_input = inp;
-            kf_tidy(kf, file);
-        } else {
-            kf->has_placed = 0;
-            kf->placed_file[0] = '\0';
-            kf->placed_home = kf->placed_settings = kf->placed_input = 0;
-            kf_tidy(kf, NULL);
-        }
-        flush_waiters(kf, batch);
+    int home = kf->want_home, settings = kf->want_settings, input = kf->want_input;
+    char *file = NULL;
+    if ((home || settings || input) && !(file = write_filter(kf, home, settings, input))) {
+        change_over(kf);
         return;
     }
 
-    cJSON *next_list = keyfilter_with_filter(kf->list, has_file ? file : NULL);
-    if (!next_list) {
-        flush_waiters(kf, batch);
+    const cJSON *there = NULL, *f;
+    cJSON_ArrayForEach(f, kf->list) {
+        if (is_ours_entry(f)) { there = f; break; }
+    }
+    if (there ? file && strcmp(js_str(there, "file"), file) == 0 : !file) { /* the list has it as wanted already */
+        set_placed(kf, file, home, settings, input);
+        kf_tidy(kf, file);
+        free(file);
+        change_over(kf);
         return;
     }
+
+    cJSON *next = keyfilter_with_filter(kf->list, file);
     free(kf->mine_json);
-    kf->mine_json = cJSON_PrintUnformatted(next_list);
+    kf->mine_json = cJSON_PrintUnformatted(next); /* (no file: configd's own list again, LG's without Home+'s) */
     if (kf->rebuilt_fn) kf->rebuilt_fn("Home+ changed the list", kf->ctx);
 
     cJSON *params = cJSON_CreateObject();
     cJSON *configs = cJSON_AddObjectToObject(params, "configs");
-    if (has_file) {
-        cJSON_AddItemToObject(configs, KEYFILTER_CONFIG, cJSON_Duplicate(next_list, 1));
+    if (file) {
+        cJSON_AddItemToObject(configs, KEYFILTER_CONFIG, next);
     } else {
         cJSON_AddNullToObject(configs, KEYFILTER_CONFIG);
+        cJSON_Delete(next);
     }
     cJSON_AddTrueToObject(params, "volatile");
+    free(kf->next_file);
+    kf->next_file = file;
+    kf->next_home = home;
+    kf->next_settings = settings;
+    kf->next_input = input;
+    kf->asked = 1;
+    LunaCallId id = luna_call_obj(CONFIGD_URI "/setConfigs", params, 0, on_set_configs_reply, kf);
+    cJSON_Delete(params);
+    if (!kf->asked) return; /* (answered already) */
+    if (id) kf->call = id;
+    else on_set_configs_reply(NULL, kf);
+}
 
-    SettleCtx *sc = calloc(1, sizeof *sc);
-    if (!sc) {
-        cJSON_Delete(params);
-        cJSON_Delete(next_list);
-        snprintf(kf->failed, sizeof kf->failed, "out of memory");
-        flush_waiters(kf, batch);
+static void run_changes(KeyFilter *kf)
+{
+    if (kf->running) return;
+    kf->running = 1;
+    while (kf->changes && !kf->asked) settle(kf);
+    kf->running = 0;
+}
+
+static void queue_change(KeyFilter *kf, KeyFilterCb cb, void *ctx, int removing)
+{
+    Change *c = calloc(1, sizeof *c), **p = &kf->changes;
+    if (!c) {
+        if (cb) cb(0, "out of memory", ctx);
         return;
     }
-    sc->kf = kf;
-    if (has_file) snprintf(sc->file, sizeof sc->file, "%s", file);
-    sc->has_file = has_file;
-    sc->home = h;
-    sc->settings = s;
-    sc->input = inp;
-    sc->next_list = next_list;
-
-    kf->settling = 1;
-    kf->cur_head = batch;
-    kf->cur_tail = NULL;
-    LunaCallId cid = luna_call_obj(CONFIGD_URI "/setConfigs", params, 0, on_set_configs_reply, sc);
-    cJSON_Delete(params);
-    if (cid == 0) {
-        on_set_configs_reply(NULL, sc);
-    }
+    c->cb = cb;
+    c->ctx = ctx;
+    c->removing = removing;
+    while (*p) p = &(*p)->next;
+    *p = c;
+    run_changes(kf);
 }
 
 static void kf_watch(KeyFilter *kf);
@@ -483,48 +452,32 @@ static void on_kf_retry(Loop *loop, void *ctx)
     kf_watch(kf);
 }
 
+/* The list now, and whenever it changes: a configd reconfigure (its layers read again) drops volatile values, so Home+'s
+ * filter is put back. A change but Home+'s own (said before it's made) is someone else's: Home Chooser's, or that. */
 static void on_configd_msg(const cJSON *payload, void *ctx)
 {
     KeyFilter *kf = ctx;
-    if (!payload) return;
-    const cJSON *configs = cJSON_GetObjectItemCaseSensitive(payload, "configs");
-    const cJSON *missing = cJSON_GetObjectItemCaseSensitive(payload, "missingConfigs");
-    if (!configs && !missing) return;
+    const cJSON *configs = js_get(payload, "configs");
+    if (!js_yes(configs) && !js_yes(js_get(payload, "missingConfigs"))) return;
 
-    const cJSON *now = configs ? cJSON_GetObjectItemCaseSensitive(configs, KEYFILTER_CONFIG) : NULL;
+    const cJSON *now = js_get(configs, KEYFILTER_CONFIG), *f;
     cJSON_Delete(kf->list);
     kf->list = cJSON_IsArray(now) ? cJSON_Duplicate(now, 1) : NULL;
 
-    char *now_json = kf->list ? cJSON_PrintUnformatted(kf->list) : strdup("null");
-    int echo = (kf->mine_json && now_json && strcmp(now_json, kf->mine_json) == 0);
+    char *now_json = kf->list ? cJSON_PrintUnformatted(kf->list) : NULL;
+    int echo = kf->mine_json && now_json && strcmp(now_json, kf->mine_json) == 0;
     free(now_json);
     free(kf->mine_json);
     kf->mine_json = NULL;
-
-    if (!echo && !kf->first_msg) {
-        if (kf->rebuilt_fn) kf->rebuilt_fn("the list changed", kf->ctx);
-    }
+    if (!echo && !kf->first_msg && kf->rebuilt_fn) kf->rebuilt_fn("the list changed", kf->ctx);
     kf->first_msg = 0;
 
-    if (kf->has_placed) {
-        int still = 0;
-        if (kf->list) {
-            int n = cJSON_GetArraySize(kf->list);
-            for (int i = 0; i < n; i++) {
-                const cJSON *f = cJSON_GetArrayItem(kf->list, i);
-                if (is_ours_entry(f)) {
-                    const char *fn = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(f, "file"));
-                    if (fn && strcmp(fn, kf->placed_file) == 0) { still = 1; break; }
-                }
-            }
-        }
-        if (!still) {
-            kf->has_placed = 0;
-            kf->placed_file[0] = '\0';
-            kf->placed_home = kf->placed_settings = kf->placed_input = 0;
-        }
+    int still = 0;
+    cJSON_ArrayForEach(f, kf->list) {
+        if (kf->placed_file && is_ours_entry(f) && strcmp(js_str(f, "file"), kf->placed_file) == 0) still = 1;
     }
-    kf_settle(kf);
+    if (!still) set_placed(kf, NULL, 0, 0, 0);
+    queue_change(kf, NULL, NULL, 0);
 }
 
 static void on_configd_cancel(void *ctx)
@@ -563,9 +516,9 @@ KeyFilter *keyfilter_new(const KeyFilterOpts *opts)
     kf->loop = opts->loop;
     kf->dir_fn = opts->dir_fn;
     kf->token_fn = opts->token_fn;
-    snprintf(kf->api, sizeof kf->api, "%s", opts->api ? opts->api : "");
-    snprintf(kf->app_id, sizeof kf->app_id, "%s", opts->app_id ? opts->app_id : "");
-    snprintf(kf->lg_home, sizeof kf->lg_home, "%s", opts->lg_home ? opts->lg_home : "");
+    set_text(&kf->api, opts->api);
+    set_text(&kf->app_id, opts->app_id);
+    set_text(&kf->lg_home, opts->lg_home);
     kf->rebuilt_fn = opts->rebuilt_fn;
     kf->log_fn = opts->log_fn;
     kf->ctx = opts->ctx;
@@ -575,12 +528,20 @@ KeyFilter *keyfilter_new(const KeyFilterOpts *opts)
 void keyfilter_free(KeyFilter *kf)
 {
     if (!kf) return;
-    if (kf->sub_id) { luna_cancel(kf->sub_id); kf->sub_id = 0; }
-    if (kf->loop && kf->retry_timer) { loop_timer_cancel(kf->loop, kf->retry_timer); kf->retry_timer = 0; }
+    luna_cancel(kf->sub_id);
+    luna_cancel(kf->call);
+    if (kf->loop) loop_timer_cancel(kf->loop, kf->retry_timer);
+    kf->running = 1; /* (nothing more is started, whatever the callbacks ask for) */
+    if (kf->changes) set_text(&kf->failed, "the service is ending");
+    while (kf->changes) change_over(kf);
     cJSON_Delete(kf->list);
     free(kf->mine_json);
-    while (kf->wait_head) { Waiter *n = kf->wait_head->next; free(kf->wait_head); kf->wait_head = n; }
-    while (kf->cur_head) { Waiter *n = kf->cur_head->next; free(kf->cur_head); kf->cur_head = n; }
+    free(kf->failed);
+    free(kf->placed_file);
+    free(kf->next_file);
+    free(kf->api);
+    free(kf->app_id);
+    free(kf->lg_home);
     free(kf);
 }
 
@@ -590,44 +551,31 @@ void keyfilter_start(KeyFilter *kf)
     kf_watch(kf);
 }
 
-static void enqueue_waiter(KeyFilter *kf, KeyFilterCb cb, void *ctx, int tidy_all)
+static void want_keys(KeyFilter *kf, int home, int settings, int input)
 {
-    if (!cb && !tidy_all) return;
-    Waiter *w = calloc(1, sizeof *w);
-    if (!w) return;
-    w->cb = cb;
-    w->ctx = ctx;
-    w->tidy_all = tidy_all;
-    if (kf->wait_tail) kf->wait_tail->next = w;
-    else kf->wait_head = w;
-    kf->wait_tail = w;
+    kf->has_wanted = 1;
+    kf->want_home = !!home;
+    kf->want_settings = !!settings;
+    kf->want_input = !!input;
 }
 
 void keyfilter_set(KeyFilter *kf, int home, int settings, int input,
                    KeyFilterCb cb, void *ctx)
 {
     if (!kf) {
-        if (cb) cb(0, "invalid keyfilter", ctx);
+        if (cb) cb(0, "no key filter", ctx);
         return;
     }
-    kf->has_wanted = 1;
-    kf->want_home = !!home;
-    kf->want_settings = !!settings;
-    kf->want_input = !!input;
-    enqueue_waiter(kf, cb, ctx, 0);
-    kf_settle(kf);
+    want_keys(kf, home, settings, input);
+    queue_change(kf, cb, ctx, 0);
 }
 
 void keyfilter_remove(KeyFilter *kf, KeyFilterCb cb, void *ctx)
 {
     if (!kf) {
-        if (cb) cb(0, "invalid keyfilter", ctx);
+        if (cb) cb(0, "no key filter", ctx);
         return;
     }
-    kf->has_wanted = 1;
-    kf->want_home = 0;
-    kf->want_settings = 0;
-    kf->want_input = 0;
-    enqueue_waiter(kf, cb, ctx, 1);
-    kf_settle(kf);
+    want_keys(kf, 0, 0, 0);
+    queue_change(kf, cb, ctx, 1);
 }
