@@ -80,6 +80,12 @@ if (process.env.HOMEPLUS_PREVIEW_PREFS) {
   cfg.prefs = JSON.parse(process.env.HOMEPLUS_PREVIEW_PREFS);
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
+// HOMEPLUS_PREVIEW_INPUTS: Settings -> Display -> Inputs Row turned on, the row above the dock (Live TV and HDMI 2)
+if (process.env.HOMEPLUS_PREVIEW_INPUTS) {
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  cfg.prefs = Object.assign({ inputsRow: true }, cfg.prefs);
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+}
 // HOMEPLUS_PREVIEW_LANGUAGE: the language picked in Home+ (a tag; its file is in HOMEPLUS_LOCALES_DIR).
 // HOMEPLUS_PREVIEW_TV_LANGUAGE: the TV's own menu language ("de-DE"), which Automatic follows (below: tv.localeInfo)
 if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
@@ -420,6 +426,9 @@ const tvAnswer = (uri, params) => {
   if (process.env.HOMEPLUS_PREVIEW_YOUTUBE && uri.endsWith('/getAppInfo') && params.id === YOUTUBE)
     return { returnValue: true, appInfo: process.env.HOMEPLUS_PREVIEW_YOUTUBE === 'adfree' ? {} : { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } }; /* as the C3's YouTube, or YouTube AdFree without deeplinkingParams */
   if (uri.endsWith('/getAllInputStatus')) {
+    /* a test's assets/inputs.json (read at each call: the inputs can change), or the stand-in TV's */
+    const inputs = path.join(assets, 'inputs.json');
+    if (fs.existsSync(inputs)) return JSON.parse(fs.readFileSync(inputs, 'utf8'));
     return { returnValue: true, arcDevice: true, devices: [
       { id: 'HDMI_1', appId: 'com.webos.app.hdmi1', label: 'HDMI 1', hdmiPlugIn: false },
       { id: 'HDMI_2', appId: 'com.webos.app.hdmi2', label: 'Soundbar', spdProductDescription: 'PS5', hdmiPlugIn: true },
@@ -556,6 +565,8 @@ const tvApps = process.env.HOMEPLUS_PREVIEW_NO_APPS ? [] : APPS.map(([id, title]
   version: '1.0', folderPath: assets, icon: `${id}.png`, iconColor: COLORS[id] || '',
   removable: !BUILT_IN.includes(id), systemApp: BUILT_IN.includes(id)
 }));
+/* Live TV, as the C3 lists it: not for a launcher's list of apps (the inputs' row has it) */
+if (tvApps.length) tvApps.push({ id: 'com.webos.app.livetv', title: 'Live TV', visible: false, folderPath: assets, systemApp: true });
 // Test-only fake web LG Home (its mounts are stand-ins too: mountMocks, below)
 if (process.env.HOMEPLUS_PREVIEW_REDIRECT) {
   const folder = path.join(assets, 'lg-home');
@@ -650,7 +661,9 @@ function startPreviewHttpServer() {
 // "register" (its methods), "subscribe", "call", "cancel" and "reply", and "ready" once it has made the subscriptions it
 // starts with; it gets "response" and "invoke" (someone called a method of its own). For tests:
 // - HOMEPLUS_PREVIEW_LUNA_LOG: a file for every call, and every scripted answer, a JSON line each;
-// - HOMEPLUS_PREVIEW_LUNA_SILENT: calls that match this regular expression are never answered;
+// - HOMEPLUS_PREVIEW_LUNA_SILENT: calls that match this regular expression are never answered.
+//   HOMEPLUS_PREVIEW_LUNA_REFUSED: those are refused at once. HOMEPLUS_PREVIEW_LUNA_SLOW: "<regular expression>=<ms>", those
+//   are answered that much later, with what was so when they came;
 // - HOMEPLUS_PREVIEW_FOREGROUND: the app in front, said as soon as the service asks. HOMEPLUS_PREVIEW_LAUNCH_FRONT: an app
 //   that opens comes to the front (a test can leave one by opening another). HOMEPLUS_PREVIEW_LAUNCH_REFUSED: one that
 //   won't open;
@@ -770,11 +783,18 @@ function startMockLunaServer() {
     }
     if (msg.op === 'call') {
       const id = msg.id, uri = String(msg.uri || ''), params = msg.params || {};
-      const reply = (payload) => send(sock, { op: 'response', id, payload });
+      const slow = /^(.*)=(\d+)$/.exec(process.env.HOMEPLUS_PREVIEW_LUNA_SLOW || '');
+      const late = slow && new RegExp(slow[1]).test(uri) ? Number(slow[2]) : 0;
+      const reply = (payload) => {
+        if (late) addTimer(() => send(sock, { op: 'response', id, payload }), late);
+        else send(sock, { op: 'response', id, payload });
+      };
       if (process.env.HOMEPLUS_PREVIEW_LUNA_LOG) {
         fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_LUNA_LOG, JSON.stringify({ uri, params, t: Date.now() }) + '\n');
       }
       if (process.env.HOMEPLUS_PREVIEW_LUNA_SILENT && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_SILENT).test(uri)) return;
+      if (process.env.HOMEPLUS_PREVIEW_LUNA_REFUSED && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_REFUSED).test(uri))
+        return reply({ returnValue: false, errorText: 'refused' });
       if (uri.endsWith('/setSystemSettings') && params.category === 'option' &&
           params.settings && typeof params.settings.audioGuidance === 'string') {
         if (process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE_FAIL) return reply({ returnValue: false, errorText: 'refused' });

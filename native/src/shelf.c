@@ -7,13 +7,14 @@
 #include "home.h"
 
 /* Larger tiles and app names leave less room for a full synopsis. */
-#define FEATURED_SHIFT (DOCK_Y < 750 ? 36 : 0)
+/* SHELF_FOOT: the dock's top, or the inputs' row's when it's on (inputs.c) */
+#define FEATURED_SHIFT (SHELF_FOOT < 750 ? 36 : 0)
 #define FEATURED_TITLE_Y (170 - FEATURED_SHIFT)
 #define FEATURED_META_Y (375 - FEATURED_SHIFT)
 #define FEATURED_OVERVIEW_Y (425 - FEATURED_SHIFT)
 /* The carousel footer belongs to the dock, independent of each card's
  * artwork, metadata, synopsis length and whether the hints are visible. */
-#define RAIL_DOTS_Y (DOCK_Y - 56)
+#define RAIL_DOTS_Y (SHELF_FOOT - 56)
 #define RAIL_HINT_Y (RAIL_DOTS_Y - 56)
 #define RAIL_PROGRESS_Y (RAIL_HINT_Y - 20)
 #define OVERVIEW_MAX_CHARS 250 /* cap long synopses in Full mode so they read cleanly with an ellipsis */
@@ -74,7 +75,7 @@ static void rail_texts_free(RailItem *it)
 /* the big title and details, made only for the card on show */
 static void ensure_rail_texts(RailItem *it)
 {
-    int layout = (S.large_text << 12) | (DOCK_Y & 0xfff);
+    int layout = (S.large_text << 12) | (SHELF_FOOT & 0xfff);
     if (it->texts_made == layout) return; /* a name that renders to nothing is cached too */
     /* Extra Large keeps episode/time left ahead of optional genre, rating and synopsis. */
     int enriched = S.large_text < 2 && rail_enriched(it);
@@ -754,7 +755,7 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
     if (!a || !alpha) return;
     ensure_big(a);
     draw_shelf_text(a->big, a->bw, a->bh, LEFT - 4, 340 + dy, alpha);
-    if (S.hide_hints || S.moving) return;
+    if (S.hide_hints || S.moving || S.zone == ZONE_INPUTS) return; /* an input in focus: OK opens that, not the app */
     int first = a == item_app(0);
     Tex *sub = first ? S.sub_first_tex : S.sub_tex;
     int sw = first ? S.sfw : S.sw, sh = first ? S.sfh : S.sh, src = media_source(a);
@@ -819,7 +820,7 @@ static Tex *browse_hint(int *w, int *h)
  * changes while browsing, and Up only goes to Continue Watching for a media app. */
 static void draw_large_hints(App *a, Uint8 alpha)
 {
-    if (!alpha || S.hide_hints || S.moving || !a) return;
+    if (!alpha || S.hide_hints || S.moving || !a || S.zone == ZONE_INPUTS) return;
     if (S.zone == ZONE_TOP) {
         draw_hint(S.top_hint[S.top_index], S.top_hw[S.top_index], S.top_hh[S.top_index], 100, 520, alpha);
         return;
@@ -952,7 +953,7 @@ static void draw_rail_content(App *a, RailItem *cur, Uint8 alpha, float title, f
         int w = 0, h = 0;
         Tex *browse = browse_hint(&w, &h);
         if (browse) draw_shelf_text(browse, w, h, LEFT, RAIL_HINT_Y, (Uint8)hint_alpha);
-    } else if (!S.hide_hints && !full) {
+    } else if (!S.hide_hints && !full && S.zone != ZONE_INPUTS) { /* (from an input, OK opens that) */
         float cc = 1 - fminf(fmaxf(S.cc.t, 0), 1);
         draw_shelf_text(S.rail_hint, S.rail_hint_w, S.rail_hint_h, LEFT, RAIL_HINT_Y, (Uint8)(hint_alpha * cc));
     }
@@ -993,7 +994,7 @@ static void draw_shelf_skeleton(float a, int backdrop)
     panel(backdrop, DOCK_X, TOP_Y, 300, BAR, BAR / 2, 1, 0, a);
     a *= HINT_OPACITY;
     draw_skeleton(DOCK_X + 24, TOP_Y + (BAR - 14) / 2.0f, 220, 14, 7, a);
-    float y = DOCK_Y - 64 - 170;
+    float y = SHELF_FOOT - 64 - 170;
     draw_skeleton(LEFT, y, 400, 64, 14, a);
     draw_skeleton(LEFT, y + 84, 250, 20, 10, a);
     draw_skeleton(LEFT, y + 122, 330, 18, 9, a);

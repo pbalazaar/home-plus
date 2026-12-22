@@ -44,8 +44,9 @@ static void language_changed(void)
         else sheet_dismiss();
     }
     if (S.setup != SETUP_DONE) return; /* (set up, Home+ asks for all of it: request_data) */
-    /* what the service words, in this language: the Top Shelf's titles (an app's own as it's next on show), the
+    /* what the service words, in this language: Live TV's name, the Top Shelf's titles (an app's own as it's next on show), the
      * Control Center's controls, LG's settings, Home's reasons, the release notice */
+    apps_ask();
     rail_request(SRC_STREMIO);
     if (want_source() > SRC_STREMIO) rail_request(want_source());
     for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;

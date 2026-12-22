@@ -59,9 +59,27 @@ test('api: the welcome steps: done once finished or skipped; an install that ans
 test('api: everything else needs the token', async () => {
   assert.equal((await call('GET', '/api/apps', { auth: false })).status, 403);
   assert.equal((await call('GET', '/api/apps', { headers: { 'X-Homeplus-Token': 'wrong' } })).status, 403);
+  /* the inputs' row off (the default): the list is as it was before the row, no inputs in it */
+  const off = await call('GET', '/api/apps');
+  assert.equal(off.status, 200);
+  assert.deepEqual(off.json.apps.filter((a) => a.input), [], 'the row off: no inputs, so the home screen is as before');
+  assert.equal((await call('POST', '/api/prefs', { body: { inputsRow: true } })).status, 200);
   const r = await call('GET', '/api/apps');
+  await call('POST', '/api/prefs', { body: { inputsRow: false } });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.json.apps.map((a) => a.id).sort(), ['netflix', 'stremio', 'youtube']);
+  const apps = r.json.apps.filter((a) => !a.input), inputs = r.json.apps.filter((a) => a.input);
+  assert.deepEqual(apps.map((a) => a.id).sort(), ['netflix', 'stremio', 'youtube']);
+  /* the inputs with something plugged in, first, for the row above the apps (the stand-in TV has HDMI 2 in use, and
+   * an AV receiver on HDMI 3 with a player behind it: a capsule of its own, after the receiver's) */
+  assert.deepEqual(inputs.map((a) => a.id), ['com.webos.app.livetv', 'com.webos.app.hdmi2', 'com.webos.app.hdmi3', 'com.webos.app.hdmi3#11#2300']);
+  assert.deepEqual(inputs.slice(2).map((a) => a.title), ['Receiver', 'Blu-ray'], 'the receiver by its own name, the player by its own');
+  assert.equal(inputs[3].listed, false);
+  assert.equal(inputs[3].place, -1);
+  assert.equal(r.json.apps[0].id, 'com.webos.app.livetv');
+  assert.equal(inputs[1].removable, false);
+  assert.equal(inputs[1].title, 'PS5', 'one name: what\'s plugged in, not the port\'s with it');
+  assert.equal(inputs[1].device, '');
+  assert.equal(inputs[0].listed, false, 'Live TV is no app to show: no tile while the row is off');
 });
 
 test('api: web pages and other hosts are turned away, even with the token', async () => {
@@ -112,6 +130,24 @@ test('api: what\'s popular on a streaming app, and what\'s trending for an app w
   assert.ok(netflix.json.items.every((it) => it.background.startsWith('/img/')));
   assert.equal((await call('GET', '/api/featured?app=youtube')).json.kind, 'trending');
   assert.equal((await call('GET', '/api/featured?app=nothing.installed')).json.items.length, 0);
+});
+
+test('api: an HDMI input webOS lists as an app says where in the list it is, for the launcher to keep it there', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-input-place-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix,com.webos.app.hdmi2|HDMI 2,youtube|YouTube');
+  const s = await startService(d);
+  try {
+    const ids = (await s.call('GET', '/api/apps')).json.apps.map((a) => a.id); /* the row off: as webOS lists them */
+    await s.call('POST', '/api/prefs', { body: { inputsRow: true } });
+    const apps = (await s.call('GET', '/api/apps')).json.apps, hdmi = apps.filter((a) => a.id === 'com.webos.app.hdmi2');
+    assert.equal(hdmi.length, 1);
+    assert.ok(hdmi[0].input && hdmi[0].listed);
+    assert.ok(ids.includes('com.webos.app.hdmi2'));
+    assert.equal(hdmi[0].place, ids.indexOf('com.webos.app.hdmi2'));
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
 
 test('api: the launcher opens a player behind an AV receiver by the id the Control Center gives it', async () => {

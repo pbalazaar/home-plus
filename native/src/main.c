@@ -76,14 +76,14 @@ int update(float dt)
      * Continue Watching: scrolled below the dock, its picture stays behind, blurred */
     if (S.focus < COLS) S.shelf_cur = S.focus;
     /* the chevron shows while Up from the focused app goes into its Continue Watching */
-    int chev = !S.hide_hints && S.zone == ZONE_GRID && S.focus < COLS && rail_active() && !S.sheet.open && !S.recents.open && !S.moving;
+    int chev = !S.hide_hints && S.zone == ZONE_GRID && S.focus < COLS && rail_active() && !S.ninputs && !S.sheet.open && !S.recents.open && !S.moving;
     approach(&S.chevron_a, chev ? 1.0f : 0.0f, 8, dt, &anim);
     if (rail_active()) {
         Uint32 now = SDL_GetTicks();
         int nx = (S.rail_index + 1) % S.nrail;
         /* it turns every 10 s while its app has focus, nothing covers it and the screen is awake
          * (unless Settings says it stays still) */
-        int turning = !S.shelf_still && S.zone == ZONE_GRID && S.nrail > 1 && !S.sheet.open && !S.recents.open && !S.moving &&
+        int turning = !S.shelf_still && (S.zone == ZONE_GRID || S.zone == ZONE_INPUTS) && S.nrail > 1 && !S.sheet.open && !S.recents.open && !S.moving &&
                       S.idle_stage == 0;
         if (!turning) S.rail_next = 0;
         else if (!S.rail_next) S.rail_next = (now + ROTATE_MS) | 1;
@@ -109,6 +109,7 @@ int update(float dt)
         int f = i == S.focus && S.zone == ZONE_GRID;
         spring(a ? &a->s : &S.special_s, a ? &a->sv : &S.special_v, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
     }
+    inputs_update(dt, &anim, on, resp, damp);
     for (int i = 0; i < TOP_COUNT; i++) {
         int f = S.zone == ZONE_TOP && S.top_index == i && !S.cc.open; /* open, focus is in the Control Center */
         spring(&S.top_s[i], &S.top_v[i], f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
@@ -171,7 +172,8 @@ int update(float dt)
     int key = layer == 2 ? 2000000 + S.recents.index * 2 + S.recents.close_all
             : layer == 1 ? 1000000 + (S.sheet.split && S.sheet.side ? 1000 + S.sheet.cat : S.sheet.index)
             : layer == 3 ? 3000000 + (S.cc.list ? 1000 + S.cc.list * 100 + S.cc.list_index : S.cc.index)
-                         : S.zone * 100000 + S.focus * 1000 + S.top_index * 100 + (S.zone == ZONE_RAIL ? S.rail_index : 0);
+                         : S.zone * 100000 + S.focus * 1000 + S.top_index * 100 + (S.zone == ZONE_RAIL ? S.rail_index : 0) +
+                               (S.zone == ZONE_INPUTS ? S.input_index : 0);
     if (key != S.focus_key) {
         /* a tick when a key moved focus: not when a layer opens or closes, nor
          * when the pointer or a reset moves it */
@@ -323,6 +325,7 @@ int main(int argc, char **argv)
     S.page_rail = S.prev_rail = S.want_rail = -2;
     S.feat_req = -1;
     S.shelf_details = SHELF_DETAILS_FULL;
+    S.inputs_off = 1; /* the inputs' row is off until Settings turns it on (prefs inputsRow) */
     S.last_input = SDL_GetTicks();
     S.orbit_k = -1;
     setup_check(); /* loads the data once the service is up and elevated */
