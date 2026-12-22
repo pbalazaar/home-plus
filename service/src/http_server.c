@@ -728,12 +728,12 @@ static void on_accept(Loop *loop, int listen_fd, int events, void *ctx)
     (void)events;
     HttpServer *srv = ctx;
     for (;;) {
-        int fd = accept(listen_fd, NULL, NULL);
+        int fd = sock_accept(listen_fd);
         if (fd < 0) {
             if (errno == EINTR || errno == ECONNABORTED) continue;
             if (errno != EAGAIN && errno != EWOULDBLOCK) { /* none left to give it: it waits, and would be ready all the while */
-                loop_mod_fd(loop, listen_fd, 0);
                 srv->accept_timer = loop_timer_add(loop, ACCEPT_AGAIN_MS, 0, on_accept_again, srv);
+                if (srv->accept_timer) loop_mod_fd(loop, listen_fd, 0);
             }
             break;
         }
@@ -784,7 +784,7 @@ HttpServer *http_server_start_opts(Loop *loop, const char *bind_ip, int port,
     const char *ip = (bind_ip && bind_ip[0]) ? bind_ip : "127.0.0.1";
 
     int is_v6 = (strchr(ip, ':') != NULL);
-    int fd = socket(is_v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
+    int fd = sock_new(is_v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return NULL;
 
     int on = 1;

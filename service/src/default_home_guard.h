@@ -1,4 +1,4 @@
-/* Home+'s service: the independent recovery of Default Home (service/default-home-guard.js was the old one).
+/* Home+'s service: the independent recovery of Default Home.
  * It's this same program, started as "--default-home-guard --start|--watch|--restore <state.json>" from a copy beside
  * the state, <stateDir>/guard: outside the package, it survives Home+'s removal, and needs neither the service nor Node. */
 #ifndef HOMEPLUS_SVC_DEFAULT_HOME_GUARD_H

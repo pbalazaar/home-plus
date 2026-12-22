@@ -116,8 +116,11 @@ int on_this_tv_sockaddr(const struct sockaddr *sa);
 
 /* ------------------------------------------------------------------ sockets */
 
-/* A TCP socket as the service uses them: it doesn't block, no program it starts gets it, and a small message goes at
- * once (left to TCP, one sent right after another waits up to 40 ms for the first to be acknowledged) */
+/* As socket() and accept(), for one that no program the service starts gets */
+int sock_new(int family, int type, int protocol);
+int sock_accept(int listen_fd);
+/* A TCP socket as the service uses them: it doesn't block, and a small message goes at once (left to TCP, one sent right
+ * after another waits up to 40 ms for the first to be acknowledged) */
 int sock_setup(int fd);
 
 /* ------------------------------------------------------------------ filesystem */

@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -270,6 +271,22 @@ static void test_on_this_tv_and_callers(void)
 }
 
 /* rm_rf() and mkdir_p(): links are removed, not followed, and what can't be removed is an error */
+static void test_sockets(void)
+{
+    struct sockaddr_in at = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    socklen_t len = sizeof at;
+    int server = sock_new(AF_INET, SOCK_STREAM, 0), one = sock_new(AF_INET, SOCK_STREAM, 0);
+    CHECK(bind(server, (struct sockaddr *)&at, sizeof at) == 0 && listen(server, 1) == 0 &&
+          getsockname(server, (struct sockaddr *)&at, &len) == 0 && connect(one, (struct sockaddr *)&at, len) == 0, "connected");
+    int other = sock_accept(server);
+    CHECK(other >= 0 && fcntl(server, F_GETFD) & fcntl(one, F_GETFD) & fcntl(other, F_GETFD) & FD_CLOEXEC,
+          "no program that's started gets one");
+    close(other);
+    close(one);
+    CHECK(sock_setup(server) == 0 && sock_accept(server) == -1 && errno == EAGAIN, "no one there, and no wait");
+    close(server);
+}
+
 static void test_remove_and_mkdir(void)
 {
     char dir[] = "/tmp/homeplus-remove-XXXXXX";
@@ -480,6 +497,7 @@ int main(void)
     test_crypto_encoding();
     test_stable_sort();
     test_on_this_tv_and_callers();
+    test_sockets();
     test_remove_and_mkdir();
     test_fs_tmp_log_config();
     if (failures) {

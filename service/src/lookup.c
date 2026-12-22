@@ -10,12 +10,14 @@
 
 #define STACK_BYTES (1024 * 1024)
 #define ASK_LEFT_MS 100 /* how soon someone who gives up is let go */
+#define SHARED_MS 2000 /* one that has taken this long may have been asked before the network was there */
 
 struct Lookup {
     char *host;
     LookupFn fn;
     int users; /* its thread, and those who wait for it or read it */
     int done;
+    int64_t since;
     struct addrinfo *found;
     pthread_cond_t ready;
     Lookup *next;
@@ -81,6 +83,7 @@ static Lookup *lookup_new(const char *host)
     }
     l->host = copy;
     l->users = 1;
+    l->since = monotonic_ms();
     cond_init(&l->ready);
     return l;
 }
@@ -97,7 +100,7 @@ Lookup *lookup_host(const char *host, LookupLeft left, void *ctx)
 
     pthread_mutex_lock(&mu);
     Lookup *l = under_way;
-    while (l && strcmp(l->host, host) != 0) l = l->next;
+    while (l && (strcmp(l->host, host) != 0 || monotonic_ms() - l->since >= SHARED_MS)) l = l->next;
     if (l) {
         l->users++;
     } else if ((l = lookup_new(host)) != NULL) {

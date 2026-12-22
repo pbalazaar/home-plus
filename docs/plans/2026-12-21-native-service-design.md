@@ -22,7 +22,7 @@ that thread only, as JavaScript's was.
 
 | Part | Files | On the TV |
 |---|---|---|
-| Loop, workers | `loop.c`, `work.c` | blocking work (a request, DNS, a tree of files, a command) runs on a few worker threads, and its answer is taken up on the loop |
+| Loop, workers | `loop.c`, `work.c`, `lookup.c` | blocking work (a request, a tree of files, a command) runs on a few worker threads, and its answer is taken up on the loop. A name is looked up on a thread of its own: `getaddrinfo()` has no limit but its own |
 | Luna bus | `luna_bus.h` | `luna_ls2.c`: libluna-service2, on a thread of its own with GLib's loop. Elsewhere `luna_mock.c`: the preview harness stands in for the bus, over a socket (`HOMEPLUS_LUNA_MOCK`) |
 | HTTP | `http_server.c`, `http_client.c` | the API on 127.0.0.1:47823 and the phone's page; requests out, HTTPS with OpenSSL 3 linked in (the TVs' own differ by webOS) and the certificates in `cacert.pem` |
 | Features | a file for each of the old ones (`tmdb.c` for `tmdb.js`, ...); `service.js` itself is `apps.c`, `images.c`, `home.c`, `events.c`, `speech.c`, `stremio.c`, `shelf.c`, `open.c`, `prefs.c`, and what puts them together: `parts.c`, `api.c`, `methods.c` and `main.c` | |
@@ -81,6 +81,21 @@ What only the TV can say is at the end of this file.
 - A request body of `null` counts as an empty one (`POST /api/close` answered it with a 500).
 - A `\u0000` in a text ends it there.
 - A small message goes out at once on every connection. Node's could wait 40 ms behind the one before it.
+- Looking up a name counts within a request's limits, and requests for one host within two seconds share it. A server
+  that goes on sending JSON slowly is given up after four times the limit for one that says nothing.
+- A config.json that can't be written is always said, in the same words (Node's were the system's, and some changes said
+  nothing), and what couldn't be kept isn't done: Trakt isn't asked for tokens, which it gives once, nor Plex for a code;
+  Jellyfin and Emby hear of a sign-out once it's kept here. One that's there but can't be read, or is over 4 MB, is
+  never written over: Node took it for an empty one.
+- Trakt's list is asked for once at a time, and whoever asks meanwhile gets the same answer: two at once each renewed
+  the sign-in, and Trakt refused the second.
+- The keys page says why Trakt's keys weren't saved, a sound output that can't be remembered doesn't keep the Control
+  Center from opening, and a pairing with Stremio Origin that can't be saved answers with an `error`, not a 500.
+- Limits: 32 servers from a search of the network, and a WebSocket's pings are answered only while less than 64 KB of
+  answers wait.
+- Only plain files are read whole: a pipe in the place of an app's icon is no icon.
+- The recovery guard's copy is replaced after an update, and the launcher's token and language are written only when
+  they aren't right already.
 
 ## For the TV
 

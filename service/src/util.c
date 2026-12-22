@@ -1,5 +1,5 @@
 /* Home+ native service: core utilities. See util.h. */
-#define _GNU_SOURCE /* pipe2() */
+#define _GNU_SOURCE /* pipe2(), accept4() */
 #include "util.h"
 
 #include <arpa/inet.h>
@@ -776,10 +776,33 @@ int mkdir_p(const char *path, mode_t mode)
     return 0;
 }
 
+/* (on Linux it's so from the start: another thread may be starting a program right now) */
+int sock_new(int family, int type, int protocol)
+{
+#ifdef __linux__
+    return socket(family, type | SOCK_CLOEXEC, protocol);
+#else
+    int fd = socket(family, type, protocol);
+    if (fd >= 0) (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+#endif
+}
+
+int sock_accept(int listen_fd)
+{
+#ifdef __linux__
+    return accept4(listen_fd, NULL, NULL, SOCK_CLOEXEC);
+#else
+    int fd = accept(listen_fd, NULL, NULL);
+    if (fd >= 0) (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+#endif
+}
+
 int sock_setup(int fd)
 {
     int flags = fcntl(fd, F_GETFL, 0), one = 1;
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) return -1;
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
     (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
 #ifdef SO_NOSIGPIPE
     (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);

@@ -315,7 +315,7 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
         int64_t t0 = monotonic_ms();
         if (client_remaining_ms(c, t0) <= 0) break;
 
-        int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        int fd = sock_new(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) continue;
         if (sock_setup(fd) != 0) {
             close(fd);

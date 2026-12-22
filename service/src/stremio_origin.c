@@ -667,7 +667,7 @@ static WsConn *ws_open(StremioOrigin *so, WsOpenCb on_open, void *open_ctx)
         }
     }
 
-    int fd = socket(family, SOCK_STREAM, 0);
+    int fd = sock_new(family, SOCK_STREAM, 0);
     if (fd < 0) return NULL;
     if (sock_setup(fd) != 0) {
         close(fd);

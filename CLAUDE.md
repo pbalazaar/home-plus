@@ -261,8 +261,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   it's behind the rows, coming back from an app with the focus below the first row, High Contrast.
 
 ## The service's C
-- One thread owns every module's state: `loop.c`, a `poll()` loop with timers. What blocks (a request, DNS, a tree of
-  files, a command) runs on `work.c`'s workers with a copy of what it needs, and its answer is taken up on the loop.
+- One thread owns every module's state: `loop.c`, a `poll()` loop with timers. What blocks (a request, a tree of files,
+  a command) runs on `work.c`'s workers with a copy of what it needs, and its answer is taken up on the loop; a name is
+  looked up on a thread of its own (`lookup.c`), as `getaddrinfo()` outlasts any limit.
   Every request calls back once and only once, some before the call returns. What an `await` was in JavaScript is a
   callback now, and "An answer that comes late" above holds in each. The rules in full, and every difference from
   0.31.1 that's meant: `docs/plans/2026-12-21-native-service-design.md`.

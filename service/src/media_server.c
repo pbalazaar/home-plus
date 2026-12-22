@@ -7,7 +7,6 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <math.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -541,12 +540,11 @@ static void discover_job_free(DiscoverJob *j)
 static void discover_work(WorkTask *task, void *arg)
 {
     DiscoverJob *j = arg;
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int fd = sock_new(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
         snprintf(j->err_msg, sizeof j->err_msg, "%s", strerror(errno));
         return;
     }
-    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
 
     struct sockaddr_in local;
     memset(&local, 0, sizeof local);

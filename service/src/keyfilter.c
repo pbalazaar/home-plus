@@ -107,6 +107,9 @@ static char *json_quote_str(const char *s)
     return out;
 }
 
+/* The text is 0.31.1's to the last byte, the name of the file it was written in then included: the filter's file is named
+ * for its contents, so with any other an update would change LG's list, which can bring Quick Settings up
+ * (reload_guard.h). */
 char *keyfilter_source(int home, int settings, int input,
                        const char *api, const char *token,
                        const char *app_id, const char *lg_home)

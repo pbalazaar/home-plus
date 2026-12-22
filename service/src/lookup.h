@@ -1,6 +1,6 @@
 /* Home+'s service: a host's addresses. getaddrinfo() can take half a minute with a name server that doesn't answer, and
  * nothing hurries it: it runs on a thread of its own, whoever asks waits only as long as they want to, and those who ask
- * for the same host meanwhile share the one lookup. */
+ * for the same host within two seconds share the one lookup. */
 #ifndef HOMEPLUS_SVC_LOOKUP_H
 #define HOMEPLUS_SVC_LOOKUP_H
 

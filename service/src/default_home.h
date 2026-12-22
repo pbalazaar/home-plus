@@ -1,5 +1,5 @@
-/* Home+'s service: Home+ as the TV's own default Home app, opt-in (service/default-home.js was the old one). A change
- * is tried first, within 30 s, while a guard outside the package (default_home_guard.h) is ready to undo it.
+/* Home+'s service: Home+ as the TV's own default Home app, opt-in. A change is tried first, within 30 s, while a guard
+ * outside the package (default_home_guard.h) is ready to undo it.
  * Each request calls back once, some before the function returns; the LangProblem a callback gets is only lent. */
 #ifndef HOMEPLUS_SVC_DEFAULT_HOME_H
 #define HOMEPLUS_SVC_DEFAULT_HOME_H
