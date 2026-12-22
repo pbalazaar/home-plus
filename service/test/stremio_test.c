@@ -334,6 +334,23 @@ static void test_02_to_item(void)
     }
 }
 
+/* 2a. the place and the length as texts, as another app may have written them: JavaScript counted with those too */
+static void test_02a_numbers_as_texts(void)
+{
+    tests_run++;
+    cJSON *lib = cJSON_Parse("[{\"_id\":\"tt0000001\",\"type\":\"movie\",\"name\":\"Film\","
+                             "\"state\":{\"timeOffset\":\"600000\",\"duration\":\"6000000\"}},"
+                             "{\"_id\":\"tt0000002\",\"type\":\"movie\",\"name\":\"Seen\",\"state\":{\"timeOffset\":\"0\"}}]");
+    cJSON *items = stremio_continue_from_lib(lib);
+    const cJSON *it = cJSON_GetArrayItem(items, 0);
+    CHECK(cJSON_GetArraySize(items) == 1, "the one that was begun");
+    CHECK(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(it, "progress")) == 0.1, "progress");
+    CHECK(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(it, "remainingMin")) == 90, "remainingMin");
+    CHECK(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(it, "position")) == 600, "position");
+    cJSON_Delete(items);
+    cJSON_Delete(lib);
+}
+
 /* 2b. an add-on's ids, encoded in the deep link as encodeURIComponent does, colons kept */
 static void test_02b_deep_link_encoding(void)
 {
@@ -877,6 +894,7 @@ int main(void)
 
     test_01_parse_video_id();
     test_02_to_item();
+    test_02a_numbers_as_texts();
     test_02b_deep_link_encoding();
     test_03_continue_from_lib();
     test_04_merge_continue();

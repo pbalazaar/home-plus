@@ -332,6 +332,20 @@ static void test_to_item_fallbacks(void)
     cJSON_Delete(raw2);
     cJSON_Delete(it2);
 
+    /* 3. Numbers as texts, which JavaScript counted with too, and a token as long as a sign-in may bring */
+    memset(a.token, 't', sizeof a.token - 1);
+    cJSON *raw3 = cJSON_Parse(
+        "{\"Id\":\"e3\",\"Type\":\"Episode\",\"SeriesName\":\"Show\",\"ParentIndexNumber\":\"2\",\"IndexNumber\":\"7\","
+        "\"RunTimeTicks\":\"36000000000\",\"BackdropImageTags\":[\"b\"],\"ImageTags\":{\"Primary\":\"p\",\"Logo\":\"l\"},"
+        "\"UserData\":{\"PlaybackPositionTicks\":\"9000000000\"}}");
+    cJSON *it3 = media_server_to_item(ms, &a, raw3);
+    CHECK(jnum(it3, "season") == 2 && jnum(it3, "episode") == 7, "season and episode");
+    CHECK(jnum(it3, "progress") == 0.25 && jnum(it3, "remainingMin") == 45 && jnum(it3, "positionTicks") == 9000000000.0, "its place");
+    CHECK(strlen(jstr(it3, "background")) > sizeof a.token && strlen(jstr(it3, "thumbnail")) > sizeof a.token &&
+          strlen(jstr(it3, "logo")) > sizeof a.token, "its pictures, with the whole token");
+    cJSON_Delete(raw3);
+    cJSON_Delete(it3);
+
     media_server_free(ms);
     cJSON_Delete(st.cfg);
     work_pool_free(work);

@@ -12,6 +12,7 @@
 #include "cJSON.h"
 #include "http_client.h"
 #include "http_server.h"
+#include "js.h"
 #include "loop.h"
 #include "util.h"
 #include "work.h"
@@ -459,6 +460,16 @@ static void test_03_to_item_and_metahub(void)
         CHECK((int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(mv, "remainingMin")) == 1, "remainingMin clamped >= 1");
         cJSON_Delete(mv);
     }
+
+    /* Numbers as texts, which JavaScript counted with too */
+    cJSON *tx_raw = cJSON_Parse(
+        "{\"type\":\"episode\",\"progress\":\"50\",\"show\":{\"title\":\"Show\",\"ids\":{\"imdb\":\"tt0000001\"}},"
+        "\"episode\":{\"season\":\"2\",\"number\":\"5\",\"runtime\":\"40\"}}");
+    cJSON *tx = trakt_to_item(tx_raw);
+    cJSON_Delete(tx_raw);
+    CHECK(!strcmp(js_str(tx, "videoId"), "tt0000001:2:5") && js_int(tx, "remainingMin") == 20 && js_int(tx, "position") == 1200,
+          "%s, %d min left from %d s", js_str(tx, "videoId"), (int)js_int(tx, "remainingMin"), (int)js_int(tx, "position"));
+    cJSON_Delete(tx);
 
     cJSON *bad = cJSON_Parse("{\"type\":\"movie\"}");
     CHECK(trakt_to_item(bad) == NULL, "invalid entry returns NULL");

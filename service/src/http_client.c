@@ -197,6 +197,7 @@ typedef struct {
     int timed_out;
     int cancelled;
     char tls_err[256];
+    char why[64]; /* why there's no connection: the last address's reason */
 } ClientConn;
 
 static void client_conn_close(ClientConn *c)
@@ -278,7 +279,10 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
     }
 
     Lookup *found = lookup_host(u->host, lookup_left_ms, &(LookupWait){ c, monotonic_ms() });
-    if (!found) return -1;
+    if (!found) {
+        snprintf(c->why, sizeof c->why, "unknown host");
+        return -1;
+    }
     const struct addrinfo *res = lookup_addresses(found);
 
     if (check_resolved_local) {
@@ -334,16 +338,16 @@ static int client_connect_host(ClientConn *c, const ParsedUrl *u, int check_reso
             connected = 1;
             break;
         }
-        if (errno == EINPROGRESS) {
-            if (client_wait_io(c, 1, t0) == 0) {
-                int so_err = 0;
-                socklen_t sl = sizeof so_err;
-                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &sl) == 0 && so_err == 0) {
-                    connected = 1;
-                    break;
-                }
+        int so_err = errno;
+        if (so_err == EINPROGRESS && client_wait_io(c, 1, t0) == 0) {
+            socklen_t sl = sizeof so_err;
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &sl) != 0) so_err = errno;
+            if (so_err == 0) {
+                connected = 1;
+                break;
             }
         }
+        snprintf(c->why, sizeof c->why, "%s", strerror(so_err));
         client_conn_close(c);
         if (c->cancelled || c->timed_out) break;
     }
@@ -844,7 +848,7 @@ static int open_conn(Exchange *x, const ParsedUrl *to, int block_local)
 {
     int blocked = 0;
     if (client_connect_host(&x->conn, to, block_local, &blocked) != 0) {
-        if (!blocked) return conn_failed(x, HTTP_ERR_CONNECT, "connect failed");
+        if (!blocked) return conn_failed(x, HTTP_ERR_CONNECT, x->conn.why[0] ? x->conn.why : "connect failed");
         set_err(x->out, HTTP_ERR_BLOCKED_LOCAL, "%s is the TV itself", x->at);
         return -1;
     }

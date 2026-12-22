@@ -2699,6 +2699,8 @@ static void on_title_region(const char *reg, void *ctx)
 
     TitleBuild *tb = calloc(1, sizeof *tb);
     if (!tb) {
+        TmdbJsonCb cb = sc->cb;
+        void *uctx = sc->ctx;
         caller_req_finish(t, sc->creq);
         free(w);
         free(sc->title);
@@ -2706,6 +2708,7 @@ static void on_title_region(const char *reg, void *ctx)
         free(sc->provider_title);
         free(sc);
         sb_free(&cid);
+        if (cb) cb(NULL, uctx);
         tmdb_release(t);
         return;
     }

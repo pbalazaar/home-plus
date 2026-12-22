@@ -321,13 +321,7 @@ cJSON *stremio_to_item(const cJSON *li)
     int season = 0, episode = 0;
     stremio_parse_video_id(vid, &season, &episode);
 
-    double duration = 0.0, offset = 0.0;
-    if (st) {
-        const cJSON *dn = cJSON_GetObjectItemCaseSensitive(st, "duration");
-        const cJSON *on = cJSON_GetObjectItemCaseSensitive(st, "timeOffset");
-        if (cJSON_IsNumber(dn)) duration = dn->valuedouble;
-        if (cJSON_IsNumber(on)) offset = on->valuedouble;
-    }
+    double duration = js_number_or_0(js_get(st, "duration")), offset = js_number_or_0(js_get(st, "timeOffset"));
 
     char meta[512];
     env_base("HOMEPLUS_METAHUB", DEFAULT_METAHUB, meta, sizeof meta);
@@ -431,8 +425,7 @@ cJSON *stremio_continue_from_lib(const cJSON *lib)
         if (removed && !temp) continue;
         const cJSON *st = cJSON_GetObjectItemCaseSensitive(li, "state");
         if (!cJSON_IsObject(st)) continue;
-        const cJSON *off = cJSON_GetObjectItemCaseSensitive(st, "timeOffset");
-        if (!cJSON_IsNumber(off) || off->valuedouble <= 0.0) continue;
+        if (!(js_number(js_get(st, "timeOffset")) > 0)) continue;
 
         const char *lw = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(st, "lastWatched"));
         entries[n].node = li;

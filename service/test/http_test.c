@@ -1372,8 +1372,11 @@ static void test_http_client(void)
         snprintf(url, sizeof url, "%s/created", base);
         HttpJsonResp jr;
         CHECK(http_request_json("GET", url, NULL, 0, NULL, 0, 2000, NULL, &jr) < 0 &&
-              jr.err == HTTP_ERR_CONNECT,
-              "connection refused -> HTTP_ERR_CONNECT (err=%d)", jr.err);
+              jr.err == HTTP_ERR_CONNECT && strstr(jr.error, "Connection refused: 127.0.0.1:"),
+              "connection refused -> HTTP_ERR_CONNECT, and it says so (err=%d, %s)", jr.err, jr.error);
+        http_json_resp_free(&jr);
+        CHECK(http_request_json("GET", "http://home-plus.invalid/", NULL, 0, NULL, 0, 20000, NULL, &jr) < 0 &&
+              jr.err == HTTP_ERR_CONNECT && !strcmp(jr.error, "unknown host: home-plus.invalid"), "a host with no address: %s", jr.error);
         http_json_resp_free(&jr);
     }
 }

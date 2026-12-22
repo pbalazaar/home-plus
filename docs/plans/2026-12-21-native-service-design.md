@@ -79,7 +79,9 @@ What only the TV can say is at the end of this file.
   a number in a request where a text belongs counts as none.
 - webos-service's own two methods, `quit` and `info`, are gone: nothing asked for them.
 - One HTTP client for everything, so every request has the same `User-Agent` and `Accept`, and none is sent twice:
-  Node's client asked again when a connection it had kept open turned out to be closed; ours keeps none open.
+  Node's client asked again when a connection it had kept open turned out to be closed; ours keeps none open. Why a
+  connection failed is said in the system's words (`Connection refused: 192.168.1.9:8096`), not Node's (`connect
+  ECONNREFUSED 192.168.1.9:8096`).
 - An address is refused, where Node made something of it, when its host has letters outside ASCII (Node wrote those
   in punycode) or `%` codes, when its port is 0, or when it's longer than 8 KB.
 - A request body of `null` counts as an empty one (`POST /api/close` answered it with a 500).
@@ -97,8 +99,8 @@ What only the TV can say is at the end of this file.
   the sign-in, and Trakt refused the second.
 - The keys page says why Trakt's keys weren't saved, a sound output that can't be remembered doesn't keep the Control
   Center from opening, and a pairing with Stremio Origin that can't be saved answers with an `error`, not a 500.
-- Limits: 32 servers from a search of the network, and a WebSocket's pings are answered only while less than 64 KB of
-  answers wait.
+- Limits: 32 servers from a search of the network, 255 bytes of a server's or a person's name, 4 KB for a media server's
+  token, 16 MB for an app's icon, and a WebSocket's pings are answered only while less than 64 KB of answers wait.
 - Only plain files are read whole: a pipe in the place of an app's icon is no icon.
 - The recovery guard's copy is replaced after an update, and the launcher's token and language are written only when
   they aren't right already.

@@ -147,13 +147,6 @@ void media_server_log(MediaServer *ms, const char *fmt, ...)
     else log_msg("%s", buf);
 }
 
-static double json_num(const cJSON *obj, const char *key)
-{
-    if (!obj || !cJSON_IsObject(obj)) return 0.0;
-    const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
-    return cJSON_IsNumber(it) ? it->valuedouble : 0.0;
-}
-
 /* ------------------------------------------------------------------ lifecycle */
 
 MediaServer *media_server_new(const MediaServerOpts *opts)
@@ -1019,7 +1012,7 @@ cJSON *media_server_to_item(const MediaServer *ms, const MediaAccount *acct,
     const char *plg_id = js_str(it, "ParentLogoItemId");
     const char *plg_tag = js_str(it, "ParentLogoImageTag");
 
-    char background[2048] = "";
+    char background[MEDIA_TOKEN_MAX + 2048] = "";
     if (bd0) {
         build_img_url(ms, acct, id, "Backdrop", 1920, bd0, background, sizeof background);
     } else if (pbd_id[0]) {
@@ -1032,7 +1025,7 @@ cJSON *media_server_to_item(const MediaServer *ms, const MediaAccount *acct,
         build_img_url(ms, acct, pth_id, "Thumb", 1920, pth_tag, background, sizeof background);
     }
 
-    char thumbnail[2048] = "";
+    char thumbnail[MEDIA_TOKEN_MAX + 2048] = "";
     if (ep && tag_primary[0]) {
         build_img_url(ms, acct, id, "Primary", 480, tag_primary, thumbnail, sizeof thumbnail);
     } else if (tag_thumb[0]) {
@@ -1050,7 +1043,7 @@ cJSON *media_server_to_item(const MediaServer *ms, const MediaAccount *acct,
         }
     }
 
-    char logo[2048] = "";
+    char logo[MEDIA_TOKEN_MAX + 2048] = "";
     if (tag_logo[0]) {
         build_img_url(ms, acct, id, "Logo", 500, tag_logo, logo, sizeof logo);
     } else if (plg_id[0]) {
@@ -1067,7 +1060,7 @@ cJSON *media_server_to_item(const MediaServer *ms, const MediaAccount *acct,
         if (progress < 0.0) progress = 0.0;
         if (progress > 1.0) progress = 1.0;
     } else {
-        progress = json_num(ud, "PlayedPercentage") / 100.0;
+        progress = js_number_or_0(js_get(ud, "PlayedPercentage")) / 100.0;
     }
 
     int remaining_min = 0;

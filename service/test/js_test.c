@@ -116,8 +116,9 @@ static void test_number(void)
         cJSON_Delete(v);
     }
     CHECK(isnan(js_number(NULL)) && js_number_or_0(NULL) == 0, "a missing one");
-    cJSON *o = cJSON_Parse("{\"n\":12.9,\"s\":\"3\"}");
-    CHECK(js_int(o, "n") == 12 && js_int(o, "s") == 0 && js_int(o, "none") == 0 && js_int(NULL, "n") == 0, "a whole number");
+    cJSON *o = cJSON_Parse("{\"n\":12.9,\"s\":\"3\",\"w\":\"three\"}");
+    CHECK(js_int(o, "n") == 12 && js_int(o, "s") == 3, "a whole number, and one written as a text");
+    CHECK(js_int(o, "w") == 0 && js_int(o, "none") == 0 && js_int(NULL, "n") == 0, "none");
     cJSON_Delete(o);
 }
 

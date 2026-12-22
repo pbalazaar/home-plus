@@ -66,8 +66,7 @@ int js_to_int(double n)
 
 int64_t js_int(const cJSON *obj, const char *key)
 {
-    const cJSON *v = js_get(obj, key);
-    return cJSON_IsNumber(v) ? js_to_int64(v->valuedouble) : 0;
+    return js_to_int64(js_number(js_get(obj, key)));
 }
 
 void js_set(cJSON *obj, const char *key, cJSON *value)

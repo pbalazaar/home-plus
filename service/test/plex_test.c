@@ -43,9 +43,9 @@ static double jnum(const cJSON *obj, const char *key)
 
 /* ------------------------------------------------------------------ stand-in Plex server */
 
-static const char EPISODE_JSON[] =
+static const char EPISODE_JSON[] = /* (two of its numbers are texts, which JavaScript counted with too) */
     "{\"ratingKey\":\"101\",\"type\":\"episode\",\"title\":\"North Wind\",\"grandparentTitle\":\"Glass City\","
-    "\"parentIndex\":3,\"index\":2,\"viewOffset\":900000,\"duration\":2700000,"
+    "\"parentIndex\":3,\"index\":\"2\",\"viewOffset\":\"900000\",\"duration\":2700000,"
     "\"thumb\":\"/library/metadata/101/thumb\",\"grandparentArt\":\"/library/metadata/100/art\","
     "\"lastViewedAt\":1760990000,\"Image\":[{\"type\":\"clearLogo\",\"url\":\"/library/metadata/100/clearLogo/1\"}]}";
 

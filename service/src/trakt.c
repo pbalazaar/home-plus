@@ -186,8 +186,8 @@ static int save_tokens(Trakt *t, const cJSON *tok_json)
 {
     const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tok_json, "access_token"));
     const char *ref = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tok_json, "refresh_token"));
-    const cJSON *exp = cJSON_GetObjectItemCaseSensitive(tok_json, "expires_in");
-    double exp_s = (cJSON_IsNumber(exp) && exp->valuedouble > 0) ? exp->valuedouble : 86400.0;
+    double exp_s = js_number_or_0(js_get(tok_json, "expires_in"));
+    if (exp_s <= 0) exp_s = 86400.0;
     int64_t expires_ms = clock_now_ms() + js_to_int64(exp_s * 1000.0);
 
     cJSON *cfg = config_read();
@@ -436,8 +436,6 @@ static void on_device_code_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     const char *ucode = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(resp->json, "user_code"));
     const char *vurl = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(resp->json, "verification_url"));
     const char *dcode = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(resp->json, "device_code"));
-    const cJSON *exp = cJSON_GetObjectItemCaseSensitive(resp->json, "expires_in");
-    const cJSON *iv = cJSON_GetObjectItemCaseSensitive(resp->json, "interval");
 
     if ((ucode && strlen(ucode) >= sizeof t->pending_user_code) || (vurl && strlen(vurl) >= sizeof t->pending_url) ||
         (dcode && strlen(dcode) >= sizeof t->pending_device_code)) {
@@ -445,8 +443,10 @@ static void on_device_code_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
 
-    double expires_s = (cJSON_IsNumber(exp) && exp->valuedouble > 0) ? exp->valuedouble : 600.0;
-    double interval_s = (cJSON_IsNumber(iv) && iv->valuedouble > 0) ? iv->valuedouble : 5.0;
+    double expires_s = js_number_or_0(js_get(resp->json, "expires_in"));
+    double interval_s = js_number_or_0(js_get(resp->json, "interval"));
+    if (expires_s <= 0) expires_s = 600.0;
+    if (interval_s <= 0) interval_s = 5.0;
     int64_t interval_ms = js_to_int64(interval_s * 1000.0);
     if (interval_ms < 1) interval_ms = 1;
 
@@ -526,23 +526,12 @@ cJSON *trakt_to_item(const cJSON *p)
     if (!imdb) imdb = "";
 
     const cJSON *ep_obj = ep ? cJSON_GetObjectItemCaseSensitive(p, "episode") : NULL;
-    double runtime = 0.0;
-    const cJSON *rt_node = ep ? (cJSON_IsObject(ep_obj) ? cJSON_GetObjectItemCaseSensitive(ep_obj, "runtime") : NULL)
-                              : cJSON_GetObjectItemCaseSensitive(media, "runtime");
-    if (cJSON_IsNumber(rt_node) && rt_node->valuedouble > 0) runtime = rt_node->valuedouble;
-
-    const cJSON *prog_node = cJSON_GetObjectItemCaseSensitive(p, "progress");
-    double progress = cJSON_IsNumber(prog_node) ? prog_node->valuedouble / 100.0 : 0.0;
+    double runtime = js_number_or_0(js_get(ep ? ep_obj : media, "runtime"));
+    double progress = js_number_or_0(js_get(p, "progress")) / 100.0;
     if (progress < 0.0) progress = 0.0;
     if (progress > 1.0) progress = 1.0;
 
-    int season = 0, episode = 0;
-    if (ep && cJSON_IsObject(ep_obj)) {
-        const cJSON *sn = cJSON_GetObjectItemCaseSensitive(ep_obj, "season");
-        const cJSON *en = cJSON_GetObjectItemCaseSensitive(ep_obj, "number");
-        if (cJSON_IsNumber(sn)) season = sn->valueint;
-        if (cJSON_IsNumber(en)) episode = en->valueint;
-    }
+    int season = js_to_int(js_number(js_get(ep_obj, "season"))), episode = js_to_int(js_number(js_get(ep_obj, "number")));
 
     char id_buf[128];
     if (imdb[0]) {
