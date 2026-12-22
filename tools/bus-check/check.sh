@@ -31,7 +31,7 @@ mkdir -p /media/developer/apps /var/lib/webosbrew/init.d /tmp/ipk
 "$EXE" --default-home-guard >/dev/null 2>&1; [ $? -lt 126 ] || die "this computer doesn't run 32-bit ARM programs: \
 Docker needs QEMU's (docker run --privileged --rm tonistiigi/binfmt --install arm)"
 
-# ---- the bus: the hub, who may do what (emulated, every program is /usr/bin/qemu-arm to it), and what starts whom
+# ---- the bus: the hub, who may do what (every program is the emulator to it, by either of its names), and what starts whom
 root=$("$WEBOS_SDK/bin/arm-webos-linux-gnueabi-gcc" -print-sysroot)
 "$WEBOS_SDK/bin/arm-webos-linux-gnueabi-gcc" -o /usr/local/bin/stand-in tools/bus-check/stand-in.c \
   -I"$root/usr/include/luna-service2" -I"$root/usr/include/glib-2.0" -I"$root/usr/lib/glib-2.0/include" \
@@ -40,8 +40,10 @@ mkdir -p /var/run/ls2 $L/manifests.d $L/containers.d $L/proxy-agents.d /var/luna
   /var/luna-service2-dev/manifests.d
 names="\"$SVC\" \"com.webos.applicationManager\" \"com.webos.lunasend-*\""
 all=$(for n in $names; do printf '{"service":%s,"outbound":["*"],"inbound":["*"]},' "$n"; done)
-echo "{\"exeName\":\"/usr/bin/qemu-arm\",\"type\":\"privileged\",\"trustLevel\":\"oem\"," \
-  "\"allowedNames\":[$(echo $names | tr ' ' ',')],\"permissions\":[${all%,}]}" > $L/roles.d/check.role.json
+for qemu in qemu-arm qemu-arm-static; do
+  echo "{\"exeName\":\"/usr/bin/$qemu\",\"type\":\"privileged\",\"trustLevel\":\"oem\"," \
+    "\"allowedNames\":[$(echo $names | tr ' ' ',')],\"permissions\":[${all%,}]}" > $L/roles.d/check.$qemu.role.json
+done
 all=$(for n in $names; do printf '%s:["homeplus"],' "$n"; done)
 echo "{${all%,}}" > $L/client-permissions.d/check.perm.json
 echo "{\"homeplus\":[\"$SVC/*\",\"com.webos.applicationManager/*\"]}" > $L/api-permissions.d/check.api.json
@@ -49,7 +51,7 @@ unit() { printf '[D-BUS Service]\nName=%s\nExec=%s\nType=dynamic\n' $SVC "$1" > 
 unit "/usr/bin/setpriv --reuid=5000 --regid=5000 --clear-groups $EXE"
 printf '[D-BUS Service]\nName=com.webos.applicationManager\nExec=/usr/local/bin/stand-in\nType=static\n' > $L/services.d/stand-in.service
 cat > $L/manifests.d/check.manifest.json <<END
-{"id":"check","version":"1.0.0","roleFiles":["$L/roles.d/check.role.json"],
+{"id":"check","version":"1.0.0","roleFiles":["$L/roles.d/check.qemu-arm.role.json","$L/roles.d/check.qemu-arm-static.role.json"],
  "clientPermissionFiles":["$L/client-permissions.d/check.perm.json"],
  "apiPermissionFiles":["$L/api-permissions.d/check.api.json"],
  "serviceFiles":["$L/services.d/check.service","$L/services.d/stand-in.service"]}

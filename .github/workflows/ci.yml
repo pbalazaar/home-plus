@@ -7,6 +7,7 @@
 #   Its screens are rendered on a desktop instead (tools/test.sh screens): here they took most of the
 #   run, and Mesa under Xvfb isn't the TV's GPU.
 # - compatibility: the package checked by webOSbrew's verifier against LG's firmware from webOS 5 on.
+# - bus: the package's service, the TV's own 32-bit ARM program, run on webOS's own bus, both emulated.
 # Pushing a tag like v1.0.0 does the same, and once all of it has passed, publishes a GitHub release
 # with the package and its manifest attached.
 name: CI
@@ -165,9 +166,28 @@ jobs:
           exit $status
         shell: bash {0} # (the summary is written whatever the verdict)
 
+  # The other jobs' tests run a build for this computer: only this one runs what the TV gets.
+  bus:
+    name: On webOS's bus
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: homeplus-ipk
+          path: dist
+      - name: Install the emulator for 32-bit ARM programs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support
+      - name: The service on webOS's own bus
+        run: tools/test.sh bus
+
   release:
     name: Release
-    needs: [build, service, windows, launcher, compatibility]
+    needs: [build, service, windows, launcher, compatibility, bus]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs Home+'s checks; CI runs all of them but the screens and the bus on every pull request.
+# Runs Home+'s checks; CI runs all of them but the screens on every pull request.
 #   tools/test.sh            the service's tests: its own (service/test/), as they are and under ASan and UBSan,
 #                            then those that start it on a stand-in webOS and ask it things (test/). On Linux and
 #                            on a Mac with OpenSSL 3's headers and Node 22, else in Docker (a few minutes)
@@ -14,8 +14,7 @@
 #                            compositor would (on Linux with the preview packages, else in Docker)
 #   tools/test.sh package    builds the .ipk for the TV and checks it (WEBOS_SDK, else Docker)
 #   tools/test.sh bus        runs the service of the .ipk in dist/, the TV's own 32-bit program, on webOS's own bus, both
-#                            emulated (Docker; seconds, once its image is there). Not in CI: run it before a release,
-#                            and when a change touches how the service starts, luna_ls2.c or how it's built
+#                            emulated (Docker; seconds, once its image is there)
 #   tools/test.sh all        all six
 # On Windows, run it in WSL.
 set -eu

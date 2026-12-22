@@ -99,7 +99,7 @@ CI runs all of it on every pull request, except the screens:
 
 - the service's tests (`service/test/` and `test/`), its C tests also under AddressSanitizer and UBSan, on Linux, and on Windows those of the languages' files and of the Control Center's sizes and words;
 - the launcher's own tests (`native/test/`), as they are and under AddressSanitizer and UBSan, every translation measured where it's drawn, and the Control Center's QML, loaded and driven;
-- the package, and its compatibility: [webOSbrew's checker](https://github.com/webosbrew/dev-toolbox-cli) against LG's firmware from webOS 5 (2020) on (`VERIFY_FW` in `ci.yml`). Its table is the job's summary.
+- the package, its service run on webOS's own bus, and its compatibility: [webOSbrew's checker](https://github.com/webosbrew/dev-toolbox-cli) against LG's firmware from webOS 5 (2020) on (`VERIFY_FW` in `ci.yml`). Its table is the job's summary.
 
 The screens are rendered on a desktop instead (`tools/test.sh screens`): in CI they took most of the run, and Mesa under Xvfb isn't the TV's GPU.
 
