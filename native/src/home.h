@@ -16,6 +16,7 @@
  *   util.c      small helpers                               perf.c     frame timing (off unless asked)
  *   origin.c    Stremio Origin: pairing, for its titles from their start
  *   wallpaper.c a picture of your own, behind apps with no artwork and behind the apps below the first row
+ *   inputs.c    the inputs' row: Live TV and the inputs in use, above the dock
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -124,6 +125,10 @@
 #define BLUR_DIM 110                   /* the blurred picture behind the grid and Recents, dimmed (of 255) */
 
 #define MAX_APPS 128
+#define MAX_INPUTS 12
+#define INPUTS_H 51                    /* the inputs' row (inputs.c): glass capsules between the Top Shelf and the dock */
+#define INPUTS_Y (DOCK_Y - 12 - INPUTS_H)
+#define SHELF_FOOT (S.ninputs ? INPUTS_Y : DOCK_Y) /* where the Top Shelf's words end: above the inputs' row, or the dock */
 #define MAX_RAIL 16
 #define MAX_SHEET 64
 #define MAX_LANGUAGES 32
@@ -186,7 +191,7 @@ enum { PAGE_MAIN = 1, PAGE_HOME, PAGE_DISPLAY, PAGE_CC, PAGE_ACCESS, PAGE_ACCOUN
        PAGE_HOME_CHOICE };
 
 /* zones: what the remote is moving through */
-enum { ZONE_GRID, ZONE_RAIL, ZONE_TOP };
+enum { ZONE_GRID, ZONE_RAIL, ZONE_TOP, ZONE_INPUTS };
 /* how app tiles look (Settings -> App Tiles): their own colours; dark tiles;
  * glass with white logos; glass in a colour */
 enum { LOOK_DEFAULT, LOOK_DARK, LOOK_CLEAR, LOOK_TINTED };
@@ -224,6 +229,13 @@ typedef struct {
     int feat_recs;    /* its last carousel was its own recommendations (it publishes some: Hide Recommendations) */
     int feat_subs;    /* ... or the owner's YouTube subscriptions (nothing to hide: Settings -> Accounts signs out) */
     int removable, deleted; /* it can be deleted from the TV; it was, and the app list hasn't caught up */
+    int input, active;      /* Live TV or an input in use: a capsule of the inputs' row (inputs.c); the one in front last */
+    int listed;             /* ...that webOS lists as an app to show: a tile while the row is off */
+    int row;                /* ...its place among the inputs (S.apps has a listed one where webOS lists its app) */
+    char device[64];        /* ...and what's plugged in ("PS5") */
+    Tex *in_name, *in_dev;
+    int in_px;              /* ...the size they were made at */
+    int inw, inh, idw, idh;
     int lw, lh, bw, bh;
     float s, sv; /* focus animation 0..1, and its spring velocity */
 } App;
@@ -251,7 +263,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_LAUNCH_ID, ACT_PLAY_START, ACT_TRAKT_LINK, ACT_TRAKT_UNLINK, ACT_MEDIA_LINK, ACT_MEDIA_UNLINK, ACT_ACCOUNT_ASK, ACT_UP, ACT_KEYS, ACT_SHELF,
                ACT_HOME_MODE, ACT_DEFAULT_HOME, ACT_STARTUP, ACT_SOUNDS, ACT_SHELF_DETAILS,
                ACT_SETUP_RETRY, ACT_HOME_YES, ACT_HOME_NO, ACT_WELCOME_NEXT, ACT_WELCOME_SKIP, ACT_HOME_TOGGLE, ACT_REMOVE_ASK, ACT_REMOVE,
-               ACT_ACCESSIBILITY, ACT_REDUCE_MOTION, ACT_REDUCE_TRANSPARENCY, ACT_CC_BLUR_VIDEO,
+               ACT_ACCESSIBILITY, ACT_REDUCE_MOTION, ACT_REDUCE_TRANSPARENCY, ACT_CC_BLUR_VIDEO, ACT_INPUTS_ROW,
                ACT_PAGE, ACT_CLOCK, ACT_DIM, ACT_OFF, ACT_ORBIT, ACT_CALM, ACT_HIDDEN, ACT_SETTINGS_KEY, ACT_INPUT_KEY,
                ACT_ICON_LOOK, ACT_ICON_TINT, ACT_UPDATE_CHECK, ACT_UPDATE_AUTO, ACT_UPDATE_KEEP, ACT_UPDATE_OPEN,
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
@@ -333,6 +345,9 @@ typedef struct {
     char resume_app[ID_LEN], resume_hint[300]; /* the card OK played last: its app, and what that app's toast says if the service doesn't know it */
 
     int focus, zone; /* ZONE_* */
+    int inputs[MAX_INPUTS], ninputs, input_index; /* the inputs' row: indices into apps; its focus (ZONE_INPUTS) */
+    int input_first;                /* the first capsule on show: more than fit, the row moves along with the focus */
+    int inputs_off;                 /* Settings -> Display -> Inputs Row is off (prefs inputsRow; off unless true) */
     int top_index, top_col; /* the top bar's focus; the column it was entered from */
     float top_s[TOP_COUNT], top_v[TOP_COUNT];
     Tex *top_tex[TOP_COUNT];
@@ -777,6 +792,16 @@ void cc_resize(int units);
 void cc_remove(void);
 void cc_activate(void);
 Tex *cc_glyph(int icon, int big);
+/* inputs.c */
+void inputs_rebuild(void);
+int input_rect(int i, float *x, float *y, float *w, float *h);
+int input_nearest(float cx);
+int input_at(int mx, int my);
+int input_last_shown(void);
+void input_show(int i);
+void inputs_update(float dt, int *anim, float on, float resp, float damp);
+void inputs_open(void);
+void draw_inputs(float alpha, int backdrop);
 void cc_warm(void);
 void draw_control_center(void);
 void settings_key(void);
@@ -821,6 +846,7 @@ void draw_shelf_content(Uint8 alpha, int backdrop);
 
 /* apps.c */
 void rebuild_items(void);
+void rebuild_items_keep(void);
 void save_layout(void);
 void parse_layout(const char *json);
 void apps_ask(void);

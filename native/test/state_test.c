@@ -199,6 +199,8 @@ static void reset(void)
         tex_free(&S.apps[i].cover_tex);
         tex_free(&S.apps[i].label);
         tex_free(&S.apps[i].big);
+        tex_free(&S.apps[i].in_name);
+        tex_free(&S.apps[i].in_dev);
     }
     for (int i = 0; i < S.cc.n; i++) {
         tex_free(&S.cc.it[i].title);
@@ -314,6 +316,94 @@ static void test_apps_sig_past_4k(void)
     check(parse_apps(json2, 0) == 1 && S.generation == g1 + 1, "change in 128th app (>4 KB) triggers rebuild");
     free(json1);
     free(json2);
+    reset();
+}
+
+/* the inputs' row (inputs.c): off by default, a listed HDMI input stays a tile and Live TV is nowhere; on, both are
+ * capsules and out of the grid; what's plugged in rebuilds the list, which one was used last doesn't */
+static void test_inputs_row(void)
+{
+    reset();
+    const char *list = "{\"apps\":["
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"place\":0,\"device\":\"PS5\"},"
+        "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
+    S.inputs_off = 1;
+    check(parse_apps(list, 0) == 1 && S.ninputs == 0 && S.nitems == 2, "row off: no capsules, the HDMI input and the app are tiles");
+    check(item_app(0) && item_app(1) && strcmp(item_app(0)->id, "com.webos.app.livetv") && strcmp(item_app(1)->id, "com.webos.app.livetv"),
+          "row off: Live TV, not an app to show, has no tile");
+    check(!strcmp(S.apps[0].id, "com.webos.app.hdmi2") && !strcmp(S.apps[1].id, "netflix") && !strcmp(S.apps[2].id, "com.webos.app.livetv"),
+          "S.apps: what webOS lists, in its order, then the inputs it doesn't");
+    S.inputs_off = 0;
+    inputs_rebuild();
+    rebuild_items();
+    check(S.ninputs == 2 && S.nitems == 1 && !strcmp(item_app(0)->id, "netflix"), "row on: both inputs in the row, only the app in the grid");
+    check(!strcmp(S.apps[S.inputs[1]].device, "PS5"), "an input keeps what's plugged in");
+    int g = S.generation;
+    const char *active = "{\"apps\":["
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"place\":0,\"device\":\"PS5\",\"active\":true},"
+        "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
+    check(parse_apps(active, 0) == 1 && S.generation == g && S.apps[S.inputs[1]].active, "the input used last changes in place");
+    const char *other = "{\"apps\":["
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"input\":true,\"listed\":true,\"place\":0,\"device\":\"Switch\"},"
+        "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
+    int ni = 0;
+    for (int i = 0; i < S.napps; i++) if (!strcmp(S.apps[i].id, "netflix")) ni = i;
+    S.apps[ni].icon_tex = (Tex *)1; /* (a picture it has: kept) */
+    check(parse_apps(other, 0) == 1 && S.generation == g && !strcmp(S.apps[S.inputs[1]].device, "Switch"),
+          "another device plugged in: the inputs made again in place, the apps not rebuilt");
+    check(S.apps[ni].icon_tex == (Tex *)1 && !strcmp(S.apps[ni].id, "netflix"), "and the app keeps its place and its picture");
+    const char *behind = "{\"apps\":["
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"SR6010\",\"input\":true,\"listed\":true,\"place\":0},"
+        "{\"id\":\"com.webos.app.hdmi2#11#2300\",\"title\":\"Z9X 8K\",\"input\":true},"
+        "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
+    S.zone = ZONE_INPUTS;
+    S.input_index = 1;
+    check(parse_apps(behind, 0) == 1 && S.generation == g && S.ninputs == 3 && !strcmp(S.apps[S.inputs[2]].title, "Z9X 8K"),
+          "a player behind the receiver turned on: one more capsule, no rebuild");
+    check(S.input_index == 1 && S.apps[ni].icon_tex == (Tex *)1, "the focus stays on its capsule, the app keeps its picture");
+    const char *unplugged = "{\"apps\":["
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"TV en direct\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\"},"
+        "{\"id\":\"netflix\",\"title\":\"Netflix\"}]}";
+    check(parse_apps(unplugged, 0) == 1 && S.generation == g && S.ninputs == 1 && S.nitems == 2 && !strcmp(item_app(0)->id, "com.webos.app.hdmi2"),
+          "a listed HDMI input unplugged: a tile again, in webOS's place, no rebuild");
+    check(!strcmp(S.apps[S.inputs[0]].title, "TV en direct"), "Live TV's name in another language: taken in place");
+    check(parse_apps(behind, 0) == 1 && S.generation == g && S.ninputs == 3 && S.nitems == 1 && S.apps[ni].icon_tex == (Tex *)1
+          && !strcmp(S.apps[S.inputs[0]].id, "com.webos.app.livetv") && !strcmp(S.apps[S.inputs[1]].id, "com.webos.app.hdmi2")
+          && !strcmp(S.apps[S.inputs[2]].id, "com.webos.app.hdmi2#11#2300"),
+          "plugged in again: a capsule, in the row's order, no rebuild and no picture asked again");
+    S.apps[ni].icon_tex = NULL;
+    S.zone = ZONE_GRID;
+    S.zone = ZONE_INPUTS;
+    S.inputs_off = 1;
+    inputs_rebuild();
+    check(S.ninputs == 0 && S.zone == ZONE_GRID, "turning the row off takes the focus back to the grid");
+
+    /* the row on: an HDMI input webOS lists, out of the grid, keeps its place in the layout when it's saved */
+    reset();
+    const char *three = "{\"apps\":["
+        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"input\":true,\"listed\":true,\"place\":0},"
+        "{\"id\":\"a\",\"title\":\"A\"},{\"id\":\"b\",\"title\":\"B\"},{\"id\":\"c\",\"title\":\"C\"}]}";
+    parse_layout("{\"order\":[\"a\",\"com.webos.app.hdmi1\",\"b\",\"c\"],\"hidden\":[]}");
+    S.inputs_off = 0;
+    parse_apps(three, 0);
+    check(S.ninputs == 1 && S.nitems == 3, "row on: the HDMI input in the row, three tiles");
+    save_layout();
+    check(S.norder == 4 && !strcmp(S.order[0], "a") && !strcmp(S.order[1], "com.webos.app.hdmi1") && !strcmp(S.order[2], "b"),
+          "saving the layout keeps the HDMI input where it was, after A");
+    S.inputs_off = 1;
+    rebuild_items();
+    check(S.nitems == 4 && item_app(1) && !strcmp(item_app(1)->id, "com.webos.app.hdmi1"), "the row off: its tile is back in its place");
+
+    /* an input hidden while it was a tile isn't in the row */
+    snprintf(S.hidden[S.nhidden++], ID_LEN, "%s", "com.webos.app.hdmi1");
+    S.inputs_off = 0;
+    inputs_rebuild();
+    check(S.ninputs == 0, "a hidden input stays out of the row");
     reset();
 }
 
@@ -1075,10 +1165,10 @@ static void test_wallpaper(void)
 
     /* Settings: the Wallpaper row, and with a wallpaper and a TMDB key the choice between it and Trending Now */
     settings_page(PAGE_DISPLAY, 0);
-    check(S.sheet.n == 7 && S.sheet.it[6].act == ACT_WALLPAPER, "Display & OLED has a Wallpaper row");
+    check(S.sheet.n == 8 && S.sheet.it[6].act == ACT_WALLPAPER, "Display & OLED has a Wallpaper row");
     S.tmdb_configured = 1;
     settings_page(PAGE_DISPLAY, 0);
-    check(S.sheet.n == 7, "no choice to make without a wallpaper");
+    check(S.sheet.n == 8, "no choice to make without a wallpaper");
 
     /* its row, with none: the phone's page for a picture (actions.c posts /api/keys/open; here its answer) */
     S.at_page = PAGE_DISPLAY, S.at_index = 6;
@@ -1095,7 +1185,7 @@ static void test_wallpaper(void)
     answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
     check(!strcmp(S.wall_path, first) && S.sheet.open && S.sheet.page == PAGE_DISPLAY && S.sheet.index == 6 && S.keys_for == SRC_NONE && S.toast_tex,
           "the picture sent is in: back on its row, and it says so");
-    check(S.sheet.n == 8 && S.sheet.it[7].act == ACT_ARTLESS && settings_steps(ACT_ARTLESS) && !settings_steps(ACT_WALLPAPER),
+    check(S.sheet.n == 9 && S.sheet.it[7].act == ACT_ARTLESS && settings_steps(ACT_ARTLESS) && !settings_steps(ACT_WALLPAPER),
           "with a wallpaper and a TMDB key, Apps Without Artwork chooses between them");
 
     /* the same picture sent again is the same address: the page still closes */
@@ -1117,13 +1207,13 @@ static void test_wallpaper(void)
     wall_action(2);
     check(!S.wall_path[0] && !strcmp(asked.path, "/api/wallpaper") && asked.tag == TAG_WALLPAPER && asked.generation == S.wall_req &&
           !strcmp(posted, "{\"remove\":true}"), "Remove Wallpaper tells the service");
-    check(S.sheet.page == PAGE_DISPLAY && S.sheet.index == 6 && S.sheet.n == 7, "and its row says so, with no choice left to make");
+    check(S.sheet.page == PAGE_DISPLAY && S.sheet.index == 6 && S.sheet.n == 8, "and its row says so, with no choice left to make");
     Result failed = { 0 };
     failed.kind = JOB_POST, failed.tag = TAG_WALLPAPER, failed.generation = S.wall_req;
     handle_result(&failed);
     check(!strcmp(asked.path, "/api/wallpaper") && asked.generation == S.wall_req, "it didn't reach the service: Home+ asks how things are");
     answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
-    check(!strcmp(S.wall_path, first) && S.sheet.page == PAGE_DISPLAY && S.sheet.n == 8, "and the page on show says there's still one");
+    check(!strcmp(S.wall_path, first) && S.sheet.page == PAGE_DISPLAY && S.sheet.n == 9, "and the page on show says there's still one");
 
     /* a picture that can't be had: the glow, as with no wallpaper */
     sheet_close();
@@ -1349,6 +1439,7 @@ int main(void)
 {
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();
+    test_inputs_row();
     test_sheet_zero_and_empty_split();
     test_access_preferences();
     test_access_actions();

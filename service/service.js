@@ -1199,6 +1199,33 @@ function watchForeground() {
 }
 watchForeground();
 
+// A device turned on or off (an input plugged in or out, or what's plugged in renamed by CEC) while Home+ is up:
+// with the inputs' row on, the launcher asks for its apps again (the event "apps"), so the row follows. eim says
+// so to a subscriber; the first answer is how things are, so it says nothing.
+const inputsBehind = require('./control').inputsBehind;
+let inputsSeen = null;
+function watchInputs() {
+  try {
+    const sub = service.subscribe('luna://com.webos.service.eim/getAllInputStatus', { subscribe: true });
+    sub.on('response', (m) => {
+      const p = m.payload || {};
+      if (!Array.isArray(p.devices)) return;
+      /* (what's behind a port changes there, not in hdmiPlugIn: a player behind an AV receiver turned on) */
+      const now = p.devices.filter((d) => d.appId && d.hdmiPlugIn)
+        .map((d) => [d.appId, d.label || '', d.spdProductDescription || ''].concat(inputsBehind(d).map((b) => b.appId + ':' + b.label)).join('\t')).join('\n');
+      const changed = inputsSeen !== null && now !== inputsSeen;
+      inputsSeen = now;
+      if (changed) inputsChanged();
+      if (changed && (readConfig().prefs || {}).inputsRow === true) { log('inputs changed'); emit('apps'); }
+    });
+    sub.on('cancel', () => { log('inputs subscription cancelled; retrying'); setTimeout(watchInputs, 10000); });
+  } catch (e) {
+    log('inputs watch failed', e.message);
+    setTimeout(watchInputs, 30000);
+  }
+}
+watchInputs();
+
 register('setHomeOverride', async (msg) => {
   if (changingHome || homeTrial || uninstalling) return fail(msg, tr('A Home change is already in progress'));
   changingHome = true;
@@ -1624,11 +1651,95 @@ async function deleteApp(id) {
   return { returnValue: true, deleted: id };
 }
 
+// Live TV and the inputs with something plugged in now (the Control Center's Inputs), for the row of capsules
+// above the dock (`input: true`, first in the list; webOS lists them as apps, Live TV with visible false): LG's
+// name, or what's plugged in when CEC names it ("PS5", one behind an AV receiver too), and the one in front last (`active`, its green dot).
+// Settings -> Display -> Inputs Row (prefs.inputsRow, off unless true) shows the row in the launcher; while it's off,
+// an input webOS lists as an app to show (`listed`: an HDMI input, not Live TV) is a tile, as before the row.
+// Its icon is the app's, for Recents (apiRunning lists what's open from this list).
+// apps: those the launcher is given
+function inputEntries(list, last, apps) {
+  const port = (id) => String(id).split('#')[0];
+  let active = '', at = 0; /* the port used last (a device behind one opens its port's app) */
+  for (const d of list) if ((lastUsed.get(port(d.appId)) || 0) > at) { active = port(d.appId); at = lastUsed.get(active); }
+  const inUse = (d) => d.appId.indexOf('#') > 0 && d.appId.split('#')[1] === String(last[port(d.appId)]);
+  /* a device behind another on the port (a player behind an AV receiver) is a capsule of its own, after the port's
+   * (the Control Center's list: "<port's app>#<CEC uniqueId>#<physical address>", which /api/launch opens on that device) */
+  return list.map((d) => {
+    const p = port(d.appId), e = images[p] || {}, place = apps.findIndex((a) => a.id === d.appId), app = apps[place];
+    const behind = d.appId !== p, used = list.some((b) => port(b.appId) === p && inUse(b));
+    const receiver = !behind && list.some((b) => b.appId !== p && port(b.appId) === p);
+    return {
+      id: d.appId,
+      /* one name a capsule: what's plugged in, else LG's name for the port. A port with devices behind it keeps LG's:
+       * the signal's name is then the device's in use (a PS5 behind a soundbar, on the C3), which has its own capsule */
+      title: (!behind && !receiver && d.device) || d.label,
+      device: '',
+      icon: e.icon && e.icon.length ? `/icon/${encodeURIComponent(p)}` : '',
+      art: app && e.art && e.art.length ? `/art/${encodeURIComponent(p)}` : '',
+      color: app ? hexColor(app.iconColor) || hexColor(app.bgColor) : '',
+      removable: false,
+      input: true,
+      listed: place >= 0,
+      place, /* where its app is in the list while nothing's plugged in: the launcher keeps it there, and its pictures */
+      active: p === active && (behind ? inUse(d) : !used) /* the green dot: on the device behind, while it's the one in use */
+    };
+  });
+}
+
+// eim's answer is waited for this long at most: the apps don't wait on the inputs (an input missing from the row
+// for a moment comes back with the next change, which the watch sends as "apps")
+const INPUTS_WAIT_MS = 2000;
+
+// An answer of eim's that came after its wait: kept for the next /api/apps, which takes it without asking eim
+// again (asking again could be slow again, and its answer would ask for the apps again, and so on). The one call
+// still under way is shared, so a request while it waits starts no other. A change in the inputs (watchInputs) makes
+// both old: the request made for it asks eim anew, and what the older call says late is dropped.
+let inputsKept = null, inputsAsking = null;
+function inputsChanged() { inputsKept = inputsAsking = null; }
+function askInputs(listed) {
+  if (!inputsAsking) {
+    const asking = control.inputs(listed.catch(() => null))
+      .catch((e) => { log('inputs:', e.message); return null; })
+      .then((v) => {
+        const current = inputsAsking === asking;
+        if (current) inputsAsking = null;
+        return v && Object.assign(v, { current });
+      });
+    inputsAsking = asking;
+  }
+  return inputsAsking;
+}
+
 async function apiApps() {
-  const r = await listApps();
+  const listed = listApps();
+  /* with the inputs' row off (the default), the list is as it was before the row: no inputs, no eim */
+  const row = (readConfig().prefs || {}).inputsRow === true;
+  let wait = null, late = false, inputs = Promise.resolve(null);
+  if (row && inputsKept && Date.now() - inputsKept.at < 10000) { inputs = Promise.resolve(inputsKept.v); inputsKept = null; }
+  else if (row) {
+    const asked = askInputs(listed);
+    inputs = Promise.race([asked, /* (the inputs' status alongside, from the same app list) */
+      new Promise((resolve) => {
+        wait = setTimeout(() => {
+          late = true;
+          log('inputs: no answer from eim in time');
+          resolve(null);
+        }, INPUTS_WAIT_MS);
+      })
+    ]);
+    /* eim answered after all: the launcher asks again, and gets this answer; nothing after a timeout or a refusal
+     * (one within the wait still gives its list: Live TV, which is from the app list) */
+    asked.then((v) => { if (late && v && v.answered && v.current) { inputsKept = { v, at: Date.now() }; emit('apps'); } });
+  }
+  const [r, inp] = await Promise.all([listed, inputs]);
+  clearTimeout(wait);
   if (!r || !Array.isArray(r.apps)) throw new Error(`the TV didn't list its apps: ${(r && r.errorText) || 'no answer'}`); /* (not an empty list) */
-  return r.apps
-    .filter((a) => a.visible !== false && !HIDDEN_APPS.includes(a.id) && !a.id.startsWith('com.atvlauncher.')) // and the pre-1.0 Home+ packages
+  /* (no apps listed is no list: the launcher keeps asking, inputs or not) */
+  const apps = r.apps.filter((a) => a.visible !== false && !HIDDEN_APPS.includes(a.id) && !a.id.startsWith('com.atvlauncher.')); // and the pre-1.0 Home+ packages
+  const entries = r.apps.length && inp ? inputEntries(inp.list.filter((d) => d.plugged), inp.last, apps) : [];
+  return entries.concat(apps
+    .filter((a) => !entries.some((d) => d.id === a.id)) /* (in their own row) */
     .map((a) => {
       const e = images[a.id] || {};
       return {
@@ -1639,7 +1750,7 @@ async function apiApps() {
         color: hexColor(a.iconColor) || hexColor(a.bgColor),
         removable: deletable(a)
       };
-    });
+    }));
 }
 
 const trakt = require('./trakt')({ readConfig, writeConfig, log });
@@ -2079,9 +2190,10 @@ async function savePrefs(b) {
 }
 
 function setPrefs(b) {
-  const cfg = readConfig(), artless = (cfg.prefs || {}).appsWithoutArtwork;
+  const cfg = readConfig(), artless = (cfg.prefs || {}).appsWithoutArtwork, row = (cfg.prefs || {}).inputsRow === true;
   cfg.prefs = Object.assign({}, cfg.prefs, b);
   writeConfig(cfg);
+  if ((cfg.prefs.inputsRow === true) !== row) emit('apps'); /* the inputs' row on or off: /api/apps lists the inputs or not */
   if (cfg.prefs.appsWithoutArtwork !== artless) emit('featured'); /* those apps' Top Shelf: the wallpaper, or what's trending */
   if (typeof b.ccBlurVideo === 'boolean') overlay.setFrameBlur(b.ccBlurVideo); /* (the panel open now too) */
   if (b.reduceTransparency === false || b.highContrast === false) overlay.syncFrames(cfg.prefs);

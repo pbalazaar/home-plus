@@ -67,6 +67,12 @@ module.exports = class Service {
     }
     // tests: services that never answer, the calls to them matching this regular expression
     if (process.env.HOMEPLUS_PREVIEW_LUNA_SILENT && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_SILENT).test(uri)) return;
+    // tests: services that refuse at once, the calls to them matching this regular expression
+    if (process.env.HOMEPLUS_PREVIEW_LUNA_REFUSED && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_REFUSED).test(uri))
+      return cb({ payload: { returnValue: false, errorText: 'refused' } });
+    // tests: services that answer late, "<regular expression>=<ms>" (HOMEPLUS_PREVIEW_LUNA_SLOW)
+    const slow = /^(.*)=(\d+)$/.exec(process.env.HOMEPLUS_PREVIEW_LUNA_SLOW || '');
+    if (slow && new RegExp(slow[1]).test(uri)) { const real = cb; cb = (m) => setTimeout(() => real(m), Number(slow[2])); }
     if (uri.endsWith('/setSystemSettings') && params && params.category === 'option' &&
         params.settings && typeof params.settings.audioGuidance === 'string') {
       if (process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE_FAIL)

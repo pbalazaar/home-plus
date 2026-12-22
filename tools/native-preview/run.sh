@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|pointer-entry|about|language|large-text|wallpaper|settings-key
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -137,7 +137,23 @@ setTimeout(() => {
 JS
   ASKS=$!
 }
+inputs_row() { # the inputs' row above the dock: at rest, an input in focus (Up from the dock), the Top Shelf over it
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_INPUTS=1
+  shot inputs "" 2500
+  shot inputs-focus "UR" 3000
+  shot inputs-stremio "RR" 3000
+  shot inputs-stremio-browse "RRUU" 3500
+  shot inputs-settings "UUODDDDRODODDDDDDD" 6000
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_INPUTS=1 HOMEPLUS_PREVIEW_PREFS='{"reduceTransparency":true}'
+  shot inputs-reduce-transparency "U" 3000
+  # what's popular on Netflix (a synopsis, Full details) above the row; and Larger Text, names, a strong focus
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_INPUTS=1 HOMEPLUS_PREVIEW_TMDB=1
+  shot inputs-popular "" 3500
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_INPUTS=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"showNames":true,"strongFocus":true,"columns":5}'
+  shot inputs-large "UR" 3000
+}
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
+  inputs) inputs_row; exit 0 ;;
   updates)
     UPDATE_LOG="$OUT/update-actions.jsonl"
     LUNA_LOG="$OUT/update-luna.jsonl"
@@ -269,6 +285,8 @@ JS
   *) echo "Unknown HOMEPLUS_PREVIEW_SCENE: $HOMEPLUS_PREVIEW_SCENE" >&2; exit 1 ;;
 esac
 shot home "" 2500
+inputs_row
+service HOMEPLUS_PREVIEW=1
 shot stremio "RR" 3000
 shot stremio-shelf "RRUR" 3500
 shot scrolled "DR" 3000

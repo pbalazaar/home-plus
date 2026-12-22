@@ -118,15 +118,19 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
 
   // the inputs: Live TV, then LG's names for the HDMI ports (a CEC device's, like
   // "HW-Q990F") and what's behind them ("PS5"), each port followed by the devices behind its receiver
-  async function inputs() {
+  // listed: the app list, when the caller is asking for it anyway (the launcher's /api/apps). last: each port's CEC
+  // device in use (eim's lastUniqueId), which says which of the devices behind it is the one on screen
+  async function inputs(listed) {
     const [r, apps] = await Promise.all([luna('luna://com.webos.service.eim/getAllInputStatus', {}),
-      luna('luna://com.webos.applicationManager/listApps', {})]);
+      listed || luna('luna://com.webos.applicationManager/listApps', {})]);
     const live = ((apps && apps.apps) || []).some((a) => a.id === 'com.webos.app.livetv');
     return {
       list: (live ? [{ appId: 'com.webos.app.livetv', label: tr('Live TV'), device: '', plugged: true }] : []).concat(
         ...((r && r.devices) || []).filter((d) => d.appId).map((d) => [{
           appId: d.appId, label: d.label || d.id, device: (d.spdProductDescription !== d.label && d.spdProductDescription) || '', plugged: !!d.hdmiPlugIn
-        }].concat(inputsBehind(d).map((b) => ({ appId: b.appId, label: b.label, device: '', plugged: true })))))
+        }].concat(inputsBehind(d).map((b) => ({ appId: b.appId, label: b.label, device: '', plugged: true }))))),
+      answered: !!(r && r.returnValue !== false), /* (luna answers a timeout too, with returnValue false) */
+      last: ((r && r.devices) || []).reduce((m, d) => { if (d.appId) m[d.appId] = d.lastUniqueId; return m; }, {})
     };
   }
 
@@ -334,6 +338,7 @@ module.exports = function createControl({ luna, log, readConfig = () => ({}), wr
     }
   }
 
-  return { state, act, layout, clean };
+  return { state, act, layout, clean, inputs };
 };
 module.exports.inputLaunch = inputLaunch;
+module.exports.inputsBehind = inputsBehind;

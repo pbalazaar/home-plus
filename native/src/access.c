@@ -203,6 +203,14 @@ void access_speak(void)
     } else if (S.zone == ZONE_RAIL && S.rail_index >= 0 && S.rail_index < S.nrail) {
         text = S.rail[S.rail_index].name;
     } else if (S.zone == ZONE_TOP) text = T("Control Center");
+    else if (S.zone == ZONE_INPUTS && S.input_index >= 0 && S.input_index < S.ninputs) { /* the inputs' row (inputs.c) */
+        App *a = &S.apps[S.inputs[S.input_index]];
+        text = a->title;
+        if (a->device[0]) {
+            text_fmt(value, sizeof value, "%s, %s", a->title, a->device);
+            text = value;
+        }
+    }
     else if (S.zone == ZONE_GRID && S.focus >= 0 && S.focus < S.nitems) {
         App *a = item_app(S.focus);
         text = a ? a->title : T("Hidden Apps");

@@ -124,6 +124,38 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   first frame back moves every animation to its end (`S.settle`). Then it comes into focus over `BACK_MS` (700 ms,
   `back_in()`, `draw.c`): the scene's blurred, dimmed backdrop over it clears, easing out gently (not with Reduce
   Motion: it's there at once).
+  The inputs' row (`inputs.c`, `ZONE_INPUTS`; Settings → Display & OLED → Inputs Row, prefs `inputsRow`, off unless
+  `true`): Live TV and the inputs with something plugged in, as glass capsules between the Top Shelf and the dock.
+  With the row on, the service lists them first in `/api/apps` (`input: true`, `device`, `active`, `listed`; from the Control Center's
+  `inputs()`, eim's `getAllInputStatus`, waited for 2 s at most); with it off, none, so the
+  list and the dock are as before the row (a change of `inputsRow` emits `apps`). An answer of eim's that comes later is
+  kept (`inputsKept`) and the event `apps` sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would
+  have the launcher ask forever; after a timeout (which `luna()` answers with `returnValue: false`) nothing is sent.
+  A refusal within the wait still gives Live TV, which is from the app list. A change `watchInputs()` sees makes the
+  call under way and a kept answer old (`inputsChanged()`): the next request asks eim anew.
+  In `S.apps` the launcher has what webOS lists first, in its order, an HDMI input among them (`listed`, at `place`)
+  whether it's plugged in (a capsule, out of the grid) or not (a tile), and after them the inputs it doesn't list (Live
+  TV, `visible: false` on the C3; a player behind a receiver). While the first are the same (`apps_sig`), an answer
+  changes all of it in place (`update_app()`): no rebuild and no icon asked again. `row` is an input's place in the row.
+  `save_layout()` puts a listed input that's in the row back after the id it followed, so it's a tile in its old place
+  once the row is off; one hidden as a tile stays out of the row. Capsules that don't fit scroll
+  (`S.input_first`, `input_show()`), with ‹ › where there are more. Up from the
+  top row goes to the capsule above, Up again to the Top Shelf's carousel (or the clock), Down back; OK opens the
+  input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). A device turned on or off while Home+ is up
+  changes the row at once: the service subscribes to `getAllInputStatus` and, with the row on, sends the event `apps`
+  for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
+  and the device's together) is what's plugged into its port (`spdProductDescription`), else LG's name for the port. A port with devices behind it
+  keeps LG's name: on the C3 `spdProductDescription` is then the device's in use ("PS5" for a soundbar "HW-Q990F"). A
+  device behind another on the port (`inputsBehind()`, `control.js`: the Control Center's list has them too, see Known
+  TV quirks), a player behind an AV receiver, is a capsule of its
+  own after the port's (id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which `/api/launch` opens as LG's own
+  launch points for those devices do, eim's `updateLaunchPoint` seen in `ls-monitor`: the port's app with
+  `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`; the green dot on it while
+  it's the port's `lastUniqueId`). Seen on an LG G4 (webOS 10.3.1):
+  HDMI 2 "SR6010" (a Marantz receiver) with "Z9X 8K" at depth 2, which LG's Source list shows as an input of its own;
+  turning it on changes `subList`, not `hdmiPlugIn`. Tried there on 2026-12-20: the capsule came and went with the
+  player at the same moment as in LG's Source list, and OK on it switched the receiver to it. Preview:
+  `HOMEPLUS_PREVIEW_SCENE=inputs` (`HOMEPLUS_PREVIEW_INPUTS` turns it on).
   Settings is two panes (`settings.c`, drawn by `draw_split()` in `sheet.c`): `CATS[]` is the sidebar (a page, a line
   about it, a glyph), `PAGE_MAIN` means the sidebar has focus and its pane shows that section's rows; rows have a
   description, and those in `settings_steps()` change with Left/Right (`settings_keydown()`, `arg` -1 steps back).
@@ -309,7 +341,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   through a link: `service/tmp.js`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
   the image proxy's and luna calls' 15 s. The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
-  one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer,
+  one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer
+  (`HOMEPLUS_PREVIEW_LUNA_REFUSED` refuse, `HOMEPLUS_PREVIEW_LUNA_SLOW`, `<regular expression>=<ms>`, answer late),
   `HOMEPLUS_PREVIEW_NO_APPS` has webOS list no apps, `HOMEPLUS_PREVIEW_LAUNCH_REFUSED` names an app that won't
   open, and with `HOMEPLUS_PREVIEW_LAUNCH_FRONT` an app that opens comes to the front. `HOMEPLUS_PREVIEW_RUNNING`
   (ids, comma-separated) is what webOS runs, and one closed stops `HOMEPLUS_PREVIEW_QUIT_MS` later (or "never");
