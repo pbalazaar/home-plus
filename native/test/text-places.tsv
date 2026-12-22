@@ -41,6 +41,7 @@ Inter-Medium.ttf	26	912	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Asking Google for a code…
 Inter-Medium.ttf	26	1300	Asking Plex for a code…
+Inter-Medium.ttf	26	1300	Asking Trakt for a code…
 Inter-Medium.ttf	31	600	Audio & Hints
 Inter-Medium.ttf	38	839	Audio & Hints
 Inter-Medium.ttf	31	380	Automatic
@@ -263,6 +264,7 @@ Inter-Medium.ttf	24	232	On
 Inter-Medium.ttf	31	380	On
 Inter-Medium.ttf	24	232	On focus
 Inter-Medium.ttf	26	900x8	On your phone or computer, go to google.com/device\nand enter this code:
+Inter-SemiBold.ttf	30	900	On your phone, go to https://trakt.tv/activate and enter
 Inter-Medium.ttf	24	335	Open
 Inter-Medium.ttf	31	600	Open Home+ at Startup
 Inter-Medium.ttf	31	600	Open Jellyfin
@@ -275,6 +277,7 @@ Inter-Medium.ttf	26	900x8	Over other apps, the Control Center’s glass blurs wh
 Inter-Medium.ttf	31	600	Pair With Stremio Origin
 Inter-Medium.ttf	31	380	Paired
 Inter-Medium.ttf	26	900x8	Part of Home+ that runs in the background didn’t respond.\nRestarting the TV usually fixes this.
+Inter-Medium.ttf	24	736	Paused playback, in Stremio’s Top Shelf.
 Inter-Medium.ttf	24	760	Paused playback, in Stremio’s Top Shelf.
 Inter-Medium.ttf	24	760	Pauses PicCap while the Control Center is open.
 Inter-Medium.ttf	24	300	Personalized
@@ -368,6 +371,7 @@ Inter-Medium.ttf	26	900x7	That wasn’t it.
 Inter-Medium.ttf	26	1060	The Control Center over other apps.
 Inter-Medium.ttf	26	1300	The Home+ service isn’t responding. Restart the TV, or reinstall Home+.
 Inter-Medium.ttf	24	760	The clock at the top right.
+Inter-Medium.ttf	26	1300	The code expired. Try again.
 Inter-Medium.ttf	26	900x7	The four digits at the top of Stremio Origin’s screen.
 Inter-Medium.ttf	26	900x8	The four digits at the top of Stremio Origin’s screen.
 Inter-Medium.ttf	24	760	The guide, the source and new releases, on your phone.

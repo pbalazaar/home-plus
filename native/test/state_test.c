@@ -19,6 +19,7 @@ static struct { char path[96]; int tag, index, generation; } asked; /* the last 
 static struct { char path[96]; int tag, index, generation, n; } pictured; /* the last picture asked for, and how many */
 static int drops; /* what net_drop() says it dropped */
 static struct { const Tex *t; int shade, alpha, n; } shaded; /* the last picture drawn darkened, and how many were */
+static char said[256]; /* the last words made to fit their room: a toast's, right after one */
 
 Tex *r_tex(const unsigned char *rgba, int w, int h)
 {
@@ -55,6 +56,7 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int
 Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h)
 {
     (void)minimum;
+    snprintf(said, sizeof said, "%s", s);
     return text_render(f, (float)px, s, limit, w, h);
 }
 
@@ -234,7 +236,7 @@ static void reset(void)
     memset(&asked, 0, sizeof asked);
     memset(&pictured, 0, sizeof pictured);
     memset(&shaded, 0, sizeof shaded);
-    posted[0] = 0;
+    posted[0] = said[0] = 0;
 }
 
 static void test_art_leak_and_bounds(void)
@@ -854,6 +856,58 @@ static void test_signin_older_answers(void)
     reset();
 }
 
+/* A code nobody entered in time, or one that was turned down: the next answer about it has no code any more. It leaves
+ * the screen then, and a toast says so, whoever's sign-in it was; the same if the service can't be asked. */
+static void test_signin_code_expired(void)
+{
+    static const char pending[] = "{\"connected\":false,\"pending\":{\"code\":\"123456\",\"url\":\"example.test/link\"}}";
+    static const char over[] = "{\"connected\":false,\"pending\":null}";
+    static const struct { const char *name; int link, status, src; } SIGNIN[] = {
+        { "Trakt", TAG_TRAKT_LINK, TAG_TRAKT_STATUS, 0 },
+        { "YouTube", TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS, 0 },
+        { "Plex", TAG_MEDIA_LINK, TAG_MEDIA_STATUS, SRC_PLEX },
+    };
+    char what[128];
+    for (int i = 0; i < 6; i++) {
+        const char *name = SIGNIN[i / 2].name;
+        int src = SIGNIN[i / 2].src, unasked = i % 2;
+        reset();
+        signin_start("/api/link", SIGNIN[i / 2].link, src);
+        int generation = asked.generation;
+        answer(SIGNIN[i / 2].link, src, generation, 200, pending);
+        fake_ticks += 3100;
+        signin_poll(fake_ticks);
+        snprintf(what, sizeof what, "%s: its code is on show, and it's asked about", name);
+        check(S.sheet.open && S.sheet_big && asked.tag == SIGNIN[i / 2].status, what);
+        answer(SIGNIN[i / 2].status, src, generation, unasked ? 500 : 200, unasked ? "" : over);
+        snprintf(what, sizeof what, "%s: %s, so its code leaves the screen", name, unasked ? "the service can't be asked" : "the code ran out");
+        check(!S.sheet.open && !S.sheet_big && !S.trakt_poll && !S.youtube_poll && !S.media_poll, what);
+        snprintf(what, sizeof what, "%s: ...and a toast says so (\"%s\")", name, said);
+        check(toast_on() && !strcmp(said, "The code expired. Try again."), what);
+    }
+
+    /* Trakt's cancelled, with that question on its way, and another sheet open by the time it's answered */
+    reset();
+    signin_start("/api/trakt/link", TAG_TRAKT_LINK, 0);
+    int trakt = asked.generation;
+    answer(TAG_TRAKT_LINK, 0, trakt, 200, pending);
+    sheet_dismiss();
+    sheet_open("Another");
+    answer(TAG_TRAKT_STATUS, 0, trakt, 200, over);
+    check(S.sheet.open && !toast_on(), "a cancelled code that ran out leaves the sheet that's open now alone");
+
+    /* Trakt gives no code, or isn't set up: the page it was asked from stays, and a toast says why */
+    for (int unset = 0; unset < 2; unset++) {
+        reset();
+        sheet_open("Accounts");
+        signin_start("/api/trakt/link", TAG_TRAKT_LINK, 0);
+        answer(TAG_TRAKT_LINK, 0, asked.generation, unset ? 500 : 200, unset ? "" : over);
+        snprintf(what, sizeof what, "no code from Trakt: the page stays open, and a toast says why (\"%s\")", said);
+        check(S.sheet.open && toast_on() && strstr(said, unset ? "set up yet" : "start. Check the Client ID"), what);
+    }
+    reset();
+}
+
 /* Large Text reaches the Control Center's words, its lists' and a toast's, by the overlay's steps (names and values
  * 2 px a step, hints and toasts 3, a list's rows 4), and a change of size makes them again. (The stand-in text is as
  * tall as its size and 4 px.) */
@@ -1357,6 +1411,7 @@ int main(void)
     test_cc_older_answers();
     test_keys_below_the_first_row();
     test_signin_older_answers();
+    test_signin_code_expired();
     test_large_text_control_center();
     test_rail_switch_to_empty();
     test_wallpaper();
