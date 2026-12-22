@@ -10,7 +10,11 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 out = Path(sys.argv[1])
-scenes = re.findall(r'^shot ([\w-]+) ', (Path(__file__).parent / 'run.sh').read_text(), re.M)
+run = (Path(__file__).parent / 'run.sh').read_text()
+# those of a whole run: at the start of a line, or in the function it calls for the inputs' row (the others that are
+# further in are of one workflow alone)
+scenes = re.findall(r'^shot ([\w-]+) ', run, re.M)
+scenes += re.findall(r'^  shot ([\w-]+) ', run[run.index('\ninputs_row() {'):run.index('\ncase "${HOMEPLUS_PREVIEW_SCENE')], re.M)
 problems, home = [], None
 # the wallpaper the scenes were given (run.sh's ASSETS, make-assets.py), and the part of the screen where nothing is
 # drawn over the Top Shelf's picture: right of the left scrim, above the bottom one, under the clock. A picture
