@@ -12,12 +12,15 @@
 #define ASK_LEFT_MS 100 /* how soon someone who gives up is let go */
 #define SHARED_MS 2000 /* one that has taken this long may have been asked before the network was there */
 
+/* A host whose addresses are wanted. Whoever wants them SHARED_MS after it was last asked for asks again, on another
+ * thread. The first to find them has them for everyone, and there are none once the last has found none. */
 struct Lookup {
     char *host;
     LookupFn fn;
-    int users; /* its thread, and those who wait for it or read it */
+    int users;  /* its threads, and those who wait for it or read it */
+    int asking; /* its threads */
     int done;
-    int64_t since;
+    int64_t since; /* when it was last asked for */
     struct addrinfo *found;
     pthread_cond_t ready;
     Lookup *next;
@@ -48,14 +51,19 @@ static void *lookup_main(void *arg)
     Lookup *l = arg;
     struct addrinfo *found = resolve(l->fn, l->host, 0);
     pthread_mutex_lock(&mu);
-    Lookup **pp = &under_way;
-    while (*pp != l) pp = &(*pp)->next;
-    *pp = l->next;
-    l->found = found;
-    l->done = 1;
-    pthread_cond_broadcast(&l->ready);
+    l->asking--;
+    if (!l->done && (found || !l->asking)) {
+        Lookup **pp = &under_way;
+        while (*pp != l) pp = &(*pp)->next;
+        *pp = l->next;
+        l->found = found;
+        found = NULL;
+        l->done = 1;
+        pthread_cond_broadcast(&l->ready);
+    }
     let_go(l);
     pthread_mutex_unlock(&mu);
+    if (found) freeaddrinfo(found);
     return NULL;
 }
 
@@ -83,7 +91,6 @@ static Lookup *lookup_new(const char *host)
     }
     l->host = copy;
     l->users = 1;
-    l->since = monotonic_ms();
     cond_init(&l->ready);
     return l;
 }
@@ -100,14 +107,18 @@ Lookup *lookup_host(const char *host, LookupLeft left, void *ctx)
 
     pthread_mutex_lock(&mu);
     Lookup *l = under_way;
-    while (l && (strcmp(l->host, host) != 0 || monotonic_ms() - l->since >= SHARED_MS)) l = l->next;
+    while (l && strcmp(l->host, host) != 0) l = l->next;
     if (l) {
         l->users++;
     } else if ((l = lookup_new(host)) != NULL) {
         l->fn = the_fn;
         l->next = under_way;
         under_way = l;
+    }
+    if (l && (!l->asking || monotonic_ms() - l->since >= SHARED_MS)) {
+        l->since = monotonic_ms();
         l->users++;
+        l->asking++;
         if (!start_thread(l)) { /* (then it's up to whoever asks) */
             pthread_mutex_unlock(&mu);
             lookup_main(l);

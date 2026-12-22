@@ -750,6 +750,7 @@ int main(void)
         cJSON *now = plex_status(px);
         CHECK(!jbool(now, "connected") && cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(now, "pending")),
               "13: not signed in, and the code is gone");
+        CHECK(!strcmp(jstr(now, "error"), CONFIG_NOT_WRITTEN), "13: and Settings says why: %s", jstr(now, "error"));
         cJSON_Delete(now);
         plex_free(px);
         cJSON_Delete(st.cfg);
@@ -763,22 +764,6 @@ int main(void)
         now = plex_status(px);
         CHECK(jbool(now, "connected"), "13: still signed in");
         cJSON_Delete(now);
-        plex_free(px);
-        cJSON_Delete(st.cfg);
-
-        /* nor is a code asked for by an id that can't be kept: only that id could use it */
-        reset_mode(&mode, base, dead_url);
-        st = (Store){ .cfg = cJSON_CreateObject(), .locked = 1 };
-        px = plex_new(loop, work, &h);
-        r = sync_start_link(loop, px);
-        CHECK(!strcmp(jstr(r.status, "error"), CONFIG_NOT_WRITTEN), "13: why there's no code: %s", jstr(r.status, "error"));
-        CHECK(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(r.status, "pending")) && mode.hits == 0, "13: Plex wasn't asked");
-        cJSON_Delete(r.status);
-        st.locked = 0;
-        r = sync_start_link(loop, px);
-        CHECK(jstr(r.status, "error")[0] == '\0' && cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(r.status, "pending")),
-              "13: a code once it can be written");
-        cJSON_Delete(r.status);
         plex_free(px);
         cJSON_Delete(st.cfg);
     }

@@ -179,6 +179,8 @@ cJSON *config_read(void);
  * a file that's there but couldn't be read is refused: it would take the place of everything in it. */
 int config_write(const cJSON *cfg);
 #define CONFIG_NOT_WRITTEN "config.json can't be written"
+/* Whether it can be: it's written as it is, to see. */
+int config_writable(void);
 
 /* ------------------------------------------------------------------ subprocess */
 

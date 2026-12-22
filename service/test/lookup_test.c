@@ -23,23 +23,37 @@ static int failures;
         }                                                   \
     } while (0)
 
-/* A name server: "none.test" isn't there, any other host is 10.0.0.<which question it was>. The questions up to held
- * wait for their answer (5 s at most). */
-static atomic_int asked, held;
+#define LONG_MS 20000
+
+/* A name server: "none.test" isn't there, any other host is 10.0.0.<which question it was>. A question that's held waits
+ * for its answer (LONG_MS at most), and one that's lost is told the host isn't there. */
+#define QUESTIONS 32
+static atomic_int asked, held[QUESTIONS], lost[QUESTIONS];
 
 static int name_server(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **found)
 {
     char ip[32];
     int n = atomic_fetch_add(&asked, 1) + 1;
     snprintf(ip, sizeof ip, "10.0.0.%d", n);
-    for (int ms = 0; n <= held && ms < 5000; ms += 5) usleep(5000);
-    return strcmp(host, "none.test") ? getaddrinfo(ip, port, hints, found) : EAI_NONAME;
+    for (int ms = 0; held[n % QUESTIONS] && ms < LONG_MS; ms += 5) usleep(5000);
+    return lost[n % QUESTIONS] || !strcmp(host, "none.test") ? EAI_NONAME : getaddrinfo(ip, port, hints, found);
+}
+
+static void hold(int from, int to, int yes)
+{
+    for (int n = from; n <= to; n++) held[n] = yes;
+}
+
+static void until_asked(int n)
+{
+    for (int ms = 0; asked < n && ms < LONG_MS; ms++) usleep(1000);
+    CHECK(asked == n, "question %d is the last: %d", n, asked);
 }
 
 typedef struct {
     const char *host;
     int64_t until, took;
-    atomic_int waits; /* for an answer that's on its way */
+    atomic_int waits, over; /* for an answer that's on its way */
     char ip[INET6_ADDRSTRLEN];
 } Ask;
 
@@ -57,6 +71,7 @@ static void *ask_main(void *arg)
     int64_t t0 = monotonic_ms();
     Lookup *l = lookup_host(a->host, ask_left, a);
     a->took = monotonic_ms() - t0;
+    a->over = 1;
     if (!l) return NULL;
     const struct sockaddr *sa = lookup_addresses(l)->ai_addr;
     const void *raw = sa->sa_family == AF_INET6 ? (const void *)&((const struct sockaddr_in6 *)sa)->sin6_addr
@@ -76,9 +91,9 @@ static Ask ask(const char *host, int within_ms)
 /* On a thread of its own, which waits for its answer by the time this returns */
 static void ask_on(pthread_t *th, Ask *a)
 {
-    a->until = monotonic_ms() + 5000;
+    a->until = monotonic_ms() + LONG_MS;
     CHECK(pthread_create(th, NULL, ask_main, a) == 0, "pthread_create");
-    for (int ms = 0; !a->waits && ms < 5000; ms++) usleep(1000);
+    for (int ms = 0; !a->waits && ms < LONG_MS; ms++) usleep(1000);
 }
 
 static void test_lookups(void)
@@ -91,38 +106,61 @@ static void test_lookups(void)
     CHECK(asked == 2, "%d questions", asked);
 
     /* Those who ask while it's under way share it; one that asks for another host has its own */
-    held = 4;
-    pthread_t th[4];
+    hold(3, 4, 1);
+    pthread_t th[6];
     Ask both[4] = { { "b.test" }, { "b.test" }, { "b.test" }, { "c.test" } };
-    for (int i = 0; i < 4; i++) ask_on(&th[i], &both[i]);
-    held = 0;
+    for (int i = 0; i < 4; i++) {
+        ask_on(&th[i], &both[i]);
+        until_asked(i < 3 ? 3 : 4);
+    }
+    hold(3, 4, 0);
     for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
-    CHECK(asked == 4, "%d questions", asked);
     CHECK(!strcmp(both[0].ip, "10.0.0.3") && !strcmp(both[1].ip, "10.0.0.3") && !strcmp(both[2].ip, "10.0.0.3") &&
           !strcmp(both[3].ip, "10.0.0.4"), "%s %s %s %s", both[0].ip, both[1].ip, both[2].ip, both[3].ip);
 
     /* Whoever has waited enough goes; what's found after that is for those who still wait, or for no one */
-    held = 5;
-    Ask gone = ask("d.test", 50), next = { "d.test" }, old = { "e.test" };
+    hold(5, 5, 1);
+    Ask gone = ask("d.test", 50), next = { "d.test" };
     CHECK(!gone.ip[0] && gone.took < 4000, "gave up after %d ms", (int)gone.took);
     ask_on(&th[0], &next);
-    held = 0;
+    hold(5, 5, 0);
     pthread_join(th[0], NULL);
     CHECK(!strcmp(next.ip, "10.0.0.5") && asked == 5, "the same question's answer, for the next to ask: %s", next.ip);
 
-    /* A question that old may be from before the network was there: whoever asks now asks it anew */
-    held = 6;
-    ask_on(&th[0], &old);
+    /* A question that old may be from before the network was there: whoever asks now asks again. The first answer is
+     * everyone's, and "it isn't there" isn't one while another question is under way. */
+    hold(6, 11, 1);
+    Ask then[3] = { { "e.test" }, { "f.test" }, { "g.test" } }, now[3] = { { "e.test" }, { "f.test" }, { "g.test" } };
+    for (int i = 0; i < 3; i++) {
+        ask_on(&th[i], &then[i]);
+        until_asked(6 + i);
+    }
     usleep(2100000);
-    Ask now = ask("e.test", 2000);
-    held = 0;
-    pthread_join(th[0], NULL);
-    CHECK(!strcmp(now.ip, "10.0.0.7") && !strcmp(old.ip, "10.0.0.6"), "now %s, and then %s", now.ip, old.ip);
+    for (int i = 0; i < 3; i++) {
+        ask_on(&th[3 + i], &now[i]);
+        until_asked(9 + i);
+    }
+    hold(9, 9, 0); /* e.test: the new question's */
+    hold(7, 7, 0); /* f.test: the old one's */
+    lost[8] = 1;   /* g.test: the new one's, as the old one has none */
+    hold(8, 8, 0);
+    for (int i = 0; i < 2; i++) {
+        pthread_join(th[i], NULL);
+        pthread_join(th[3 + i], NULL);
+    }
+    usleep(100000);
+    CHECK(!then[2].over && !now[2].over, "still waiting");
+    hold(11, 11, 0);
+    pthread_join(th[2], NULL);
+    pthread_join(th[5], NULL);
+    const char *whose[3] = { "10.0.0.9", "10.0.0.7", "10.0.0.11" };
+    for (int i = 0; i < 3; i++)
+        CHECK(!strcmp(then[i].ip, whose[i]) && !strcmp(now[i].ip, whose[i]), "%s: %s, %s", now[i].host, then[i].ip, now[i].ip);
 
-    held = 8;
-    CHECK(!ask("f.test", 10).ip[0], "gave up");
-    held = 0;
-    usleep(200000); /* (its thread ends, and frees what no one took) */
+    hold(12, 12, 1);
+    CHECK(!ask("h.test", 10).ip[0], "gave up");
+    hold(6, 12, 0);
+    usleep(200000); /* (their threads end, and free what no one took) */
     lookup_set_fn(NULL);
 }
 
@@ -148,7 +186,7 @@ static void test_requests(void)
     Loop *loop = loop_new();
     WorkPool *pool = work_pool_new(loop, 4);
     lookup_set_fn(name_server);
-    held = 1000;
+    hold(0, QUESTIONS - 1, 1);
     int64_t t0 = monotonic_ms();
     Fetched idle = { 0 }, total = { 0 }, dropped = { 0 };
     http_fetch_async(pool, loop, &(HttpClientReq){ .url = "http://slow.test/", .timeout_ms = 200 }, on_fetched, &idle);
@@ -165,7 +203,7 @@ static void test_requests(void)
           (int)(dropped.at - t0));
     work_pool_free(pool);
     loop_free(loop);
-    held = 0;
+    hold(0, QUESTIONS - 1, 0);
     usleep(200000); /* (as above) */
     lookup_set_fn(NULL);
 }

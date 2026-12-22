@@ -218,8 +218,7 @@ static int plex_account(Plex *p, PlexAccount *out)
     return out->valid;
 }
 
-/* Our id with Plex, made the first time. 0, or -1 when config.json can't be written: then it's another each time. */
-static int plex_client_id(Plex *p, char *buf, size_t cap)
+static void plex_client_id(Plex *p, char *buf, size_t cap)
 {
     buf[0] = '\0';
     cJSON *cfg = plex_read_cfg(p);
@@ -227,16 +226,15 @@ static int plex_client_id(Plex *p, char *buf, size_t cap)
     if (cJSON_IsString(cur) && cur->valuestring && cur->valuestring[0]) {
         snprintf(buf, cap, "%s", cur->valuestring);
         cJSON_Delete(cfg);
-        return 0;
+        return;
     }
     char hex[25];
     if (random_hex(hex, 12) != 0) snprintf(hex, sizeof hex, "000000000000000000000000");
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "plexClient");
     cJSON_AddStringToObject(cfg, "plexClient", hex);
-    int rc = plex_write_cfg(p, cfg);
+    (void)plex_write_cfg(p, cfg);
     cJSON_Delete(cfg);
     snprintf(buf, cap, "%s", hex);
-    return rc;
 }
 
 typedef struct {
@@ -463,6 +461,7 @@ static void on_user_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     cJSON_Delete(cfg);
     if (rc != 0) {
         plex_log(p, "plex: poll error %s", CONFIG_NOT_WRITTEN);
+        snprintf(p->error, sizeof p->error, "%s", CONFIG_NOT_WRITTEN);
         finish_ctx_free(fc);
         return;
     }
@@ -805,12 +804,6 @@ int plex_start_link(Plex *p, PlexStatusCb cb, void *ctx)
 {
     if (!p || p->destroyed || !cb) return -1;
     p->error[0] = '\0';
-    char id[64];
-    if (plex_client_id(p, id, sizeof id) != 0) { /* (a code is no good to an id that didn't ask for it) */
-        snprintf(p->error, sizeof p->error, "%s", CONFIG_NOT_WRITTEN);
-        cb(p->loop, plex_status(p), NULL, ctx);
-        return 0;
-    }
 
     StartPinCtx *sc = calloc(1, sizeof *sc);
     if (!sc) return -1;

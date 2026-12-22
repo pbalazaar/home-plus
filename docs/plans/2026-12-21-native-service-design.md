@@ -81,12 +81,13 @@ What only the TV can say is at the end of this file.
 - A request body of `null` counts as an empty one (`POST /api/close` answered it with a 500).
 - A `\u0000` in a text ends it there.
 - A small message goes out at once on every connection. Node's could wait 40 ms behind the one before it.
-- Looking up a name counts within a request's limits, and requests for one host within two seconds share it. A server
-  that goes on sending JSON slowly is given up after four times the limit for one that says nothing.
+- Looking up a name counts within a request's limits, and requests for one host share it: it's asked for again once the
+  last question is two seconds old, and the first answer is everyone's. A server that goes on sending JSON slowly is
+  given up after four times the limit for one that says nothing.
 - A config.json that can't be written is always said, in the same words (Node's were the system's, and some changes said
-  nothing), and what couldn't be kept isn't done: Trakt isn't asked for tokens, which it gives once, nor Plex for a code;
-  Jellyfin and Emby hear of a sign-out once it's kept here. One that's there but can't be read, or is over 4 MB, is
-  never written over: Node took it for an empty one.
+  nothing), and what couldn't be kept isn't done: no account is asked for a sign-in's code, nor Trakt for tokens, which
+  it gives once; Jellyfin and Emby hear of a sign-out once it's kept here. One that's there but can't be read, or is over
+  4 MB, is never written over: Node took it for an empty one.
 - Trakt's list is asked for once at a time, and whoever asks meanwhile gets the same answer: two at once each renewed
   the sign-in, and Trakt refused the second.
 - The keys page says why Trakt's keys weren't saved, a sound output that can't be remembered doesn't keep the Control

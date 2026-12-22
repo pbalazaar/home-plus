@@ -1489,6 +1489,35 @@ int main(void)
         cJSON_Delete(st.cfg);
     }
 
+    /* 39. signed in again while the server is still being told of the sign-out: its answer changes nothing */
+    {
+        reset_mode(&mode);
+        Store st = { .cfg = signed_in_cfg(base) };
+        MediaHooks h = st_hooks(&st);
+        Jellyfin *jf = jellyfin_new(loop, work, &h);
+        jellyfin_set_link_poll_ms(jf, 10);
+        mode.hold_path = "/Sessions/Logout";
+        StatusRes out = { 0 };
+        CHECK(jellyfin_disconnect(jf, on_status, &out) == 0 && reached(loop, &mode), "39: the server is told");
+        mode.approved = 1;
+        cJSON_AddStringToObject(st.cfg, "jellyfinServer", base);
+        cJSON_Delete(sync_start_link(loop, jf).status);
+        int connected = 0;
+        for (int64_t dl = monotonic_ms() + 3000; !connected && monotonic_ms() < dl;) {
+            loop_step(loop, 10);
+            cJSON *now = jellyfin_status(jf);
+            connected = jbool(now, "connected");
+            cJSON_Delete(now);
+        }
+        CHECK(connected && !out.done, "39: signed in again, before it has answered");
+        release(&mode, 200, "{}");
+        for (int64_t dl = monotonic_ms() + 3000; !out.done && monotonic_ms() < dl;) loop_step(loop, 10);
+        CHECK(out.done && jbool(out.status, "connected"), "39: and still after it");
+        cJSON_Delete(out.status);
+        jellyfin_free(jf);
+        cJSON_Delete(st.cfg);
+    }
+
     http_server_stop(srv);
     work_pool_free(work);
     loop_free(loop);

@@ -33,6 +33,7 @@ static int checks;
     } while (0)
 
 #define APP DHG_APP_ID
+#define OLD_GUARD "/usr/bin/node" /* what this program is called as an older version's guard */
 #define LG  "com.webos.app.home"
 
 /* ------------------------------------------------------------------ Mock Fixture */
@@ -1998,11 +1999,11 @@ static void test_guard_of_an_older_version(void)
         unlink(k->helper);
         if (!room) mkdir_p(k->helper, 0700);
         snprintf(file, sizeof file, "%s/guard.js", k->dir);
-        write_text(file, "while [ -e \"$2\" ]; do sleep 0.1; done\n", 0600);
+        write_text(file, "", 0600);
         fflush(NULL);
         pid_t old = fork();
         if (old == 0) {
-            execl("/bin/sh", "/usr/bin/node", file, "--watch", k->state, (char *)NULL);
+            execl("/proc/self/exe", OLD_GUARD, file, "--watch", k->state, (char *)NULL);
             _exit(127);
         }
         k->children[k->nchildren++] = old;
@@ -2062,6 +2063,10 @@ static void test_slow_ones(void)
 
 int main(int argc, char **argv)
 {
+    if (strcmp(argv[0], OLD_GUARD) == 0) { /* until its state is gone */
+        while (access(argv[3], F_OK) == 0) usleep(100 * 1000);
+        return 0;
+    }
     if (argc >= 2 && strcmp(argv[1], "--default-home-guard") == 0) return getenv("HOMEPLUS_TEST_GUARD_ENDS") ? 1 : default_home_guard_main(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "-n") == 0) return stand_in_luna_send(argc, argv);
 

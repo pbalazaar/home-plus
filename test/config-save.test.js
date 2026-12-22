@@ -55,13 +55,19 @@ test('a change that can\'t be saved is refused, and changes nothing', { skip: RO
       const r = await svc.call('POST', p, { body });
       assert.deepEqual([r.status, r.json], [500, { returnValue: false, errorText: 'config.json can\'t be written' }], `${p} ${JSON.stringify(body)}`);
     }
+    /* a sign-in that couldn't be kept isn't begun */
+    for (const a of ['stremio', 'trakt', 'youtube', 'plex', 'jellyfin']) {
+      const r = await svc.call('POST', `/api/${a}/link`, { body: {} });
+      assert.deepEqual([r.status, r.json.pending, r.json.error], [200, null, 'config.json can\'t be written'], a);
+    }
   } finally {
     fs.chmodSync(folder, 0o700);
   }
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.deepEqual(await accounts(), EVERY, 'still signed in');
   assert.deepEqual((await svc.call('GET', '/api/control')).json.controls.map((c) => c.id), ['power', 'settings']);
-  assert.deepEqual(online.hits.map((h) => h.path).filter((p) => /logout|revoke/i.test(p)), [], 'and nobody was told of a sign-out');
+  assert.deepEqual(online.hits.map((h) => h.path).filter((p) => /logout|revoke|code|create|initiate/i.test(p)), [],
+    'nobody was told of a sign-out, or asked for a code');
 
   for (const [p, body] of changes) assert.equal((await svc.call('POST', p, { body })).status, 200, `${p}, once it can be written again`);
   assert.deepEqual(await accounts(), []);

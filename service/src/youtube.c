@@ -1526,7 +1526,10 @@ static void on_poll_http(Loop *loop, HttpJsonResp *resp, void *ctx)
     const cJSON *j = resp->json;
     if (resp->status == 200 && js_yes(cJSON_GetObjectItemCaseSensitive(j, "access_token"))) {
         int saved = yt_save_tokens(yt, j);
-        if (saved < 0) yt_log(yt, "youtube: save tokens error %s", CONFIG_NOT_WRITTEN);
+        if (saved < 0) {
+            yt_log(yt, "youtube: save tokens error %s", CONFIG_NOT_WRITTEN);
+            yt_set_error(yt, CONFIG_NOT_WRITTEN);
+        }
         pending_free(yt->pending);
         yt->pending = NULL;
         if (saved >= 0) {

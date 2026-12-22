@@ -1674,6 +1674,7 @@ int main(void)
         st = youtube_status(yt);
         CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st, "connected")) &&
               cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(st, "pending")), "not signed in, and the code is gone");
+        SAME(jstr(st, "error"), CONFIG_NOT_WRITTEN, "and Settings says why");
         cJSON_Delete(st);
         youtube_free(yt);
         cJSON_Delete(e.cfg);
@@ -1681,7 +1682,8 @@ int main(void)
         g_clock_offset_ms = 0;
     }
 
-    /* 20. nor does a sign-out or a new client that can't be kept forget the list: asking Google for it again costs units */
+    /* 20. nor does a sign-out that can't be kept, a new client, or Google's ending the sign-in, forget the list: asking
+     * Google for it again costs units */
     {
         mock_world_reset(&w);
         make_chan_id('a', w.subs[0]); w.nsubs = 1; w.nchannels = 1;
@@ -1704,8 +1706,22 @@ int main(void)
         CHECK(before && cJSON_Compare(before, after, 1), "the list there was");
         for (int64_t end = monotonic_ms() + 50; monotonic_ms() < end;) loop_step(loop, 15);
         CHECK(w.nhits == start, "Google wasn't asked (%zu requests)", w.nhits - start);
+        cJSON_Delete(after);
+
+        w.token_status = 400;
+        snprintf(w.token_json, sizeof w.token_json, "{\"error\":\"invalid_grant\"}");
+        util_set_clock_fn(mock_clock_ms);
+        g_clock_offset_ms = 2 * HOUR_MS; /* (the list is due again, and the sign-in with it) */
+        cJSON_Delete(featured_sync(loop, yt, YT_APP_ID));
+        for (int64_t end = monotonic_ms() + 5000; w.nhits == start && monotonic_ms() < end;) loop_step(loop, 15);
+        for (int64_t end = monotonic_ms() + 100; monotonic_ms() < end;) loop_step(loop, 15);
+        CHECK(w.nhits > start, "Google was asked");
+        after = featured_sync(loop, yt, YT_APP_ID);
+        SAME(jstr(cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(after, "items"), 0), "id"), "yt:videoA00000", "the list there was, still");
         cJSON_Delete(before);
         cJSON_Delete(after);
+        util_set_clock_fn(NULL);
+        g_clock_offset_ms = 0;
         youtube_free(yt);
         cJSON_Delete(e.cfg);
     }

@@ -496,6 +496,19 @@ static cJSON *jellyfin_now(void) { return jellyfin_status(S.jellyfin); }
 static cJSON *plex_now(void) { return plex_status(S.plex); }
 static cJSON *emby_now(void) { return emby_status(S.emby); }
 
+/* Before a code is asked for: whether its sign-in could be kept. If not, the answer is the account as it is, and why. */
+static int can_sign_in(HttpReq *req, cJSON *now) /* takes now */
+{
+    if (config_writable()) {
+        cJSON_Delete(now);
+        return 1;
+    }
+    js_set(now, "pending", cJSON_CreateNull());
+    js_set(now, "error", cJSON_CreateString(CONFIG_NOT_WRITTEN));
+    reply(req, 200, now);
+    return 0;
+}
+
 /* Signing in: a code (and a QR code, for Stremio and Plex) approved on another device; Emby's is the keys page's.
  * 0 if there's no such thing. */
 static int account(HttpReq *req, const char *who, const char *what, const cJSON *body)
@@ -513,8 +526,9 @@ static int account(HttpReq *req, const char *who, const char *what, const cJSON 
         return 1;
     }
     if (link && stremio) {
-        stremio_start_link(S.stremio, on_stremio_link, later(req));
+        if (can_sign_in(req, stremio_status_json(S.stremio))) stremio_start_link(S.stremio, on_stremio_link, later(req));
     } else if (link && (jellyfin || plex)) {
+        if (!can_sign_in(req, jellyfin ? jellyfin_now() : plex_now())) return 1;
         Later *l = later(req);
         asked(jellyfin ? jellyfin_start_link(S.jellyfin, on_media_link, l) : plex_start_link(S.plex, on_media_link, l), l, jellyfin ? jellyfin_now : plex_now);
     } else if (out && stremio) {
@@ -541,7 +555,7 @@ static void trakt_now(HttpReq *req, const cJSON *body)
 
 static void trakt_link(HttpReq *req, const cJSON *body)
 {
-    trakt_start_device(S.trakt, on_borrowed_or_text, later(req));
+    if (can_sign_in(req, trakt_status_json(S.trakt))) trakt_start_device(S.trakt, on_borrowed_or_text, later(req));
 }
 
 static void trakt_out(HttpReq *req, const cJSON *body)
@@ -557,7 +571,7 @@ static void youtube_now(HttpReq *req, const cJSON *body)
 
 static void youtube_link(HttpReq *req, const cJSON *body)
 {
-    youtube_start_device(S.youtube, on_answer, later(req));
+    if (can_sign_in(req, youtube_status(S.youtube))) youtube_start_device(S.youtube, on_answer, later(req));
 }
 
 static void youtube_out(HttpReq *req, const cJSON *body)

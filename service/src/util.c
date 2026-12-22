@@ -1245,6 +1245,14 @@ int config_write(const cJSON *cfg)
     return rc;
 }
 
+int config_writable(void)
+{
+    cJSON *cfg = config_read();
+    int ok = config_write(cfg) == 0;
+    cJSON_Delete(cfg);
+    return ok;
+}
+
 /* ------------------------------------------------------------------ subprocess */
 
 void child_signals(void)
