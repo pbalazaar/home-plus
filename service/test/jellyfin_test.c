@@ -1475,9 +1475,12 @@ int main(void)
         }
         CHECK(connected, "38: signed in once it can be written");
 
-        mode.expired_all = 1;
         st.locked = 1;
+        snprintf(mode.expired_path, sizeof mode.expired_path, "/Shows/NextUp");
         ItemsRes items = sync_items(loop, jf, 0);
+        CHECK(!items.items && !strcmp(items.err, CONFIG_NOT_WRITTEN), "38: half a list isn't one: %s", items.err);
+        mode.expired_all = 1;
+        items = sync_items(loop, jf, 0);
         CHECK(!items.items && items.err[0], "38: a refused token: no list, and why (%s)", items.err);
         now = jellyfin_status(jf);
         CHECK(jbool(now, "connected"), "38: still signed in");

@@ -61,7 +61,7 @@ test('a change that can\'t be saved is refused, and changes nothing', { skip: RO
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.deepEqual(await accounts(), EVERY, 'still signed in');
   assert.deepEqual((await svc.call('GET', '/api/control')).json.controls.map((c) => c.id), ['power', 'settings']);
-  assert.deepEqual(online.hits.map((h) => h.path).filter((p) => /logout|revoke/.test(p)), [], 'and neither Stremio nor Google was told of a sign-out');
+  assert.deepEqual(online.hits.map((h) => h.path).filter((p) => /logout|revoke/i.test(p)), [], 'and nobody was told of a sign-out');
 
   for (const [p, body] of changes) assert.equal((await svc.call('POST', p, { body })).status, 200, `${p}, once it can be written again`);
   assert.deepEqual(await accounts(), []);

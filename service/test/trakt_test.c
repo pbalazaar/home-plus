@@ -844,17 +844,41 @@ static void test_11_not_saved(Loop *loop, WorkPool *work, MockTrakt *m)
     spin_until(loop, &pr.done, 3000);
     CHECK(pr.done && !pr.items && !strcmp(pr.error, CONFIG_NOT_WRITTEN), "a refused token: %s", pr.error);
 
-    /* a renewal */
+    /* A renewal: Trakt takes a refresh token once, so it isn't asked while its answer couldn't be kept, or the sign-in
+     * would be lost with it */
     lock_cfg(0);
     write_signed_in_due();
     lock_cfg(1);
     m->playback_status = 0;
+    m->strict = 1;
     pr = (PlayRes){0};
     trakt_playback(t, on_playback_cb, &pr);
     spin_until(loop, &pr.done, 3000);
     CHECK(pr.done && !pr.items && !strcmp(pr.error, CONFIG_NOT_WRITTEN), "new tokens: %s", pr.error);
+    CHECK(m->renewed == 0, "which it wasn't asked for");
+    lock_cfg(0);
+    pr = (PlayRes){0};
+    trakt_playback(t, on_playback_cb, &pr);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && cJSON_GetArraySize(pr.items) == 1 && m->renewed == 1, "renewed once it can be written: %s", pr.error);
+    CHECK(trakt_is_connected(t), "and still signed in");
+    cJSON_Delete(pr.items);
 
-    /* a sign-in: its code is asked about again, until it can be kept */
+    /* ...and when it can't be written only as Trakt answers */
+    write_signed_in_due();
+    m->renewed = 0;
+    m->hold_path = "/oauth/token";
+    trakt_free(t);
+    t = trakt_new(loop, work);
+    pr = (PlayRes){0};
+    trakt_playback(t, on_playback_cb, &pr);
+    CHECK(reached(loop, m), "renewing");
+    lock_cfg(1);
+    release(m);
+    spin_until(loop, &pr.done, 3000);
+    CHECK(pr.done && !pr.items && !strcmp(pr.error, CONFIG_NOT_WRITTEN), "its answer: %s", pr.error);
+
+    /* A sign-in: a code's tokens are given once too, so it's asked about once they can be kept */
     lock_cfg(0);
     cJSON_Delete(signed_out(t));
     StatusRes sr = {0};
@@ -862,13 +886,15 @@ static void test_11_not_saved(Loop *loop, WorkPool *work, MockTrakt *m)
     spin_until(loop, &sr.done, 3000);
     cJSON_Delete(sr.status);
     lock_cfg(1);
-    int64_t end = monotonic_ms() + 3000;
-    while (count_hits(m, "/oauth/device/token") < 2 && monotonic_ms() < end) loop_step(loop, 10);
-    CHECK(count_hits(m, "/oauth/device/token") >= 2 && !trakt_is_connected(t), "not signed in yet");
+    run_for(loop, 100);
+    cJSON *now = trakt_status_json(t);
+    CHECK(count_hits(m, "/oauth/device/token") == 0 && cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(now, "pending")),
+          "not asked about, and the code is still on show");
+    cJSON_Delete(now);
     lock_cfg(0);
-    end = monotonic_ms() + 3000;
+    int64_t end = monotonic_ms() + 3000;
     while (!trakt_is_connected(t) && monotonic_ms() < end) loop_step(loop, 10);
-    CHECK(trakt_is_connected(t), "signed in once it can be written");
+    CHECK(trakt_is_connected(t) && count_hits(m, "/oauth/device/token") == 1, "signed in once it can be written");
     trakt_free(t);
 }
 

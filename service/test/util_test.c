@@ -423,6 +423,19 @@ static void test_fs_tmp_log_config(void)
     cJSON_Delete(cfg);
     CHECK(stat(config_file_path(), &st) == 0 && (st.st_mode & 0777) == 0600, "config mode 0600");
 
+    /* ...one that's there, but can't be read (here it's too big), isn't written over; a broken one is */
+    CHECK(truncate(config_file_path(), 5 * 1024 * 1024) == 0, "a big config.json");
+    cfg = config_read();
+    CHECK(cJSON_IsObject(cfg) && cJSON_GetArraySize(cfg) == 0, "it can't be read");
+    cJSON_AddStringToObject(cfg, "hello", "again");
+    CHECK(config_write(cfg) == -1 && errno == EFBIG, "so it isn't written");
+    CHECK(stat(config_file_path(), &st) == 0 && st.st_size == 5 * 1024 * 1024, "and is left as it is");
+    cJSON_Delete(cfg);
+    CHECK(truncate(config_file_path(), 10) == 0, "a broken one");
+    cfg = config_read();
+    CHECK(cJSON_IsObject(cfg) && cJSON_GetArraySize(cfg) == 0 && config_write(cfg) == 0, "is replaced");
+    cJSON_Delete(cfg);
+
     /* is_root mock seam */
     unsetenv("HOMEPLUS_LUNA_MOCK");
     setenv("HOMEPLUS_MOCK_UID", "0", 1);

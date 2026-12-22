@@ -218,7 +218,8 @@ static int plex_account(Plex *p, PlexAccount *out)
     return out->valid;
 }
 
-static void plex_client_id(Plex *p, char *buf, size_t cap)
+/* Our id with Plex, made the first time. 0, or -1 when config.json can't be written: then it's another each time. */
+static int plex_client_id(Plex *p, char *buf, size_t cap)
 {
     buf[0] = '\0';
     cJSON *cfg = plex_read_cfg(p);
@@ -226,15 +227,16 @@ static void plex_client_id(Plex *p, char *buf, size_t cap)
     if (cJSON_IsString(cur) && cur->valuestring && cur->valuestring[0]) {
         snprintf(buf, cap, "%s", cur->valuestring);
         cJSON_Delete(cfg);
-        return;
+        return 0;
     }
     char hex[25];
     if (random_hex(hex, 12) != 0) snprintf(hex, sizeof hex, "000000000000000000000000");
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "plexClient");
     cJSON_AddStringToObject(cfg, "plexClient", hex);
-    (void)plex_write_cfg(p, cfg);
+    int rc = plex_write_cfg(p, cfg);
     cJSON_Delete(cfg);
     snprintf(buf, cap, "%s", hex);
+    return rc;
 }
 
 typedef struct {
@@ -803,6 +805,12 @@ int plex_start_link(Plex *p, PlexStatusCb cb, void *ctx)
 {
     if (!p || p->destroyed || !cb) return -1;
     p->error[0] = '\0';
+    char id[64];
+    if (plex_client_id(p, id, sizeof id) != 0) { /* (a code is no good to an id that didn't ask for it) */
+        snprintf(p->error, sizeof p->error, "%s", CONFIG_NOT_WRITTEN);
+        cb(p->loop, plex_status(p), NULL, ctx);
+        return 0;
+    }
 
     StartPinCtx *sc = calloc(1, sizeof *sc);
     if (!sc) return -1;

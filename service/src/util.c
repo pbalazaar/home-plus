@@ -1191,7 +1191,12 @@ cJSON *config_read(void)
     const char *p = config_file_path();
     if (!p) return cJSON_CreateObject();
     char *raw = read_file_all(p, 4 * 1024 * 1024, NULL);
-    if (!raw) return cJSON_CreateObject();
+    if (!raw) {
+        int why = errno;
+        cJSON *none = cJSON_CreateObject();
+        if (none && why != ENOENT) none->valueint = why; /* (an object has no number of its own) for config_write() */
+        return none;
+    }
     cJSON *obj = cJSON_Parse(raw);
     free(raw);
     if (!obj || !cJSON_IsObject(obj)) {
@@ -1207,12 +1212,12 @@ int config_write(const cJSON *cfg)
     if (!p || !cfg) return -1;
     char *json = cJSON_Print(cfg);
     if (!json) return -1;
-    int rc = write_file_atomic(p, json, strlen(json), 0600);
+    int unread = cfg->valueint; /* (config_read() says why) */
+    int rc = unread ? -1 : write_file_atomic(p, json, strlen(json), 0600), why = unread ? unread : errno;
     free(json);
     if (rc != 0) {
-        int saved = errno;
-        log_msg("%s: %s", CONFIG_NOT_WRITTEN, strerror(saved));
-        errno = saved;
+        log_msg("%s: %s%s", CONFIG_NOT_WRITTEN, unread ? "it can't be read: " : "", strerror(why));
+        errno = why;
     }
     return rc;
 }

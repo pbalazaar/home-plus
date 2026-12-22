@@ -560,12 +560,17 @@ static void feed_clear(YouTube *yt)
     yt->feed_cost = 0;
 }
 
-static void yt_forget(YouTube *yt, cJSON *cfg)
+/* Signing out: the sign-in goes from the settings, and once they're written, what came with it from here */
+static void yt_drop_tokens(cJSON *cfg)
 {
-    yt->sign_in++;
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeAccess");
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeRefresh");
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "youtubeExpires");
+}
+
+static void yt_signed_out(YouTube *yt)
+{
+    yt->sign_in++;
     subs_clear(yt);
     feed_clear(yt);
 }
@@ -760,13 +765,14 @@ static void renew_finish(YouTube *yt, const char *tok, int status, const char *e
 static void ended_by_google(YouTube *yt, const char *why)
 {
     cJSON *cfg = yt_read_cfg(yt);
-    yt_forget(yt, cfg);
+    yt_drop_tokens(cfg);
     int rc = yt_write_cfg(yt, cfg);
     cJSON_Delete(cfg);
     if (rc != 0) {
         renew_finish(yt, NULL, 0, CONFIG_NOT_WRITTEN);
         return;
     }
+    yt_signed_out(yt);
     yt_set_error(yt, tr("Google ended the YouTube sign-in. Sign in again in Settings \xE2\x86\x92 Accounts"));
     yt_log(yt, "youtube: signed out by Google: %s", why);
     yt_emit(yt, "featured");
@@ -1673,7 +1679,8 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
     const char *old_acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
     int was = old_acc && old_acc[0];
     const char *old_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeClientId"));
-    if (!old_id || strcmp(old_id, id) != 0) yt_forget(yt, cfg); /* another client's sign-in is no good with this one */
+    int another = !old_id || strcmp(old_id, id) != 0; /* (one's sign-in is no good with the other) */
+    if (another) yt_drop_tokens(cfg);
 
     cfg_set(cfg, "youtubeClientId", cJSON_CreateString(id));
     cfg_set(cfg, "youtubeClientSecret", cJSON_CreateString(sec));
@@ -1688,6 +1695,7 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
         if (out_err) *out_err = problem_raw(CONFIG_NOT_WRITTEN);
         return NULL;
     }
+    if (another) yt_signed_out(yt);
 
     yt_set_error(yt, NULL);
     if (was && !now) yt_emit(yt, "featured");
@@ -2039,7 +2047,7 @@ cJSON *youtube_disconnect(YouTube *yt, LangProblem **err)
     const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
     char *grant = strdup((ref && ref[0]) ? ref : (acc ? acc : ""));
 
-    yt_forget(yt, cfg);
+    yt_drop_tokens(cfg);
     int rc = yt_write_cfg(yt, cfg);
     cJSON_Delete(cfg);
     if (rc != 0) {
@@ -2047,6 +2055,7 @@ cJSON *youtube_disconnect(YouTube *yt, LangProblem **err)
         *err = problem_raw(CONFIG_NOT_WRITTEN);
         return NULL;
     }
+    yt_signed_out(yt);
 
     if (yt->poll_timer) {
         loop_timer_cancel(yt->loop, yt->poll_timer);

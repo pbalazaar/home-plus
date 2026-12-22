@@ -1681,6 +1681,35 @@ int main(void)
         g_clock_offset_ms = 0;
     }
 
+    /* 20. nor does a sign-out or a new client that can't be kept forget the list: asking Google for it again costs units */
+    {
+        mock_world_reset(&w);
+        make_chan_id('a', w.subs[0]); w.nsubs = 1; w.nchannels = 1;
+        snprintf(w.channels[0].id, 32, "%s", w.subs[0]);
+        w.channels[0].is_long = 1; w.channels[0].nvideos = 1;
+        snprintf(w.channels[0].videos[0].id, 16, "videoA00000");
+        w.channels[0].videos[0].hours = 1; w.channels[0].videos[0].seconds = 600;
+        YtEnv e;
+        YouTube *yt = make_yt(loop, work, &e, 1, clock_now_ms() + HOUR_MS);
+        cJSON *before = featured_sync(loop, yt, YT_APP_ID);
+        size_t start = w.nhits;
+        e.locked = 1;
+        LangProblem *err = NULL;
+        CHECK(!youtube_disconnect(yt, &err) && err && !strcmp(problem_message(err), CONFIG_NOT_WRITTEN), "why it's still signed in");
+        problem_free(err);
+        err = NULL;
+        CHECK(!youtube_setup(yt, "456-def.apps.googleusercontent.com", "GOCSPX-other", &err) && err, "and has the old client");
+        problem_free(err);
+        cJSON *after = featured_sync(loop, yt, YT_APP_ID);
+        CHECK(before && cJSON_Compare(before, after, 1), "the list there was");
+        for (int64_t end = monotonic_ms() + 50; monotonic_ms() < end;) loop_step(loop, 15);
+        CHECK(w.nhits == start, "Google wasn't asked (%zu requests)", w.nhits - start);
+        cJSON_Delete(before);
+        cJSON_Delete(after);
+        youtube_free(yt);
+        cJSON_Delete(e.cfg);
+    }
+
     free(w.hits);
     http_server_stop(srv);
     work_pool_free(work);

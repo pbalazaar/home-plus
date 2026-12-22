@@ -176,6 +176,16 @@ static int token_fits(const cJSON *tok_json, const char *name)
     return !tok || strlen(tok) < sizeof(((TraktJob *)0)->access_token);
 }
 
+/* Trakt gives new tokens once: for a code that's approved, and for a refresh token as it's used. So it's asked for them
+ * only when config.json can keep them: written as it is, to see. */
+static int tokens_can_be_kept(void)
+{
+    cJSON *cfg = config_read();
+    int ok = config_write(cfg) == 0;
+    cJSON_Delete(cfg);
+    return ok;
+}
+
 /* 0, or -1 when config.json can't be written */
 static int save_tokens(Trakt *t, const cJSON *tok_json)
 {
@@ -360,6 +370,10 @@ static void on_poll_timer(Loop *loop, void *ctx)
     t->poll_timer = 0;
     if (!t->has_pending || clock_now_ms() > t->pending_expires_at) {
         t->has_pending = 0;
+        return;
+    }
+    if (!tokens_can_be_kept()) {
+        schedule_poll(t);
         return;
     }
 
@@ -772,6 +786,7 @@ void trakt_playback(Trakt *t, TraktPlaybackCb cb, void *ctx)
     int64_t expires_ms = cJSON_IsNumber(exp) ? js_to_int64(exp->valuedouble) : 0;
     if (!j->access_token[0]) list_empty(j);
     else if (clock_now_ms() < expires_ms - TRAKT_REFRESH_ADV) list_fetch(j);
+    else if (!tokens_can_be_kept()) list_failed(j, CONFIG_NOT_WRITTEN);
     else list_renew(j, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "traktRefresh")));
     cJSON_Delete(cfg);
 }

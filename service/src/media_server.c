@@ -910,7 +910,7 @@ WorkId media_server_get(MediaServer *ms, const MediaAccount *acct,
 
 typedef struct {
     MediaServer *ms;
-    int kept; /* it couldn't be forgotten: config.json can't be written */
+    int kept; /* the sign-in, as it couldn't be forgotten: config.json can't be written */
     MediaSignOutCb cb;
     void *user_ctx;
 } SignOutCtx;
@@ -926,9 +926,7 @@ static void on_signed_out(Loop *loop, void *ctx)
 static void on_sign_out_http(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)resp;
-    SignOutCtx *sc = ctx;
-    if (!sc->ms->destroyed) sc->kept = media_server_forget(sc->ms) != 0;
-    on_signed_out(loop, sc);
+    on_signed_out(loop, ctx);
 }
 
 int media_server_sign_out(MediaServer *ms, MediaSignOutCb cb, void *ctx)
@@ -941,8 +939,12 @@ int media_server_sign_out(MediaServer *ms, MediaSignOutCb cb, void *ctx)
     sc->cb = cb;
     sc->user_ctx = ctx;
 
+    /* Forgotten first: a code's answer that's already waiting can't sign in after this, and the server hears of no
+     * sign-out that didn't happen here (it ends the token at once). */
     MediaAccount a;
-    if (media_server_account(ms, &a) && a.token[0]) {
+    int signed_in = media_server_account(ms, &a) && a.token[0];
+    sc->kept = media_server_forget(ms) != 0;
+    if (signed_in && !sc->kept) {
         char url[2048];
         char auth_val[MEDIA_TOKEN_MAX + 512];
         int un = snprintf(url, sizeof url, "%s%s/Sessions/Logout", a.url, ms->api);
@@ -958,9 +960,6 @@ int media_server_sign_out(MediaServer *ms, MediaSignOutCb cb, void *ctx)
             }
         }
     }
-    /* With nothing to tell the server, it's forgotten at once: a code's answer that's already waiting
-     * can't sign in after this. */
-    sc->kept = media_server_forget(ms) != 0;
     if (loop_post(ms->loop, on_signed_out, sc) < 0) {
         ms_unref(ms);
         free(sc);
@@ -1167,6 +1166,10 @@ static void on_nextup_resp(Loop *loop, const HttpJsonResp *resp, int signed_out,
         if (fc->cb) fc->cb(loop, empty, NULL, fc->user_ctx);
         else cJSON_Delete(empty);
         items_ctx_free(fc);
+        return;
+    }
+    if (resp->status == 401) { /* turned down, and still signed in: what's missing isn't kept as if it were all */
+        items_fail_or_keep(loop, fc, CONFIG_NOT_WRITTEN);
         return;
     }
 

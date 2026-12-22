@@ -169,10 +169,11 @@ const char *config_dir_path(void);
 const char *config_file_path(void);
 /* Test seam: clear cached config path so tests changing HOMEPLUS_CONFIG_DIR re-resolve. */
 void config_reset_cache(void);
-/* Reads config.json; always returns a valid cJSON object ({} if missing/corrupt). */
+/* Reads config.json; always returns a valid cJSON object ({} if it's missing, corrupt, or can't be read). */
 cJSON *config_read(void);
 /* Atomically writes config.json with mode 0600. Returns 0 on ok, -1 on error: nothing has changed then, and
- * CONFIG_NOT_WRITTEN is what to say to whoever asked (the log has the reason). */
+ * CONFIG_NOT_WRITTEN is what to say to whoever asked (errno, and the log, have the reason). What config_read() made of
+ * a file that's there but couldn't be read is refused: it would take the place of everything in it. */
 int config_write(const cJSON *cfg);
 #define CONFIG_NOT_WRITTEN "config.json can't be written"
 

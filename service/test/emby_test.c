@@ -755,6 +755,7 @@ int main(void)
         int64_t dl = monotonic_ms() + 3000;
         while (!dr.done && monotonic_ms() < dl) loop_step(loop, 10);
         CHECK(dr.done && !dr.status && !strcmp(dr.err, CONFIG_NOT_WRITTEN), "12: told why not: %s", dr.err);
+        for (int i = 0; i < mode.nhits; i++) CHECK(!strstr(mode.hits[i].path, "Logout"), "12: the server wasn't told");
         mode.expired = 1;
         ItemsRes ir = { 0 };
         CHECK(emby_items(emby, 0, on_items, &ir) == 0, "12: its list");
