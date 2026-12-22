@@ -131,6 +131,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   list and the dock are as before the row (a change of `inputsRow` emits `apps`). An answer of eim's that comes later is
   kept (`inputsKept`) and the event `apps` sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would
   have the launcher ask forever; after a timeout (which `luna()` answers with `returnValue: false`) nothing is sent.
+  A refusal within the wait still gives Live TV, which is from the app list. A change `watchInputs()` sees makes the
+  call under way and a kept answer old (`inputsChanged()`): the next request asks eim anew.
   In `S.apps` the launcher has what webOS lists first, in its order, an HDMI input among them (`listed`, at `place`)
   whether it's plugged in (a capsule, out of the grid) or not (a tile), and after them the inputs it doesn't list (Live
   TV, `visible: false` on the C3; a player behind a receiver). While the first are the same (`apps_sig`), an answer
@@ -142,7 +144,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). A device turned on or off while Home+ is up
   changes the row at once: the service subscribes to `getAllInputStatus` and, with the row on, sends the event `apps`
   for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
-  and the device's together) is what's plugged into its port (`spdProductDescription`), else LG's name for the port. A
+  and the device's together) is what's plugged into its port (`spdProductDescription`), else LG's name for the port. A port with devices behind it
+  keeps LG's name: on the C3 `spdProductDescription` is then the device's in use ("PS5" for a soundbar "HW-Q990F"). A
   device behind another on the port (`inputsBehind()`, `control.js`: the Control Center's list has them too, see Known
   TV quirks), a player behind an AV receiver, is a capsule of its
   own after the port's (id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which `/api/launch` opens as LG's own
@@ -338,7 +341,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   through a link: `service/tmp.js`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
   the image proxy's and luna calls' 15 s. The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
-  one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer,
+  one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer
+  (`HOMEPLUS_PREVIEW_LUNA_REFUSED` refuse, `HOMEPLUS_PREVIEW_LUNA_SLOW`, `<regular expression>=<ms>`, answer late),
   `HOMEPLUS_PREVIEW_NO_APPS` has webOS list no apps, `HOMEPLUS_PREVIEW_LAUNCH_REFUSED` names an app that won't
   open, and with `HOMEPLUS_PREVIEW_LAUNCH_FRONT` an app that opens comes to the front. `HOMEPLUS_PREVIEW_RUNNING`
   (ids, comma-separated) is what webOS runs, and one closed stops `HOMEPLUS_PREVIEW_QUIT_MS` later (or "never");

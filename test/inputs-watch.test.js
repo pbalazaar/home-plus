@@ -102,3 +102,51 @@ test('inputs: eim that answers late is kept for the next ask, which doesn\'t ask
   assert.equal(svc.eim(), 1, 'eim asked once');
   assert.ok(last.json.apps.some((a) => a.input), 'the second answer has the inputs, from the kept answer');
 });
+
+test('inputs: a change while eim is still answering makes that answer old', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-inputs-old-'));
+  const before = says(hdmi(1)), after = says(hdmi(1), hdmi(2)), tv = (v) => fs.writeFileSync(path.join(home, 'inputs.json'), JSON.stringify(v));
+  fs.writeFileSync(path.join(home, 'apps.txt'), 'netflix|Netflix');
+  tv(before);
+  const log = path.join(home, 'luna.log');
+  const svc = await startService(home, { HOMEPLUS_PREVIEW_LUNA_LOG: log, HOMEPLUS_PREVIEW_LUNA_SLOW: 'getAllInputStatus$=6000',
+    HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify({ getAllInputStatus: [[0, before], [5000, after]] }) });
+  t.after(() => svc.stop());
+  const calls = () => fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.includes('getAllInputStatus') && l.includes('"params"'));
+  await svc.call('POST', '/api/prefs', { body: { inputsRow: true } });
+  while (!(await svc.call('GET', '/api/events')).json.events.includes('apps')); /* (turning the row on) */
+  const first = svc.call('GET', '/api/apps');
+  await until(() => calls().length === 1, 5000, 'eim asked');
+  tv(after); /* plugged in once eim has read its inputs: its answer, 6 s later, is of before */
+  await first;
+  const { last } = await asks(svc, 16000);
+  assert.deepEqual(last.json.apps.filter((a) => a.input).map((a) => a.id), ['com.webos.app.livetv', 'com.webos.app.hdmi1', 'com.webos.app.hdmi2'], 'the row has what was plugged in');
+  assert.equal(calls().length, 2, 'eim asked anew for the change, and no more');
+});
+
+test('inputs: eim refusing keeps Live TV in the row, and has the launcher ask no more', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-inputs-refused-'));
+  fs.writeFileSync(path.join(home, 'apps.txt'), 'netflix|Netflix');
+  const svc = await startService(home, { HOMEPLUS_PREVIEW_LUNA_REFUSED: 'getAllInputStatus$' });
+  t.after(() => svc.stop());
+  await svc.call('POST', '/api/prefs', { body: { inputsRow: true } });
+  while (!(await svc.call('GET', '/api/events')).json.events.includes('apps')); /* (turning the row on) */
+  const { n, last } = await asks(svc, 4000);
+  assert.deepEqual(last.json.apps.map((a) => [a.id, !!a.input]), [['com.webos.app.livetv', true], ['netflix', false]]);
+  assert.equal(n, 1);
+});
+
+test('inputs: a port with a device behind it keeps LG\'s name for it', async (t) => {
+  /* an LG C3's HDMI 2: a soundbar with a PlayStation 5 behind it, whose name the port's signal has while it's on */
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-inputs-names-'));
+  fs.writeFileSync(path.join(home, 'apps.txt'), 'netflix|Netflix');
+  fs.writeFileSync(path.join(home, 'inputs.json'), JSON.stringify(says(
+    hdmi(1, { spdProductDescription: 'Xbox' }), /* (nothing behind it: named for what's plugged in) */
+    hdmi(2, { label: 'HW-Q990F', spdProductDescription: 'PS5', lastUniqueId: 4,
+      subList: [{ id: 'SIMPLINK', uniqueId: 4, depth: 2, osdName: 'PlayStation 5', physicalAddress: 8448 }] }))));
+  const svc = await startService(home, {});
+  t.after(() => svc.stop());
+  await svc.call('POST', '/api/prefs', { body: { inputsRow: true } });
+  const r = await svc.call('GET', '/api/apps');
+  assert.deepEqual(r.json.apps.filter((a) => a.input).map((a) => a.title), ['Live TV', 'Xbox', 'HW-Q990F', 'PlayStation 5']);
+});

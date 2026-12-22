@@ -417,6 +417,9 @@ global.__stubLuna = (uri, params) => {
   if (process.env.HOMEPLUS_PREVIEW_YOUTUBE && uri.endsWith('/getAppInfo') && params.id === YOUTUBE)
     return { returnValue: true, appInfo: process.env.HOMEPLUS_PREVIEW_YOUTUBE === 'adfree' ? {} : { deeplinkingParams: '{"contentTarget":"$CONTENTID"}' } }; /* as the C3's YouTube, or YouTube AdFree without deeplinkingParams */
   if (uri.endsWith('/getAllInputStatus')) {
+    /* a test's assets/inputs.json (read at each call: the inputs can change), or the stand-in TV's */
+    const inputs = path.join(assets, 'inputs.json');
+    if (fs.existsSync(inputs)) return JSON.parse(fs.readFileSync(inputs, 'utf8'));
     return { returnValue: true, arcDevice: true, devices: [
       { id: 'HDMI_1', appId: 'com.webos.app.hdmi1', label: 'HDMI 1', hdmiPlugIn: false },
       { id: 'HDMI_2', appId: 'com.webos.app.hdmi2', label: 'Soundbar', spdProductDescription: 'PS5', hdmiPlugIn: true },

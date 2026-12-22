@@ -1215,6 +1215,7 @@ function watchInputs() {
         .map((d) => [d.appId, d.label || '', d.spdProductDescription || ''].concat(inputsBehind(d).map((b) => b.appId + ':' + b.label)).join('\t')).join('\n');
       const changed = inputsSeen !== null && now !== inputsSeen;
       inputsSeen = now;
+      if (changed) inputsChanged();
       if (changed && (readConfig().prefs || {}).inputsRow === true) { log('inputs changed'); emit('apps'); }
     });
     sub.on('cancel', () => { log('inputs subscription cancelled; retrying'); setTimeout(watchInputs, 10000); });
@@ -1667,9 +1668,12 @@ function inputEntries(list, last, apps) {
   return list.map((d) => {
     const p = port(d.appId), e = images[p] || {}, place = apps.findIndex((a) => a.id === d.appId), app = apps[place];
     const behind = d.appId !== p, used = list.some((b) => port(b.appId) === p && inUse(b));
+    const receiver = !behind && list.some((b) => b.appId !== p && port(b.appId) === p);
     return {
       id: d.appId,
-      title: (!behind && d.device) || d.label, /* one name a capsule: what's plugged in, else LG's name for the port */
+      /* one name a capsule: what's plugged in, else LG's name for the port. A port with devices behind it keeps LG's:
+       * the signal's name is then the device's in use (a PS5 behind a soundbar, on the C3), which has its own capsule */
+      title: (!behind && !receiver && d.device) || d.label,
       device: '',
       icon: e.icon && e.icon.length ? `/icon/${encodeURIComponent(p)}` : '',
       art: app && e.art && e.art.length ? `/art/${encodeURIComponent(p)}` : '',
@@ -1689,13 +1693,20 @@ const INPUTS_WAIT_MS = 2000;
 
 // An answer of eim's that came after its wait: kept for the next /api/apps, which takes it without asking eim
 // again (asking again could be slow again, and its answer would ask for the apps again, and so on). The one call
-// still under way is shared, so a request while it waits starts no other.
+// still under way is shared, so a request while it waits starts no other. A change in the inputs (watchInputs) makes
+// both old: the request made for it asks eim anew, and what the older call says late is dropped.
 let inputsKept = null, inputsAsking = null;
+function inputsChanged() { inputsKept = inputsAsking = null; }
 function askInputs(listed) {
   if (!inputsAsking) {
-    inputsAsking = control.inputs(listed.catch(() => null))
+    const asking = control.inputs(listed.catch(() => null))
       .catch((e) => { log('inputs:', e.message); return null; })
-      .then((v) => { inputsAsking = null; return v && v.answered ? v : null; }); /* (a timeout or a refusal: none) */
+      .then((v) => {
+        const current = inputsAsking === asking;
+        if (current) inputsAsking = null;
+        return v && Object.assign(v, { current });
+      });
+    inputsAsking = asking;
   }
   return inputsAsking;
 }
@@ -1717,8 +1728,9 @@ async function apiApps() {
         }, INPUTS_WAIT_MS);
       })
     ]);
-    /* eim answered after all: the launcher asks again, and gets this answer; nothing after a timeout or a refusal */
-    asked.then((v) => { if (late && v) { inputsKept = { v, at: Date.now() }; emit('apps'); } });
+    /* eim answered after all: the launcher asks again, and gets this answer; nothing after a timeout or a refusal
+     * (one within the wait still gives its list: Live TV, which is from the app list) */
+    asked.then((v) => { if (late && v && v.answered && v.current) { inputsKept = { v, at: Date.now() }; emit('apps'); } });
   }
   const [r, inp] = await Promise.all([listed, inputs]);
   clearTimeout(wait);
