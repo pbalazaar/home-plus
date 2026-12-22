@@ -4,6 +4,7 @@
 #define _GNU_SOURCE /* RTLD_DEFAULT */
 #include "luna_bus.h"
 #include "callers.h"
+#include "crash.h"
 #include "util.h"
 
 #include <dlfcn.h>
@@ -421,6 +422,7 @@ static gboolean g_do_quit(gpointer data)
 static void *glib_thread_main(void *arg)
 {
     (void)arg;
+    crash_thread();
     g_main_context_push_thread_default(B.gctx);
     g_main_loop_run(B.gloop);
     g_main_context_pop_thread_default(B.gctx);

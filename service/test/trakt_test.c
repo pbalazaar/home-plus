@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "cJSON.h"
@@ -207,6 +208,15 @@ static void lock_cfg(int on)
     snprintf(in_the_way, sizeof in_the_way, "%s/config.json.%ld.tmp", g_cfg_dir, (long)getpid());
     if (on) mkdir_p(in_the_way, 0755);
     else rm_rf(in_the_way);
+}
+
+/* config.json is written anew each time: another file, then, by the same name */
+static ino_t cfg_inode(void)
+{
+    char file[400];
+    struct stat st;
+    snprintf(file, sizeof file, "%s/config.json", g_cfg_dir);
+    return stat(file, &st) == 0 ? st.st_ino : 0;
 }
 
 typedef struct {
@@ -878,23 +888,27 @@ static void test_11_not_saved(Loop *loop, WorkPool *work, MockTrakt *m)
     spin_until(loop, &pr.done, 3000);
     CHECK(pr.done && !pr.items && !strcmp(pr.error, CONFIG_NOT_WRITTEN), "its answer: %s", pr.error);
 
-    /* A sign-in: a code's tokens are given once too, so it's asked about once they can be kept */
+    /* A sign-in: a code's tokens are given once too, so they wait until they can be saved */
     lock_cfg(0);
     cJSON_Delete(signed_out(t));
     StatusRes sr = {0};
+    m->device_poll_pending_count = 3;
     trakt_start_device(t, on_status_cb, &sr);
     spin_until(loop, &sr.done, 3000);
     cJSON_Delete(sr.status);
+    ino_t was = cfg_inode();
+    while (m->device_poll_pending_count) loop_step(loop, 10);
+    CHECK(cfg_inode() == was, "nothing is written while Trakt is asked");
     lock_cfg(1);
     run_for(loop, 100);
     cJSON *now = trakt_status_json(t);
-    CHECK(count_hits(m, "/oauth/device/token") == 0 && cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(now, "pending")),
-          "not asked about, and the code is still on show");
+    CHECK(count_hits(m, "/oauth/device/token") == 4 && cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(now, "pending")),
+          "approved the fourth time, it isn't asked again, and the code is still on show");
     cJSON_Delete(now);
     lock_cfg(0);
     int64_t end = monotonic_ms() + 3000;
     while (!trakt_is_connected(t) && monotonic_ms() < end) loop_step(loop, 10);
-    CHECK(trakt_is_connected(t) && count_hits(m, "/oauth/device/token") == 1, "signed in once it can be written");
+    CHECK(trakt_is_connected(t) && count_hits(m, "/oauth/device/token") == 4, "signed in once it can be written");
     trakt_free(t);
 }
 

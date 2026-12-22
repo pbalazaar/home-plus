@@ -362,7 +362,9 @@ int loop_step(Loop *loop, int timeout_ms)
     } while (pr < 0 && errno == EINTR);
 
     if (pr < 0) {
+        int why = errno;
         if (pfds != stack_pfds) free(pfds);
+        errno = why;
         return -1;
     }
 

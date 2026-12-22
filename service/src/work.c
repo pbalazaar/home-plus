@@ -1,5 +1,6 @@
 /* Threads for what blocks (a request, a tree of files, a command). See work.h. */
 #include "work.h"
+#include "crash.h"
 #include "util.h"
 
 #include <pthread.h>
@@ -67,6 +68,7 @@ static int wait_for_job(WorkPool *pool)
 static void *worker_main(void *arg)
 {
     WorkPool *pool = arg;
+    crash_thread();
     pthread_mutex_lock(&pool->mu);
     for (;;) {
         WorkTask *t = pool->q_head;

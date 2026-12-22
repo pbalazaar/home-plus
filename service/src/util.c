@@ -479,6 +479,11 @@ void hex_encode(const unsigned char *in, size_t len, char *out)
     out[len * 2] = '\0';
 }
 
+void openssl_start(void)
+{
+    OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, NULL);
+}
+
 int random_bytes(unsigned char *out, size_t len)
 {
     if (!len) return 0;
@@ -510,7 +515,8 @@ int random_hex(char *out, size_t num_bytes)
 void sha1_bytes(const void *data, size_t len, unsigned char out[20])
 {
     unsigned int olen = 20;
-    EVP_Digest(data, len, out, &olen, EVP_sha1(), NULL);
+    /* It fails only when there's no memory left, and a start afresh is better than two pictures with one key */
+    if (EVP_Digest(data, len, out, &olen, EVP_sha1(), NULL) != 1) abort();
 }
 
 void sha1_hex(const void *data, size_t len, char out[41])

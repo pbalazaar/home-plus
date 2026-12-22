@@ -12,7 +12,10 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+#include <openssl/evp.h>
 
 static int failures;
 
@@ -178,6 +181,16 @@ static void test_crypto_encoding(void)
     CHECK(!strcmp(sha, "da39a3ee5e6b4b0d3255bfef95601890afd80709"), "sha1 empty: %s", sha);
     sha1_hex("abc", 3, sha);
     CHECK(!strcmp(sha, "a9993e364706816aba3e25717850c26c9cd0d89d"), "sha1 abc: %s", sha);
+    /* One that can't be made ends the program: made up, it could be another's */
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        EVP_set_default_properties(NULL, "fips=yes"); /* (OpenSSL finds no SHA-1 then: FIPS's isn't linked in) */
+        sha1_hex("abc", 3, sha);
+        _exit(0);
+    }
+    int ended = 0;
+    CHECK(pid > 0 && waitpid(pid, &ended, 0) == pid && WIFSIGNALED(ended) && WTERMSIG(ended) == SIGABRT, "sha1 of nothing it knows: %d", ended);
 
     /* RFC 6455 WebSocket accept vector */
     const char *ws_in = "dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11";

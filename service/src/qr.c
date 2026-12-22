@@ -305,7 +305,7 @@ int qr_encode(const char *text, size_t len, QrGrid *out)
         }
     }
 
-    memcpy(out->modules, best_grid, (size_t)(size * size));
+    memcpy(out->modules, best_grid, (size_t)size * (size_t)size);
     draw_format(out->modules, fixed, size, best_mask);
     out->size = size;
     return 0;

@@ -49,6 +49,7 @@ static int launcher_dir(char *out, size_t cap, const char *service_dir)
 
 int main(int argc, char **argv)
 {
+    openssl_start();
     signal(SIGCHLD, SIG_DFL); /* (whoever starts it may have it ignored: how a command ended couldn't be known then) */
     if (argc > 1 && !strcmp(argv[1], "--default-home-guard")) return default_home_guard_main(argc, argv);
 
@@ -87,7 +88,10 @@ int main(int argc, char **argv)
 
     loop_timer_add(S.loop, SETTLED_MS, 0, on_settled, NULL);
     luna_ready();
-    loop_run(S.loop); /* (on the TV it never ends: webOS stops the process) */
+    if (loop_run(S.loop) < 0) { /* (on the TV it ends no other way: webOS stops the process) */
+        log_msg("the loop failed: %s", strerror(errno));
+        abort(); /* (crash.c starts it again) */
+    }
     http_server_stop(S.http);
     work_pool_free(S.work);
     return 0;

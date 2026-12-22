@@ -1737,8 +1737,23 @@ static void test_https_tls(void)
     rm_rf(dir);
 }
 
+/* A firmware's /etc/ssl/openssl.cnf that asks for FIPS's algorithms, which aren't linked in: read, it would leave no TLS
+ * at all (test_https_tls()). OPENSSL_CONF stands in for its place. */
+static void firmware_wants_fips(char *file, size_t size)
+{
+    snprintf(file, size, "/tmp/homeplus-openssl-%ld.cnf", (long)getpid());
+    FILE *f = fopen(file, "w");
+    if (!f) return;
+    fputs("openssl_conf = init\n[init]\nalg_section = evp\n[evp]\ndefault_properties = fips=yes\n", f);
+    fclose(f);
+    setenv("OPENSSL_CONF", file, 1);
+}
+
 int main(void)
 {
+    char cnf[64];
+    firmware_wants_fips(cnf, sizeof cnf);
+    openssl_start(); /* (as the service does) */
     signal(SIGPIPE, SIG_IGN);
     test_http_server();
     test_before_the_body();
@@ -1746,6 +1761,7 @@ int main(void)
     test_addresses();
     test_https_tls();
     http_client_global_cleanup();
+    remove(cnf);
     printf(failures ? "http_test: %d failed\n" : "http_test: all passed\n", failures);
     return failures ? 1 : 0;
 }

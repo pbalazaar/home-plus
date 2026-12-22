@@ -18,6 +18,7 @@ test('a change that can\'t be saved is refused, and changes nothing', { skip: RO
   const later = Date.now() + 24 * 3600 * 1000;
   fs.mkdirSync(folder);
   fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix');
+  fs.writeFileSync(path.join(folder, 'wallpaper.jpg'), 'a picture');
   fs.writeFileSync(file, JSON.stringify({
     homeAsked: true, homeMode: 'off', prefs: { sounds: true }, controlCenter: [{ id: 'power', size: 'small' }, { id: 'settings', size: 'small' }],
     stremioAuthKey: 'key', stremioOriginToken: 'f'.repeat(32),
@@ -55,6 +56,8 @@ test('a change that can\'t be saved is refused, and changes nothing', { skip: RO
       const r = await svc.call('POST', p, { body });
       assert.deepEqual([r.status, r.json], [500, { returnValue: false, errorText: 'config.json can\'t be written' }], `${p} ${JSON.stringify(body)}`);
     }
+    const removed = await svc.call('POST', '/api/wallpaper', { body: { remove: true } }); /* (beside it, as hard to remove) */
+    assert.deepEqual([removed.status, removed.json.errorText], [500, 'the wallpaper can\'t be removed: Permission denied']);
     /* a sign-in that couldn't be kept isn't begun */
     for (const a of ['stremio', 'trakt', 'youtube', 'plex', 'jellyfin']) {
       const r = await svc.call('POST', `/api/${a}/link`, { body: {} });

@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,11 +30,14 @@ static int failures;
  * for its answer (LONG_MS at most), and one that's lost is told the host isn't there. */
 #define QUESTIONS 32
 static atomic_int asked, held[QUESTIONS], lost[QUESTIONS];
+static atomic_int no_crash_stack; /* asked on a thread without one for the crash handler */
 
 static int name_server(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **found)
 {
     char ip[32];
     int n = atomic_fetch_add(&asked, 1) + 1;
+    stack_t has;
+    if (sigaltstack(NULL, &has) != 0 || (has.ss_flags & SS_DISABLE)) no_crash_stack = 1;
     snprintf(ip, sizeof ip, "10.0.0.%d", n);
     for (int ms = 0; held[n % QUESTIONS] && ms < LONG_MS; ms += 5) usleep(5000);
     return lost[n % QUESTIONS] || !strcmp(host, "none.test") ? EAI_NONAME : getaddrinfo(ip, port, hints, found);
@@ -212,6 +216,7 @@ int main(void)
 {
     test_lookups();
     test_requests();
+    CHECK(!no_crash_stack, "a look-up whose stack runs out has another for the crash handler");
     printf(failures ? "lookup_test: %d failed\n" : "lookup_test: all passed\n", failures);
     return failures ? 1 : 0;
 }

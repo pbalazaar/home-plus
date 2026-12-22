@@ -68,6 +68,7 @@ struct Trakt {
     int64_t poll_interval_ms;
     LoopTimerId poll_timer;
     uint64_t poll_gen;
+    cJSON *unsaved; /* what Trakt gave for the code, while config.json can't be written: it gives it once */
 
     /* Which sign-in it is: what Trakt says to the one before (new tokens, a list, "that token's no good")
      * isn't kept. */
@@ -115,6 +116,8 @@ static void cancel_poll_jobs(Trakt *t)
         t->poll_timer = 0;
     }
     t->poll_gen++;
+    cJSON_Delete(t->unsaved);
+    t->unsaved = NULL;
     TraktJob **pp = &t->jobs;
     while (*pp) {
         TraktJob *j = *pp;
@@ -177,7 +180,8 @@ static int token_fits(const cJSON *tok_json, const char *name)
 }
 
 /* 0, or -1 when config.json can't be written. Trakt gives new tokens once, for a code that's approved and for a refresh
- * token as it's used, so it's asked for them only while config_writable(). */
+ * token as it's used: those of a code wait until they can be saved, and a refresh is asked for only while
+ * config_writable(). */
 static int save_tokens(Trakt *t, const cJSON *tok_json)
 {
     const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tok_json, "access_token"));
@@ -312,6 +316,22 @@ static void schedule_poll(Trakt *t)
     t->poll_timer = loop_timer_add(t->loop, ms, 0, on_poll_timer, t);
 }
 
+/* The code was approved, for these tokens. While they can't be saved they're kept, and the code stays on show. */
+static void on_approved(Trakt *t, const cJSON *tokens)
+{
+    if (save_tokens(t, tokens) != 0) {
+        log_msg("trakt: poll error %s", CONFIG_NOT_WRITTEN);
+        if (!t->unsaved) t->unsaved = cJSON_Duplicate(tokens, 1);
+        schedule_poll(t);
+        return;
+    }
+    cJSON_Delete(t->unsaved);
+    t->unsaved = NULL;
+    t->sign_in++;
+    t->has_pending = 0;
+    log_msg("trakt: connected");
+}
+
 static void on_device_poll_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
@@ -335,14 +355,7 @@ static void on_device_poll_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     if (resp->status == 200 && resp->json) {
         const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(resp->json, "access_token"));
         if (acc && acc[0] && token_fits(resp->json, "access_token") && token_fits(resp->json, "refresh_token")) {
-            if (save_tokens(t, resp->json) != 0) {
-                log_msg("trakt: poll error %s", CONFIG_NOT_WRITTEN);
-                schedule_poll(t);
-                return;
-            }
-            t->sign_in++;
-            t->has_pending = 0;
-            log_msg("trakt: connected");
+            on_approved(t, resp->json);
             return;
         }
     }
@@ -363,8 +376,8 @@ static void on_poll_timer(Loop *loop, void *ctx)
         t->has_pending = 0;
         return;
     }
-    if (!config_writable()) {
-        schedule_poll(t);
+    if (t->unsaved) {
+        on_approved(t, t->unsaved);
         return;
     }
 
@@ -809,5 +822,6 @@ void trakt_free(Trakt *t)
         if (j->wid) work_cancel(t->work, j->wid);
     }
     cJSON_Delete(t->cache_items);
+    cJSON_Delete(t->unsaved);
     free(t);
 }

@@ -12,8 +12,10 @@
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#define STACK_BYTES 32768 /* (the least it takes) */
 #else
 #include <ucontext.h>
+#define STACK_BYTES 16384
 #endif
 
 static const int SIGNALS[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
@@ -24,7 +26,6 @@ static char count[] = "HOMEPLUS_CRASHES=0"; /* in the environment, which the nex
 static char **args;
 static char log_file[1024], program[1024];
 static int most_fds;
-static char stack[32768] __attribute__((aligned(16))); /* (its own: the crash may be a stack that ran out) */
 
 #if defined(__linux__) && (defined(__arm__) || defined(__aarch64__))
 #define PLACES
@@ -97,6 +98,14 @@ static void on_crash(int sig, siginfo_t *info, void *context)
     raise(sig);
 }
 
+void crash_thread(void)
+{
+    static __thread char stack[STACK_BYTES] __attribute__((aligned(16)));
+    stack_t has;
+    if (sigaltstack(NULL, &has) != 0 || !(has.ss_flags & SS_DISABLE)) return; /* (AddressSanitizer's own) */
+    sigaltstack(&(stack_t){ .ss_sp = stack, .ss_size = sizeof stack }, NULL);
+}
+
 void crash_init(char **argv, const char *log_path)
 {
     args = argv;
@@ -113,8 +122,7 @@ void crash_init(char **argv, const char *log_path)
     struct rlimit most;
     most_fds = getrlimit(RLIMIT_NOFILE, &most) == 0 && most.rlim_cur < 65536 ? (int)most.rlim_cur : 65536;
 
-    stack_t own = { .ss_sp = stack, .ss_size = sizeof stack };
-    sigaltstack(&own, NULL);
+    crash_thread();
     struct sigaction act = { .sa_sigaction = on_crash, .sa_flags = SA_SIGINFO | SA_ONSTACK };
     sigemptyset(&act.sa_mask);
     for (size_t i = 0; i < sizeof SIGNALS / sizeof *SIGNALS; i++) sigaction(SIGNALS[i], &act, NULL);

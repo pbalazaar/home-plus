@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
+#include "crash.h"
 #include "util.h"
 
 #define STACK_BYTES (1024 * 1024)
@@ -49,6 +50,7 @@ static void let_go(Lookup *l)
 static void *lookup_main(void *arg)
 {
     Lookup *l = arg;
+    crash_thread();
     struct addrinfo *found = resolve(l->fn, l->host, 0);
     pthread_mutex_lock(&mu);
     l->asking--;

@@ -24,7 +24,7 @@ that thread only, as JavaScript's was.
 |---|---|---|
 | Loop, workers | `loop.c`, `work.c`, `lookup.c` | blocking work (a request, a tree of files, a command) runs on a few worker threads, and its answer is taken up on the loop. A name is looked up on a thread of its own: `getaddrinfo()` has no limit but its own |
 | Luna bus | `luna_bus.h` | `luna_ls2.c`: libluna-service2, on a thread of its own with GLib's loop. Elsewhere `luna_mock.c`: the preview harness stands in for the bus, over a socket (`HOMEPLUS_LUNA_MOCK`) |
-| HTTP | `http_server.c`, `http_client.c` | the API on 127.0.0.1:47823 and the phone's page; requests out, HTTPS with OpenSSL 3 linked in (the TVs' own differ by webOS) and the certificates in `cacert.pem` |
+| HTTP | `http_server.c`, `http_client.c` | the API on 127.0.0.1:47823 and the phone's page; requests out, HTTPS with OpenSSL 3 linked in (the TVs' own differ by webOS) and the certificates in `cacert.pem`. It goes by its own defaults, not the TV's `/etc/ssl/openssl.cnf`: one asking for algorithms that aren't linked in would leave no HTTPS |
 | Features | a file for each of the old ones (`tmdb.c` for `tmdb.js`, ...); `service.js` itself is `apps.c`, `images.c`, `home.c`, `events.c`, `speech.c`, `stremio.c`, `shelf.c`, `open.c`, `prefs.c`, and what puts them together: `parts.c`, `api.c`, `methods.c` and `main.c` | |
 
 `services.json` says `"engine": "native"`; Homebrew Channel's `elevate-service` makes it root as it did the Node one
@@ -64,7 +64,8 @@ What JavaScript gave for free, each file keeps by hand:
 - `tools/test.sh bus`: the program for the TV, from the package, on webOS's own `ls-hubd` (the toolchain has it, and
   `luna-send`) in a container, both emulated: the hub starts it when it's asked for, it answers whom it should and refuses the others,
   follows a subscription, comes back after a crash, and is started again after it was stopped. That's how a buffer
-  too small for `realpath()` was found, which only the TV's build checked, and stopped at.
+  too small for `realpath()` was found, which only the TV's build checked, and stopped at. CI runs it on the package it
+  has built.
 
 What only the TV can say is at the end of this file.
 
@@ -74,6 +75,9 @@ What only the TV can say is at the end of this file.
 - The service's package has no `package.json`: the version is compiled in, from `native/appinfo.json`.
 - A crash starts the service again, with its last words in the log before (`crash.c`). Three in a row, and it's left
   to webOS, which starts it when something asks for it.
+- The API closes a connection after each answer. Its paths are taken as they're written (`/api/./apps` is a 404), and
+  a number in a request where a text belongs counts as none.
+- webos-service's own two methods, `quit` and `info`, are gone: nothing asked for them.
 - One HTTP client for everything, so every request has the same `User-Agent` and `Accept`, and none is sent twice:
   Node's client asked again when a connection it had kept open turned out to be closed; ours keeps none open.
 - An address is refused, where Node made something of it, when its host has letters outside ASCII (Node wrote those
@@ -85,9 +89,10 @@ What only the TV can say is at the end of this file.
   last question is two seconds old, and the first answer is everyone's. A server that goes on sending JSON slowly is
   given up after four times the limit for one that says nothing.
 - A config.json that can't be written is always said, in the same words (Node's were the system's, and some changes said
-  nothing), and what couldn't be kept isn't done: no account is asked for a sign-in's code, nor Trakt for tokens, which
-  it gives once; Jellyfin and Emby hear of a sign-out once it's kept here. One that's there but can't be read, or is over
-  4 MB, is never written over: Node took it for an empty one.
+  nothing), and what couldn't be kept isn't done: no account is asked for a sign-in's code, nor Trakt for new tokens in
+  place of old ones, which it gives once (those for a code wait in memory until they can be saved); Jellyfin and Emby
+  hear of a sign-out once it's kept here. One that's there but can't be read, or is over 4 MB, is never written over: Node
+  took it for an empty one. A wallpaper that can't be deleted is said too.
 - Trakt's list is asked for once at a time, and whoever asks meanwhile gets the same answer: two at once each renewed
   the sign-in, and Trakt refused the second.
 - The keys page says why Trakt's keys weren't saved, a sound output that can't be remembered doesn't keep the Control

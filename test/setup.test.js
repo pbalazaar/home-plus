@@ -272,6 +272,11 @@ test('setup: Remove Home+ takes away its boot script and log, its binds and its 
   const copy = () => { try { return fs.lstatSync(path.join(initd, '50-homeplus')).isFile(); } catch (e) { return false; } };
   await until(() => !copy(), 8000, 'the service to see to the boot script'); /* 2 s after it starts */
   fs.writeFileSync(path.join(dir, 'config', 'wallpaper.jpg'), 'a picture'); /* (the wallpaper is kept there: wallpaper.c) */
+  for (const i of [0, 1]) fs.writeFileSync(path.join(dir, `show${i}.jpg`), 'a picture'); /* (the harness's titles') */
+  const shelf = (await svc.call('GET', '/api/continue')).json.items.map((it) => it.background);
+  assert.equal((await svc.call('GET', shelf[0])).status, 200);
+  const kept = path.join(dir, 'config', 'images', shelf[0].slice('/img/'.length));
+  await until(() => fs.existsSync(kept), 5000, 'a picture of what\'s watched to be kept');
   const r = await svc.call('POST', '/api/uninstall');
   assert.equal(r.status, 200);
   assert.equal(r.json.bootScript, true);
@@ -284,6 +289,9 @@ test('setup: Remove Home+ takes away its boot script and log, its binds and its 
   for (const f of ['homeplus-home.sh', 'homeplus-settings.sh', 'homeplus-input.sh'])
     assert.equal(fs.existsSync(path.join(path.dirname(bindsFile), f)), false, `the binds' ${f}`);
   assert.equal(fs.existsSync(path.join(dir, 'config')), false, 'settings, sign-ins, the wallpaper and other pictures');
+  assert.equal((await svc.call('GET', shelf[1])).status, 200, 'the launcher is still there for a moment, and asks for one');
+  await sleep(200);
+  assert.equal(fs.existsSync(path.join(dir, 'config')), false, 'which isn\'t kept');
 });
 
 test('setup: Remove Home+ keeps its own elevation files until dev/remove runs, then cleans leftovers', async () => {

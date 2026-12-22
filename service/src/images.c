@@ -31,6 +31,7 @@ struct Images {
     WorkPool *work;
     char cache_dir[1024];
     int cache_dir_explicit;
+    int cache_dir_made;
     size_t max_entries;
     size_t max_image_bytes;
     size_t cache_max_bytes;
@@ -149,12 +150,12 @@ static int ensure_cache_dir(Images *im, char *out, size_t cap)
         }
     }
     struct stat st;
-    if (stat(im->cache_dir, &st) == 0) {
-        if (!S_ISDIR(st.st_mode)) return 0;
-    } else {
-        if (mkdir_p(im->cache_dir, 0700) != 0) return 0;
-        if (stat(im->cache_dir, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+    if (stat(im->cache_dir, &st) != 0) {
+        if (im->cache_dir_made) return 0; /* Remove Home+ took it away: what was watched doesn't come back */
+        if (mkdir_p(im->cache_dir, 0700) != 0 || stat(im->cache_dir, &st) != 0) return 0;
     }
+    if (!S_ISDIR(st.st_mode)) return 0;
+    im->cache_dir_made = 1;
     if (strlen(im->cache_dir) >= cap) return 0;
     memcpy(out, im->cache_dir, strlen(im->cache_dir) + 1);
     return 1;

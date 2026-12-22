@@ -10,6 +10,7 @@
 #include "service.h"
 #include "util.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -417,7 +418,12 @@ static void remote_key(HttpReq *req, const cJSON *body)
 
 static void wallpaper(HttpReq *req, const cJSON *body)
 {
-    if (cJSON_IsTrue(js_get(body, "remove"))) wallpaper_remove(S.wallpaper);
+    if (cJSON_IsTrue(js_get(body, "remove")) && wallpaper_remove(S.wallpaper) != 0) {
+        char why[256];
+        snprintf(why, sizeof why, "the wallpaper can't be removed: %s", strerror(errno));
+        fail(req, problem_raw(why));
+        return;
+    }
     reply(req, 200, wallpaper_status(S.wallpaper));
 }
 

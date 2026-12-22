@@ -63,6 +63,23 @@ test('images: a picture within the limits comes through, and is kept for next ti
   await until(() => fs.existsSync(kept(pics[4])), 5000, 'the picture to be kept');
 });
 
+test('images: each has a key of its own, whatever the TV\'s OpenSSL settings ask for', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-images-openssl-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'stremio|Stremio');
+  /* a firmware's /etc/ssl/openssl.cnf that asks for FIPS's algorithms, which the service hasn't got (OPENSSL_CONF: its place) */
+  const conf = path.join(d, 'openssl.cnf');
+  fs.writeFileSync(conf, 'openssl_conf = init\n[init]\nalg_section = evp\n[evp]\ndefault_properties = fips=yes\n');
+  const s = await startService(d, { HOMEPLUS_PREVIEW_ART: art.base, OPENSSL_CONF: conf });
+  try {
+    const keys = (await s.call('GET', '/api/continue')).json.items.map((it) => it.background);
+    assert.deepEqual(keys, Object.values(pics), 'the keys they have without it');
+    assert.equal(new Set(keys).size, 5);
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('recommendation artwork: larger images load on demand and a failed upgrade keeps the thumbnail', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-recommendation-art-'));
   fs.writeFileSync(path.join(d, 'apps.txt'), 'amazon|Prime Video');

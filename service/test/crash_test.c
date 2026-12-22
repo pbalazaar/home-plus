@@ -4,6 +4,7 @@
 #include "util.h"
 
 #include <assert.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,22 @@ static void add(const char *file, const char *text)
     assert(f);
     fputs(text, f);
     fclose(f);
+}
+
+static volatile int enough;
+
+static int __attribute__((noinline)) deeper(int n)
+{
+    volatile char room[512];
+    memset((char *)room, n, sizeof room);
+    return enough ? 0 : deeper(n + 1) + room[n % 512];
+}
+
+static void *deep_thread(void *unused)
+{
+    crash_thread();
+    deeper(0);
+    return NULL;
 }
 
 static int service(char **argv)
@@ -43,6 +60,12 @@ static int service(char **argv)
         add(runs, "settled\n");
         setenv("SETTLED", "1", 1);
         argv[2] = "again";
+    }
+    if (!strcmp(argv[2], "deep")) deeper(0);
+    if (!strcmp(argv[2], "deep in a thread")) {
+        pthread_t th;
+        assert(pthread_create(&th, NULL, deep_thread, NULL) == 0);
+        pthread_join(th, NULL);
     }
     raise(crash_count() % 2 ? SIGABRT : SIGSEGV);
     return 0;
@@ -98,6 +121,16 @@ int main(int argc, char **argv)
     int lines = 0;
     for (const char *p = log; (p = strstr(p, "crashed: signal ")); p++) lines++;
     assert(lines == 4);
+
+    /* A stack that ran out, the main thread's or another's, is a crash like any other */
+    static const char *const deep[] = { "deep", "deep in a thread" };
+    for (int i = 0; i < 2; i++) {
+        st = run(argv[0], dir, deep[i], &pid);
+        assert(WIFSIGNALED(st) && WTERMSIG(st) != SIGABRT);
+        read_file(dir, "runs", runs, sizeof runs);
+        snprintf(want, sizeof want, "0 %d\n1 %d\n2 %d\n3 %d\n", pid, pid, pid, pid);
+        assert(!strcmp(runs, want));
+    }
 
     /* One that has run long enough starts counting afresh */
     st = run(argv[0], dir, "settles", &pid);

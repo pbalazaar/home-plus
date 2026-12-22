@@ -8,6 +8,8 @@
 
 /* argv: what it was started with, and is again */
 void crash_init(char **argv, const char *log_path);
+/* First thing in every other thread: a stack for the crash handler, as the thread's own may be what ran out */
+void crash_thread(void);
 /* How many crashes in a row came before this start */
 int crash_count(void);
 /* It has run long enough: the next crash is the first again */

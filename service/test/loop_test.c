@@ -4,11 +4,14 @@
 #include "work.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -311,6 +314,13 @@ static void job_counted(WorkTask *task, void *arg)
     pthread_mutex_unlock(&busy_mu);
 }
 
+static void job_own_stack(WorkTask *task, void *arg)
+{
+    (void)task;
+    stack_t has;
+    ((JobCtx *)arg)->val = sigaltstack(NULL, &has) == 0 && !(has.ss_flags & SS_DISABLE);
+}
+
 /* Threads come as they're needed: a job doesn't wait behind ones that block, there are never more than the pool's
  * most, and they go when there's nothing to do */
 static void test_work_threads(void)
@@ -350,6 +360,11 @@ static void test_work_threads(void)
     CHECK(busiest <= 3, "%d at once", busiest);
 
     work_pool_set_idle_ms(pool, 20);
+    JobCtx crash = { .remaining = &quick };
+    quick = 1;
+    work_submit(pool, job_own_stack, job_done, &crash);
+    while (!crash.done_called && monotonic_ms() < until) loop_step(loop, 50);
+    CHECK(crash.val, "a job whose stack runs out has another for the crash handler");
     JobCtx last = { .val = 1, .remaining = &quick };
     quick = 1;
     work_submit(pool, job_compute, job_done, &last); /* (those waiting now do so for ten seconds) */
@@ -372,6 +387,34 @@ static void test_work_threads(void)
     loop_free(loop);
 }
 
+#ifdef __linux__
+/* poll() itself fails (no memory for it, on a TV): the loop ends, and errno says why. Here it's asked to watch more than
+ * the process may have open, which Linux turns down. */
+static void on_never(Loop *loop, int fd, int events, void *ctx)
+{
+    CHECK(0, "called for fd %d", fd);
+}
+
+static void test_cannot_wait(void)
+{
+    Loop *loop = loop_new();
+    int p[2];
+    CHECK(pipe(p) == 0, "a pipe");
+    loop_add_fd(loop, p[0], LOOP_READ, on_never, NULL);
+    struct rlimit most, one;
+    getrlimit(RLIMIT_NOFILE, &most);
+    one = (struct rlimit){ 1, most.rlim_max };
+    setrlimit(RLIMIT_NOFILE, &one);
+    errno = 0;
+    int rc = loop_run(loop), why = errno;
+    setrlimit(RLIMIT_NOFILE, &most);
+    CHECK(rc == -1 && why == EINVAL, "%d, errno %d", rc, why);
+    loop_free(loop);
+    close(p[0]);
+    close(p[1]);
+}
+#endif
+
 int main(void)
 {
     test_timers();
@@ -380,6 +423,9 @@ int main(void)
     test_reused_fd();
     test_work_pool();
     test_work_threads();
+#ifdef __linux__
+    test_cannot_wait();
+#endif
     if (failures) {
         printf("loop_test: %d failure(s)\n", failures);
         return 1;
