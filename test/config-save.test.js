@@ -11,6 +11,28 @@ const { mockServer, startService } = require('./helpers');
 
 const ROOT_USER = !!process.getuid && process.getuid() === 0;
 
+test('a config.json that Node\'s service kept is read as it read it', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-config-old-'));
+  const file = path.join(dir, 'config', 'config.json');
+  fs.mkdirSync(path.join(dir, 'config'));
+  fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix');
+  /* a name cut in the middle of an emoji, and a file someone added lines to: the last of two with one name counts */
+  fs.writeFileSync(file, `{"homeAsked":true,"homeMode":"watch","prefs":{"sounds":false,"clock24":true},
+    "plex":{"token":"t","user":"Bob","user":"Ann \\ud83d","url":"http://127.0.0.1:1","server":"Plex","serverToken":"t"},"homeMode":"off"}`);
+  const svc = await startService(dir, { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1' });
+  t.after(async () => {
+    await svc.stop();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const plex = (await svc.call('GET', '/api/plex/status')).json;
+  assert.deepEqual([plex.connected, plex.user], [true, 'Ann \ufffd']);
+  assert.equal((await svc.call('GET', '/api/home')).json.mode, 'off');
+  assert.equal((await svc.call('GET', '/api/prefs')).json.sounds, false);
+  assert.equal((await svc.call('POST', '/api/prefs', { body: { clock24: false } })).status, 200);
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([kept.homeMode, kept.prefs.sounds, kept.prefs.clock24, kept.plex.token], ['off', false, false, 't']);
+});
+
 test('a change that can\'t be saved is refused, and changes nothing', { skip: ROOT_USER && 'root writes to a locked folder' }, async (t) => {
   const online = await mockServer(async () => ({ json: {} })); /* Stremio, Google and the media servers */
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-config-save-'));

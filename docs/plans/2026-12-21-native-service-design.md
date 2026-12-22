@@ -83,7 +83,7 @@ What only the TV can say is at the end of this file.
 - An address is refused, where Node made something of it, when its host has letters outside ASCII (Node wrote those
   in punycode) or `%` codes, when its port is 0, or when it's longer than 8 KB.
 - A request body of `null` counts as an empty one (`POST /api/close` answered it with a 500).
-- A `\u0000` in a text ends it there.
+- A `\u0000` in a text ends it there, and half of a surrogate pair is read as U+FFFD.
 - A small message goes out at once on every connection. Node's could wait 40 ms behind the one before it.
 - Looking up a name counts within a request's limits, and requests for one host share it: it's asked for again once the
   last question is two seconds old, and the first answer is everyone's. A server that goes on sending JSON slowly is

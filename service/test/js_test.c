@@ -79,6 +79,27 @@ static void test_parse(void)
     CHECK(!js_parse(NULL, 0), "nothing");
 }
 
+/* Half a character, which JavaScript can write (a text cut in the middle of an emoji): U+FFFD, not the end of everything */
+static void test_half_characters(void)
+{
+#define HALF "\xEF\xBF\xBD"
+#define EMOJI "\xF0\x9F\x98\x80"
+    static const struct { const char *json, *text; } cases[] = {
+        { "\"\\ud83d\\ude00\"", EMOJI }, { "\"\\ud83d\"", HALF }, { "\"\\ude00\"", HALF }, { "\"a\\ud83d b\"", "a" HALF " b" },
+        { "\"\\ud83d\\ud83d\\ude00\"", HALF EMOJI }, { "\"\\ud83d\\u0041\"", HALF "A" }, { "\"\\ud83dabcdef\"", HALF "abcdef" },
+        { "\"\\ud83d\\n\\n\\n\"", HALF "\n\n\n" }, { "\"\\ude00\\ud83d\"", HALF HALF }, { "\"\\ud800\\udfff\"", "\xF0\x90\x8F\xBF" },
+        { "\"\\udbff\\udfff\\ud7ff\\ue000\"", "\xF4\x8F\xBF\xBF\xED\x9F\xBF\xEE\x80\x80" },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        cJSON *v = js_parse(cases[i].json, strlen(cases[i].json));
+        CHECK(cJSON_IsString(v) && !strcmp(v->valuestring, cases[i].text), "%s: %s", cases[i].json, cJSON_IsString(v) ? v->valuestring : "refused");
+        cJSON_Delete(v);
+    }
+    cJSON *o = js_parse("{\"\\ud83d\":[\"\\ud83d\"],\"b\":1}", 27);
+    CHECK(o && js_get(o, HALF) && js_get(o, "b"), "in a name, with the rest there");
+    cJSON_Delete(o);
+}
+
 static void test_number(void)
 {
     static const struct { const char *json; double n; } cases[] = {
@@ -146,6 +167,7 @@ int main(void)
     test_whole();
     test_set();
     test_parse();
+    test_half_characters();
     test_number();
     test_trim();
     test_length();

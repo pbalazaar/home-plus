@@ -22,6 +22,8 @@
 
 /* cJSON */
 /* JSON parser in C. */
+/* Changed for Home+: half of a surrogate pair on its own (\ud83d) is read as U+FFFD, as JSON.parse takes such a text too,
+   where it was refused with everything around it (is_surrogate_pair). */
 
 /* disable warnings about old C89 functions in MSVC */
 #if !defined(_CRT_SECURE_NO_DEPRECATE) && defined(_MSC_VER)
@@ -698,6 +700,20 @@ static unsigned parse_hex4(const unsigned char * const input)
     return h;
 }
 
+/* Home+: whether both halves of a surrogate pair are here (\uXXXX\uXXXX) */
+static cJSON_bool is_surrogate_pair(const unsigned char * const sequence, const unsigned char * const input_end)
+{
+    unsigned int second_code = 0;
+
+    if ((parse_hex4(sequence + 2) > 0xDBFF) || ((input_end - sequence) < 12) || (sequence[6] != '\\') || (sequence[7] != 'u'))
+    {
+        return false;
+    }
+    second_code = parse_hex4(sequence + 8);
+
+    return (second_code >= 0xDC00) && (second_code <= 0xDFFF);
+}
+
 /* converts a UTF-16 literal to UTF-8
  * A literal can be one or two sequences of the form \uXXXX */
 static unsigned char utf16_literal_to_utf8(const unsigned char * const input_pointer, const unsigned char * const input_end, unsigned char **output_pointer)
@@ -718,6 +734,12 @@ static unsigned char utf16_literal_to_utf8(const unsigned char * const input_poi
 
     /* get the first utf16 sequence */
     first_code = parse_hex4(first_sequence + 2);
+
+    /* Home+: half a pair on its own is read as U+FFFD, where the whole text was refused */
+    if ((first_code >= 0xD800) && (first_code <= 0xDFFF) && !is_surrogate_pair(first_sequence, input_end))
+    {
+        first_code = 0xFFFD;
+    }
 
     /* check that the code is valid */
     if (((first_code >= 0xDC00) && (first_code <= 0xDFFF)))

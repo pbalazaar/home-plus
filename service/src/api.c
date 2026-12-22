@@ -54,11 +54,12 @@ static void fail(HttpReq *req, LangProblem *why) /* takes why */
     problem_free(why);
 }
 
-/* What was asked for (answer), or why it couldn't be done; takes both */
-static void reply_or_fail(HttpReq *req, cJSON *answer, LangProblem *why)
+/* What was asked for (answer), or why it couldn't be done; takes both. (why by its address: what makes the answer sets
+ * it, and which of a call's arguments is worked out first is the compiler's choice.) */
+static void reply_or_fail(HttpReq *req, cJSON *answer, LangProblem **why)
 {
     if (answer) reply(req, 200, answer);
-    else fail(req, why);
+    else fail(req, *why);
 }
 
 /* A request answered later, by one of the later_ functions, which end it. The launcher may hang up first: then its
@@ -541,13 +542,13 @@ static int account(HttpReq *req, const char *who, const char *what, const cJSON 
         stremio_sign_out(S.stremio, on_borrowed_or_text, later(req));
     } else if (out && plex) {
         LangProblem *why = NULL;
-        reply_or_fail(req, plex_disconnect(S.plex, &why), why);
+        reply_or_fail(req, plex_disconnect(S.plex, &why), &why);
     } else if (out) {
         Later *l = later(req);
         asked(jellyfin ? jellyfin_disconnect(S.jellyfin, on_media_status, l) : emby_disconnect(S.emby, on_media_status, l), l, jellyfin ? jellyfin_now : emby_now);
     } else if (server && jellyfin) {
         LangProblem *why = NULL;
-        reply_or_fail(req, jellyfin_set_server(S.jellyfin, js_str(body, "url"), &why), why);
+        reply_or_fail(req, jellyfin_set_server(S.jellyfin, js_str(body, "url"), &why), &why);
     } else {
         return 0;
     }
@@ -567,7 +568,7 @@ static void trakt_link(HttpReq *req, const cJSON *body)
 static void trakt_out(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
-    reply_or_fail(req, trakt_disconnect(S.trakt, &why), why);
+    reply_or_fail(req, trakt_disconnect(S.trakt, &why), &why);
 }
 
 static void youtube_now(HttpReq *req, const cJSON *body)
@@ -583,7 +584,7 @@ static void youtube_link(HttpReq *req, const cJSON *body)
 static void youtube_out(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
-    reply_or_fail(req, youtube_disconnect(S.youtube, &why), why);
+    reply_or_fail(req, youtube_disconnect(S.youtube, &why), &why);
 }
 
 /* ------------------------------------------------------------------ opening things */

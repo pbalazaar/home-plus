@@ -32,12 +32,12 @@ static void refuse(LunaReq *req, const char *why)
     luna_reply_fail(req, why);
 }
 
-/* status, or why it couldn't be done; takes both */
-static void answer_or_refuse(LunaReq *req, cJSON *status, LangProblem *why)
+/* status, or why it couldn't be done; takes both (why by its address, as reply_or_fail() in api.c) */
+static void answer_or_refuse(LunaReq *req, cJSON *status, LangProblem **why)
 {
     if (status) answer(req, status);
-    else refuse(req, why ? problem_message(why) : "failed");
-    problem_free(why);
+    else refuse(req, *why ? problem_message(*why) : "failed");
+    problem_free(*why);
 }
 
 /* ------------------------------------------------------------------ the Control Center's actions */
@@ -66,7 +66,7 @@ static void control(LunaReq *req, const cJSON *p, void *ctx)
 
 static void on_tmdb_key(cJSON *status, LangProblem *err, void *ctx)
 {
-    answer_or_refuse(ctx, status, err);
+    answer_or_refuse(ctx, status, &err);
 }
 
 /* For what's popular on streaming apps: {"key"} is a v3 API key or a Read Access Token ("" removes it); {"region"} the
@@ -102,7 +102,7 @@ static void trakt_setup_method(LunaReq *req, const cJSON *p, void *ctx)
         return;
     }
     LangProblem *err = NULL;
-    answer_or_refuse(req, trakt_setup(S.trakt, id, js_str(p, "clientSecret"), &err), err);
+    answer_or_refuse(req, trakt_setup(S.trakt, id, js_str(p, "clientSecret"), &err), &err);
 }
 
 static void trakt_status_method(LunaReq *req, const cJSON *p, void *ctx)
@@ -124,7 +124,7 @@ static void trakt_link(LunaReq *req, const cJSON *p, void *ctx)
 static void trakt_disconnect_method(LunaReq *req, const cJSON *p, void *ctx)
 {
     LangProblem *err = NULL;
-    answer_or_refuse(req, trakt_disconnect(S.trakt, &err), err);
+    answer_or_refuse(req, trakt_disconnect(S.trakt, &err), &err);
 }
 
 /* ------------------------------------------------------------------ Stremio and Jellyfin */
@@ -173,7 +173,7 @@ static void jellyfin_server_method(LunaReq *req, const cJSON *p, void *ctx)
 {
     (void)ctx;
     LangProblem *err = NULL;
-    answer_or_refuse(req, jellyfin_set_server(S.jellyfin, js_str(p, "url"), &err), err);
+    answer_or_refuse(req, jellyfin_set_server(S.jellyfin, js_str(p, "url"), &err), &err);
 }
 
 /* ------------------------------------------------------------------ and whether the service is up */

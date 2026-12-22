@@ -1215,6 +1215,21 @@ const char *config_file_path(void)
     return cached_cfg_file;
 }
 
+/* The last of two entries with one name counts, as in JSON.parse: cJSON keeps both, and finds the first. (Only a file
+ * edited by hand has two.) */
+static void last_counts(cJSON *v)
+{
+    for (cJSON *c = v->child, *next; c; c = next) {
+        next = c->next;
+        last_counts(c);
+        for (const cJSON *later = cJSON_IsObject(v) ? next : NULL; later; later = later->next) {
+            if (strcmp(later->string, c->string)) continue;
+            cJSON_Delete(cJSON_DetachItemViaPointer(v, c));
+            break;
+        }
+    }
+}
+
 cJSON *config_read(void)
 {
     const char *p = config_file_path();
@@ -1232,6 +1247,7 @@ cJSON *config_read(void)
         cJSON_Delete(obj);
         return cJSON_CreateObject();
     }
+    last_counts(obj);
     return obj;
 }
 
