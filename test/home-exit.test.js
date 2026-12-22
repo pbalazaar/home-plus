@@ -36,13 +36,14 @@ test('failed unmount is reported to HTTP and Luna, remains visible, and retries 
     assert.equal(luna.returnValue, false);
     assert.match(luna.errorText, /could not unmount/);
     const attempts = () => fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse).filter((c) => c.cmd === 'umount');
-    assert.equal(attempts().length, 2);
-    assert.deepEqual(attempts()[0].args, attempts()[1].args, 'failed target is retained for retry');
+    const failed = attempts().length; /* (the service applies the Home button's mode itself 1.5 s after its start, and may try as well) */
+    assert.ok(failed >= 2, `${failed} attempts`);
     fs.unlinkSync(fail);
     const retry = await lunaCall({ enabled: false });
     assert.equal(retry.returnValue, true);
     assert.equal(retry.mode, 'off');
-    assert.deepEqual(attempts()[2].args, attempts()[0].args);
+    assert.ok(attempts().length > failed);
+    for (const a of attempts()) assert.deepEqual(a.args, attempts()[0].args, 'failed target is retained for retry');
     const after = (await svc.call('GET', '/api/home')).json;
     assert.equal(after.mode, 'off');
     assert.equal(after.noFlashActive, false);
