@@ -462,7 +462,8 @@ static void settings_updates_act(const cJSON *body, void *ctx, SettingsDoneCb cb
 void parts_new(void)
 {
     S.events = events_new(S.loop);
-    S.apps = apps_new(S.loop, NULL);
+    S.inputs = inputs_new(&(InputsOpts){ .loop = S.loop, .emit = on_emit });
+    S.apps = apps_new(S.loop, NULL, S.inputs);
     S.images = images_new(S.loop, S.work, NULL);
     S.ambient = ambient_new(S.loop, S.work);
     S.home = home_new(&(HomeOpts){
@@ -513,6 +514,7 @@ void parts_new(void)
 void parts_start(void)
 {
     home_start(S.home);
+    inputs_start(S.inputs);
     language_watch();
     speech_start(S.speech);
     youtube_start(S.youtube);

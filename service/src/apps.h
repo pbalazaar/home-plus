@@ -5,6 +5,7 @@
 
 #include "cJSON.h"
 #include "http_server.h"
+#include "inputs.h"
 #include "lang.h"
 #include "loop.h"
 
@@ -21,8 +22,8 @@ typedef void (*AppsJsonCb)(int err, const cJSON *result, const LangProblem *prob
 /* Resolved absolute filesystem path (or NULL if none found). */
 typedef void (*AppsFileCb)(const char *file_path, void *ctx);
 
-/* recents_file NULL -> HOMEPLUS_RECENTS_FILE or "/tmp/homeplus-recents.json". */
-Apps *apps_new(Loop *loop, const char *recents_file);
+/* recents_file NULL -> HOMEPLUS_RECENTS_FILE or "/tmp/homeplus-recents.json". inputs may be NULL: no row of them. */
+Apps *apps_new(Loop *loop, const char *recents_file, Inputs *inputs);
 void apps_free(Apps *apps);
 
 /* Indexes an already-fetched listApps array (also called internally by apps_list). */
@@ -40,6 +41,11 @@ void apps_forget_recent(Apps *apps, const char *app_id);
 
 /* Fetches listApps, indexes apps, and returns a cJSON array of visible home-screen apps. */
 void apps_list(Apps *apps, AppsJsonCb cb, void *ctx);
+
+/* The same, but while Settings' Inputs Row is on, Live TV and the inputs with something plugged in come first, for the
+ * launcher's row above the apps ("input": true, "listed", "place", "active"). One that webOS lists as an app isn't in
+ * the list twice. The apps wait for them 2 s at most (inputs.h). */
+void apps_list_with_inputs(Apps *apps, AppsJsonCb cb, void *ctx);
 
 /* Returns {"settings":[{"id":...,"label":...}, ...]} for installed LG settings apps. */
 void apps_system_settings(Apps *apps, AppsJsonCb cb, void *ctx);

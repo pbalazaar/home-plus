@@ -599,21 +599,21 @@ cJSON *control_input_launch(const char *id)
     return p;
 }
 
-static cJSON *build_inputs_array(const cJSON *eim, const cJSON *apps_resp)
+static int has_live_tv(const cJSON *apps_resp)
+{
+    const cJSON *a = NULL;
+    cJSON_ArrayForEach(a, js_get(apps_resp, "apps")) {
+        if (strcmp(js_str(a, "id"), CONTROL_LIVE_TV) == 0) return 1;
+    }
+    return 0;
+}
+
+cJSON *control_inputs(const cJSON *eim, int live_tv)
 {
     cJSON *list = cJSON_CreateArray();
-    int live = 0;
-    const cJSON *apps = apps_resp ? cJSON_GetObjectItemCaseSensitive(apps_resp, "apps") : NULL;
-    if (cJSON_IsArray(apps)) {
-        const cJSON *a = NULL;
-        cJSON_ArrayForEach(a, apps) {
-            const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(a, "id"));
-            if (id && strcmp(id, "com.webos.app.livetv") == 0) { live = 1; break; }
-        }
-    }
-    if (live) {
+    if (live_tv) {
         cJSON *it = cJSON_CreateObject();
-        cJSON_AddStringToObject(it, "appId", "com.webos.app.livetv");
+        cJSON_AddStringToObject(it, "appId", CONTROL_LIVE_TV);
         cJSON_AddStringToObject(it, "label", tr("Live TV"));
         cJSON_AddStringToObject(it, "device", "");
         cJSON_AddTrueToObject(it, "plugged");
@@ -1070,7 +1070,7 @@ static void state_finish(StateJob *j)
     cJSON_AddStringToObject(st, "eyeComfort", eye ? eye : "");
 
     /* inputs */
-    cJSON_AddItemToObject(st, "inputs", build_inputs_array(j->eim, j->apps));
+    cJSON_AddItemToObject(st, "inputs", control_inputs(j->eim, has_live_tv(j->apps)));
 
     /* controls (placed) */
     cJSON *ctrls_j = cJSON_CreateArray();
@@ -1685,7 +1685,7 @@ static void on_eye_get_reply(const cJSON *r, void *ctx)
 static void on_input_parts_done(ActJob *j)
 {
     if (--j->pending > 0) return;
-    cJSON *list = build_inputs_array(j->eim, j->apps);
+    cJSON *list = control_inputs(j->eim, has_live_tv(j->apps));
     int found = 0;
     const cJSON *it = NULL;
     cJSON_ArrayForEach(it, list) {

@@ -19,7 +19,7 @@ Events *events_new(Loop *loop);
 /* Cancels timers, detaches/aborts any still-held waiters, and frees ev. */
 void events_free(Events *ev);
 
-/* Emits an event name (e.g. "wake", "controlCenter", "inputs", "keys", "featured",
+/* Emits an event name (e.g. "wake", "controlCenter", "inputs", "keys", "apps", "featured",
  * "language", "prefs", or any overlay homeTarget). Wakes all waiting /api/events
  * requests with {"events":[name]}, or queues in unheard (3 s TTL, max 64) if none wait. */
 void events_emit(Events *ev, const char *name);

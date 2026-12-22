@@ -104,6 +104,10 @@ What only the TV can say is at the end of this file.
 - Only plain files are read whole: a pipe in the place of an app's icon is no icon.
 - The recovery guard's copy is replaced after an update, and the launcher's token and language are written only when
   they aren't right already.
+- The inputs' row (#125) came to main in JavaScript, after 0.31.1, and is `inputs.c` and a part of `apps.c` here. When
+  the inputs change while eim is still answering, whoever waits gets an answer from after the change (it was the one from
+  before). eim is asked once webOS has listed its apps, not beside it, and only for the launcher's list and Recents:
+  Settings over other apps looks for media apps in the list, and needs no inputs for that.
 
 ## For the TV
 

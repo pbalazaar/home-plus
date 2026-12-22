@@ -406,6 +406,9 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
                                                      trending ? tr("Trending Now") : tr("Wallpaper"),
                                                      tr("Your wallpaper, or what’s trending now from TMDB."), NULL));
         }
+        cJSON_AddItemToArray(rows, make_row_step("inputsRow", tr("Inputs Row"),
+                                                 cJSON_IsTrue(js_get(p, "inputsRow")) ? tr("On") : tr("Off"),
+                                                 tr("Live TV and the inputs in use, above your apps."), NULL));
 
         cJSON_AddItemToArray(pages, make_page("display", tr("Display & OLED"),
                                               tr("Looking after the screen while Home+ is on it."),
@@ -857,6 +860,14 @@ static void run_act_on_snapshot(FetchJob *j)
             apply_pref_and_done(j, patch);
             return;
         }
+    }
+    if (strcmp(id, "inputsRow") == 0) {
+        int on = cJSON_IsTrue(js_get(p, "inputsRow"));
+        cJSON *patch = cJSON_CreateObject();
+        cJSON_AddBoolToObject(patch, "inputsRow", !on);
+        cJSON_Delete(cfg);
+        apply_pref_and_done(j, patch);
+        return;
     }
 
     /* App Tiles */

@@ -1,5 +1,6 @@
 /* Home+ native service: app indexing, recents, running, close/delete, local icons/art. */
 #include "apps.h"
+#include "control.h"
 #include "js.h"
 #include "luna_bus.h"
 #include "service.h"
@@ -34,6 +35,7 @@ typedef struct {
 
 struct Apps {
     Loop *loop;
+    Inputs *inputs;
     char recents_file[1024];
     int logged_sample;
 
@@ -345,11 +347,12 @@ static void recent_delete_nosave(Apps *apps, const char *id)
     }
 }
 
-Apps *apps_new(Loop *loop, const char *recents_file)
+Apps *apps_new(Loop *loop, const char *recents_file, Inputs *inputs)
 {
     Apps *apps = calloc(1, sizeof *apps);
     if (!apps) return NULL;
     apps->loop = loop;
+    apps->inputs = inputs;
     const char *rf = (recents_file && recents_file[0])
         ? recents_file
         : env_str("HOMEPLUS_RECENTS_FILE", "/tmp/homeplus-recents.json");
@@ -557,63 +560,119 @@ static cJSON *build_api_apps_array(Apps *apps, const cJSON *raw_apps)
     return out;
 }
 
+/* ------------------------------------------------------------------ the inputs, above the apps */
+
+/* A device behind another on a port is "<the port's app>#<its CEC uniqueId>#<its address>" (control_inputs()). */
+static int is_behind(const char *id)
+{
+    return strchr(id, '#') != NULL;
+}
+
+static int same_port(const char *a, const char *b)
+{
+    size_t n = strcspn(a, "#");
+    return n == strcspn(b, "#") && strncmp(a, b, n) == 0;
+}
+
+/* Whether the port is on this device behind it, as eim has it (`lastUniqueId`) */
+static int port_is_on(const cJSON *eim, const char *behind)
+{
+    const cJSON *d, *last = NULL;
+    cJSON_ArrayForEach(d, js_get(eim, "devices")) {
+        if (same_port(js_str(d, "appId"), behind)) last = js_get(d, "lastUniqueId");
+    }
+    return cJSON_IsNumber(last) && last->valuedouble == strtod(strchr(behind, '#') + 1, NULL);
+}
+
+static cJSON *input_item(const Apps *apps, const cJSON *eim, const cJSON *inputs, const cJSON *input,
+                         const char *in_front, const cJSON *listed)
+{
+    const char *id = js_str(input, "appId"), *device = js_str(input, "device");
+    int behind = is_behind(id);
+    int receiver = 0;                               /* it's a port, and has devices behind it */
+    int elsewhere = behind && !port_is_on(eim, id); /* its port is on another device than this one */
+    const cJSON *other, *app;
+    if (!behind) {
+        cJSON_ArrayForEach(other, inputs) {
+            const char *its = js_str(other, "appId");
+            if (!is_behind(its) || !same_port(its, id)) continue;
+            receiver = 1;
+            if (port_is_on(eim, its)) elsewhere = 1;
+        }
+    }
+    int place = 0; /* where webOS has it among its apps (Live TV isn't one to show, nor is a device behind another) */
+    for (app = listed->child; app && strcmp(js_str(app, "id"), id) != 0; app = app->next) place++;
+
+    char *port = strndup(id, strcspn(id, "#")), *enc = url_encode(port ? port : "");
+    const AppEntry *e = find_entry(apps, port);
+    char *icon = enc && e && e->nicons > 0 ? joined("/icon/", enc, "") : NULL;
+
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "id", id);
+    /* One name each: what's plugged in, else LG's for the port. A port with devices behind it keeps LG's: the signal's
+     * name is then the one of the device it's on (a PS5 behind a soundbar, on the C3), which has a capsule of its own. */
+    cJSON_AddStringToObject(item, "title", device[0] && !behind && !receiver ? device : js_str(input, "label"));
+    cJSON_AddStringToObject(item, "device", "");
+    cJSON_AddStringToObject(item, "icon", icon ? icon : ""); /* (Recents has them too) */
+    cJSON_AddStringToObject(item, "art", js_str(app, "art"));
+    cJSON_AddStringToObject(item, "color", js_str(app, "color"));
+    cJSON_AddFalseToObject(item, "removable");
+    cJSON_AddTrueToObject(item, "input");
+    cJSON_AddBoolToObject(item, "listed", app != NULL);
+    cJSON_AddNumberToObject(item, "place", app ? place : -1); /* (its tile's, once nothing's plugged in) */
+    cJSON_AddBoolToObject(item, "active", in_front && same_port(in_front, id) && !elsewhere); /* its green dot */
+    free(port);
+    free(enc);
+    free(icon);
+    return item;
+}
+
+/* The apps (it takes listed), after Live TV and the inputs with something plugged in: those that are both are in the
+ * row alone. eim is getAllInputStatus's answer. */
+static cJSON *with_inputs(const Apps *apps, const cJSON *eim, cJSON *listed)
+{
+    cJSON *inputs = control_inputs(eim, apps_is_known(apps, CONTROL_LIVE_TV)), *row = cJSON_CreateArray(), *app;
+    const char *in_front = NULL; /* the port in front last (a device behind another opens its port's app) */
+    int64_t at = 0;
+    const cJSON *d;
+    cJSON_ArrayForEach(d, inputs) {
+        int64_t then = recent_at(apps, js_str(d, "appId"), NULL);
+        if (then <= at || !cJSON_IsTrue(js_get(d, "plugged"))) continue;
+        in_front = js_str(d, "appId");
+        at = then;
+    }
+    cJSON_ArrayForEach(d, inputs) {
+        if (!cJSON_IsTrue(js_get(d, "plugged"))) continue;
+        cJSON_AddItemToArray(row, input_item(apps, eim, inputs, d, in_front, listed));
+    }
+    cJSON_Delete(inputs);
+
+    int n = cJSON_GetArraySize(row);
+    while ((app = cJSON_DetachItemFromArray(listed, 0)) != NULL) {
+        int i = 0, in_row = 0;
+        for (d = row->child; i < n; d = d->next, i++) in_row |= !strcmp(js_str(d, "id"), js_str(app, "id"));
+        if (in_row) cJSON_Delete(app);
+        else cJSON_AddItemToArray(row, app);
+    }
+    cJSON_Delete(listed);
+    return row;
+}
+
 typedef struct {
     Apps *apps;
     AppsJsonCb cb;
     void *ctx;
+    Inputs *inputs; /* NULL: the apps alone */
+    cJSON *listed;
 } ListOp;
 
-static void on_list_apps_reply(const cJSON *payload, void *ctx)
+static void on_list_inputs(const cJSON *eim, void *ctx)
 {
-    ListOp *op = ctx;
-    Apps *apps = op->apps;
-    AppsJsonCb cb = op->cb;
-    void *uctx = op->ctx;
-    free(op);
-
-    const cJSON *arr = payload ? cJSON_GetObjectItemCaseSensitive(payload, "apps") : NULL;
-    if (!cJSON_IsArray(arr)) {
-        const char *why = js_str(payload, "errorText");
-        char *msg = joined("the TV didn't list its apps: ", why[0] ? why : "no answer", "");
-        LangProblem *p = problem_raw(msg ? msg : "the TV didn't list its apps: no answer");
-        free(msg);
-        if (cb) cb(-1, NULL, p, uctx);
-        problem_free(p);
-        return;
-    }
-
-    cJSON *res = build_api_apps_array(apps, arr);
-    if (!res) {
-        LangProblem *p = problem_raw("out of memory");
-        if (cb) cb(-1, NULL, p, uctx);
-        problem_free(p);
-        return;
-    }
-    if (cb) cb(0, res, NULL, uctx);
-    cJSON_Delete(res);
-}
-
-void apps_list(Apps *apps, AppsJsonCb cb, void *ctx)
-{
-    if (!apps) {
-        LangProblem *p = problem_raw("the TV didn't list its apps: no answer");
-        if (cb) cb(-1, NULL, p, ctx);
-        problem_free(p);
-        return;
-    }
-    ListOp *op = calloc(1, sizeof *op);
-    if (!op) {
-        LangProblem *p = problem_raw("out of memory");
-        if (cb) cb(-1, NULL, p, ctx);
-        problem_free(p);
-        return;
-    }
-    op->apps = apps;
-    op->cb = cb;
-    op->ctx = ctx;
-    if (!luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_list_apps_reply, op)) {
-        on_list_apps_reply(NULL, op);
-    }
+    ListOp op = *(ListOp *)ctx;
+    free(ctx);
+    if (eim) op.listed = with_inputs(op.apps, eim, op.listed);
+    if (op.cb) op.cb(0, op.listed, NULL, op.ctx);
+    cJSON_Delete(op.listed);
 }
 
 static void fail(AppsJsonCb cb, void *ctx, const char *why)
@@ -621,6 +680,51 @@ static void fail(AppsJsonCb cb, void *ctx, const char *why)
     LangProblem *p = problem_raw(why);
     if (cb) cb(-1, NULL, p, ctx);
     problem_free(p);
+}
+
+static void on_list_apps_reply(const cJSON *payload, void *ctx)
+{
+    ListOp *op = ctx;
+    const cJSON *arr = js_get(payload, "apps");
+    if (!cJSON_IsArray(arr)) {
+        const char *why = js_str(payload, "errorText");
+        char *msg = joined("the TV didn't list its apps: ", why[0] ? why : "no answer", "");
+        fail(op->cb, op->ctx, msg ? msg : "the TV didn't list its apps: no answer");
+        free(msg);
+        free(op);
+        return;
+    }
+    op->listed = build_api_apps_array(op->apps, arr);
+    if (!op->listed) {
+        fail(op->cb, op->ctx, "out of memory");
+        free(op);
+        return;
+    }
+    /* (no apps at all is no list yet: the launcher keeps asking, and inputs would have it stop) */
+    inputs_ask(arr->child ? op->inputs : NULL, on_list_inputs, op);
+}
+
+static void list(Apps *apps, Inputs *inputs, AppsJsonCb cb, void *ctx)
+{
+    ListOp *op = apps ? calloc(1, sizeof *op) : NULL;
+    if (!op) {
+        fail(cb, ctx, apps ? "out of memory" : "the TV didn't list its apps: no answer");
+        return;
+    }
+    *op = (ListOp){ .apps = apps, .cb = cb, .ctx = ctx, .inputs = inputs };
+    if (!luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_list_apps_reply, op)) {
+        on_list_apps_reply(NULL, op);
+    }
+}
+
+void apps_list(Apps *apps, AppsJsonCb cb, void *ctx)
+{
+    list(apps, NULL, cb, ctx);
+}
+
+void apps_list_with_inputs(Apps *apps, AppsJsonCb cb, void *ctx)
+{
+    list(apps, apps ? apps->inputs : NULL, cb, ctx);
 }
 
 static void on_system_list_reply(const cJSON *payload, void *ctx)
@@ -827,7 +931,7 @@ void apps_running(Apps *apps, AppsJsonCb cb, void *ctx)
     if (!luna_call(LUNA_APPMGR "/running", "{}", 0, on_running_luna, op)) {
         on_running_luna(NULL, op);
     }
-    apps_list(apps, on_running_apps, op);
+    apps_list_with_inputs(apps, on_running_apps, op);
 }
 
 /* ------------------------------------------------------------------ apps_close */

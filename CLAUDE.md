@@ -128,13 +128,15 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Motion: it's there at once).
   The inputs' row (`inputs.c`, `ZONE_INPUTS`; Settings → Display & OLED → Inputs Row, prefs `inputsRow`, off unless
   `true`): Live TV and the inputs with something plugged in, as glass capsules between the Top Shelf and the dock.
-  With the row on, the service lists them first in `/api/apps` (`input: true`, `device`, `active`, `listed`; from the Control Center's
-  `inputs()`, eim's `getAllInputStatus`, waited for 2 s at most); with it off, none, so the
-  list and the dock are as before the row (a change of `inputsRow` emits `apps`). An answer of eim's that comes later is
-  kept (`inputsKept`) and the event `apps` sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would
-  have the launcher ask forever; after a timeout (which `luna()` answers with `returnValue: false`) nothing is sent.
-  A refusal within the wait still gives Live TV, which is from the app list. A change `watchInputs()` sees makes the
-  call under way and a kept answer old (`inputsChanged()`): the next request asks eim anew.
+  With the row on, the service lists them first in `/api/apps` (`apps_list_with_inputs()`, `service/src/apps.c`:
+  `input: true`, `device`, `active`, `listed`; from the Control Center's list, `control_inputs()`, of eim's
+  `getAllInputStatus`, waited for 2 s at most), and in Recents, which is of the same list; with it off, none, so the
+  list and the dock are as before the row (a change of `inputsRow` emits `apps`). `service/src/inputs.c` asks eim, one
+  call at a time for all who wait. An answer that comes later is kept (10 s, for one request) and the event `apps`
+  sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would have the launcher ask forever; after a
+  timeout (which `luna_call()` answers with `returnValue: false`) nothing is sent. A refusal within the wait still
+  gives Live TV, which is from the app list. A change it sees (it follows eim too) makes the call under way and a kept
+  answer old (`start_over()`): eim is asked anew, at once for those who still wait, else with the next request.
   In `S.apps` the launcher has what webOS lists first, in its order, an HDMI input among them (`listed`, at `place`)
   whether it's plugged in (a capsule, out of the grid) or not (a tile), and after them the inputs it doesn't list (Live
   TV, `visible: false` on the C3; a player behind a receiver). While the first are the same (`apps_sig`), an answer
@@ -148,8 +150,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
   and the device's together) is what's plugged into its port (`spdProductDescription`), else LG's name for the port. A port with devices behind it
   keeps LG's name: on the C3 `spdProductDescription` is then the device's in use ("PS5" for a soundbar "HW-Q990F"). A
-  device behind another on the port (`inputsBehind()`, `control.js`: the Control Center's list has them too, see Known
-  TV quirks), a player behind an AV receiver, is a capsule of its
+  device behind another on the port (`add_inputs_behind()`, `control.c`: the Control Center's list has them too, see
+  Known TV quirks), a player behind an AV receiver, is a capsule of its
   own after the port's (id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which `/api/launch` opens as LG's own
   launch points for those devices do, eim's `updateLaunchPoint` seen in `ls-monitor`: the port's app with
   `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`; the green dot on it while
