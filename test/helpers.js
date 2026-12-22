@@ -1,5 +1,5 @@
 /* Helpers for Home+'s tests (Node's built-in test runner, no dependencies).
- * Nothing in test/ ships to the TV: tools/build.mjs packages service/ and native/ only. */
+ * Nothing in test/ ships to the TV: tools/build.mjs packages the service and native/ only. */
 'use strict';
 
 const fs = require('fs');
@@ -10,21 +10,6 @@ const { spawn } = require('child_process');
 const { URL } = require('url');
 
 const ROOT = path.join(__dirname, '..');
-
-/* Bind only the guard's POSIX launch boundary to this host. Linux keeps the real close loop
- * with a shell supporting the TV's high-FD syntax; Windows runs the real Node guard directly.
- * This preload is temporary test data, never an installed runtime selector. */
-function guardShellFixture(dir, shell = process.platform === 'win32' ? null : process.platform === 'linux' ? '/bin/bash' : '/bin/sh') {
-  const file = path.join(dir, 'guard-shell-fixture.js');
-  fs.writeFileSync(file, `
-    const cp = require('child_process'), spawn = cp.spawn, shell = ${JSON.stringify(shell)};
-    cp.spawn = function(command, args, options) {
-      if (command !== '/bin/sh' || !args || args[2] !== 'homeplus-guard') return spawn(command, args, options);
-      return shell === null ? spawn(args[3], args.slice(4), options) : spawn(shell, args, options);
-    };
-  `);
-  return file;
-}
 
 /* A local HTTP server standing in for an online service. route(req, url, body) returns
  * { status, json } or { status, body, type } (either with headers too), { hang: true } to never
@@ -61,19 +46,6 @@ async function mockServer(route) {
   };
 }
 
-/* An in-memory config.json, as the service's readConfig/writeConfig see it. */
-function configStore(initial = {}) {
-  let cfg = JSON.parse(JSON.stringify(initial));
-  return {
-    readConfig: () => JSON.parse(JSON.stringify(cfg)),
-    writeConfig: (c) => { cfg = JSON.parse(JSON.stringify(c)); },
-    get: () => cfg
-  };
-}
-
-const quiet = () => {};
-/* A list's last item (Node 8 has no .at(-1)) */
-const last = (list) => list[list.length - 1];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /* Waits until check() is true, polling every 50 ms; fails after ms. */
@@ -83,13 +55,6 @@ async function until(check, ms = 8000, what = 'condition') {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(50);
   }
-}
-
-/* Loads a service module fresh (modules read their HOMEPLUS_* settings when loaded). */
-function freshRequire(file) {
-  const p = require.resolve(file);
-  delete require.cache[p];
-  return require(p);
 }
 
 function freePort() {
@@ -204,4 +169,4 @@ async function launch(dir, env, logFile) {
   return svc;
 }
 
-module.exports = { mockServer, configStore, quiet, sleep, last, until, freshRequire, startService, guardShellFixture };
+module.exports = { mockServer, sleep, until, startService };

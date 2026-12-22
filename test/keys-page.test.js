@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { startService, mockServer, last, sleep } = require('./helpers');
+const { startService, mockServer, sleep } = require('./helpers');
 
 let svc, dir, tmdbServer;
 const call = (...args) => svc.call(...args);
@@ -163,7 +163,7 @@ test('keys: opened for Emby, it signs in to a server instead, and the password g
   r = await fetchPage(url, { embyServer: emby.base, embyUser: ' ann ', embyPassword: PASSWORD });
   assert.match(r.html, /class="ok">Emby connected</);
   assert.doesNotMatch(r.html, /<form/);
-  assert.deepEqual(JSON.parse(last(emby.hits).body), { Username: 'ann', Pw: PASSWORD }, 'the password as it was typed');
+  assert.deepEqual(JSON.parse(emby.hits.at(-1).body), { Username: 'ann', Pw: PASSWORD }, 'the password as it was typed');
   assert.deepEqual((await waiting).json, { events: ['keys'] });
   assert.equal((await call('GET', '/api/keys')).json.emby, true);
   assert.equal(config().emby.token, 'the-token');
@@ -185,7 +185,7 @@ test('keys: signed in to Emby, its list comes through the service, until it\'s s
   assert.ok(list.items.every((it) => it.background.indexOf('/img/') === 0), 'its pictures through the service: their addresses have the token');
   assert.equal((await call('POST', '/api/emby/link')).status, 404, 'Emby has no code to show on the TV');
   assert.equal((await call('POST', '/api/emby/disconnect')).json.connected, false);
-  assert.deepEqual([last(emby.hits).method, last(emby.hits).path], ['POST', '/emby/Sessions/Logout']);
+  assert.deepEqual([emby.hits.at(-1).method, emby.hits.at(-1).path], ['POST', '/emby/Sessions/Logout']);
   assert.deepEqual((await call('GET', '/api/continue?source=emby')).json, { source: 'emby', connected: false, items: [] });
 });
 
