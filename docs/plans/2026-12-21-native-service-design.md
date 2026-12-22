@@ -104,6 +104,9 @@ What only the TV can say is at the end of this file.
 - Only plain files are read whole: a pipe in the place of an app's icon is no icon.
 - The recovery guard's copy is replaced after an update, and the launcher's token and language are written only when
   they aren't right already.
+- LG Input Hook is started when a bind of Home+'s is there and it isn't running, and its keys aren't said to be Home+'s
+  while it doesn't start: Node's service took its folder for the hook, and never looked. A key can be given back to LG
+  without the hook, which Node's refused.
 
 ## For the TV
 
@@ -111,6 +114,8 @@ To be tried by the owner before this is released, as nothing here can stand in f
 
 - an update over 0.31.1: the launcher elevates the new service by itself, and settings and sign-ins are still there;
 - the Home button (No Flash and Watch), Settings and Input keys, over Home+, an app and an HDMI input;
+- LG Input Hook not running (its `init.d/inputhook` moved away, and the TV restarted): about a minute in, the Settings
+  and Input keys open Home+'s again, and `homeplus-boots.log` says what its `start` answered;
 - an app that quits, standby and back, a restart of the TV (the boot script and Default Home's guard);
 - the Control Center over a playing video, with its blur, and Settings and Recents over it;
 - each sign-in in use, and OK on a Continue Watching card;

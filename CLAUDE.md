@@ -320,7 +320,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   The service reads its stand-ins' addresses from the environment (`HOMEPLUS_TMDB`, `HOMEPLUS_PLEX_TV`, ...);
   `HOMEPLUS_CONFIG_DIR` and `HOMEPLUS_PORT` let it run without root, on another port, and
   `HOMEPLUS_APP_DIR`, `HOMEPLUS_INITD_DIR` and `HOMEPLUS_INPUTHOOK_BINDS` stand in for the app folder,
-  Homebrew Channel's init.d and LG Input Hook's binds (`startService` in `test/helpers.js` starts it).
+  Homebrew Channel's init.d and LG Input Hook's binds (`startService` in `test/helpers.js` starts it);
+  `HOMEPLUS_INPUTHOOK_SERVICE` and `HOMEPLUS_INPUTHOOK_MARK` for the folder of that hook's service and the mark it
+  leaves once loaded, which the harness makes: it's loaded, unless `HOMEPLUS_PREVIEW_HOOK` is `stopped` or `broken`.
   `HOMEPLUS_SERVICE_BIN` runs the tests on another build of it (a sanitized one, an older one).
   `service/build/<system>/settings-pages` prints Settings' pages for the tests that compare the two panels' words.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
@@ -511,6 +513,22 @@ appears in your own SSH command line** — it kills the session. Use:
   (`/tmp/lginput-hook-lginput2.log`). The hook injects once per boot, guarded by the `/tmp/inputhook`
   marker; after updating it, delete the marker and restart its service, or reboot. It rereads
   keybinds.json whenever the file changes ("Keybinds reloaded due to config file change").
+- LG Input Hook can be installed and not running. Its service loads it as it starts, when `/tmp/inputhook` isn't there
+  (written as the loading begins, so one that fails after that isn't noticed); `start` only makes that service start,
+  and says "Started." whether or not the hook is loaded. Its start-up script (`init.d/inputhook`,
+  written by its `autostart`, which its app calls whenever it's opened) calls `start`, and on any `errorText` deletes
+  itself for good. That happened on the C3 on 2026-12-22 (most likely its service wasn't on the bus yet; what it
+  answered isn't known), and Settings and Input opened LG's screens: with Home Chooser there nothing else takes them.
+  So the service asks too (`look_at_hook()`, `home.c`), when a bind of Home+'s is there, the hook's service is
+  installed and the mark isn't: a minute into the TV's start-up (its own script goes first), soon after Home+'s own
+  start when that's later, and when the binds change. Three times in a start-up of the TV, a minute apart; the tries
+  are counted by their notes in `homeplus-boots.log`, which say what `start` answered, so Home+'s restarts don't begin
+  anew. Not where Homebrew Channel ran no scripts (failsafe mode, `boot_history_script_ran()`): what they load may be
+  why the start-up before didn't finish. A key turned on in Settings asks whatever was tried, waits for the answer, and
+  says when the hook didn't start; its bind stays. In `/api/home` a key's `available` needs the hook's service or its
+  mark (its folder of binds outlives an uninstall) or Home+'s key filter, and `on` is false when neither takes the key,
+  once Home+ has looked: till then the hook's own script may be about to load it. Restore LG Defaults turns both keys
+  off whatever they're said to be. Preview: `HOMEPLUS_PREVIEW_SCENE=remote-hook`. Not tried on a TV yet.
 - Home+'s binds outlive a plain uninstall, so they're `exec` binds that check for Home+ and otherwise
   do the key's LG job: Home `[ -f <app>/appinfo.json ] && exec luna-send ... launch Home+; exec
   luna-send ... launch com.webos.app.home`, Settings settings-key.sh or LG's Quick Settings, Input

@@ -279,11 +279,49 @@ static void test_unknown_install_and_trim(void)
     tv_free(&t);
 }
 
+/* What else the service asks of it: how often something was noted in this start-up, and how long ago that began */
+static void test_count_and_uptime(void)
+{
+    TvFixture t;
+    tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "61.9 120.50\n",
+            "2026-11-28T14:04:30Z boot 0badc0de up 60s: the hook: started\n"
+            "2026-11-28T15:04:30Z boot 3f2a9c1e up 51s: boot script started\n"
+            "2026-11-28T15:04:40Z boot 3f2a9c1e up 60s: the hook: started\n"
+            "2026-11-28T15:04:41Z boot 3f2a9c1e up ?s: the hook: it said \"the hook: no\"\n"
+            "2026-11-28T15:04:42Z boot 3f2a9c1e up 62s: it said: the hook: started\n"
+            "2026-11-28T15:04:43Z boot 3f2a9c1e");
+    BootHistoryOpts opts = {
+        .loop = t.loop, .file = t.file, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
+        .log_fn = cap_log, .write_fn = cap_write, .ctx = &t
+    };
+    BootHistory *bh = boot_history_new(&opts);
+    CHECK(boot_history_uptime(bh) == 61, "whole seconds: %d", (int)boot_history_uptime(bh));
+    CHECK(boot_history_count(bh, "the hook") == 2, "this start-up's that begin so: %d", boot_history_count(bh, "the hook"));
+    CHECK(boot_history_count(bh, "another") == 0, "none: %d", boot_history_count(bh, "another"));
+    boot_history_note(bh, "the hook: again");
+    CHECK(boot_history_count(bh, "the hook") == 3, "and its own: %d", boot_history_count(bh, "the hook"));
+
+    /* another start-up's are none of this one's, nor are those of no known one */
+    write_file_atomic(t.bid_file, "77777777-77d0\n", 14, 0644);
+    CHECK(boot_history_count(bh, "the hook") == 0, "the next start-up: %d", boot_history_count(bh, "the hook"));
+    unlink(t.bid_file);
+    unlink(t.up_file);
+    boot_history_note(bh, "the hook: once more");
+    CHECK(boot_history_count(bh, "the hook") == 0, "it isn't known which: %d", boot_history_count(bh, "the hook"));
+    CHECK(boot_history_uptime(bh) == -1, "nor since when: %d", (int)boot_history_uptime(bh));
+    unlink(t.file);
+    CHECK(boot_history_count(bh, "the hook") == 0, "no history");
+    CHECK(boot_history_count(NULL, "the hook") == 0 && boot_history_uptime(NULL) == -1, "nobody to ask");
+    boot_history_free(bh);
+    tv_free(&t);
+}
+
 int main(void)
 {
     test_basic_and_started();
     test_failsafe_immediate_and_delayed();
     test_unknown_install_and_trim();
+    test_count_and_uptime();
     if (failures) {
         printf("boot_history_test: %d failure(s)\n", failures);
         return 1;

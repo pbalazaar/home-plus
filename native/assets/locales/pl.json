@@ -274,6 +274,7 @@
   "Keys saved": "Zapisano klucze",
   "LG Home": "Ekran główny LG",
   "LG Home is not available for recovery": "Ekran główny LG jest niedostępny do przywrócenia",
+  "LG Input Hook didn’t start. Open its app once.": "LG Input Hook się nie uruchomił. Otwórz raz jego aplikację.",
   "LG Input Hook isn't installed": "LG Input Hook nie jest zainstalowany",
   "LG Input Hook's keybinds.json isn't valid JSON": "keybinds.json z LG Input Hook zawiera nieprawidłowy JSON",
   "LG Input Picker": "Wybór wejścia LG",

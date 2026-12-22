@@ -34,6 +34,10 @@ void boot_history_note(BootHistory *bh, const char *what);
 /* Whether the boot script started in this start-up of the TV: 1 or 0, or -1 when that can't be told (no line of the boot
  * script's yet, or Home+ installed or updated since the start-up began) */
 int boot_history_script_ran(const BootHistory *bh);
+/* How many notes of this start-up begin with what (0 when they can't be read, or it isn't known which start-up this is) */
+int boot_history_count(const BootHistory *bh, const char *what);
+/* Seconds since the TV started, or -1 when that can't be told */
+int64_t boot_history_uptime(const BootHistory *bh);
 void boot_history_start(BootHistory *bh, const char *version);
 
 #endif /* HOMEPLUS_SVC_BOOT_HISTORY_H */

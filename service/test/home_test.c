@@ -69,7 +69,10 @@ struct HomeFix {
     char lg_main[340];
     char svc_dir[300];
     char initd_dir[300];
+    char boots_log[340]; /* the start-ups' history */
     char binds_file[340];
+    char hook_service[340]; /* LG Input Hook's service: only there once put_stopped_hook() has put it there, */
+    char hook_mark[300];    /* and what it leaves in /tmp once it's loaded: there, till that takes it away */
     char elev_dir[300];
     char mounts_file[300];
     char mountinfo_file[300];
@@ -89,6 +92,7 @@ struct HomeFix {
     int kf_refuse;
     int kf_enable;
     int remove_refused; /* appInstallService won't remove Home+ */
+    int hook_fails; /* LG Input Hook's start is refused (1), or says it has started and loads nothing (2) */
     int fail_write; /* config.json can't be written */
     int power_reason_ok;
     char power_reason[64];
@@ -309,6 +313,11 @@ static void deliver_call(Loop *loop, void *arg)
         cJSON *profs = cJSON_AddObjectToObject(r, "profiles");
         cJSON *da = cJSON_AddObjectToObject(profs, "defaultApps");
         cJSON_AddFalseToObject(da, "support");
+    } else if (strstr(ac->uri, "://org.webosbrew.inputhook.service/start")) {
+        cJSON_AddBoolToObject(r, "returnValue", f->hook_fails != 1);
+        if (f->hook_fails == 1) cJSON_AddStringToObject(r, "errorText", "Message status unknown.");
+        else cJSON_AddStringToObject(r, "response", "Started.");
+        if (!f->hook_fails) put(f->hook_mark, "");
     } else if (strstr(ac->uri, "/getPowerOnReason")) {
         cJSON_AddBoolToObject(r, "returnValue", f->power_reason_ok);
         cJSON_AddStringToObject(r, "reason", f->power_reason);
@@ -417,7 +426,10 @@ static HomeFix *hf_new(int lg_web, int trial_ms, int kf_enable)
     snprintf(f->lg_main, sizeof f->lg_main, "%s/index.html", f->lg_dir);
     snprintf(f->svc_dir, sizeof f->svc_dir, "%s/service", f->dir);
     snprintf(f->initd_dir, sizeof f->initd_dir, "%s/webosbrew/init.d", f->dir);
+    snprintf(f->boots_log, sizeof f->boots_log, "%s/webosbrew/homeplus-boots.log", f->dir);
     snprintf(f->binds_file, sizeof f->binds_file, "%s/lginputhook/keybinds.json", f->dir);
+    snprintf(f->hook_service, sizeof f->hook_service, "%s/org.webosbrew.inputhook.service", f->dir); /* (beside Home+'s, svc_dir) */
+    snprintf(f->hook_mark, sizeof f->hook_mark, "%s/inputhook", f->dir);
     snprintf(f->elev_dir, sizeof f->elev_dir, "%s/luna-service2-dev", f->dir);
     snprintf(f->mounts_file, sizeof f->mounts_file, "%s/mounts", f->dir);
     snprintf(f->mountinfo_file, sizeof f->mountinfo_file, "%s/mountinfo", f->dir);
@@ -445,6 +457,7 @@ static HomeFix *hf_new(int lg_web, int trial_ms, int kf_enable)
     put(f->mountinfo_file, "");
     put(f->boot_id_file, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n");
     put(f->uptime_file, "54.12 100.00\n");
+    put(f->hook_mark, "");
 
     /* App dir manifest + boot script */
     char p[360];
@@ -473,6 +486,7 @@ static HomeFix *hf_new(int lg_web, int trial_ms, int kf_enable)
         .service_dir = f->svc_dir,
         .initd_dir = f->initd_dir,
         .inputhook_binds = f->binds_file,
+        .inputhook_mark = f->hook_mark,
         .elevation_dir = f->elev_dir,
         .mounts_file = f->mounts_file,
         .mountinfo_file = f->mountinfo_file,
@@ -1128,6 +1142,20 @@ static void with_started(HomeFix *f)
     pump_ms(f->loop, 5);
 }
 
+/* LG Input Hook is installed, with Home+'s bind for the Settings key, and isn't running: its start-up script failed once,
+ * and deleted itself. The TV has been on for a while. */
+static void put_stopped_hook(HomeFix *f)
+{
+    char binds[500];
+    snprintf(binds, sizeof binds, "%s/lginputhook", f->dir);
+    mkdir_p(binds, 0755);
+    snprintf(binds, sizeof binds, "{\"139\":{\"action\":\"exec\",\"command\":\"sh %s/lginputhook/homeplus-settings.sh\"}}", f->dir);
+    put(f->binds_file, binds);
+    mkdir_p(f->hook_service, 0755);
+    unlink(f->hook_mark);
+    put(f->uptime_file, "100.00 100.00\n");
+}
+
 static void put_chooser(HomeFix *f, int there)
 {
     char dir[400], file[440];
@@ -1188,6 +1216,7 @@ static const Op OPS[] = {
     { "watch, over a redirect left there", .before = with_left_redirect, .body = "{\"mode\":\"watch\"}" },
     { "No Flash on a C3", .native = 1, .filter = 1, .before = with_started, .body = "{\"mode\":\"redirect\"}" },
     { "the Settings and Input keys", .native = 1, .filter = 1, .before = with_started, .body = "{\"settingsKey\":true,\"inputKey\":true}" },
+    { "a key, and LG Input Hook started for it", .before = put_stopped_hook, .body = "{\"settingsKey\":true}" },
     { "the default Home app on", .body = "{\"defaultHome\":true}", .fails = 1 },
     { "the default Home app off", .before = with_redirect, .body = "{\"defaultHome\":false}" },
     { "Home Chooser asked", .before = with_chooser, .body = "{\"chooser\":true}" },
@@ -1512,6 +1541,269 @@ static void test_key_buttons(void)
     have = text_of(f->binds_file);
     CHECK(r.ok && !strcmp(have, "{}"), "off, its bind goes: %s", have);
     free(have);
+    hf_free(f);
+}
+
+/* ------------------------------------------------------------------ LG Input Hook, when it isn't running */
+
+#define ON "{\"available\":true,\"on\":true}"
+#define OFF "{\"available\":true,\"on\":false}"
+
+/* How often Home+ has asked it to start */
+static int hook_starts(const HomeFix *f)
+{
+    return count_of(f->events, "start {}\n");
+}
+
+/* Home+'s bind is there and nothing takes the key: Home+ starts it, once, and says what it answered, also in the history,
+ * which a restart of the TV doesn't empty */
+static void test_stopped_hook_is_started(void)
+{
+    static const char SAID[] = "LG Input Hook wasn't running. Its start said {\"returnValue\":true,\"response\":\"Started.\"}, and it's loaded now\n";
+    HomeFix *f = hf_new(0, 0, 0);
+    char want[300];
+    put_stopped_hook(f);
+    char *binds = text_of(f->binds_file);
+    home_start(f->h);
+    UNTIL(f, access(f->hook_mark, F_OK) == 0, 3000);
+    CHECK(hook_starts(f) == 1 && !strcmp(state_of(f, "settingsKey"), ON), "started: %d times, %s", hook_starts(f), state_of(f, "settingsKey"));
+    CHECK(has(f->log, SAID), "said in the log");
+    snprintf(want, sizeof want, " boot 3f2a9c1e up 100s: %s", SAID);
+    CHECK(has(f->boots_log, want), "and in the history");
+    pump_ms(f->loop, 700);
+    hf_restart(f);
+    home_start(f->h);
+    pump_ms(f->loop, 200);
+    CHECK(hook_starts(f) == 1, "once it's loaded, no more: %d", hook_starts(f));
+    CHECK(is_text(f->binds_file, binds), "the binds are as they were");
+    free(binds);
+    hf_free(f);
+}
+
+static void test_hook_left_alone(void)
+{
+    static const char *const CASES[] = { "it's loaded", "none of its binds is Home+'s", "it has no binds", "it isn't installed", "Home+ isn't root" };
+    for (int i = 0; i < 5; i++) {
+        HomeFix *f = hf_new(0, 0, 0);
+        put_stopped_hook(f);
+        if (i == 0) put(f->hook_mark, "");
+        if (i == 1) put(f->binds_file, "{\"139\":{\"action\":\"exec\",\"command\":\"echo mine\"},\"500\":{\"action\":\"launch\",\"id\":\"com.github.pbalazaar.homeplus\"}}");
+        if (i == 2) unlink(f->binds_file);
+        if (i == 3) rm_rf(f->hook_service);
+        f->root = i != 4;
+        char *binds = text_of(f->binds_file);
+        home_start(f->h);
+        pump_ms(f->loop, 250);
+        CHECK(!hook_starts(f) && !has(f->log, "LG Input Hook"), "%s: nothing's asked of it", CASES[i]);
+        CHECK(is_text(f->binds_file, binds), "%s: the binds are as they were", CASES[i]);
+        free(binds);
+        hf_free(f);
+    }
+
+    /* How long the TV has been on can't be told: it has its whole minute */
+    HomeFix *f = hf_new(0, 0, 0);
+    put_stopped_hook(f);
+    unlink(f->uptime_file);
+    home_start(f->h);
+    pump_ms(f->loop, 250);
+    CHECK(!hook_starts(f), "not yet");
+    hf_free(f);
+}
+
+/* A bind of Home+'s made while the service runs (LG Input Hook's app makes this one) */
+static void test_hook_started_for_a_new_bind(void)
+{
+    HomeFix *f = hf_new(0, 0, 0);
+    put_stopped_hook(f);
+    unlink(f->binds_file);
+    home_start(f->h);
+    pump_ms(f->loop, 100);
+    CHECK(!hook_starts(f), "there's none yet");
+    put(f->binds_file, "{\"773\":{\"action\":\"launch\",\"id\":\"com.github.pbalazaar.homeplus\"}}");
+    UNTIL(f, access(f->hook_mark, F_OK) == 0, 5000);
+    CHECK(hook_starts(f) == 1 && has(f->binds_file, "homeplus-home.sh"), "then it's started: %d", hook_starts(f));
+    hf_free(f);
+}
+
+/* It's asked three times in a start-up of the TV, not for ever, and then its keys aren't said to be Home+'s */
+static void test_hook_that_does_not_start(void)
+{
+    static const char *const SAID[] = { "{\"returnValue\":false,\"errorText\":\"Message status unknown.\"}", "{\"returnValue\":true,\"response\":\"Started.\"}" };
+    for (int fails = 1; fails <= 2; fails++) {
+        HomeFix *f = hf_new(0, 0, 0);
+        char want[300];
+        put_stopped_hook(f);
+        f->hook_fails = fails;
+        home_start(f->h);
+        UNTIL(f, hook_starts(f) == 3, 5000);
+        pump_ms(f->loop, 500);
+        CHECK(hook_starts(f) == 3, "three times: %d", hook_starts(f));
+        CHECK(!strcmp(state_of(f, "settingsKey"), OFF), "not on: %s", state_of(f, "settingsKey"));
+        snprintf(want, sizeof want, "LG Input Hook wasn't running. Its start said %s, and it still isn't loaded\n", SAID[fails - 1]);
+        CHECK(count_of(f->log, want) == 3 && count_of(f->boots_log, want) == 3, "said each time: %d", count_of(f->boots_log, want));
+
+        /* nor again when the service is, in the same start-up of the TV */
+        hf_restart(f);
+        home_start(f->h);
+        pump_ms(f->loop, 400);
+        CHECK(hook_starts(f) == 3 && !strcmp(state_of(f, "settingsKey"), OFF), "no more: %d, %s", hook_starts(f), state_of(f, "settingsKey"));
+
+        /* its owner's own press is another matter: it's tried, and why it didn't work is said. The bind stays. */
+        OpRes r = sync_home_set(f, "{\"settingsKey\":true}");
+        CHECK(!r.ok && !strcmp(r.err, "LG Input Hook didn\xE2\x80\x99t start. Open its app once."), "why: %s", r.err);
+        CHECK(hook_starts(f) == 4 && has(f->binds_file, "homeplus-settings.sh"), "asked for, tried: %d", hook_starts(f));
+        pump_ms(f->loop, 700);
+        CHECK(hook_starts(f) == 4, "once: %d", hook_starts(f));
+
+        /* loaded by something else (its app), the key is Home+'s */
+        put(f->hook_mark, "");
+        CHECK(!strcmp(state_of(f, "settingsKey"), ON), "on: %s", state_of(f, "settingsKey"));
+        unlink(f->hook_mark);
+
+        /* and the next start-up of the TV begins anew */
+        put(f->boot_id_file, "77777777-77d0-4c1b-9a51-0d6c2b8e4f10\n");
+        f->hook_fails = 0;
+        hf_restart(f);
+        home_start(f->h);
+        UNTIL(f, access(f->hook_mark, F_OK) == 0, 3000);
+        CHECK(hook_starts(f) == 5 && !strcmp(state_of(f, "settingsKey"), ON), "started: %d, %s", hook_starts(f), state_of(f, "settingsKey"));
+        hf_free(f);
+    }
+}
+
+/* Its owner's presses count as tries: a look that was still to come doesn't make one more after them */
+static void test_presses_use_up_the_tries(void)
+{
+    HomeFix *f = hf_new(0, 0, 0);
+    put_stopped_hook(f);
+    f->hook_fails = 1;
+    f->opts.binds_retry_ms = 600;
+    hf_restart(f);
+    home_start(f->h);
+    UNTIL(f, has(f->log, "still isn't loaded"), 3000);
+    CHECK(!sync_home_set(f, "{\"settingsKey\":true}").ok && !sync_home_set(f, "{\"settingsKey\":true}").ok, "two presses");
+    CHECK(hook_starts(f) == 3, "three tries: %d", hook_starts(f));
+    pump_ms(f->loop, 1000);
+    CHECK(hook_starts(f) == 3, "and no more by itself: %d", hook_starts(f));
+    hf_free(f);
+}
+
+/* A key turned on that nothing takes yet: the answer waits until LG Input Hook has started */
+static void test_key_button_starts_the_hook(void)
+{
+    HomeFix *f = hf_new(0, 0, 0);
+    put_stopped_hook(f);
+    unlink(f->binds_file);
+    with_started(f);
+    f->hold = "inputhook.service/start";
+    OpRes r = { 0 };
+    ask_set(f, "{\"inputKey\":true}", &r);
+    UNTIL(f, hook_starts(f), 3000);
+    pump_ms(f->loop, 700); /* (its new bind is looked at meanwhile) */
+    CHECK(!r.done && hook_starts(f) == 1, "it waits: %d", hook_starts(f));
+    let_go(f);
+    UNTIL(f, r.done, 3000);
+    CHECK(r.ok && !strcmp(state_of(f, "inputKey"), ON), "then it's on: %s%s", r.err, state_of(f, "inputKey"));
+    unlink(f->hook_mark);
+    r = sync_home_set(f, "{\"inputKey\":false}");
+    pump_ms(f->loop, 700);
+    CHECK(r.ok && hook_starts(f) == 1, "turned off, nothing needs it: %d", hook_starts(f));
+    hf_free(f);
+
+    /* one that's being started already isn't asked twice */
+    f = hf_new(0, 0, 0);
+    put_stopped_hook(f);
+    f->hold = "inputhook.service/start";
+    home_start(f->h);
+    UNTIL(f, hook_starts(f), 3000);
+    r = (OpRes){ 0 };
+    ask_set(f, "{\"inputKey\":true}", &r);
+    pump_ms(f->loop, 100);
+    CHECK(!r.done, "it waits for that");
+    let_go(f);
+    UNTIL(f, r.done, 3000);
+    CHECK(r.ok && hook_starts(f) == 1, "started once: %d, %s", hook_starts(f), r.err);
+    hf_free(f);
+
+    /* where Home+'s key filter takes the key, nothing waits */
+    f = hf_new(0, 0, 1);
+    put_stopped_hook(f);
+    unlink(f->binds_file);
+    with_started(f);
+    f->hold = "inputhook.service/start";
+    r = sync_home_set(f, "{\"settingsKey\":true}");
+    CHECK(r.ok && !strcmp(state_of(f, "settingsKey"), ON), "it's on: %s%s", r.err, state_of(f, "settingsKey"));
+    hf_free(f);
+}
+
+/* Homebrew Channel ran no start-up scripts (its failsafe mode): one of them may be why the start-up before didn't finish,
+ * so Home+ doesn't load LG Input Hook by itself then */
+static void test_hook_in_failsafe_mode(void)
+{
+    for (int late = 0; late <= 1; late++) { /* they only came late: it's looked at again */
+        HomeFix *f = hf_new(0, 0, 0);
+        char script[380];
+        put_stopped_hook(f);
+        snprintf(script, sizeof script, "%s/init.d/50-homeplus", f->app_dir);
+        unlink(script); /* (one just made would say that Home+ was installed in this start-up) */
+        put(f->boots_log, "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n");
+        home_upgrade_binds(f->h); /* (what its bind runs is there: made now, it would have the binds looked at again) */
+        home_start(f->h);
+        pump_ms(f->loop, 60);
+        CHECK(!hook_starts(f) && !strcmp(state_of(f, "settingsKey"), OFF), "left alone: %s", state_of(f, "settingsKey"));
+        if (late) {
+            put(f->boots_log, "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n"
+                              "2026-11-28T15:04:30Z boot 3f2a9c1e up 101s: boot script started\n");
+            UNTIL(f, access(f->hook_mark, F_OK) == 0, 3000);
+        } else {
+            pump_ms(f->loop, 700);
+            CHECK(!hook_starts(f) && count_of(f->log, "LG Input Hook") == 1 && has(f->log, "left alone\n"), "said once");
+            OpRes r = sync_home_set(f, "{\"settingsKey\":true}");
+            CHECK(r.ok, "unless its owner wants it: %s", r.err);
+        }
+        CHECK(hook_starts(f) == 1 && !strcmp(state_of(f, "settingsKey"), ON), "then it's started: %d, %s", hook_starts(f), state_of(f, "settingsKey"));
+        hf_free(f);
+    }
+}
+
+/* Uninstalled, it leaves its folder, with Home+'s bind in it: that's no LG Input Hook */
+static void test_uninstalled_hook(void)
+{
+    HomeFix *f = hf_new(0, 0, 0);
+    char folder[340];
+    put_stopped_hook(f);
+    char *binds = text_of(f->binds_file);
+    rm_rf(f->hook_service);
+    CHECK(!strcmp(state_of(f, "settingsKey"), "{\"available\":false,\"on\":false}"), "nothing takes the key: %s", state_of(f, "settingsKey"));
+    OpRes r = sync_home_set(f, "{\"settingsKey\":true}");
+    CHECK(!r.ok && !strcmp(r.err, "LG Input Hook isn't installed"), "said so: %s", r.err);
+    put(f->hook_mark, "");
+    CHECK(!strcmp(state_of(f, "settingsKey"), ON), "loaded, it goes on till the TV restarts: %s", state_of(f, "settingsKey"));
+    unlink(f->hook_mark);
+    r = sync_home_set(f, "{\"settingsKey\":false,\"inputKey\":false}");
+    CHECK(r.ok && is_text(f->binds_file, "{}"), "Home+'s bind can always go: %s", r.err);
+    snprintf(folder, sizeof folder, "%s/lginputhook", f->dir);
+    rm_rf(folder);
+    r = sync_home_set(f, "{\"mode\":\"off\",\"startupEnabled\":false,\"settingsKey\":false,\"inputKey\":false}");
+    CHECK(r.ok && access(folder, F_OK) != 0, "LG's defaults, with nothing there: %s", r.err);
+    hf_free(f);
+
+    /* Home+'s key filter in its place, which makes no binds for it */
+    f = hf_new(0, 0, 1);
+    put_stopped_hook(f);
+    rm_rf(f->hook_service);
+    unlink(f->binds_file);
+    with_started(f);
+    r = sync_home_set(f, "{\"settingsKey\":true}");
+    CHECK(r.ok && !strcmp(state_of(f, "settingsKey"), ON) && access(f->binds_file, F_OK) != 0, "the filter takes it: %s", r.err);
+    f->kf_refuse = 1;
+    r = sync_home_set(f, "{\"inputKey\":true}");
+    CHECK(!r.ok && strstr(r.err, "key filter") && !has(f->cfg_file, "inputKey"), "or doesn't: %s", r.err);
+    f->kf_refuse = 0;
+    put(f->binds_file, binds);
+    r = sync_home_set(f, "{\"settingsKey\":false}");
+    CHECK(r.ok && !strcmp(state_of(f, "settingsKey"), OFF), "a bind left there doesn't keep it on: %s", state_of(f, "settingsKey"));
+    free(binds);
     hf_free(f);
 }
 
@@ -1971,7 +2263,57 @@ static void test_uninstall_with_things_in_the_way(void)
     hf_free(f);
 }
 
+/* LG Input Hook isn't tried again, and what was noted of it stays deleted */
+static void test_uninstall_and_a_stopped_hook(void)
+{
+    HomeFix *f = hf_new(0, 0, 0);
+    put_stopped_hook(f);
+    f->hook_fails = 1;
+    home_start(f->h);
+    UNTIL(f, has(f->log, "still isn't loaded"), 3000);
+    CHECK(has(f->boots_log, "LG Input Hook"), "it's noted");
+    cJSON_Delete(removed(f));
+    int before = hook_starts(f);
+    pump_ms(f->loop, 500);
+    CHECK(before && hook_starts(f) == before, "not tried again: %d, then %d", before, hook_starts(f));
+    CHECK(access(f->boots_log, F_OK) != 0, "the history stays deleted");
+    hf_free(f);
+
+    /* removed while a key turned on still waits for it */
+    f = hf_new(0, 0, 0);
+    put_stopped_hook(f);
+    f->hold = "inputhook.service/start";
+    OpRes r = { 0 };
+    ask_set(f, "{\"settingsKey\":true,\"onboarded\":true}", &r);
+    UNTIL(f, hook_starts(f), 3000);
+    cJSON_Delete(removed(f));
+    let_go(f);
+    UNTIL(f, r.done, 3000);
+    CHECK(r.done == 1 && !r.ok, "the key's too late");
+    CHECK(access(f->cfg_dir, F_OK) != 0 && access(f->boots_log, F_OK) != 0, "and nothing's written any more");
+    hf_free(f);
+}
+
 /* ------------------------------------------------------------------ What takes seconds, beside the rest (in a process of its own) */
+
+/* LG Input Hook's own start-up script goes first: Homebrew Channel runs it in the TV's first minute */
+static void test_hook_has_its_time(void)
+{
+    for (int own = 0; own <= 1; own++) {
+        HomeFix *f = hf_new(0, 0, 0);
+        put_stopped_hook(f);
+        put(f->uptime_file, "57.60 100.00\n"); /* (three seconds to go) */
+        int64_t start = monotonic_ms();
+        home_start(f->h);
+        pump_ms(f->loop, 1000);
+        CHECK(!hook_starts(f) && !strcmp(state_of(f, "settingsKey"), ON), "it's still to come: %s", state_of(f, "settingsKey"));
+        if (own) put(f->hook_mark, ""); /* it has */
+        UNTIL(f, hook_starts(f), own ? 3500 : 9000);
+        CHECK(hook_starts(f) == !own, "%s: %d", own ? "loaded by its script" : "started by Home+", hook_starts(f));
+        CHECK(own || monotonic_ms() - start >= 2990, "a minute into the start-up, and not before: %d ms", (int)(monotonic_ms() - start));
+        hf_free(f);
+    }
+}
 
 /* At its start: what's watched, in order, then the mode after 1.5 s and the boot script after 2 */
 static void test_start(void)
@@ -2088,6 +2430,20 @@ static void test_watches_start_again(void)
     hf_free(f);
 }
 
+static void test_hook_ones(void)
+{
+    test_stopped_hook_is_started();
+    test_hook_left_alone();
+    test_hook_started_for_a_new_bind();
+    test_hook_that_does_not_start();
+    test_presses_use_up_the_tries();
+    test_key_button_starts_the_hook();
+    test_hook_in_failsafe_mode();
+    test_uninstalled_hook();
+    test_uninstall_and_a_stopped_hook();
+    test_hook_has_its_time();
+}
+
 static void test_slow_ones(void)
 {
     test_watches_start_again();
@@ -2096,16 +2452,29 @@ static void test_slow_ones(void)
     test_restore_is_tried_again(1);
 }
 
+/* What takes seconds runs beside the rest, in a process of its own */
+static pid_t beside(void (*tests)(void))
+{
+    pid_t pid = fork(); /* (before there's a thread) */
+    if (pid == 0) {
+        tests();
+        exit(failures ? 1 : 0);
+    }
+    CHECK(pid > 0, "a process of its own");
+    return pid;
+}
+
+static void beside_over(pid_t pid, const char *what)
+{
+    int status = 0;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0, "%s", what);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0); /* (what's said is there even if it's stopped) */
     make_commands();
-    pid_t slow = fork(); /* (before there's a thread) */
-    if (slow == 0) {
-        test_slow_ones();
-        exit(failures ? 1 : 0);
-    }
-    CHECK(slow > 0, "a process for the slow ones");
+    pid_t slow = beside(test_slow_ones), hook = beside(test_hook_ones);
 
     test_pure_utils_and_key_token();
     test_redirect_mount_unmount_and_mountinfo();
@@ -2134,8 +2503,8 @@ int main(void)
     test_uninstall_in_order();
     test_uninstall_with_things_in_the_way();
 
-    int status = 0;
-    CHECK(waitpid(slow, &status, 0) == slow && WIFEXITED(status) && WEXITSTATUS(status) == 0, "the slow ones");
+    beside_over(slow, "the slow ones");
+    beside_over(hook, "LG Input Hook, when it isn't running");
     rm_rf(commands);
     if (failures) {
         printf("home_test: %d FAILED (%d checks)\n", failures, checks);

@@ -49,6 +49,8 @@ typedef struct {
     const char *service_dir;      /* NULL -> HOMEPLUS_SERVICE_DIR or exe_dir(): where settings-key.sh and input-key.sh are */
     const char *initd_dir;        /* NULL -> HOMEPLUS_INITD_DIR or /var/lib/webosbrew/init.d */
     const char *inputhook_binds;  /* NULL -> HOMEPLUS_INPUTHOOK_BINDS or /home/root/.config/lginputhook/keybinds.json */
+    const char *inputhook_service; /* NULL -> HOMEPLUS_INPUTHOOK_SERVICE or its service's folder beside Home+'s */
+    const char *inputhook_mark;   /* NULL -> HOMEPLUS_INPUTHOOK_MARK or /tmp/inputhook: there while it's loaded */
     const char *elevation_dir;    /* NULL -> HOMEPLUS_ELEVATION_DIR or /var/luna-service2-dev */
     const char *mounts_file;      /* NULL -> HOMEPLUS_MOUNTS_FILE or /proc/mounts */
     const char *mountinfo_file;   /* NULL -> HOMEPLUS_MOUNTINFO_FILE or /proc/self/mountinfo */

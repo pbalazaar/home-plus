@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=remote|remote-default|remote-startup|remote-chooser|remote-hook|pointer-entry|about|language|large-text|wallpaper|settings-key
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -46,6 +46,12 @@ chooser() { # the harness service, with Home Chooser installed beside Home+ on a
   echo '{"id":"org.webosbrew.homechooser","title":"Home Chooser"}' > "$APPS/org.webosbrew.homechooser/appinfo.json"
   echo 'Rockhopper release 9.2.1-1 (preview)' > "$APPS/starfish-release"
   service "$@" HOMEPLUS_APP_DIR="$APPS/com.github.pbalazaar.homeplus" HOMEPLUS_STARFISH_RELEASE="$APPS/starfish-release"
+}
+no_hook() { # the harness service, with LG Input Hook installed and not starting, Home+'s binds for the Settings and Input keys in it
+  HOOK="$ASSETS/lginputhook"
+  mkdir -p "$HOOK"
+  echo "{\"139\":{\"action\":\"exec\",\"command\":\"sh $HOOK/homeplus-settings.sh\"},\"241\":{\"action\":\"exec\",\"command\":\"sh $HOOK/homeplus-input.sh\"}}" > "$HOOK/keybinds.json"
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_HOOK=broken HOMEPLUS_INPUTHOOK_BINDS="$HOOK/keybinds.json"
 }
 trap 'kill ${PHONE:-} ${ASKS:-} 2>/dev/null || true; kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps" "${TMPDIR:-/tmp}/homeplus-preview-locales" "${TMPDIR:-/tmp}/homeplus-preview-draft"' EXIT
 service HOMEPLUS_PREVIEW=1
@@ -198,6 +204,13 @@ JS
   remote-default) shot remote-default "UODDDDROODDDDDOO" 6700; exit 0 ;;
   remote-startup) shot remote-startup "UODDDDROODO" 5600; exit 0 ;;
   remote-chooser) chooser HOMEPLUS_PREVIEW=1; shot remote-chooser "UODDDDROR" 4800; exit 0 ;;
+  remote-hook) # LG Input Hook doesn't start (as in the full run, below)
+    no_hook
+    shot remote-hook "UODDDDROODDO" 4800
+    grep -q homeplus-settings "$HOOK/keybinds.json"
+    shot remote-hook-restored "UODDDDROODDDDDODOUO" 7200
+    if grep homeplus- "$HOOK/keybinds.json"; then echo "remote-hook-restored: Home+'s binds are still there" >&2; exit 1; fi
+    exit 0 ;;
   about) # Settings -> About: into it, down to the last row on show and to its last row, and its sheets (as in the full run, below)
     shot settings-about "UODDDDRODDDDDDD" 5200
     shot about-edge "UODDDDRODDDDDDDODDD" 6000
@@ -489,6 +502,13 @@ service HOMEPLUS_PREVIEW_FRESH=1
 shot first-run-tiles "O.DO......RR" 5200
 shot first-run-done "O.DO......RRDO" 6200
 node -e 'const c = require(process.argv[1]); if (!c.onboarded || c.prefs.iconLook !== "clear") process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
+# LG Input Hook doesn't start, with Home+'s binds in it: Remote & Startup says that the Settings and Input keys are LG's,
+# OK on one says why it stays so (and leaves the binds), and Restore LG Defaults takes them away all the same
+no_hook
+shot remote-hook "UODDDDROODDO" 4800
+grep -q homeplus-settings "$HOOK/keybinds.json"
+shot remote-hook-restored "UODDDDROODDDDDODOUO" 7200
+if grep homeplus- "$HOOK/keybinds.json"; then echo "remote-hook-restored: Home+'s binds are still there" >&2; exit 1; fi
 # Home Chooser installed beside Home+: it sets what the Home button opens, so the Remote page and the welcome's
 # Home question ask it for Home+ (and with no LG Input Hook here, the page says what would take the Settings and Input keys)
 chooser HOMEPLUS_PREVIEW=1

@@ -21,6 +21,7 @@
 
 #define APPMGR "luna://com.webos.applicationManager"
 #define SYSUI  "luna://com.webos.service.systemUIManager"
+#define HOOK_SERVICE "org.webosbrew.inputhook.service"
 #define ENDING "the service is ending" /* what whoever still waits is told as Home is freed */
 
 /* How a step ended: ok, or err, which is the callee's to free */
@@ -103,6 +104,7 @@ typedef struct {
     char *initd, *boot_script;                          /* Homebrew Channel's init.d, and the link in it */
     char *boot_log, *boot_log_before, *boots_log;       /* what the boot script writes, and the start-ups' history */
     char *hook, *binds;                                 /* LG Input Hook's folder, and its binds in it */
+    char *hook_service, *hook_mark;                     /* its service, and what that leaves in /tmp once it's loaded */
     char *home_script, *settings_script, *input_script; /* what Home+'s binds run, beside them */
     char *settings_key, *input_key;                     /* Home+'s own scripts, in its service, which those run while it's installed */
     char *elevation, *mounts, *mountinfo;
@@ -192,6 +194,12 @@ struct Home {
     int binds_dir_fd, binds_file_fd;
 #endif
     LoopTimerId binds_timer, binds_retry_timer;
+
+    /* LG Input Hook, when it isn't running (look_at_hook()) */
+    LoopTimerId hook_timer;
+    int hook_tries;    /* in this start-up of the TV, also the ones of the service before this one */
+    int hook_starting; /* asked to, and it hasn't answered */
+    Waiter *hook_waiters;
 
     LoopTimerId home_mode_timer, boot_script_timer;
     int64_t uninstall_until;
@@ -697,6 +705,15 @@ static int is_our_bind(const Home *h, const cJSON *bind, const char *key)
     return script && (runs(bind, script) || is_old_bind(h, bind, key));
 }
 
+static int any_is_ours(const Home *h, const cJSON *binds)
+{
+    const cJSON *b;
+    cJSON_ArrayForEach(b, binds) {
+        if (is_our_bind(h, b, b->string)) return 1;
+    }
+    return 0;
+}
+
 static cJSON *our_bind(const Home *h, const char *key)
 {
     char *command = lang_fmt_dup("sh %s", key_script(h, key));
@@ -800,10 +817,8 @@ int home_upgrade_binds(Home *h)
     cJSON *binds = read_binds(h);
     if (!binds) return 0; /* not JSON (being written, say): left alone */
     LangProblem *err = NULL;
-    const cJSON *b;
-    int ours = 0, n = 0;
-    cJSON_ArrayForEach(b, binds) ours |= is_our_bind(h, b, b->string);
-    if (!ours || write_key_scripts(h, &err)) { /* (an update may change them) */
+    int n = 0;
+    if (!any_is_ours(h, binds) || write_key_scripts(h, &err)) { /* (an update may change them) */
         cJSON *names = cJSON_CreateArray();
         for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++) {
             const char *key = KEYS[i];
@@ -825,6 +840,97 @@ int home_upgrade_binds(Home *h)
     return n;
 }
 
+/* ------------------------------------------------------------------ LG Input Hook, when it isn't running */
+
+/* Its binds do nothing until its service, as that starts, has loaded it into LG's own programs: once in a start-up of the
+ * TV, and the mark says so. Its start-up script asks for that, and deletes itself for good when it's told no once (that
+ * service isn't on the bus yet, say): then nothing takes the keys. So where a bind of Home+'s is there, Home+ asks too. */
+#define HOOK_AFTER_S 60 /* into the TV's start-up: its own script goes first (on the C3 they run 25 to 35 s in) */
+#define HOOK_TRIES 3    /* in a start-up, binds_retry_ms apart */
+#define HOOK_STARTED "LG Input Hook wasn't running." /* how a try's note in the history begins: they're counted by it */
+
+static int hook_loaded(const Home *h)
+{
+    return exists(h->at.hook_mark);
+}
+
+/* It's there to take keys. Its folder alone isn't it: that outlives it (loaded, so does the hook, till the TV restarts). */
+static int hook_there(const Home *h)
+{
+    return exists(h->at.hook) && (hook_loaded(h) || exists(h->at.hook_service));
+}
+
+/* A bind of Home+'s does nothing, and asking the hook to start could change that */
+static int hook_wanted(Home *h)
+{
+    if (h->hook_starting || h->hook_tries >= HOOK_TRIES || hook_loaded(h) || !exists(h->at.hook_service)) return 0;
+    cJSON *binds = read_binds(h);
+    int ours = any_is_ours(h, binds);
+    cJSON_Delete(binds);
+    return ours;
+}
+
+static void on_hook_timer(Loop *loop, void *arg);
+
+static void look_again(Home *h)
+{
+    if (h->hook_timer || h->hook_tries >= HOOK_TRIES) return;
+    h->hook_timer = loop_timer_add(h->loop, h->binds_retry_ms, 0, on_hook_timer, h);
+}
+
+static void on_hook_started(const cJSON *answer, void *arg)
+{
+    Home *h = arg;
+    int loaded = hook_loaded(h); /* (its answer doesn't say: it's "Started." whenever its service runs) */
+    h->hook_starting = 0;
+    if (!h->closing && !h->uninstalling) { /* (Remove Home+ has deleted the history) */
+        char *said = answer ? cJSON_PrintUnformatted(answer) : NULL;
+        char *note = lang_fmt_dup(HOOK_STARTED " Its start said %s, and it%s", said ? said : "nothing",
+                                  loaded ? "'s loaded now" : " still isn't loaded");
+        log_msg("%s", text(note));
+        boot_history_note(h->boot_history, note); /* (a restart of the TV empties the log) */
+        free(note);
+        free(said);
+        if (!loaded) look_again(h);
+    }
+    call_waiters(&h->hook_waiters, loaded);
+}
+
+/* cb hears whether it's loaded then */
+static void start_hook(Home *h, YesNoCb cb, void *ctx)
+{
+    if (cb) wait_in(&h->hook_waiters, cb, ctx);
+    if (h->hook_starting) return;
+    h->hook_starting = 1;
+    h->hook_tries++;
+    ask(h, "luna://" HOOK_SERVICE "/start", NULL, NULL, on_hook_started, h);
+}
+
+static void on_hook_timer(Loop *loop, void *arg)
+{
+    Home *h = arg;
+    h->hook_timer = 0;
+    if (h->uninstalling || !hook_wanted(h)) return; /* (its own script has loaded it, say) */
+    if (boot_history_script_ran(h->boot_history) != 0) {
+        start_hook(h, NULL, NULL);
+        return;
+    }
+    /* Homebrew Channel's failsafe mode, or its scripts are late: what they load may be why the start-up before didn't
+     * finish, so the hook isn't loaded unasked either */
+    if (!h->hook_tries++) {
+        log_msg("LG Input Hook isn't running: Homebrew Channel has run no scripts in this start-up, so it's left alone");
+    }
+    look_again(h);
+}
+
+/* At start, and whenever the binds change */
+static void look_at_hook(Home *h)
+{
+    if (h->hook_timer || !hook_wanted(h)) return;
+    int64_t up = boot_history_uptime(h->boot_history), left = up < 0 ? HOOK_AFTER_S : HOOK_AFTER_S - up;
+    h->hook_timer = loop_timer_add(h->loop, left > 0 ? (int)left * 1000 : 0, 0, on_hook_timer, h);
+}
+
 /* ------------------------------------------------------------------ the remote's keys, and who has them */
 
 static const char *key_pref(const char *key)
@@ -839,22 +945,28 @@ static int key_on(Home *h, const char *key, const cJSON *cfg)
     return hook_has(h, key) || cJSON_IsTrue(js_get(cfg, key_pref(key)));
 }
 
+static int filter_takes(const Home *h, const char *key)
+{
+    return keyfilter_takes(h->keyfilter, !strcmp(key, HOME_KEY_INPUT) ? "input" : "settings");
+}
+
 /* Home+'s key filter can be in the compositor's list: it has one, and it isn't Home Chooser's to keep */
 static int keyfilter_usable(const Home *h)
 {
     return keyfilter_available(h->keyfilter) && !home_chooser_owns_key_filters(h->chooser);
 }
 
-/* A key's button: LG Input Hook or Home+'s key filter is there to take the key, and it's Home+'s. Without LG Input Hook,
- * what the compositor's list has: a change configd didn't take isn't on. */
+/* A key's button: LG Input Hook or Home+'s key filter is there to take the key, and it's Home+'s. It isn't on while neither
+ * takes it: a change configd didn't take, or LG Input Hook not running, once Home+ has looked (before that its own
+ * start-up script may be about to load it). */
 HomeKeyState home_key_state(Home *h, const char *key)
 {
     HomeKeyState st = { 0, 0 };
     if (!h || !key) return st;
-    int hook = exists(h->at.hook);
+    int hook = hook_there(h);
     cJSON *cfg = read_cfg(h);
     st.available = hook || keyfilter_usable(h);
-    st.on = key_on(h, key, cfg) && (hook || keyfilter_takes(h->keyfilter, !strcmp(key, HOME_KEY_INPUT) ? "input" : "settings"));
+    st.on = key_on(h, key, cfg) && ((hook && (hook_loaded(h) || !h->hook_tries)) || filter_takes(h, key));
     cJSON_Delete(cfg);
     return st;
 }
@@ -864,15 +976,16 @@ HomeKeyState home_settings_key_state(Home *h)
     return home_key_state(h, HOME_KEY_SETTINGS);
 }
 
-/* Kept in cfg, which is written here; then apply_key_filter() */
+/* Kept in cfg, which is written here; then apply_key_filter(). A key can be LG's again whatever is there. */
 static int set_key_bind(Home *h, const char *key, int on, cJSON *cfg, LangProblem **err)
 {
-    int hook = exists(h->at.hook);
-    if (!hook && !keyfilter_usable(h)) {
+    int hook = hook_there(h);
+    if (on && !hook && !keyfilter_usable(h)) {
         *err = problem_raw(tn("LG Input Hook isn't installed"));
         return 0;
     }
-    if (hook) { /* its bind too: the hook takes the key before the compositor sees it */
+    /* its bind too: the hook takes the key before the compositor sees it (one that's gone may have left a bind there) */
+    if (on ? hook : exists(h->at.hook)) {
         cJSON *binds = read_binds(h);
         if (!binds) {
             *err = problem_raw(tn("LG Input Hook's keybinds.json isn't valid JSON")); /* (Settings says so; the file stays as it is) */
@@ -1801,6 +1914,7 @@ static void on_binds_settled(Loop *loop, void *arg)
     if (h->uninstalling) return;
     home_upgrade_binds(h);
     apply_key_filter(h, on_filter_set, NULL); /* (a key's bind may have come or gone) */
+    look_at_hook(h);
 }
 
 #ifdef __APPLE__
@@ -2099,11 +2213,32 @@ static void put_back(cJSON *cfg, const char *key, cJSON **was)
     *was = NULL;
 }
 
+/* Its bind stays either way: it's Home+'s key once the hook runs */
+static void on_hook_for_keys(int loaded, void *arg)
+{
+    Change *c = arg;
+    int ending = c->h->closing || c->h->uninstalling;
+    if (loaded && !ending) change_button(c);
+    else change_failed(c, problem_raw(ending ? ENDING : tn("LG Input Hook didn’t start. Open its app once.")));
+}
+
+/* The change turns on a key that nothing takes yet */
+static int needs_hook(const Change *c)
+{
+    static const char *const KEYS[] = { HOME_KEY_SETTINGS, HOME_KEY_INPUT };
+    if (!hook_there(c->h) || hook_loaded(c->h)) return 0;
+    for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++) {
+        if (cJSON_IsTrue(js_get(c->body, key_pref(KEYS[i]))) && !filter_takes(c->h, KEYS[i])) return 1;
+    }
+    return 0;
+}
+
 static void on_keys_applied(int ok, const char *why, void *arg)
 {
     Change *c = arg;
-    if (ok || exists(c->h->at.hook)) {
-        change_button(c);
+    if (ok || hook_there(c->h)) {
+        if (needs_hook(c)) start_hook(c->h, on_hook_for_keys, c);
+        else change_button(c);
         return;
     }
     c->why = problem("the TV didn't take Home+'s key filter: %s", why); /* (Settings says so) */
@@ -2575,6 +2710,7 @@ static void stop_background(Home *h)
 {
     stop_timer(h, &h->home_mode_timer);
     stop_timer(h, &h->boot_script_timer);
+    stop_timer(h, &h->hook_timer);
     stop_watching_binds(h);
 }
 
@@ -2792,6 +2928,9 @@ static int set_paths(Home *h, const HomeOpts *o)
     p->boots_log = path_in(webosbrew, "homeplus-boots.log");
     p->binds = path_of(o->inputhook_binds, "HOMEPLUS_INPUTHOOK_BINDS", "/home/root/.config/lginputhook/keybinds.json");
     p->hook = p->binds ? parent_dir(p->binds) : NULL;
+    char *hook_service = path_in(services, HOOK_SERVICE);
+    p->hook_service = hook_service ? path_of(o->inputhook_service, "HOMEPLUS_INPUTHOOK_SERVICE", hook_service) : NULL;
+    p->hook_mark = path_of(o->inputhook_mark, "HOMEPLUS_INPUTHOOK_MARK", "/tmp/inputhook");
     p->home_script = path_in(p->hook, "homeplus-home.sh");
     p->settings_script = path_in(p->hook, "homeplus-settings.sh");
     p->input_script = path_in(p->hook, "homeplus-input.sh");
@@ -2808,6 +2947,7 @@ static int set_paths(Home *h, const HomeOpts *o)
     free(usr);
     free(app);
     free(webosbrew);
+    free(hook_service);
     for (size_t i = 0; i < sizeof *p / sizeof(char *); i++) {
         if (!((char **)p)[i]) return 0;
     }
@@ -2937,6 +3077,7 @@ void home_start(Home *h)
         reload_guard_start(h->reload_guard); /* (watching before the key filter's first change) */
         keyfilter_start(h->keyfilter);
         home_chooser_start(h->chooser); /* (once the key filter is: Home Chooser there takes Home+'s out of its list) */
+        h->hook_tries = boot_history_count(h->boot_history, HOOK_STARTED);
         watch_binds(h->loop, h);
     }
     if (!h->skip_startup_timers) {

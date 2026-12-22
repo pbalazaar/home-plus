@@ -274,6 +274,7 @@
   "Keys saved": "Klíče uloženy",
   "LG Home": "Domovská obrazovka LG",
   "LG Home is not available for recovery": "Domovská obrazovka LG není dostupná pro obnovu",
+  "LG Input Hook didn’t start. Open its app once.": "LG Input Hook se nespustil. Otevřete jednou jeho aplikaci.",
   "LG Input Hook isn't installed": "LG Input Hook není nainstalovaný",
   "LG Input Hook's keybinds.json isn't valid JSON": "Soubor keybinds.json z LG Input Hook není platný JSON",
   "LG Input Picker": "Výběr vstupu LG",

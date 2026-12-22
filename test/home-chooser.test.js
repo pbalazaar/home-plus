@@ -39,6 +39,7 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
   fs.mkdirSync(path.join(appsDir, HP), { recursive: true });
   if (chooser) install(appsDir);
   fs.writeFileSync(path.join(dir, 'starfish-release'), release);
+  fs.writeFileSync(path.join(dir, 'uptime'), '100.00 100.00\n'); /* (past the minute LG Input Hook's own script has) */
   if (binds) {
     fs.mkdirSync(hook);
     fs.writeFileSync(path.join(hook, 'keybinds.json'), JSON.stringify(binds(hook)));
@@ -51,6 +52,7 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
     HOMEPLUS_APP_DIR: path.join(appsDir, HP), HOMEPLUS_INITD_DIR: path.join(dir, 'init.d'),
     HOMEPLUS_INPUTHOOK_BINDS: path.join(hook, 'keybinds.json'),
     HOMEPLUS_STARFISH_RELEASE: path.join(dir, 'starfish-release'), HOMEPLUS_HOME_CHOOSER_CHECK_MS: '300',
+    HOMEPLUS_UPTIME_FILE: path.join(dir, 'uptime'),
     HOMEPLUS_RECENTS_FILE: path.join(dir, 'recents.json'),
     HOMEPLUS_PREVIEW_LUNA_LOG: lunaLog, HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify(subs)
   }, config ? { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1' } : {}, env));
@@ -212,6 +214,50 @@ test('home chooser: a Home bind made for Home+ while it\'s installed stays as it
     await until(() => (t.binds()['139'] || {}).command === `sh ${path.join(hook, 'homeplus-settings.sh')}`, 5000, '0.11\'s Settings bind made Home+\'s');
     await sleep(800);
     assert.deepEqual(t.binds()['773'], { action: 'launch', id: HP });
+  } finally {
+    await t.stop();
+  }
+});
+
+/* There, LG Input Hook is all that can take the Settings and Input keys. Its start-up script deletes itself after one failed
+ * start; then it doesn't run, and LG's own Quick Settings and Input picker open. (service/test/home_test.c has the rest) */
+const HOOK_START = 'luna://org.webosbrew.inputhook.service/start';
+const OUR_BINDS = (hook) => ({ 139: { action: 'exec', command: `sh ${path.join(hook, 'homeplus-settings.sh')}` } });
+
+test('home chooser: LG Input Hook with a bind of Home+\'s is started when it isn\'t running', async () => {
+  const t = await service('hc-hook-stopped', { binds: OUR_BINDS, subs: CONFIGD, env: { HOMEPLUS_PREVIEW_HOOK: 'stopped' } });
+  try {
+    await until(() => t.said().includes('LG Input Hook wasn\'t running'), 5000, 'its start');
+    assert.match(t.said(), /Its start said \{"returnValue":true,"response":"Started\."\}, and it's loaded now/);
+    const home = (await t.svc.call('GET', '/api/home')).json;
+    assert.deepEqual([home.settingsKey, home.inputKey], [{ available: true, on: true }, { available: true, on: false }]);
+    await sleep(500);
+    assert.equal(t.calls().filter((c) => c.uri === HOOK_START).length, 1, 'once');
+    assert.deepEqual(t.binds(), OUR_BINDS(path.join(t.dir, 'lginputhook')), 'the binds are as they were');
+  } finally {
+    await t.stop();
+  }
+});
+
+test('home chooser: with LG Input Hook not starting, the Settings button isn\'t said to be on', async () => {
+  const t = await service('hc-hook-broken', { binds: OUR_BINDS, subs: CONFIGD,
+    env: { HOMEPLUS_PREVIEW_HOOK: 'broken', HOMEPLUS_BINDS_RETRY_MS: '150' } });
+  const starts = () => t.calls().filter((c) => c.uri === HOOK_START).length;
+  const key = async () => (await t.svc.call('GET', '/api/home')).json.settingsKey;
+  try {
+    await until(() => starts() === 3, 5000, 'three tries');
+    await sleep(500);
+    assert.equal(starts(), 3, 'and no more');
+    assert.match(t.said(), /Service does not exist: org\.webosbrew\.inputhook\.service/);
+    assert.deepEqual(await key(), { available: true, on: false });
+
+    const r = await t.svc.call('POST', '/api/home', { body: { settingsKey: true } });
+    assert.equal(r.status, 500);
+    assert.equal(r.json.errorText, 'LG Input Hook didn’t start. Open its app once.');
+    assert.deepEqual(t.binds(), OUR_BINDS(path.join(t.dir, 'lginputhook')), 'the bind stays, for when it does');
+
+    fs.writeFileSync(path.join(t.dir, 'inputhook'), ''); /* its app has loaded it */
+    assert.deepEqual(await key(), { available: true, on: true });
   } finally {
     await t.stop();
   }

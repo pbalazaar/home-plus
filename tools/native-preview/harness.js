@@ -95,6 +95,17 @@ if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
   if (process.env.HOMEPLUS_PREVIEW_WALLPAPER) fs.copyFileSync(path.join(assets, 'wallpaper.jpg'), kept);
   else if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) try { fs.unlinkSync(kept); } catch (e) { /* (none) */ }
 }
+// LG Input Hook, where HOMEPLUS_INPUTHOOK_BINDS names its binds: it's running, unless HOMEPLUS_PREVIEW_HOOK says
+// "stopped" (its start loads it, as on a TV) or "broken" (webOS doesn't find its service). Its service's folder and the
+// mark it leaves once loaded are in <assets>: never this computer's.
+const HOOK = process.env.HOMEPLUS_PREVIEW_HOOK;
+const HOOK_SERVICE = process.env.HOMEPLUS_INPUTHOOK_SERVICE || path.join(assets, 'org.webosbrew.inputhook.service');
+const HOOK_MARK = process.env.HOMEPLUS_INPUTHOOK_MARK || path.join(assets, 'inputhook');
+Object.assign(process.env, { HOMEPLUS_INPUTHOOK_SERVICE: HOOK_SERVICE, HOMEPLUS_INPUTHOOK_MARK: HOOK_MARK });
+if (HOOK) {
+  fs.mkdirSync(HOOK_SERVICE, { recursive: true });
+  fs.rmSync(HOOK_MARK, { force: true });
+} else fs.writeFileSync(HOOK_MARK, '');
 // HOMEPLUS_PREVIEW_CC: a Control Center list to start with, as JSON ([{"id":...,"size":...}])
 if (process.env.HOMEPLUS_PREVIEW_CC) {
   const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
@@ -395,6 +406,12 @@ const tvAnswer = (uri, params) => {
     const answer = { returnValue: true, reason: process.env.HOMEPLUS_PREVIEW_POWER_REASON };
     const delay = Number(process.env.HOMEPLUS_PREVIEW_POWER_REASON_DELAY || 0);
     return delay ? new Promise((resolve) => setTimeout(() => resolve(answer), delay)) : answer;
+  }
+
+  if (uri === 'luna://org.webosbrew.inputhook.service/start') {
+    if (HOOK === 'broken') return { returnValue: false, errorCode: -1, errorText: 'Service does not exist: org.webosbrew.inputhook.service.' };
+    fs.writeFileSync(HOOK_MARK, '');
+    return { returnValue: true, response: 'Started.' };
   }
 
   // Real recommendation cards through the service, including Details Off -> On.

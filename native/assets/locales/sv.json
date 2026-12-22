@@ -274,6 +274,7 @@
   "Keys saved": "Nycklarna har sparats",
   "LG Home": "LG:s hemskärm",
   "LG Home is not available for recovery": "LG:s hemskärm är inte tillgänglig för återställning",
+  "LG Input Hook didn’t start. Open its app once.": "LG Input Hook startade inte. Öppna dess app en gång.",
   "LG Input Hook isn't installed": "LG Input Hook är inte installerad",
   "LG Input Hook's keybinds.json isn't valid JSON": "keybinds.json för LG Input Hook är inte giltig JSON",
   "LG Input Picker": "LG:s ingångsväljare",

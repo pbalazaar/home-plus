@@ -139,10 +139,8 @@ void run_action(Action act, int arg, const char *id)
             S.sheet.parent = PAGE_ADVANCED;
             S.sheet.parent_index = S.at_index;
         } else {
-            char body[160];
-            snprintf(body, sizeof body, "{\"mode\":\"off\",\"startupEnabled\":false%s%s}",
-                     S.settings_key ? ",\"settingsKey\":false" : "", S.input_key ? ",\"inputKey\":false" : "");
-            home_post(body);
+            /* (both keys whatever they are: one whose LG Input Hook isn't running isn't on, and its bind is there) */
+            home_post("{\"mode\":\"off\",\"startupEnabled\":false,\"settingsKey\":false,\"inputKey\":false}");
             settings_page(PAGE_HOME, 0);
         }
         break;

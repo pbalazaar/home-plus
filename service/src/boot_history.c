@@ -261,6 +261,32 @@ int boot_history_script_ran(const BootHistory *bh)
     return 0;
 }
 
+int boot_history_count(const BootHistory *bh, const char *what)
+{
+    if (!bh || !what) return 0;
+    char bid[16], needle[32];
+    bh_boot_id(bh, bid);
+    if (!strcmp(bid, "?")) return 0;
+    snprintf(needle, sizeof needle, " boot %s ", bid);
+
+    char *raw = read_file_all(bh->file, 0, NULL);
+    char **lines = NULL;
+    int n = 0, count = 0;
+    if (raw) (void)split_nonempty_lines(raw, &lines, &n);
+    free(raw);
+    for (int i = 0; i < n; i++) {
+        const char *pos = strstr(lines[i], needle), *said = pos ? strstr(pos, "s: ") : NULL; /* "... boot <id> up <n>s: <what>" */
+        if (said && !strncmp(said + 3, what, strlen(what))) count++;
+    }
+    free_lines(lines, n);
+    return count;
+}
+
+int64_t boot_history_uptime(const BootHistory *bh)
+{
+    return bh ? bh_uptime(bh) : -1;
+}
+
 static void check_failsafe(BootHistory *bh)
 {
     if (boot_history_script_ran(bh) != 0) return;
