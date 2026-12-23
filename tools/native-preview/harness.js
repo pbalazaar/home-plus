@@ -751,7 +751,7 @@ function startMockLunaServer() {
     }
     if (msg.op === 'reply') {
       const cb = pendingInvokes.get(msg.reqId);
-      if (cb) { pendingInvokes.delete(msg.reqId); cb(msg.payload); }
+      if (typeof cb === 'function') { pendingInvokes.delete(msg.reqId); cb(msg.payload); }
       return;
     }
     if (msg.op === 'cancel') {

@@ -353,7 +353,7 @@ static void test_remove_and_mkdir(void)
         snprintf(held, sizeof held, "%s/keep", locked);
         CHECK(mkdir_p(locked, 0700) == 0 && write_file_atomic(held, "permission denied", 17, 0600) == 0 &&
               chmod(locked, 0500) == 0, "a locked folder");
-        CHECK(rm_rf(dir) != 0, "rm_rf says it couldn't, and comes back");
+        CHECK(rm_rf(dir) != 0 && errno == EACCES, "rm_rf says it couldn't, and why, and comes back");
         kept = read_file_all(held, 1024, NULL);
         CHECK(kept && !strcmp(kept, "permission denied"), "the file is still there");
         free(kept);

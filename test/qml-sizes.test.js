@@ -161,7 +161,8 @@ test('qml sizes: Settings\' choices are the launcher\'s', () => {
   for (const [name, hex] of tints) assert.match(PAGES, new RegExp(`\\{ tn\\("${name}"\\), +"${hex}" \\}`), `${name} is ${hex}`);
   const clients = [...C.matchAll(/\{ "([\w.]+)", SRC_(JELLYFIN|PLEX) \}/g)].map((m) => [m[1], m[2].toLowerCase()]);
   assert.equal(clients.length, 5, 'the other apps it knows');
-  for (const [id, src] of clients) assert.match(PAGES, new RegExp(`\\{ "${id.replace(/\./g, '\\.')}", +"${src}" \\}`), `${id} is ${src}`);
+  const known = [...PAGES.matchAll(/\{ "([\w.]+)", +"(\w+)" \}/g)].map((m) => `${m[1]} is ${m[2]}`);
+  for (const [id, src] of clients) assert.ok(known.includes(`${id} is ${src}`), `${id} is ${src}`);
 });
 
 test('qml sizes: the editing hints say the same in both', () => {

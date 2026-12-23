@@ -377,16 +377,13 @@ static int overlay_main_url(Overlay *ov, char *out, size_t cap, char *err, size_
     char link_name[64];
     snprintf(link_name, sizeof link_name, "qml-%s", b36);
 
-    /* Remove older qml-* symlinks. */
+    /* Older versions' links go (only what reads as a link: never a file or a folder of such a name). */
     DIR *ad = opendir(ov->app_dir);
     if (ad) {
         while ((ent = readdir(ad)) != NULL) {
-            if (strncmp(ent->d_name, "qml-", 4) != 0) continue;
-            if (strcmp(ent->d_name, link_name) == 0) continue;
-            char full[1400];
-            snprintf(full, sizeof full, "%s/%s", ov->app_dir, ent->d_name);
-            struct stat st;
-            if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) (void)unlink(full);
+            char to[8];
+            if (strncmp(ent->d_name, "qml-", 4) != 0 || strcmp(ent->d_name, link_name) == 0) continue;
+            if (readlinkat(dirfd(ad), ent->d_name, to, sizeof to) >= 0) (void)unlinkat(dirfd(ad), ent->d_name, 0);
         }
         closedir(ad);
     }

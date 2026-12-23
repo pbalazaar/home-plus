@@ -816,28 +816,43 @@ int sock_setup(int fd)
     return 0;
 }
 
+/* By open folders, not by paths: with a look at a path first, a folder swapped for a link right after it would have this
+ * (as root, on a TV) empty another folder. A link never opens here: it's removed itself. */
+static int rm_at(int at, const char *name)
+{
+    if (unlinkat(at, name, 0) == 0 || errno == ENOENT) return 0;
+    int why = errno; /* it's a folder, or it can't go */
+    int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT) return 0;
+        if (errno == ENOTDIR || errno == ELOOP) errno = why; /* no folder: what kept it from going */
+        return -1;
+    }
+    DIR *d = fdopendir(fd);
+    if (!d) {
+        why = errno;
+        (void)close(fd);
+        errno = why;
+        return -1;
+    }
+    struct dirent *de;
+    why = 0;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if (rm_at(fd, de->d_name) < 0 && !why) why = errno; /* (the rest goes all the same) */
+    }
+    (void)closedir(d);
+    if (why) {
+        errno = why;
+        return -1;
+    }
+    return (unlinkat(at, name, AT_REMOVEDIR) == 0 || errno == ENOENT) ? 0 : -1;
+}
+
 int rm_rf(const char *path)
 {
     if (!path || !*path) return -1;
-    struct stat st;
-    if (lstat(path, &st) < 0) return errno == ENOENT ? 0 : -1;
-    if (!S_ISDIR(st.st_mode)) {
-        return (unlink(path) == 0 || errno == ENOENT) ? 0 : -1;
-    }
-    DIR *d = opendir(path);
-    if (!d) return errno == ENOENT ? 0 : -1;
-    struct dirent *de;
-    int rc = 0;
-    while ((de = readdir(d)) != NULL) {
-        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
-        char child[2048];
-        int n = snprintf(child, sizeof child, "%s/%s", path, de->d_name);
-        if (n < 0 || (size_t)n >= sizeof child) { rc = -1; continue; }
-        if (rm_rf(child) < 0) rc = -1;
-    }
-    closedir(d);
-    if (rc < 0) return -1;
-    return (rmdir(path) == 0 || errno == ENOENT) ? 0 : -1;
+    return rm_at(AT_FDCWD, path);
 }
 
 char *read_file_all(const char *path, size_t max_bytes, size_t *out_len)
