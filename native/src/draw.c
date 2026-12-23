@@ -317,9 +317,8 @@ static void draw_tile(int i, int backdrop)
         sc = !S.reduce_motion && lt < 2 ? grow - 0.015f + 0.015f * cosf(lt * 2 * (float)M_PI * 1.25f) : grow;
     }
     float scale = GRID_W / (float)TILE_W, lift = S.strong_focus ? 0 : 6 * k;
-    float w = GRID_W * sc, h = GRID_H * sc, rad = TILE_R * scale * sc;
-    if (i < COLS) /* the focused dock tile grows into its padding: keep its corners concentric with the dock */
-        rad = TILE_R * scale + (h - GRID_H) / 2 + lift;
+    /* The focused dock tile grows into its padding: its corners stay concentric with the dock's; rows below match it */
+    float w = GRID_W * sc, h = GRID_H * sc, rad = TILE_R * scale + (h - GRID_H) / 2 + lift;
     float x = bx - (w - GRID_W) / 2, y = by - (h - GRID_H) / 2 - lift;
     if (S.moving && focused && !S.reduce_motion) x += sinf(SDL_GetTicks() / 40.0f) * 2.0f; /* gentle wobble while moving */
     if (k > 0.01f) {
