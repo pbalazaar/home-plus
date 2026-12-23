@@ -90,6 +90,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
     `tools/qml-check` only drives the logic, so render a panel too when its layout changes.
   - An `id` hides a function of the same name in its file ("Property 'clock' of object [null] is not a
     function"): the view's clock text is `clockText()`, beside an item with `id: clock`.
+  - Never take a row out of a ListModel while the list is telling its delegates of a change (from a role's `on...Changed`,
+    or an animation of no length started there): Qt goes on to read the row it has just freed, and now and then crashes,
+    in LG's compositor on a TV (`takeAway()`, `RecentsStrip.qml`). `tools/qml-check/freed.qml` closes those cards with
+    freed memory overwritten (`run.sh`), where the mistake crashes every time.
   - No logs: to debug, put a `Text` on screen and take a screenshot. `touch /tmp/homeplus-cc-fps` shows its
     frame rate and the last key code. A failure to load is reported to the service (`overlay failed:` in its log).
 - `native/` — the launcher (`com.github.pbalazaar.homeplus`): C, SDL2 + our own GLES2 renderer
