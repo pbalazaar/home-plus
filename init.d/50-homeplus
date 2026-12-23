@@ -8,8 +8,8 @@
 #    screen with Home+ - including at boot.
 # What it did goes to /var/lib/webosbrew/homeplus-boot.log (this boot's; the one before is
 # homeplus-boot.log.1), and a line when it starts and one when it's done to homeplus-boots.log, the
-# start-ups' history the service keeps too (service/boot-history.js): a start-up with no line from
-# this script is one Homebrew Channel skipped its init.d in (its failsafe mode).
+# start-ups' history the service keeps too (service/src/boot_history.c): a start-up this script didn't
+# run in is one Homebrew Channel skipped its init.d in (its failsafe mode).
 
 APP=com.github.pbalazaar.homeplus
 SVC=$APP.service
@@ -17,9 +17,15 @@ SVC_DIR=/media/developer/apps/usr/palm/services/$SVC
 ELEVATE=/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service
 LOG=/var/lib/webosbrew/homeplus-boot.log
 HISTORY=/var/lib/webosbrew/homeplus-boots.log
+RAN=/tmp/homeplus-boot-script
 
 # Home+'s service isn't installed (any more): stop, and leave the TV alone.
-[ -f "$SVC_DIR/service.js" ] || { echo "homeplus: $SVC_DIR isn't installed; nothing to do" >&2; exit 0; }
+[ -x "$SVC_DIR/homeplus-service" ] || { echo "homeplus: $SVC_DIR isn't installed; nothing to do" >&2; exit 0; }
+
+# The service tells by this that the script ran in this start-up, as a restart empties /tmp. The boot id below doesn't
+# say: a TV that starts from a saved image, as the C3 does, has the same one every time. (A folder: made in one step,
+# and never through a link.)
+mkdir "$RAN" 2>/dev/null
 
 # A line for the history, as the service writes them: "<UTC time> boot <boot id> up <seconds>s: <what>"
 BOOT=$(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null)

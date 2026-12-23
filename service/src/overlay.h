@@ -1,0 +1,117 @@
+/* Home+ native service: Control Center QML overlay over other apps.
+ * Handles systemUIManager launch lifecycle,
+ * cache-busting qml-<mtime36> symlink, QML words, serialized 96x54 PNG
+ * backdrop capture with Rec.601 dark-frame filtering & PicCap live pause,
+ * event:"frame" long-poll waiters, 20s preload, 3s open-timeout fallback,
+ * and deferred Home Chooser handoff. */
+#ifndef HOMEPLUS_SVC_OVERLAY_H
+#define HOMEPLUS_SVC_OVERLAY_H
+
+#include <stdint.h>
+
+#include "cJSON.h"
+#include "control.h"
+#include "loop.h"
+
+typedef struct Overlay Overlay;
+
+typedef void (*OverlayBoolCb)(int ok, const char *err, void *ctx);
+typedef void (*OverlayDoneCb)(const char *err, void *ctx);
+typedef void (*OverlayJsonCb)(cJSON *result, const char *err, void *ctx);
+typedef void (*OverlayStrCb)(const char *str, void *ctx);
+
+typedef struct {
+    Loop *loop;
+    Control *control; /* Control Center state provider (required for open) */
+
+    const char *app_dir;   /* app folder containing qml/ControlCenter.qml */
+    const char *native_id; /* NULL -> NATIVE_ID */
+    const char *app_mgr;   /* NULL -> LUNA_APPMGR */
+    int port;
+    const char *token;
+
+    /* Allowed settings app IDs (NULL-terminated or count-specified). */
+    const char *const *settings_apps;
+    int settings_apps_count;
+
+    /* Allowed home targets for event:"open" (NULL -> default 7 targets). */
+    const char *const *home_targets;
+    int home_targets_count;
+
+    /* Callbacks into host service / test doubles (ctx passed to each). */
+    void *ctx;
+    cJSON *(*read_config)(void *ctx);                      /* NULL -> config_read() */
+    int (*wants_frames)(const cJSON *prefs, void *ctx);    /* NULL -> !(reduceTransparency || highContrast) */
+    cJSON *(*state_for_prefs)(const cJSON *prefs, void *ctx); /* NULL -> default 4 prefs */
+
+    /* Home Chooser integration (optional). */
+    int (*hc_installed)(void *ctx);
+    void (*hc_request)(const char *app_id, void *ctx, OverlayDoneCb cb, void *cb_ctx);
+
+    /* PicCap Blur Over Video pause/resume (optional; wire ambient_pause/resume_capture). */
+    void *pic_ctx;
+    void (*pic_pause)(void *pic_ctx, ControlBoolCb cb, void *cb_ctx);
+    void (*pic_resume)(void *pic_ctx);
+
+    /* Key state / lifecycle / recents hooks. */
+    int (*preload_keys_on)(void *ctx);                     /* settingsKey.on || inputKey.on */
+    void (*api_running)(void *ctx, OverlayJsonCb cb, void *cb_ctx);
+    void (*image_file)(const char *kind, const char *id, void *ctx, OverlayStrCb cb, void *cb_ctx);
+    void (*emit)(const char *event_name, void *ctx);
+    void (*clear_wake)(void *ctx);
+    int (*is_uninstalling)(void *ctx);
+    const char *(*get_last_foreground)(void *ctx);
+    void (*quick_settings)(void *ctx, OverlayDoneCb cb, void *cb_ctx);
+    void (*input_picker)(void *ctx, OverlayDoneCb cb, void *cb_ctx);
+
+    /* Optional test / tuning overrides (0 or NULL => env var or default). */
+    int opened_timeout_ms;
+    int home_chooser_close_ms;
+    int home_chooser_exit_delay_ms;
+    const char *frames_in;
+    int capture_timeout_ms;
+    double capture_rate;
+    const char *capture_retry_ms;
+    int skip_stale_cleanup;
+} OverlayOpts;
+
+Overlay *overlay_new(const OverlayOpts *opts);
+void overlay_free(Overlay *ov);
+
+int overlay_is_open(const Overlay *ov);
+
+/* Writes current "file://<dir>/frame.png" or "" (when closed or no frames) into out. */
+void overlay_frame_file(const Overlay *ov, char *out, size_t cap);
+
+void overlay_set_frame_blur(Overlay *ov, int on);
+
+/* Opens the overlay (list="" for full Control Center, "inputs" for Input key).
+ * Calls cb(1, NULL, ctx) if opened, cb(0, NULL, ctx) if superseded/cancelled,
+ * or cb(0, err, ctx) on error. */
+void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx);
+
+/* Asks the already-open overlay to switch to or toggle Inputs without reloading state/frames. */
+void overlay_again_input(Overlay *ov, OverlayDoneCb cb, void *ctx);
+
+void overlay_close(Overlay *ov);
+void overlay_stop(Overlay *ov);
+
+/* Starts video frame capture on an already-open overlay that opened without frames. */
+void overlay_start_frames(Overlay *ov);
+void overlay_sync_frames(Overlay *ov, const cJSON *prefs);
+
+/* Defers Home Chooser launch until event:"closed" arrives (with safety fallback timer).
+ * Returns 0 on success, -1 if Home Chooser is not installed (writes localized key into err). */
+int overlay_defer_home_chooser(Overlay *ov, char *err, size_t err_cap);
+
+/* Schedules 20s QML compositor preload timer (skipped when HOMEPLUS_PREVIEW is set). */
+void overlay_start_preload(Overlay *ov);
+
+/* Handles POST /api/overlay payloads ("frame", "recents", "opened", "closed", "failed", "open").
+ * For event:"frame" long-poll waits, returns a non-zero wait handle cancellable via
+ * overlay_cancel_wait() (e.g. from http_req_hold close callback); otherwise returns 0.
+ * Always invokes cb exactly once unless cancelled via overlay_cancel_wait(). */
+uint64_t overlay_event(Overlay *ov, const cJSON *payload, OverlayJsonCb cb, void *ctx);
+void overlay_cancel_wait(Overlay *ov, uint64_t wait_id);
+
+#endif /* HOMEPLUS_SVC_OVERLAY_H */

@@ -1,6 +1,7 @@
-/* Home Chooser (service/home-chooser.js): while it's installed it sets what the Home button opens, so Home+
- * leaves the button to it and asks it for Home+ instead. The module on its own, then the real service on the
- * preview's stand-in webOS, with Home Chooser's appinfo.json beside Home+'s folder. */
+/* Home Chooser (service/src/home_chooser.c): while it's installed it sets what the Home button opens, so Home+ leaves the
+ * button to it and asks it for Home+ instead. The real service on the preview's stand-in webOS, with Home Chooser's
+ * appinfo.json beside Home+'s folder. (Which webOS it keeps LG's key filters on, and when it comes and goes, are in
+ * service/test/home_chooser_test.c.) */
 'use strict';
 
 const { test } = require('node:test');
@@ -8,12 +9,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const createHomeChooser = require('../service/home-chooser');
-const { rmSync } = require('../service/remove'); /* (runtime.test.js runs this file on the TV's Node too: no fs.rmSync before 14.14) */
-const { mkdirSync: mkdirs } = require('../service/mkdir'); /* (nor mkdirSync's recursive before 10.12) */
-const { startService, sleep, until, last } = require('./helpers');
+const { startService, sleep, until } = require('./helpers');
 
-const { ID, releaseMajor } = createHomeChooser;
+const ID = 'org.webosbrew.homechooser';
 const HP = 'com.github.pbalazaar.homeplus';
 const KEY_FILTERS = 'com.webos.surfacemanager.keyFilters';
 /* LG's list, short: Home+'s filter goes before handleSystemKeys */
@@ -24,78 +22,10 @@ const CONFIGD = { getConfigs: [[100, { returnValue: true, subscribed: true, conf
 
 const tempDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `homeplus-${name}-`));
 function install(appsDir) {
-  mkdirs(path.join(appsDir, ID));
+  fs.mkdirSync(path.join(appsDir, ID), { recursive: true });
   fs.writeFileSync(path.join(appsDir, ID, 'appinfo.json'), JSON.stringify({ id: ID, title: 'Home Chooser' }));
 }
-const uninstall = (appsDir) => rmSync(path.join(appsDir, ID), { recursive: true, force: true });
-const chooserFor = (appsDir, releaseFile, more = {}) =>
-  createHomeChooser(Object.assign({ luna: async () => ({ returnValue: true }), log: () => {}, appsDir, releaseFile, onChange: () => {} }, more));
-
-test('home chooser: the release is the major in /etc/starfish-release, as Home Chooser reads it', () => {
-  assert.equal(releaseMajor('Rockhopper release 11.2.0-3709 (queue-qilian)'), 11);
-  assert.equal(releaseMajor('Rockhopper release 9.2.1-2608 (a-codename)\n'), 9);
-  assert.equal(releaseMajor('webOS TV 9 release 9'), 0, 'no MAJOR.MINOR.PATCH');
-  assert.equal(releaseMajor(''), 0);
-});
-
-test('home chooser: it keeps the key filter list on webOS 4 and 6 to 9, and on a release that can\'t be read', () => {
-  const dir = tempDir('hc-release');
-  try {
-    let n = 0;
-    const at = (text) => {
-      const file = path.join(dir, `release-${n++}`);
-      if (text !== null) fs.writeFileSync(file, text);
-      return chooserFor(dir, file).ownsKeyFilters();
-    };
-    assert.equal(at('Rockhopper release 9.2.1-2608 (x)'), false, 'not installed: nothing is its');
-    install(dir);
-    for (const [text, owns] of [['release 4.4.2-1 (x)', true], ['release 5.5.0-1 (x)', false], ['release 6.3.1-1 (x)', true],
-      ['release 9.2.1-2608 (x)', true], ['release 10.1.0-1 (x)', false], ['release 11.2.0-3709 (x)', false], [null, true]]) {
-      assert.equal(at(text), owns, String(text));
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('home chooser: asking for Home+ opens Home Chooser with the request, only while it\'s installed', async () => {
-  const dir = tempDir('hc-request'), calls = [];
-  try {
-    let answer = { returnValue: true };
-    const hc = chooserFor(dir, path.join(dir, 'none'), { luna: async (uri, params) => { calls.push({ uri, params }); return answer; } });
-    await assert.rejects(hc.request(HP), /isn't installed/);
-    assert.deepEqual(calls, []);
-    install(dir);
-    assert.equal(await hc.request(HP), true);
-    assert.deepEqual(calls, [{ uri: 'luna://com.webos.applicationManager/launch', params: { id: ID, params: { request: HP } } }]);
-    answer = { returnValue: false, errorText: 'refused' };
-    await assert.rejects(hc.request(HP), /didn't open: refused/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('home chooser: it\'s told when Home Chooser comes and goes, and at start while it\'s there', async () => {
-  const dir = tempDir('hc-watch'), said = [];
-  /* (the minute's look is far off: the folder's changes tell it) */
-  const hc = chooserFor(dir, path.join(dir, 'none'), { onChange: (on) => { said.push(on); }, checkMs: 60000 });
-  try {
-    install(dir);
-    hc.start();
-    await until(() => said.length === 1, 2000, 'told at start');
-    uninstall(dir);
-    await until(() => said.length === 2, 3000, 'told it went');
-    /* an install that's unpacking: its folder, then its appinfo.json a moment later */
-    fs.mkdirSync(path.join(dir, ID));
-    await sleep(800);
-    fs.writeFileSync(path.join(dir, ID, 'appinfo.json'), '{}');
-    await until(() => said.length === 3, 4000, 'told it came');
-    assert.deepEqual(said, [true, false, true]);
-  } finally {
-    hc.stop(); /* (before its folder goes: on Windows a watch left on a folder being deleted can keep this file running) */
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+const uninstall = (appsDir) => fs.rmSync(path.join(appsDir, ID), { recursive: true, force: true });
 
 /* The real service, with Home Chooser installed (chooser) or not yet (install() later), on webOS release.
  * binds(hook): LG Input Hook's binds (none: it isn't installed); config: config.json to start with; apps: the
@@ -106,9 +36,10 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
   fs.writeFileSync(path.join(dir, 'apps.txt'), apps);
   if (before) before(dir);
   const appsDir = path.join(dir, 'apps'), hook = path.join(dir, 'lginputhook'), lunaLog = path.join(dir, 'luna.log');
-  mkdirs(path.join(appsDir, HP));
+  fs.mkdirSync(path.join(appsDir, HP), { recursive: true });
   if (chooser) install(appsDir);
   fs.writeFileSync(path.join(dir, 'starfish-release'), release);
+  fs.writeFileSync(path.join(dir, 'uptime'), '100.00 100.00\n'); /* (past the minute LG Input Hook's own script has) */
   if (binds) {
     fs.mkdirSync(hook);
     fs.writeFileSync(path.join(hook, 'keybinds.json'), JSON.stringify(binds(hook)));
@@ -121,6 +52,7 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
     HOMEPLUS_APP_DIR: path.join(appsDir, HP), HOMEPLUS_INITD_DIR: path.join(dir, 'init.d'),
     HOMEPLUS_INPUTHOOK_BINDS: path.join(hook, 'keybinds.json'),
     HOMEPLUS_STARFISH_RELEASE: path.join(dir, 'starfish-release'), HOMEPLUS_HOME_CHOOSER_CHECK_MS: '300',
+    HOMEPLUS_UPTIME_FILE: path.join(dir, 'uptime'),
     HOMEPLUS_RECENTS_FILE: path.join(dir, 'recents.json'),
     HOMEPLUS_PREVIEW_LUNA_LOG: lunaLog, HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify(subs)
   }, config ? { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1' } : {}, env));
@@ -134,7 +66,7 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
     config: () => JSON.parse(fs.readFileSync(path.join(dir, 'config', 'config.json'), 'utf8')),
     async stop() {
       await svc.stop();
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     }
   };
 }
@@ -178,7 +110,7 @@ test('home chooser: with it installed, Home+ leaves the Home button to it, and a
     assert.match(system.json.errorText, /Home Chooser/);
   } finally {
     await t.stop();
-    rmSync(request + '.response', { force: true });
+    fs.rmSync(request + '.response', { force: true });
   }
 });
 
@@ -189,9 +121,9 @@ test('home chooser: on webOS 6 to 9 Home+\'s key filter leaves Home Chooser\'s l
   try {
     await until(() => t.sets().some(ours), 5000, 'Home+\'s filter in the list');
     install(t.appsDir);
-    await until(() => !ours(last(t.sets())), 5000, 'Home+\'s filter out of the list');
+    await until(() => !ours(t.sets().at(-1)), 5000, 'Home+\'s filter out of the list');
     /* (configd's volatile value cleared: LG's own list again, which Home Chooser's watcher answers with its own) */
-    assert.equal(last(t.sets()).params.configs[KEY_FILTERS], null);
+    assert.equal(t.sets().at(-1).params.configs[KEY_FILTERS], null);
     const home = (await t.svc.call('GET', '/api/home')).json;
     assert.equal(home.mode, 'chooser');
     assert.deepEqual(home.settingsKey, { available: false, on: false }, 'nothing here takes the key now');
@@ -201,7 +133,7 @@ test('home chooser: on webOS 6 to 9 Home+\'s key filter leaves Home Chooser\'s l
 
     const n = t.sets().length;
     uninstall(t.appsDir);
-    await until(() => t.sets().length > n && ours(last(t.sets())), 5000, 'Home+\'s filter back');
+    await until(() => t.sets().length > n && ours(t.sets().at(-1)), 5000, 'Home+\'s filter back');
     assert.equal((await t.svc.call('GET', '/api/home')).json.mode, 'watch');
   } finally {
     await t.stop();
@@ -213,7 +145,7 @@ test('home chooser: on webOS 10 and later Home+\'s key filter may take Settings,
     config: { homeAsked: true, homeMode: 'redirect', settingsKey: true } });
   try {
     await until(async () => (await t.svc.call('GET', '/api/home')).json.settingsKey.on, 5000, 'the Settings key\'s filter');
-    const placed = last(t.sets()).params.configs[KEY_FILTERS].find((f) => f.handler === 'handleHomePlusKeys');
+    const placed = t.sets().at(-1).params.configs[KEY_FILTERS].find((f) => f.handler === 'handleHomePlusKeys');
     assert.match(fs.readFileSync(placed.file, 'utf8'), /var homeplusKeys = \{"home":false,"settings":true,"input":false\};/);
     assert.equal((await t.svc.call('GET', '/api/home')).json.mode, 'chooser');
   } finally {
@@ -230,7 +162,7 @@ test('home chooser: Default Home App goes back to LG Home when Home Chooser come
     install(t.appsDir);
     await until(async () => (await t.svc.call('GET', '/api/home')).json.defaultHomeEnabled === false, 5000, 'Default Home off');
     assert.equal((await t.svc.call('GET', '/api/home')).json.mode, 'chooser');
-    assert.equal(last(t.calls().filter((c) => c.uri.endsWith('/setDefaultApp'))).params.appId, 'com.webos.app.home');
+    assert.equal(t.calls().filter((c) => c.uri.endsWith('/setDefaultApp')).at(-1).params.appId, 'com.webos.app.home');
   } finally {
     await t.stop();
   }
@@ -282,6 +214,50 @@ test('home chooser: a Home bind made for Home+ while it\'s installed stays as it
     await until(() => (t.binds()['139'] || {}).command === `sh ${path.join(hook, 'homeplus-settings.sh')}`, 5000, '0.11\'s Settings bind made Home+\'s');
     await sleep(800);
     assert.deepEqual(t.binds()['773'], { action: 'launch', id: HP });
+  } finally {
+    await t.stop();
+  }
+});
+
+/* There, LG Input Hook is all that can take the Settings and Input keys. Its start-up script deletes itself after one failed
+ * start; then it doesn't run, and LG's own Quick Settings and Input picker open. (service/test/home_test.c has the rest) */
+const HOOK_START = 'luna://org.webosbrew.inputhook.service/start';
+const OUR_BINDS = (hook) => ({ 139: { action: 'exec', command: `sh ${path.join(hook, 'homeplus-settings.sh')}` } });
+
+test('home chooser: LG Input Hook with a bind of Home+\'s is started when it isn\'t running', async () => {
+  const t = await service('hc-hook-stopped', { binds: OUR_BINDS, subs: CONFIGD, env: { HOMEPLUS_PREVIEW_HOOK: 'stopped' } });
+  try {
+    await until(() => t.said().includes('LG Input Hook wasn\'t running'), 5000, 'its start');
+    assert.match(t.said(), /Its start said \{"returnValue":true,"response":"Started\."\}, and it's loaded now/);
+    const home = (await t.svc.call('GET', '/api/home')).json;
+    assert.deepEqual([home.settingsKey, home.inputKey], [{ available: true, on: true }, { available: true, on: false }]);
+    await sleep(500);
+    assert.equal(t.calls().filter((c) => c.uri === HOOK_START).length, 1, 'once');
+    assert.deepEqual(t.binds(), OUR_BINDS(path.join(t.dir, 'lginputhook')), 'the binds are as they were');
+  } finally {
+    await t.stop();
+  }
+});
+
+test('home chooser: with LG Input Hook not starting, the Settings button isn\'t said to be on', async () => {
+  const t = await service('hc-hook-broken', { binds: OUR_BINDS, subs: CONFIGD,
+    env: { HOMEPLUS_PREVIEW_HOOK: 'broken', HOMEPLUS_BINDS_RETRY_MS: '150' } });
+  const starts = () => t.calls().filter((c) => c.uri === HOOK_START).length;
+  const key = async () => (await t.svc.call('GET', '/api/home')).json.settingsKey;
+  try {
+    await until(() => starts() === 3, 5000, 'three tries');
+    await sleep(500);
+    assert.equal(starts(), 3, 'and no more');
+    assert.match(t.said(), /Service does not exist: org\.webosbrew\.inputhook\.service/);
+    assert.deepEqual(await key(), { available: true, on: false });
+
+    const r = await t.svc.call('POST', '/api/home', { body: { settingsKey: true } });
+    assert.equal(r.status, 500);
+    assert.equal(r.json.errorText, 'LG Input Hook didn’t start. Open its app once.');
+    assert.deepEqual(t.binds(), OUR_BINDS(path.join(t.dir, 'lginputhook')), 'the bind stays, for when it does');
+
+    fs.writeFileSync(path.join(t.dir, 'inputhook'), ''); /* its app has loaded it */
+    assert.deepEqual(await key(), { available: true, on: true });
   } finally {
     await t.stop();
   }

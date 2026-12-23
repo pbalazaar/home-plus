@@ -1,7 +1,6 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const remove = require('../service/remove');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -21,7 +20,7 @@ async function fixture(mode) {
     calls: () => fs.readFileSync(log, 'utf8').trim().split('\n').map((x) => JSON.parse(x)),
     async close() {
       try { await svc.call('POST', '/api/home', { body: { defaultHome: false } }); } finally {
-        await svc.stop(); remove.rmSync(dir, { recursive: true, force: true });
+        await svc.stop(); fs.rmSync(dir, { recursive: true, force: true });
       }
     }
   };

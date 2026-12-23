@@ -8,7 +8,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { startService, until, sleep } = require('./helpers');
-const remove = require('../service/remove');
 
 async function fixture(t, env = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-trial-'));
@@ -20,7 +19,7 @@ async function fixture(t, env = {}) {
   let svc = await startService(dir, options);
   t.after(async () => {
     await svc.stop();
-    remove.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   });
   const call = (url, body, auth = true) => svc.call(body ? 'POST' : 'GET', '/api/' + url, { body, auth });
   return { dir, call, home: (body) => call('home', body),

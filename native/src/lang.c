@@ -32,7 +32,7 @@ typedef struct {
 
 /* A format's conversions, in order. 0 if it has a "%" that starts none ("%%" is a percent sign), or more
  * of them than any text of Home+'s. What stands between the "%" and the conversion (flags, a width, a
- * precision, a size) is kept as written and only ever compared: "%02d" isn't "%d". service/lang.js has the
+ * precision, a size) is kept as written and only ever compared: "%02d" isn't "%d". service/src/lang.c has the
  * same rule, and test/fixtures/placeholders.json holds both to it. */
 static int specs(const char *p, Specs *o)
 {

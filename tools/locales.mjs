@@ -1,7 +1,7 @@
 // Home+'s texts and its languages: which texts there are, whether each language's file can be used, and a
 // made-up language for looking at the screens with. A text is one the code looks up by its English: T("...")
-// or TN("...") in the launcher (native/src), tr('...'), tn('...') or problem('...') in the service, tr("...")
-// in the overlay's QML. Design: docs/plans/2026-12-09-ui-languages-design.md.
+// or TN("...") in the launcher (native/src), tr("..."), tn("...") or problem("...") in the
+// service (service/src), tr("...") in the overlay's QML. Design: docs/plans/2026-12-09-ui-languages-design.md.
 //   node tools/locales.mjs collect [--json]   every text, and where it is
 //   node tools/locales.mjs check              the sources (a text handed to the screen without a lookup, a text
 //                                             no translation could stand in for) and every language's file in
@@ -20,16 +20,17 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import url from 'node:url';
-import { createRequire } from 'node:module';
+import * as lang from './locale-lib.mjs'; // reads a language's file, and says what a placeholder is
 
 const root = path.dirname(path.dirname(url.fileURLToPath(import.meta.url)));
-const lang = createRequire(import.meta.url)('../service/lang.js'); // the service's reader and its placeholder rule
 
 // The launcher's functions that put a text on the screen, and which of their arguments are texts.
 const HELPERS = {
   toast: [0], sheet_open: [0], sheet_add: [0], sheet_add_app: [0], sheet_body: [0], cc_problem: [0],
   settings_row: [0, 1], row: [0, 1, 5], settings_desc: [0], code_sheet: [0], text_render: [2]
 };
+// The service's that look a text up: it's their first argument.
+const LOOKUPS = ['tr', 'tn', 'problem'];
 // Names that are the same in every language: handed to the screen as they are.
 const NAMES = new Set(['Home+', 'Stremio', 'Stremio Origin', 'Trakt', 'Jellyfin', 'Plex', 'Emby', 'YouTube', 'TMDB', 'HyperHDR', 'PicCap', 'Home Chooser']);
 
@@ -150,12 +151,16 @@ export function collect() {
       else if (bare(s)) problems.push(`${file}:${s.line}: "${s.text}" goes to the screen without T()`);
     }
   }
-  for (const [dir, part, functions] of [['service', 'service', ['tr', 'tn', 'problem']], ['native/qml', 'overlay', ['tr']]]) {
-    for (const file of files(dir, (f) => f.endsWith(part === 'service' ? '.js' : '.qml'))) {
-      const source = read(file);
-      if (new RegExp(`(?:^|[^\\w$])(?:${functions.join('|')})\\(\\s*\``).test(source)) problems.push(`${file}: a text in backticks: write it in quotes, so it can be found`);
-      for (const text of lang.textsIn(source, functions)) add(text, file, part);
+  for (const file of files('service/src', (f) => /\.[ch]$/.test(f))) {
+    for (const s of cStrings(read(file))) {
+      const call = s.stack.filter((f) => f.name !== '').pop();
+      if (call && LOOKUPS.includes(call.name) && call.arg === 0) add(s.text, `${file}:${s.line}`, 'service');
     }
+  }
+  for (const file of files('native/qml', (f) => f.endsWith('.qml'))) {
+    const source = read(file);
+    if (/(?:^|[^\w$])tr\(\s*`/.test(source)) problems.push(`${file}: a text in backticks: write it in quotes, so it can be found`);
+    for (const text of lang.textsIn(source, ['tr'])) add(text, file, 'overlay');
   }
   for (const [text, t] of texts) {
     const specs = lang.specs(text), where = t.where[0];

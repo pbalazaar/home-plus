@@ -275,6 +275,7 @@
   "Keys saved": "密钥已保存",
   "LG Home": "LG 主页",
   "LG Home is not available for recovery": "LG 主页无法用于恢复",
+  "LG Input Hook didn’t start. Open its app once.": "LG Input Hook 未启动。请打开一次它的应用。",
   "LG Input Hook isn't installed": "未安装 LG Input Hook",
   "LG Input Hook's keybinds.json isn't valid JSON": "LG Input Hook 的 keybinds.json 不是有效的 JSON",
   "LG Input Picker": "LG 输入选择器",

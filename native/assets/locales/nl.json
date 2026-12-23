@@ -275,6 +275,7 @@
   "Keys saved": "Sleutels bewaard",
   "LG Home": "LG Home",
   "LG Home is not available for recovery": "LG Home is niet beschikbaar voor herstel",
+  "LG Input Hook didn’t start. Open its app once.": "LG Input Hook is niet gestart. Open de app één keer.",
   "LG Input Hook isn't installed": "LG Input Hook is niet geïnstalleerd",
   "LG Input Hook's keybinds.json isn't valid JSON": "keybinds.json van LG Input Hook is geen geldige JSON",
   "LG Input Picker": "Ingangen (LG)",

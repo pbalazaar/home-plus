@@ -64,8 +64,8 @@ Item {
         if (index < 0 || index >= cards.count) return;
         var c = cards.get(index), mine = openings;
         if (!c || c.flying) return;
-        var id = c.appId; // read before it flies: with Reduce Motion (duration 0) gone() removes the card there and then, and c is then the next one
-        cards.setProperty(index, "flying", true);
+        var id = c.appId; // read first: with Reduce Motion its card goes there and then, and c is then the next one
+        takeAway(index);
         view.host.call("close", { id: id }, function (r) {
             if (mine === openings && r.returnValue === false) problem = view.tr("Couldn’t close that app");
         });
@@ -78,11 +78,18 @@ Item {
             if (mine === openings && r.returnValue === false) problem = view.tr("Couldn’t close that app");
         });
         closeAll = false;
-        // backwards: with Reduce Motion (duration 0), gone() may remove each card as it flies
-        for (var i = cards.count - 1; i >= 0; i--) cards.setProperty(i, "flying", true);
+        for (var i = cards.count - 1; i >= 0; i--) takeAway(i); // backwards: with Reduce Motion each goes at once
     }
 
-    // a card that flew off is gone, and the others close the gap
+    // Card i flies off, and is gone once it has. With Reduce Motion it's gone at once, and not through `flying`: a flight
+    // that takes no time ends while the list is still telling its cards about that change, and Qt would then read the
+    // card just removed, freed by then. Now and then that crashes what runs the panel (LG's compositor, on a TV).
+    function takeAway(i) {
+        if (view.still) gone(cards.get(i).appId);
+        else cards.setProperty(i, "flying", true);
+    }
+
+    // a card that has left is gone, and the others close the gap
     function gone(id) {
         for (var i = 0; i < cards.count; i++) {
             if (cards.get(i).appId === id) {
@@ -160,7 +167,7 @@ Item {
 
             SequentialAnimation {
                 id: away
-                NumberAnimation { target: card; property: "fly"; to: 1; duration: strip.view.still ? 0 : strip.view.slow; easing.type: Easing.InCubic }
+                NumberAnimation { target: card; property: "fly"; to: 1; duration: strip.view.slow; easing.type: Easing.InCubic }
                 ScriptAction { script: strip.gone(model.appId) }
             }
 

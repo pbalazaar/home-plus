@@ -275,6 +275,7 @@
   "Keys saved": "Đã lưu khóa",
   "LG Home": "Màn hình chính LG",
   "LG Home is not available for recovery": "Không thể dùng màn hình chính LG để khôi phục",
+  "LG Input Hook didn’t start. Open its app once.": "LG Input Hook chưa khởi động được. Hãy mở ứng dụng đó một lần.",
   "LG Input Hook isn't installed": "Chưa cài đặt LG Input Hook",
   "LG Input Hook's keybinds.json isn't valid JSON": "Tệp keybinds.json của LG Input Hook không phải JSON hợp lệ",
   "LG Input Picker": "Bộ chọn đầu vào LG",

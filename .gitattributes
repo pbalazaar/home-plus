@@ -8,4 +8,5 @@ native/third_party/SDL2/LICENSE-SDL2.txt -text
 # GitHub's language bar counts what ships to the TV, not the tests and tools around it
 test/** -linguist-detectable
 native/test/** -linguist-detectable
+service/test/** -linguist-detectable
 tools/** -linguist-detectable

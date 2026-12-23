@@ -12,26 +12,28 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   service would take the port, so it's uninstalled first (`tools/install.sh` does it; the launcher's
   "Uninstall the Old Home+" says so when `/api/status` isn't its own service's), and LG Input Hook
   binds made for it count as Home+'s.
-- `service/` — Node 8.12+ webOS service (webOS 6 and webOS 22 and later) `com.github.pbalazaar.homeplus.service`, elevated with Homebrew
-  Channel's `elevateService` (the launcher asks; see First run). Luna methods + a local HTTP API on `127.0.0.1:47823` (see `docs/ARCHITECTURE.md`).
+- `service/` — the webOS service `com.github.pbalazaar.homeplus.service`: a native program in C (`service/src/`; it was
+  JavaScript on the TV's own Node until 0.31.1), elevated with Homebrew Channel's `elevateService` (the launcher asks;
+  see First run). Luna methods + a local HTTP API on `127.0.0.1:47823` (see `docs/ARCHITECTURE.md`). How it's built is
+  in "The service's C" below; the file names here are its `service/src/` unless they say otherwise.
   Also: Home button takeover (`watch` mode, and `redirect` = No Flash: a bind mount over LG home's
   start page, approved by the owner, or where that can't work (the C3) Home+'s key filter in LG's compositor,
-  `keyfilter.js`, with `reload-guard.js` for the Quick Settings a change to the filters' list can bring up, see
+  `keyfilter.c`, with `reload_guard.c` for the Quick Settings a change to the filters' list can bring up, see
   Known TV quirks; and an app that quits brings Home+ at once, see Known TV quirks), settings
   apps, recents, and Continue Watching from
-  Stremio + Trakt (`service.js`, `trakt.js`; OK on a card opens it in Stremio Origin by its launch link, and Play
-  From Beginning plays it there once they're paired, `stremio-origin.js` and the launcher's `origin.c`, see Known TV
-  quirks), Jellyfin (`jellyfin.js`), Emby (`emby.js`; what the two do the same is `media-server.js`) and Plex
-  (`plex.js`), and what's popular
-  on streaming apps from TMDB (`tmdb.js`, key via `tmdbSetup`), or an app's own recommendations from LG's
-  `getAllContents` (`recommendations.js`; hold OK on the app, Hide Recommendations: prefs
+  Stremio + Trakt (`stremio.c`, `trakt.c`; OK on a card opens it in Stremio Origin by its launch link, and Play
+  From Beginning plays it there once they're paired, `stremio_origin.c` and the launcher's `origin.c`, see Known TV
+  quirks), Jellyfin (`jellyfin.c`), Emby (`emby.c`; what the two do the same is `media_server.c`) and Plex
+  (`plex.c`), and what's popular
+  on streaming apps from TMDB (`tmdb.c`, key via `tmdbSetup`), or an app's own recommendations from LG's
+  `getAllContents` (`recommendations.c`; hold OK on the app, Hide Recommendations: prefs
   `hiddenRecommendations`, its ids, and TMDB's are shown instead), or, signed in, new videos from the owner's
-  YouTube subscriptions in YouTube's (`youtube.js`, see Known TV quirks). The launcher shows each as a Top Shelf
+  YouTube subscriptions in YouTube's (`youtube.c`, see Known TV quirks). The launcher shows each as a Top Shelf
   carousel (one title at a time, turning every 10 s unless Settings keeps it still; Up then Left/Right steps through).
-  The Control Center (`control.js`, `/api/control`, luna `control`) uses tvpower (`power/powerOff`,
+  The Control Center (`control.c`, `/api/control`, luna `control`) uses tvpower (`power/powerOff`,
   `power/turnOffScreen` with `standbyMode: "active"`: "passive" can't bring the picture back), settingsservice
   (sound output, picture mode, and steppers over any described setting), tvReservationAgent (the sleep timer)
-  and eim (inputs). Its controls are a catalogue in `control.js` plus `ambient.js` (HyperHDR's LEDs over its
+  and eim (inputs). Its controls are a catalogue in `control.c` plus `ambient.c` (HyperHDR's LEDs over its
   JSON-RPC on 127.0.0.1:8090, PicCap's capture over its luna service); the list on show is `controlCenter`
   in config.json (editable from the launcher: hold OK in the Control Center). Sign-ins
   are codes/QR codes approved on another device (Stremio's link.stremio.com, Jellyfin Quick Connect,
@@ -42,10 +44,13 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   don't count as artwork: those apps get the icon glow.
   Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`; the start before's is
   `.1`). What each start-up of the TV did, across restarts: `/var/lib/webosbrew/homeplus-boots.log`
-  (`service/boot-history.js`; the boot script adds its own lines), which tells a start-up whose boot script
+  (`boot_history.c`; the boot script adds its own lines), which tells a start-up whose boot script
   Homebrew Channel skipped (its failsafe mode, see Known TV quirks): not before the history has a line of the
   boot script's (a Home+ from before it wrote none), nor in a start-up Home+ was installed or updated in (the
-  script's ctime is after the start-up began).
+  script's ctime is after the start-up began). That the script ran in this start-up is told by the folder it makes
+  in /tmp (`homeplus-boot-script`), not by the boot id in the lines: the C3 starts from a saved image (`snapshot`
+  and `resume=` on its kernel's command line), so its `boot_id` was the same in all 33 start-ups from 2026-12-11
+  to 12-22, and up to 0.31.1 a skipped one couldn't be told there.
 - `native/qml/` — the Control Center over other apps: QML that LG's compositor (surface-manager) runs as a
   system UI, as it runs LG's Quick Settings, opened by the service on the Settings key when Home+ isn't in
   front (`systemUIManager/launch` with our own `main` and `windowType: _WEBOS_SYSTEM_UI_TYPE_OVERLAY`; the
@@ -54,7 +59,7 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `Reduce Motion` and `Reduce Transparency` kept in-place under Accessibility so they can toggle over playing
   video, alongside the six section handoffs to Home+) and
   `RecentsStrip.qml` Recents, over the video too (made the first time they're wanted; if one can't be, its tile
-  opens Home+ as before), `service/settings.js` the pages they draw (the launcher's words: `test/qml-sizes.test.js`
+  opens Home+ as before), `service/src/settings.c` the pages they draw (the launcher's words: `test/qml-sizes.test.js`
   compares them; what needs Home+'s own screen, like a sign-in's QR code, opens it on that page), `Glass.qml` its glass, `Tint.qml` a glyph's
   colour, `Marquee.qml` a long name; `glyphs/` are Home+'s procedural SDF icons from `gfx.c` as PNGs (`tools/make-glyphs.sh`), `sounds/` its
   focus sounds (`tools/make-sounds.py`). Found on the C3:
@@ -66,15 +71,15 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
     Settings do); then Back arrives as key `0x1200003`. OK is `Qt.Key_Return`, a press and a release (no repeat).
   - Its glass: `com.webos.service.capture/executeOneShot` `method: VIDEO` (the video, without any graphics)
     takes ~350 ms a frame at any size, so ~3 a second; DRM'd video gives none.
-  - The service (`service/overlay.js`) takes one capture at a time (`96×54` PNGs, the snapshot too, and the next
+  - The service (`service/src/overlay.c`) takes one capture at a time (`96×54` PNGs, the snapshot too, and the next
     opening's), up to 10 a second from each start (paced by the TV's own capture speed); a frame the same as the
     one on show isn't sent, and with no picture it tries less often (to 5 s).
   - The C3 has one video capture (the media resource `VT_CAPTURE`, `com.webos.media/getActivePipelines`
     shows who holds it), and PicCap's vtcapture keeps it while it captures (after a reboot, from boot): then
     VIDEO says `ERROR_NOT_INITIALIZED`, and DISPLAY, screenshots included, is black where the video is. The
-    service checks each frame (`service/png.js`): black behind the panel isn't shown, and the glass is clear.
+    service checks each frame (`service/src/png.c`): black behind the panel isn't shown, and the glass is clear.
     Settings → Control Center → Blur Over Video (`ccBlurVideo` in prefs, with PicCap): pauses PicCap's capture
-    while it's open (`ambient.js`). The glass has no Light/Dark: like tvOS's, it takes its look from what's behind.
+    while it's open (`ambient.c`). The glass has no Light/Dark: like tvOS's, it takes its look from what's behind.
   - It can't post a notification that leaves the remote to the app: an overlay keeps the keys even when it
     doesn't take them (tried), so Home+'s hints stay LG's toasts.
   - Sounds play through QtMultimedia's `SoundEffect` (`Sounds.qml`, loaded on its own in case it can't), which
@@ -85,6 +90,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
     `tools/qml-check` only drives the logic, so render a panel too when its layout changes.
   - An `id` hides a function of the same name in its file ("Property 'clock' of object [null] is not a
     function"): the view's clock text is `clockText()`, beside an item with `id: clock`.
+  - Never take a row out of a ListModel while the list is telling its delegates of a change (from a role's `on...Changed`,
+    or an animation of no length started there): Qt goes on to read the row it has just freed, and now and then crashes,
+    in LG's compositor on a TV (`takeAway()`, `RecentsStrip.qml`). `tools/qml-check/freed.qml` closes those cards with
+    freed memory overwritten (`run.sh`), where the mistake crashes every time.
   - No logs: to debug, put a `Text` on screen and take a screenshot. `touch /tmp/homeplus-cc-fps` shows its
     frame rate and the last key code. A failure to load is reported to the service (`overlay failed:` in its log).
 - `native/` — the launcher (`com.github.pbalazaar.homeplus`): C, SDL2 + our own GLES2 renderer
@@ -126,13 +135,15 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Motion: it's there at once).
   The inputs' row (`inputs.c`, `ZONE_INPUTS`; Settings → Display & OLED → Inputs Row, prefs `inputsRow`, off unless
   `true`): Live TV and the inputs with something plugged in, as glass capsules between the Top Shelf and the dock.
-  With the row on, the service lists them first in `/api/apps` (`input: true`, `device`, `active`, `listed`; from the Control Center's
-  `inputs()`, eim's `getAllInputStatus`, waited for 2 s at most); with it off, none, so the
-  list and the dock are as before the row (a change of `inputsRow` emits `apps`). An answer of eim's that comes later is
-  kept (`inputsKept`) and the event `apps` sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would
-  have the launcher ask forever; after a timeout (which `luna()` answers with `returnValue: false`) nothing is sent.
-  A refusal within the wait still gives Live TV, which is from the app list. A change `watchInputs()` sees makes the
-  call under way and a kept answer old (`inputsChanged()`): the next request asks eim anew.
+  With the row on, the service lists them first in `/api/apps` (`apps_list_with_inputs()`, `service/src/apps.c`:
+  `input: true`, `device`, `active`, `listed`; from the Control Center's list, `control_inputs()`, of eim's
+  `getAllInputStatus`, waited for 2 s at most), and in Recents, which is of the same list; with it off, none, so the
+  list and the dock are as before the row (a change of `inputsRow` emits `apps`). `service/src/inputs.c` asks eim, one
+  call at a time for all who wait. An answer that comes later is kept (10 s, for one request) and the event `apps`
+  sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would have the launcher ask forever; after a
+  timeout (which `luna_call()` answers with `returnValue: false`) nothing is sent. A refusal within the wait still
+  gives Live TV, which is from the app list. A change it sees (it follows eim too) makes the call under way and a kept
+  answer old (`start_over()`): eim is asked anew, at once for those who still wait, else with the next request.
   In `S.apps` the launcher has what webOS lists first, in its order, an HDMI input among them (`listed`, at `place`)
   whether it's plugged in (a capsule, out of the grid) or not (a tile), and after them the inputs it doesn't list (Live
   TV, `visible: false` on the C3; a player behind a receiver). While the first are the same (`apps_sig`), an answer
@@ -146,8 +157,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
   and the device's together) is what's plugged into its port (`spdProductDescription`), else LG's name for the port. A port with devices behind it
   keeps LG's name: on the C3 `spdProductDescription` is then the device's in use ("PS5" for a soundbar "HW-Q990F"). A
-  device behind another on the port (`inputsBehind()`, `control.js`: the Control Center's list has them too, see Known
-  TV quirks), a player behind an AV receiver, is a capsule of its
+  device behind another on the port (`add_inputs_behind()`, `control.c`: the Control Center's list has them too, see
+  Known TV quirks), a player behind an AV receiver, is a capsule of its
   own after the port's (id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which `/api/launch` opens as LG's own
   launch points for those devices do, eim's `updateLaunchPoint` seen in `ls-monitor`: the port's app with
   `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`; the green dot on it while
@@ -166,7 +177,7 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   A sheet draws `SHEET_BODY_LINES` (5) lines of words and drops the rest without a sign: About had seven, so two
   notices never showed (`test/qml-sizes.test.js` counts every sheet's now). About's notices are a sheet of their own
   (Acknowledgements), and Home+ on GitHub and Compatibility Report each open a sheet with a QR code for a phone
-  (`ACT_ABOUT_CODE`, `actions.c`), which the service draws (`service/about.js`, `GET /api/about/qr/project` and
+  (`ACT_ABOUT_CODE`, `actions.c`), which the service draws (`service/src/about.c`, `GET /api/about/qr/project` and
   `/report`): those two addresses and no other, the report's with the service's version, which GitHub puts in the
   form's `version` field (`.github/ISSUE_TEMPLATE/compatibility.yml`). The address goes in the sheet's words, not in
   `S.sheet_big`: a sheet with that is taken for a sign-in. Preview: `HOMEPLUS_PREVIEW_SCENE=about`. Design:
@@ -179,17 +190,17 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   functions don't exist on the TV. Design: `docs/plans/2026-10-20-liquid-glass-design.md`.
 - An answer that comes late (about a sign-in that was cancelled, replaced or signed out of; to a request older than a
   change made since) is dropped, and each place has one way to tell. In the service a code on show is its `pending`
-  object: a poll goes on only while `pending` is still its own, looked at again after every `await` (approved, a code
+  object: a poll goes on only while `pending` is still its own, looked at again in every callback (approved, a code
   no longer runs out: `finishing`, or `status()` would end a sign-in under way); a signed-in account is its token
-  (`current(a)`, `media-server.js` and `plex.js`), or where tokens renew a count of sign-ins (`signIn`, `trakt.js` and
-  `youtube.js`), so a list or a 401 that arrives for the account before isn't kept or acted on. config.json is read
-  again after anything awaited, then changed and written at once: written as read before, it undoes what was saved
+  (`media_server.c` and `plex.c`), or where tokens renew a count of sign-ins (`trakt.c` and
+  `youtube.c`), so a list or a 401 that arrives for the account before isn't kept or acted on. config.json is read
+  again in the callback of anything waited for, then changed and written at once: written as read before, it undoes what was saved
   meanwhile (`tmdb.setKey`, `changeHome`); Stremio's sign-out forgets first and tells Stremio after. In the launcher a
   sign-in is `S.signin_gen` and the Control Center's list `S.cc.edits`, sent as the request's generation
   (`net_post_for`, `net_get_json`) and compared with its answer's (`accounts.c`, `parse_control`); the overlay's list
   has its own `edits`. Tests hold a stand-in's answer back until what comes in between has happened (`test/held.js`:
   `gate()`), and the launcher's are in `native/test/state_test.c`.
-- Release checks (`service/updates.js`, `update-release.js`, `/api/updates`; the launcher's `updates.c`):
+- Release checks (`service/src/updates.c`, `/api/updates`; the launcher's `updates.c`):
   Settings → About → Check for Updates, and Automatic Update Checks (off until asked; then daily, an hour after a
   failure). The version asked for is the one in the Homebrew Channel's app list
   (`repo.webosbrew.org/api/apps/<id>/releases/latest.json`; their site looks for new releases every two hours),
@@ -198,11 +209,11 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   toast saying what to press, and shows no more notices in that run; Keep Current Version (Back too) is
   `ignoredVersion` in config.json's `updates`. Preview: `HOMEPLUS_PREVIEW_UPDATES=ready|checking|error`, and
   `HOMEPLUS_PREVIEW_SCENE=updates` renders and checks the notice (not part of `tools/test.sh screens`).
-- Languages (`native/src/lang.c`, `service/lang.js`, `tools/locales.mjs`; design and plan:
+- Languages (`native/src/lang.c`, `service/src/lang.c`, `tools/locales.mjs`; design and plan:
   `docs/plans/2026-12-09-ui-languages-design.md`, `2026-12-09-ui-languages-plan.md`). Every text Home+ shows is
   looked up by its English: `T("...")` in the launcher (`TN()` marks one in a table or a macro, looked up where
-  it's drawn), `tr('...', args)` in the service (`tn()` marks one in a table; an error the screen will say is
-  thrown with `problem()` and said with `shown(e)`, one for the log stays a plain `Error`), `view.tr("...")` in the
+  it's drawn), `tr("...")` in the service (`tn()` marks one in a table, `lang_fmt_dup(tr("..."), args)` fills one in; an error the
+  screen will say is made with `problem()` and said with `lang_shown()`, one for the log is plain English), `view.tr("...")` in the
   overlay, whose words the service reads out of its QML and sends in the launch parameters (`words`, only when a
   language is in use). A sentence is one text; a placeholder holds only a name or a number from elsewhere.
   A language is one file, `native/assets/locales/<tag>.json` (`{"name", "status", "tmdb", "strings"}`, each entry's key
@@ -213,8 +224,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   banner and **Report a Wrong Line** (QR code via `/api/about/qr/translation`). The launcher and the
   service read a file alike: none over 512 KB, and an entry is skipped if it's empty, over 2,000 bytes, or its
   placeholders aren't its key's (the same conversions in the same order, or every one numbered, `%1$s`, with each
-  number used: the launcher's are printf formats). `test/fixtures/placeholders.json` holds the C and the JS to the
-  same answers. The service decides the language (`language` in config.json: `"auto"` or a tag whose file it can use, else
+  number used: the launcher's are printf formats). `test/fixtures/placeholders.json` holds the two, and the tools' own reader
+  (`tools/locale-lib.mjs`), to the same answers. The service decides the language (`language` in config.json: `"auto"` or a tag whose file it can use, else
   English) and writes the tag in use to a file `language` beside `api-token`, at start, at each `/api/status`, and on change;
   the launcher reads it before it makes its first text (`lang_start()`), which is before it can ask, and switches in place
   on `/api/events` `language` (`native/src/language.c`). The preview image and CI's launcher job install
@@ -241,7 +252,7 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (reported, not refused); four scenes differ between two runs of one build and say nothing about a change:
   `back-focus` (taken 10 ms after the return), `first-run-add-keys`, `signin-emby` and `wallpaper-phone` (their QR
   code's link is random).
-- Wallpaper (`service/wallpaper.js`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):
+- Wallpaper (`service/src/wallpaper.c`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):
   one picture of the owner's own, which the Top Shelf shows where the glow was: on the page of an app with no
   artwork, and behind a title of such an app that has no picture (`PIC_WALL`, `page_wall()` in `shelf.c`), drawn as
   artwork is, with no big tile. An app whose artwork is still on its way keeps its glow, so the wallpaper never
@@ -258,9 +269,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Top Shelf's (the move between the first two rows drew none before). It comes from a
   phone through the keys page (`{"for": "wallpaper"}`, Settings → Display & OLED → Wallpaper; the only one of its
   pages with a script): the browser draws the picture on a canvas, cut to 16:9 around its middle, 1920×1080 at
-  most and never enlarged (under 640×360 once cut, it's turned down), and posts a JPEG. `cut()` in `wallpaper.js`
-  is written into the page as it is, so the tests run the phone's own arithmetic: it must name nothing outside
-  itself and stay ES5. The service has nothing to shrink a picture with, so it takes only a JPEG whose own frame
+  most and never enlarged (under 640×360 once cut, it's turned down), and posts a JPEG. `cut()`
+  is in the page's own script (a text in the service's `wallpaper.c`), and `test/wallpaper.test.js` takes it out of the
+  page and runs the phone's own arithmetic: it must name nothing outside itself and stay ES5. The service has nothing to shrink a picture with, so it takes only a JPEG whose own frame
   header says 1920×1080 at most, of 4 MB at most (a phone's photo is 12 megapixels, 48 MB decoded, and can be 48:
   `net.c` decodes nothing over 16): `wallpaper.jpg` beside config.json (0600), served at `/wallpaper/<version>`
   (the first 16 hex digits of its SHA-1: another picture is another address, and the one before answers 404). `/api/apps` says
@@ -290,55 +301,74 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   53 frames a move (about 5 ms of GPU each, by the probe). Not tried there: a picture replaced or removed while
   it's behind the rows, coming back from an app with the focus below the first row, High Contrast.
 
+## The service's C
+- One thread owns every module's state: `loop.c`, a `poll()` loop with timers. What blocks (a request, a tree of files,
+  a command) runs on `work.c`'s workers with a copy of what it needs, and its answer is taken up on the loop; a name is
+  looked up on a thread of its own (`lookup.c`), as `getaddrinfo()` outlasts any limit.
+  Every request calls back once and only once, some before the call returns. What an `await` was in JavaScript is a
+  callback now, and "An answer that comes late" above holds in each. The rules in full, and every difference from
+  0.31.1 that's meant: `docs/plans/2026-12-21-native-service-design.md`.
+- `main.c` starts it, `parts.c` makes the modules and hands each what it needs, `state.h` is the state they share,
+  `api.c` the HTTP routes, `methods.c` the luna ones. `shelf.c` is the Top Shelf's answer, `open.c` opening apps and
+  titles, `prefs.c` config.json, `js.c` the few JavaScript rules the answers depend on (numbers as text, trimming,
+  what's true), `titles.c` comparing titles, `crash.c` starting again after a crash (three in a row, and it's left to
+  webOS; the log says so).
+- The bus is `luna_bus.h`: on the TV `luna_ls2.c` (libluna-service2, on a thread with GLib's loop), elsewhere
+  `luna_mock.c`, a socket to the preview harness, which stands in for webOS (`HOMEPLUS_LUNA_MOCK`).
+- HTTPS is OpenSSL 3, linked in from the toolchain (the TVs' own differs from webOS to webOS), with the certificates
+  in `service/cacert.pem`. It's most of the service's 4 MB, and of the package. zlib is the TV's.
+- webOS starts it when something calls it and stops it by its path (SIGTERM), as it did the Node one. An update over
+  0.31.1 needs nothing special: the package's files are replaced, and the launcher has the new service elevated.
+
 ## Building
 - Native for the TV needs the Linux toolchain `openlgtv/buildroot-nc4`
-  (`arm-webos-linux-gnueabi_sdk-buildroot`, from its GitHub releases): `make -C native webos WEBOS_SDK=...`.
+  (`arm-webos-linux-gnueabi_sdk-buildroot`, from its GitHub releases): `make -C native webos WEBOS_SDK=...` and
+  `make -C service webos WEBOS_SDK=...`.
   It doesn't run on macOS. On an Apple Silicon Mac, use the `-aarch64` SDK tarball in a
   `linux/arm64` Debian container with `make` and `nodejs` (run `relocate-sdk.sh` once after unpacking).
 - Easiest anywhere (macOS too): `tools/docker-build.sh` → `dist/*.ipk` (toolchain release
   `2026.08-webos`, Intel or Apple Silicon). Without Docker: `WEBOS_SDK=... tools/build-release.sh`.
 - Packages: `node tools/build.mjs` → `dist/com.github.pbalazaar.homeplus_<version>_all.ipk` (one
-  package: launcher, service, boot script, licence notices). Versions in `native/appinfo.json` and
-  `service/package.json` must match.
+  package: launcher, service, boot script, licence notices). The version is `native/appinfo.json`'s alone: it's
+  compiled into the service.
 - CI (`.github/workflows/ci.yml`) builds and tests every push; pushing a `v*` tag publishes a release
   once its build, service tests, launcher job (its own tests, the QML check) and compatibility check have
   passed. The compatibility job runs webOSbrew's `webosbrew-ipk-verify` (dev-toolbox-cli, built at
   `VERIFY_REV`, cached with its firmware data) over the package for `VERIFY_FW` (`>=5.0`: webOS 5, 2020, on;
-  every generation is rootable on some firmware, cani.rootmy.tv, but webOS 4 and older have Node 0.12 or
-  older). Its datasets' Node: webOS 5 and 6 8.12.0, 22 12.21.0, 23 12.22.2, 24 16.19.1, 25 16.20.2, 26 20.12.2. The
+  every generation is rootable on some firmware, cani.rootmy.tv). The service no longer needs the TV's Node, which
+  webOS 4 and older had too old a version of, but nobody has tried Home+ there. The Windows job runs only what
+  doesn't start the service, which isn't built there; main's required checks name it. The
   launcher's screens aren't rendered in CI (they took most of a run, and a slow apt mirror then put it
   past its 15 minutes): render them with `tools/test.sh screens`. The toolchain is checked against
   `docker/toolchain.sha256` (change it with `SDK_RELEASE`); the actions are pinned to commits.
 - Desktop preview (Linux): `tools/native-preview/run.sh` → `preview/native-*.png`
   (`HOMEPLUS_PREVIEW_OUT` for another folder). On a Mac: `tools/native-preview/Dockerfile` (Debian with
-  `libsdl2-dev xvfb xauth libgles2 libegl1 libgl1-mesa-dri python3-pil nodejs`; the Makefile finds the
+  `libsdl2-dev libssl-dev zlib1g-dev xvfb xauth libgles2 libegl1 libgl1-mesa-dri python3-pil nodejs`; the Makefile finds the
   arm64 libSDL2 by itself). The harness's service believes it's root unless `HOMEPLUS_PREVIEW_UNROOTED`.
-- Tests (`tools/test.sh`, CI: `.github/workflows/ci.yml`): the service's unit tests and HTTP API
-  tests in `test/` (Node's test runner; `node --test test/*.test.js`), the launcher's own (`native`:
+- Tests (`tools/test.sh`, CI: `.github/workflows/ci.yml`): the service's own (`service/test/`, a program for each
+  module: `make -C service test`, one of them with `T=lang_test`; then `make -C service sanitize`, the same under ASan
+  and UBSan) and those that start it on a stand-in webOS and ask it things over HTTP (`test/`, Node's test runner:
+  `make -C service` first, then `node --test test/*.test.js`), the launcher's own (`native`:
   `native/test/`, `make -C native test`: `net.c` against a stand-in service, `icon.c`, `util.c`'s `media_source()`; then
   `make -C native sanitize`, the same under ASan and UBSan, where the first fault fails them), every preview scene rendered
   and checked (`screens`, on a desktop only), the .ipk built and checked (`package`: `tools/check-package.mjs` — contents,
-  versions, modes, 32-bit ARM, only SDL 2.0.14 functions). Service modules read their mock URLs from env
-  at load (`HOMEPLUS_TMDB`, `HOMEPLUS_PLEX_TV`, ...), so tests load them with `freshRequire`;
-  `HOMEPLUS_CONFIG_DIR` and `HOMEPLUS_PORT` let the service run without root, on another port, and
+  versions, modes, 32-bit ARM, only SDL 2.0.14 functions, only libraries every TV has). They run on a Mac too, with
+  Homebrew's `openssl@3`. Node is only for the tests and the tools: nothing of it ships.
+  All of these run a build for this computer. `tools/test.sh bus` (`tools/bus-check/`) runs the package's own program,
+  32-bit ARM, on webOS's `ls-hubd` (both from the toolchain, emulated in Docker), with a stand-in for SAM: the hub starts
+  it, whom it answers, a subscription, a crash, a stop. CI runs it on the package it built, which a release publishes.
+  It found a buffer too small for `realpath()`, at which only the TV's build stopped, at every start.
+  The service reads its stand-ins' addresses from the environment (`HOMEPLUS_TMDB`, `HOMEPLUS_PLEX_TV`, ...);
+  `HOMEPLUS_CONFIG_DIR` and `HOMEPLUS_PORT` let it run without root, on another port, and
   `HOMEPLUS_APP_DIR`, `HOMEPLUS_INITD_DIR` and `HOMEPLUS_INPUTHOOK_BINDS` stand in for the app folder,
-  Homebrew Channel's init.d and LG Input Hook's binds (`startService` in `test/helpers.js` starts it).
-  `HOMEPLUS_SERVICE_NODE` runs the tests' service and cleanup checks on another Node (CI: webOS 5 and 6's 8.12.0
-  and webOS 22–26's 12.21.0, 12.22.2, 16.19.1, 16.20.2 and 20.12.2; the test runner stays on Node 22). All
-  shipped service modules are syntax-checked on that target too. Use `service/remove.js` for forced
-  file/tree cleanup and `service/mkdir.js` for `mkdir -p`: Node 8 and 12 have no `fs.rm`/`fs.rmSync`, Node 8
-  no `{ recursive: true }`, and neither parses optional chaining. Node 8 (the LG C1's) also lacks the global
-  `URL` (require it from `url`), `request(url, options, cb)` (`requestOptions()` in `net.js`; the harness's
-  mocks take `(options, cb)` too), `Object.fromEntries`, `.flat()`, `Promise.prototype.finally`, regex named
-  groups and `\p{}` (`--check` misses those), and a stable `sort()` past 10 items (`service/sort.js`). The tests
-  that load service modules themselves run on that target too (`runtime.test.js`, through `test/target/run.js`,
-  a stand-in for the bit of `node:test` they use), so they're written for Node 8 as well (`last()` in helpers,
-  `remove.rmSync`, no global `URL`). The tests' Node (CI's 22) isn't the service's: Node 8 to 16 (zlib 1.2.11)
-  deflate differently from Node 18 and later, so a PNG the service made is compared by its pixels, not its bytes
-  (`picture()` in `test/about.test.js`). Node 18 as the service doesn't show that, nor a container with one Node
-  for both.
+  Homebrew Channel's init.d and LG Input Hook's binds (`startService` in `test/helpers.js` starts it);
+  `HOMEPLUS_INPUTHOOK_SERVICE` and `HOMEPLUS_INPUTHOOK_MARK` for the folder of that hook's service and the mark it
+  leaves once loaded, which the harness makes: it's loaded, unless `HOMEPLUS_PREVIEW_HOOK` is `stopped` or `broken`;
+  `HOMEPLUS_INPUTHOOK_TRIES` and `HOMEPLUS_BOOT_SCRIPT_MARK` for what Home+ itself keeps in /tmp about a start-up.
+  `HOMEPLUS_SERVICE_BIN` runs the tests on another build of it (a sanitized one, an older one).
+  `service/build/<system>/settings-pages` prints Settings' pages for the tests that compare the two panels' words.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
-  through a link: `service/tmp.js`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
+  through a link: `util.c`'s `tmp_open()`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
   the image proxy's and luna calls' 15 s. The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
   one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer
@@ -367,7 +397,7 @@ Home+ then re-elevates the service by itself; by hand it's
 Before installing, close the apps and stop the old service. **Never `pkill -f` a pattern that
 appears in your own SSH command line** — it kills the session. Use:
 `for p in $(pgrep -f homeplus.service); do [ "$p" != "$$" ] && kill "$p"; done`
-- The TV has no `timeout` command, which `tools/install.sh` relies on.
+- `tools/install.sh` doesn't use a `timeout` command on the TV. The C3 does have one (busybox's, seen on 2026-12-21).
 - `luna-send` prints nothing unless it has a terminal: use `ssh -tt`. The install subscription
   never exits by itself. Run it in the background, wait until the installed file (e.g.
   `/media/developer/apps/usr/palm/applications/com.github.pbalazaar.homeplus/homeplus`) matches the
@@ -397,7 +427,7 @@ appears in your own SSH command line** — it kills the session. Use:
   if Home+'s service isn't installed.
 - The Home button is left alone (`homeMode` "off") until the launcher has asked
   "Use Home+ as Your Home Screen?" once (`homeAsked` in config.json). Settings has the switch.
-- Home Chooser (`org.webosbrew.homechooser`, webosbrew/apps-repo#330; `service/home-chooser.js`): while its
+- Home Chooser (`org.webosbrew.homechooser`, webosbrew/apps-repo#330; `home_chooser.c`): while its
   appinfo.json is beside Home+'s folder, `homeMode` is "chooser" and the Home button is Home Chooser's. No watch
   takeover, no return when an app quits, none after standby, no `startup` launch, no No Flash, no Default Home
   (refused; on when it came: turned off), and Home+'s LG Input Hook Home bind (773) is dropped (a "Launch App: Home+"
@@ -408,9 +438,8 @@ appears in your own SSH command line** — it kills the session. Use:
   launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
   first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
   the owner. Its window opens under the Control Center: Home Button there `closes` the panel once the service has
-  asked (`settings.js`); on the C3 the panel stayed open over it all the same (2026-11-29), so since 0.30.0 Home
-  Chooser is asked only once the panel's `closed` event has come, or after 1.2 s without one (`deferHomeChooser()`,
-  `overlay.js`). On the C3 (2026-12-21, 0.30.0 over YouTube, one run) the panel closed 417 ms after OK and Home
+  asked (`settings.c`); on the C3 the panel stayed open over it all the same (2026-11-29), so since 0.30.0 Home
+  Chooser is asked only once the panel's `closed` event has come, or after 1.2 s without one (`overlay.c`). On the C3 (2026-12-21, 0.30.0 over YouTube, one run) the panel closed 417 ms after OK and Home
   Chooser was launched at 463 ms; its window took 3.3 s to come (a cold start), only the video on screen until then.
   Home+ was its choice already, so it said so: its question wasn't seen. On webOS 4 and
   6–9 (and a release it can't read) Home Chooser keeps configd's keyFilters list: it snapshots it and refuses to
@@ -427,13 +456,13 @@ appears in your own SSH command line** — it kills the session. Use:
   Home+** saves the chosen look). Done or skipped, they're
   `onboarded` in config.json (`POST /api/home {"onboarded":true}`; the Home answer sends `false` with it);
   without the field, `homeAsked` counts, so an update from before them doesn't show them.
-- TMDB's key and Trakt's Client ID (plus an older app's optional Secret) are pasted on a phone (`service/keys.js`): `POST /api/keys/open` serves a
+- TMDB's key and Trakt's Client ID (plus an older app's optional Secret) are pasted on a phone (`service/src/keys.c`): `POST /api/keys/open` serves a
   form on the LAN (port 0, path of 128 random bits, closed on save, on the sheet's Cancel/Back or after 10 min) and
-  the launcher shows its link as a QR code (`service/qr.js`, our own encoder: byte mode, level M, versions 1–10;
+  the launcher shows its link as a QR code (`service/src/qr.c`, our own encoder: byte mode, level M, versions 1–10;
   `/api/keys/qr`). A save emits `keys` on `/api/events`. `HOMEPLUS_KEYS_HOST` names the address in the link
   (tests, the preview). Opened with `{"for": "emby"}`, it's Emby's sign-in instead: the server's address (the last
   one's, else one found on the network), a user name and a password, which goes to that address once, in
-  `signIn()` (`emby.js`), and is never kept or logged; a save is then a sign-in that worked.
+  `emby.c`, and is never kept or logged; a save is then a sign-in that worked.
 - Settings → Remove Home+ (`POST /api/uninstall`): unmounts the no-flash page, takes the key filter out of
   configd's list, deletes the boot script and its log, lginputhook binds that launch Home+, `/var/lib/homeplus`
   and the elevation files, then `appInstallService/dev/remove`s the package. A plain uninstall (Homebrew Channel)
@@ -475,7 +504,7 @@ appears in your own SSH command line** — it kills the session. Use:
   cursor-show within `PTR_ENTRY_HIDE_MS` of the entry is hidden again. The compositor's window properties
   (`cursor_display`, `cursor_fps`, `restore_cursor_position`) can't stop LG drawing it.
 - The no-flash page can't work on the C3: LG's home is a native app (`/usr/bin/com.webos.app.home`, a 54 KB
-  host for `qml/main.qml` in its folder), so No Flash there is Home+'s key filter (`service/keyfilter.js`). LG's
+  host for `qml/main.qml` in its folder), so No Flash there is Home+'s key filter (`keyfilter.c`). LG's
   compositor runs each key through JS filters listed in configd's `com.webos.surfacemanager.keyFilters`
   (`{file, handler}`; the C3's 18 are its base layer's, `/etc/configd/layers/base/com.webos.surfacemanager.json`),
   each `Qt.include`d into a copy of `controllers/base/StarfishKeyFilterShell.js` with `lunaCall` (luna id
@@ -500,7 +529,7 @@ appears in your own SSH command line** — it kills the session. Use:
   filter has its own token now (`key-token` beside config.json, good for `POST /api/key` only), kept across
   restarts, so a restart leaves the list alone; a reboot empties the volatile value, so the start after one changes
   it. For 8 s after a change (Home+'s, said before it's made; anyone else's, as configd says it),
-  `service/reload-guard.js` closes Quick Settings or the Input picker if it comes on screen unasked (no key Home+
+  `reload_guard.c` closes Quick Settings or the Input picker if it comes on screen unasked (no key Home+
   heard in the 3 s before, no launch of its own), once a change; a key LG takes itself in that while is closed too.
   `systemUIManager/getForegroundAppInfo` (subscribe) lists the system UIs on screen (`{"foregroundAppInfo":
   [{"appId"}]}`, the visible ones) whenever that changes; a hidden preload isn't in it. The system log has
@@ -527,6 +556,23 @@ appears in your own SSH command line** — it kills the session. Use:
   (`/tmp/lginput-hook-lginput2.log`). The hook injects once per boot, guarded by the `/tmp/inputhook`
   marker; after updating it, delete the marker and restart its service, or reboot. It rereads
   keybinds.json whenever the file changes ("Keybinds reloaded due to config file change").
+- LG Input Hook can be installed and not running. Its service loads it as it starts, when `/tmp/inputhook` isn't there
+  (written as the loading begins, so one that fails after that isn't noticed); `start` only makes that service start,
+  and says "Started." whether or not the hook is loaded. Its start-up script (`init.d/inputhook`,
+  written by its `autostart`, which its app calls whenever it's opened) calls `start`, and on any `errorText` deletes
+  itself for good. That happened on the C3 on 2026-12-22 (most likely its service wasn't on the bus yet; what it
+  answered isn't known), and Settings and Input opened LG's screens: with Home Chooser there nothing else takes them.
+  So the service asks too (`look_at_hook()`, `home.c`), when a bind of Home+'s is there, the hook's service is
+  installed and the mark isn't: a minute into the TV's start-up (its own script goes first), soon after Home+'s own
+  start when that's later, and when the binds change. Three times in a start-up of the TV, a minute apart, counted in
+  `/tmp/homeplus-inputhook-tries`, so Home+'s restarts don't begin anew; `homeplus-boots.log` keeps what `start`
+  answered. Not where Homebrew Channel ran no scripts (failsafe mode, `boot_history_script_ran()`): what they load may be
+  why the start-up before didn't finish. A key turned on in Settings asks whatever was tried, waits for the answer, and
+  says when the hook didn't start; its bind stays. In `/api/home` a key's `available` needs the hook's service or its
+  mark (its folder of binds outlives an uninstall) or Home+'s key filter, and `on` is false when neither takes the key,
+  once Home+ has looked: till then the hook's own script may be about to load it. Restore LG Defaults turns both keys
+  off whatever they're said to be. Preview: `HOMEPLUS_PREVIEW_SCENE=remote-hook`. On the C3 (2026-12-23, its script
+  moved away for one start-up) Home+ asked 61 s in, once, and the hook was loaded 0.7 s later.
 - Home+'s binds outlive a plain uninstall, so they're `exec` binds that check for Home+ and otherwise
   do the key's LG job: Home `[ -f <app>/appinfo.json ] && exec luna-send ... launch Home+; exec
   luna-send ... launch com.webos.app.home`, Settings settings-key.sh or LG's Quick Settings, Input
@@ -550,7 +596,7 @@ appears in your own SSH command line** — it kills the session. Use:
   acts once its Home is up, after Who's watching (two profiles or more) and Welcome. It matches the ids as text (no
   %-escapes; the link is split at "/" and under 400 characters), so a film goes without its video (its card may
   keep none). It reads the link from its first argument only: webOS brings a running app back without it, so
-  `stremio-origin.js` closes a running one (`closeByAppId`) and launches it once `running` no longer lists it (8 s
+  `stremio_origin.c` closes a running one (`closeByAppId`) and launches it once `running` no longer lists it (8 s
   at most; on the C3, 2026-12-03, it was back in front with the title 1 to 2 s after the close began). OK on a card
   takes this route, paired or not; an app older than 1.2 reads no link, and OK goes through the receiver below,
   paired. Its version is the one in its own `appinfo.json` (`getAppInfo`'s `folderPath`): `getAppInfo`'s `version` is
@@ -567,7 +613,7 @@ appears in your own SSH command line** — it kills the session. Use:
   logo,season,episode},"pos":<s>}` plays the title with the stream its best-stream rules pick (`player_cast_best`):
   the stream it kept for a title is only its own Continue Watching card's (`app_open_item`). It answers in `state`
   messages (`choosing`, `loading`, `playing`...), about once a second while a title plays. Each hello shows "Phone
-  connected", and the last client gone "Phone disconnected", so `stremio-origin.js` keeps one connection while the
+  connected", and the last client gone "Phone disconnected", so `stremio_origin.c` keeps one connection while the
   app runs. Home+ pairs as a phone does: the owner presses Home and types the code in Home+ (`origin.c`), as Home+
   can't read another app's screen. On the C3 (2026-11-28) its code stayed up while it was behind Home+, the code
   typed on the row of keys paired them (the remote's number keys type it too), and a film resumed at its place
@@ -575,7 +621,7 @@ appears in your own SSH command line** — it kills the session. Use:
   that share of its seek previews is made: 68 s there, with the first frame held; OK starts it at once.
   Home+ uses the receiver for Play From Beginning (hold OK), paired; unpaired, that offers to pair first.
 - Jellyfin's LG app (`org.jellyfin.webos` 1.2.2) reads no launch parameters (it loads the server's jellyfin-web in
-  an iframe), but it obeys its server, so OK on a card goes through that (`/api/resume`, `playOnTV` in `jellyfin.js`):
+  an iframe), but it obeys its server, so OK on a card goes through that (`/api/resume`, `jellyfin_play_on_tv()`):
   `POST /Sessions/<id>/Playing?playCommand=PlayNow&itemIds=&startPositionTicks=` played about 2 s later, first time
   on every try (12.4.0), so it's sent once. A hidden app doesn't play: it holds the command until it's opened, so
   the app is opened first. Its session comes ~4.5 s after opening from closed, 1.4-1.8 s from the background,
@@ -586,7 +632,7 @@ appears in your own SSH command line** — it kills the session. Use:
   of them has it as `NowPlayingItem` (by `Id`). Home+'s entry shows that address only once it has registered
   (`POST /Sessions/Capabilities`): right after sign-in the entry's address is null, and after a server restart
   there's no entry, whatever it reads. Design: `docs/plans/2026-10-30-top-shelf-resume-design.md`.
-- Emby (`emby.js`) was tried with a real server (4.10.3.0, Docker's `emby/embyserver`, 2026-12-11), not with its LG
+- Emby (`emby.c`) was tried with a real server (4.10.3.0, Docker's `emby/embyserver`, 2026-12-11), not with its LG
   app, which nobody here has: its id isn't known, so an app with "emby" in its id or its name is taken for it. OK on
   a card opens the app and no more: the server takes Jellyfin's `POST /Sessions/<id>/Playing` too, but which of its
   sessions is this TV's isn't known either. On that server `/Users/<id>/Items/Resume` is empty without
@@ -594,7 +640,7 @@ appears in your own SSH command line** — it kills the session. Use:
   Home+ asks both, for a server that keeps them apart. A wrong password or an unknown user is a 401, no user name a
   400. Design: `docs/plans/2026-12-11-emby-design.md`.
 - Stremio's streaming server is a webOS service of its own (`io.strem.tv.server`, ~30 MB) that keeps
-  running after Stremio closes, and webOS's memory manager closes apps, not services: `stremio-server.js`
+  running after Stremio closes, and webOS's memory manager closes apps, not services: `stremio_server.c`
   stops it once Stremio has been closed for 10 s (Stremio starts it again when it opens).
 - webOS runs apps nobody opened (preloaded, or started again in the background after a close), so
   `applicationManager/running` isn't Recents. The service lists only running apps that have been in
@@ -617,7 +663,7 @@ appears in your own SSH command line** — it kills the session. Use:
   `cecPower`, so nothing there says that a device is off. The Control
   Center lists them after their port, but one whose `cecPower` is "Off" (so on the C3 one that's off is listed too,
   as in LG's Input picker), with the id `<port's app>#<uniqueId>#<physicalAddress, hex>`, which
-  goes through both panels as an app's id does; `inputLaunch()` (`control.js`) makes LG's own launch of it: the
+  goes through both panels as an app's id does; `control.c` makes LG's own launch of it: the
   port's app with `{"id": "uniqueId", "value": "<uniqueId>", "PhysicalAddress": "<hex>"}`. Tried on the C3 on
   2026-12-21 with a PlayStation 5 behind a soundbar on HDMI 2: listed over YouTube and in Home+, and OK on it switched
   to it from both, waking it the first time. Its port's row names it too while it's on ("HW-Q990F · PS5", from the
@@ -657,7 +703,7 @@ appears in your own SSH command line** — it kills the session. Use:
   youtube.leanback.v4/IT/1/...`), one `parentCsn` in every link (`v=<id>&launch=launcher&...`), music videos for
   Italy, the store country, on 2026-11-28: they look like a list for the country, not the owner's. The owner's
   own feed can't be had: YouTube's API deprecated `activities.list`'s `home` (it gives what a signed-out visitor
-  sees), and its TV app's private API is out. The owner's subscriptions can (`youtube.js`): the Data API v3 with a
+  sees), and its TV app's private API is out. The owner's subscriptions can (`youtube.c`): the Data API v3 with a
   Google Cloud project and "TVs and Limited Input devices" client of the owner's own (pasted on the keys page; the
   console shows a new client's secret only once), signed in with Google's device flow, `youtube.readonly`. A
   project left in Testing gets refresh tokens that die after 7 days: it must be published (unverified is fine for

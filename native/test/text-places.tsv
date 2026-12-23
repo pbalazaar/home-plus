@@ -18,6 +18,7 @@ Inter-Medium.ttf	31	600	Accessibility
 Inter-Medium.ttf	35	360	Accessibility
 Inter-Medium.ttf	40	600	Accessibility
 Inter-SemiBold.ttf	24	388	Accessibility
+Inter-SemiBold.ttf	24	396	Accessibility
 Inter-SemiBold.ttf	44	900	Accessibility
 Inter-SemiBold.ttf	52	900	Accessibility
 Inter-Medium.ttf	24	555	Accessibility  ›  Presets
@@ -28,6 +29,7 @@ Inter-Medium.ttf	31	600	Acknowledgements
 Inter-SemiBold.ttf	30	900	Acknowledgements
 Inter-SemiBold.ttf	24	632	Add a Control
 Inter-Medium.ttf	31	600	Advanced Settings
+Inter-SemiBold.ttf	30	900	Advanced Settings
 Inter-Medium.ttf	31	600	All Settings
 Inter-Medium.ttf	24	232	Always
 Inter-Medium.ttf	24	760	Animations, scrolling text and Top Shelf rotation.
@@ -93,6 +95,7 @@ Inter-Medium.ttf	29	310	Control Center
 Inter-SemiBold.ttf	30	900	Control Center
 Inter-SemiBold.ttf	38	900	Control Center
 Inter-SemiBold.ttf	44	900	Control Center
+Inter-Medium.ttf	26	1300	Couldn’t change the setting: LG Input Hook didn’t start. Open its app once.
 Inter-Medium.ttf	31	600	Custom
 Inter-SemiBold.ttf	24	444	Custom
 Inter-Medium.ttf	31	600	Dark
@@ -102,6 +105,7 @@ Inter-Medium.ttf	24	760	Dark app backgrounds, so ambient lights stay calm.
 Inter-Medium.ttf	31	600	Default
 Inter-Medium.ttf	40	600	Default
 Inter-SemiBold.ttf	24	310	Default
+Inter-Medium.ttf	31	513	Default Home App
 Inter-Medium.ttf	31	600	Delete App
 Inter-Medium.ttf	31	600	Dim After
 Inter-Medium.ttf	29	310	Display & OLED
@@ -194,6 +198,7 @@ Inter-Bold.ttf	34	900	Keep this Home button setting?
 Inter-SemiBold.ttf	30	900	Keep this Home button setting?
 Inter-Medium.ttf	24	650	Keep your current Home Chooser selection.
 Inter-SemiBold.ttf	24	650	Keep your current Home Chooser selection.
+Inter-Medium.ttf	31	380	LG Home
 Inter-Medium.ttf	31	600	LG Home
 Inter-SemiBold.ttf	24	625	LG Home
 Inter-Medium.ttf	24	402	LG Input Picker
@@ -270,6 +275,7 @@ Inter-Medium.ttf	24	232	On focus
 Inter-Medium.ttf	26	900x8	On your phone or computer, go to google.com/device\nand enter this code:
 Inter-Medium.ttf	24	335	Open
 Inter-Medium.ttf	31	600	Open Home+ at Startup
+Inter-Medium.ttf	24	734	Open Home+ from your apps.
 Inter-Medium.ttf	31	600	Open Jellyfin
 Inter-Medium.ttf	41	754	Open Jellyfin
 Inter-Medium.ttf	31	600	Open Stremio Origin
@@ -313,8 +319,11 @@ Inter-Medium.ttf	31	600	Remove Wallpaper
 Inter-Medium.ttf	31	600	Report a Wrong Line
 Inter-SemiBold.ttf	30	900	Report a Wrong Line
 Inter-SemiBold.ttf	24	352	Reset
+Inter-Medium.ttf	31	600	Restore LG Defaults
+Inter-SemiBold.ttf	30	900	Restore LG Defaults?
 Inter-Medium.ttf	31	600	Restore LG Home
 Inter-SemiBold.ttf	24	730	Restore LG Home
+Inter-Medium.ttf	26	900x8	Restore LG Home and turn off Home+ at startup and the Settings and Input shortcuts.
 Inter-Medium.ttf	24	650	Return here when you close an app, too.
 Inter-Medium.ttf	24	760	Say how Home+ runs on this TV, from your phone.
 Inter-Medium.ttf	26	900x8	Scan this with your phone to report a wrong line in this translation.\nThe form is on GitHub, with the language and your Home+ version filled in.\nIt needs a GitHub account.
@@ -379,6 +388,7 @@ Inter-Medium.ttf	24	760	The guide, the source and new releases, on your phone.
 Inter-Medium.ttf	24	760	The picture moves a pixel every minute.
 Inter-Medium.ttf	24	760	Then the screen fades to black. A key wakes it.
 Inter-Medium.ttf	26	900x8	This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.
+Inter-Medium.ttf	26	900x8	This TV has not reported support for a default Home app
 Inter-Medium.ttf	26	900x8	This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.
 Inter-Medium.ttf	26	900x8	This translation is a draft: no native speaker has read it yet.
 Inter-Medium.ttf	31	600	Tinted

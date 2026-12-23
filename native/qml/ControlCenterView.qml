@@ -14,7 +14,7 @@ FocusScope {
     id: view
     anchors.fill: parent
 
-    property var cc: ({})   // the service's Control Center state (control.js: state())
+    property var cc: ({})   // the service's Control Center state (service/src/control.c: control_state())
     property var host       // ControlCenter.qml: call()
 
     // Home+'s texts are looked up by their English, as the launcher's are (lang.c): tr("Settings") is that

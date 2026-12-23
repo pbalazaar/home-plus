@@ -1,0 +1,73 @@
+/* Home+ native service: the page on the local network that a phone opens from a QR code on the TV:
+ * API keys, Emby's sign-in, or the wallpaper's picture. Served on 0.0.0.0:<ephemeral> at /<128-bit hex> until what it
+ * takes is saved, or its time runs out. */
+#ifndef HOMEPLUS_SVC_KEYS_H
+#define HOMEPLUS_SVC_KEYS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "cJSON.h"
+#include "lang.h"
+#include "loop.h"
+
+typedef struct KeysPage KeysPage;
+
+/* Returns 1 if the page that initiated an async Emby sign-in is still open in the same mode. */
+typedef int (*KeysStillOpenFn)(void *ctx);
+
+/* Async completion callback for TMDB key validation or Emby sign-in.
+ * Transfers ownership of `err` (may be NULL when ok == 1) to KeysPage. */
+typedef void (*KeysDoneCb)(int ok, LangProblem *err, void *done_ctx);
+
+/* Async completion callback for Emby LAN server suggestion (value may be "" or NULL). */
+typedef void (*KeysStrCb)(const char *value, void *done_ctx);
+
+typedef struct {
+    Loop *loop;
+    int (*tmdb_configured)(void *ctx);
+    int (*trakt_configured)(void *ctx);
+    int (*youtube_configured)(void *ctx);
+    const char *(*jellyfin_server_url)(void *ctx);
+    int (*emby_connected)(void *ctx);
+
+    void (*tmdb_set_key)(const char *key, KeysDoneCb done, void *done_ctx, void *ctx);
+    int (*trakt_setup)(const char *client_id, const char *client_secret,
+                       LangProblem **out_err, void *ctx);
+    int (*youtube_setup)(const char *client_id, const char *client_secret,
+                         LangProblem **out_err, void *ctx);
+    int (*jellyfin_set_server)(const char *url, LangProblem **out_err, void *ctx);
+    void (*emby_suggest)(KeysStrCb done, void *done_ctx, void *ctx);
+    void (*emby_sign_in)(const char *url, const char *user, const char *password,
+                         KeysStillOpenFn still_open, void *still_open_ctx,
+                         KeysDoneCb done, void *done_ctx, void *ctx);
+    /* The wallpaper's picture, as wallpaper_save(): NULL once kept, else why not (the page frees it). NULL here: the
+     * page has no wallpaper mode. */
+    LangProblem *(*wallpaper_save)(const void *data, size_t len, void *ctx);
+
+    void (*emit)(const char *event_name, void *ctx);
+    void *ctx;
+} KeysOpts;
+
+KeysPage *keys_new(const KeysOpts *opts);
+void keys_free(KeysPage *kp);
+
+/* Opens the LAN keys page (or keeps it open, resetting its TTL).
+ * `wanted`: "emby" for Emby sign-in, "wallpaper" for a picture, NULL or anything else for the API keys.
+ * Returns 0 on success, -1 on failure (setting *out_err if non-NULL; caller frees). */
+int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err);
+
+/* Closes the LAN server immediately (destroying open sockets) and clears URL/secret. */
+void keys_close(KeysPage *kp);
+
+/* Returns newly allocated cJSON: { open, url, tmdb, trakt, youtube, jellyfin, emby }. */
+cJSON *keys_status_json(const KeysPage *kp);
+
+int keys_is_open(const KeysPage *kp);
+const char *keys_url(const KeysPage *kp);
+
+/* Generates scale-10 QR PNG for the active URL. Returns 0 on ok (caller frees *out_png),
+ * or -1 if the page is closed. */
+int keys_qr_png(const KeysPage *kp, uint8_t **out_png, size_t *out_len);
+
+#endif /* HOMEPLUS_SVC_KEYS_H */

@@ -275,6 +275,7 @@
   "Keys saved": "Schlüssel gespeichert",
   "LG Home": "LG-Startseite",
   "LG Home is not available for recovery": "Die LG-Startseite ist für die Wiederherstellung nicht verfügbar",
+  "LG Input Hook didn’t start. Open its app once.": "LG Input Hook ist nicht gestartet. Öffne einmal seine App.",
   "LG Input Hook isn't installed": "LG Input Hook ist nicht installiert",
   "LG Input Hook's keybinds.json isn't valid JSON": "Die keybinds.json von LG Input Hook ist kein gültiges JSON",
   "LG Input Picker": "LG-Eingangsauswahl",

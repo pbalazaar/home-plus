@@ -1,6 +1,6 @@
 /* Home+ native: the wallpaper, a picture of the owner's own that the Top Shelf shows behind an app with no artwork,
  * where its glow was, and that's behind the apps below the first row, where the Top Shelf's picture was, blurred.
- * It's sent from a phone, through the page the keys use; the service keeps it (service/wallpaper.js) and says where
+ * It's sent from a phone, through the page the keys use; the service keeps it (service/src/wallpaper.c) and says where
  * it is, at an address for each picture: another picture, another address. */
 #include <math.h>
 #include <stdio.h>

@@ -70,7 +70,7 @@ static SDL_mutex *lock;
 /* ------------------------------------------------------------------ HTTP */
 
 /* The service answers only the launcher: each request carries the token it
- * writes into our folder when it starts (see service.js). It's read again
+ * writes into our folder when it starts (token_write(), service/src/language.c). It's read again
  * when the service has restarted and refuses the old one (403). */
 static char token_path[600];
 static char token[128];

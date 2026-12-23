@@ -1,11 +1,12 @@
 {
   "id": "com.github.pbalazaar.homeplus.service",
   "description": "Home+ helper service",
+  "engine": "native",
+  "executable": "homeplus-service",
   "services": [
     {
       "name": "com.github.pbalazaar.homeplus.service",
       "description": "Home+ helper service"
     }
-  ],
-  "engine": "node"
+  ]
 }

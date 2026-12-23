@@ -1,6 +1,6 @@
-/* LG's Quick Settings and Input picker opening by themselves as the compositor rebuilds its key filters
- * (service/reload-guard.js): the guard against a stand-in for LG's systemUIManager; then the real service on
- * the preview harness's stand-in TV, whose configd has the C3's list and no LG Input Hook. */
+/* LG's Quick Settings coming up by itself as the compositor rebuilds its key filters (service/src/reload_guard.c): the
+ * real service on the preview harness's stand-in TV, whose configd has the C3's list and no LG Input Hook. (Which panel
+ * is closed, and which left open, is in service/test/reload_guard_test.c.) */
 'use strict';
 
 const test = require('node:test');
@@ -8,103 +8,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { EventEmitter } = require('events');
-const createReloadGuard = require('../service/reload-guard');
-const { KEY_FILTERS } = require('../service/keyfilter');
-const { rmSync } = require('../service/remove'); /* (runtime.test.js runs this file on the TV's Node too) */
-const { startService, until, last } = require('./helpers');
+const { startService, until } = require('./helpers');
 
-const { QUICK_SETTINGS, INPUT_PICKER, WATCH_MS } = createReloadGuard;
-const OVERLAY = 'com.github.pbalazaar.homeplus.cc';
-const tick = () => new Promise((resolve) => setImmediate(resolve));
-
-/* LG's systemUIManager: show(ids) says which system UIs are on screen, as it does each time that changes */
-function stubSysui({ refuse = false } = {}) {
-  const subs = [], closed = [];
-  return {
-    closed,
-    show: (ids) => subs.forEach((s) => s.emit('response', { payload: { returnValue: true, foregroundAppInfo: ids.map((appId) => ({ appId })) } })),
-    luna: async (uri, params) => {
-      assert.equal(uri, 'luna://com.webos.service.systemUIManager/closeByAppId');
-      closed.push(params.appId);
-      return { returnValue: true };
-    },
-    subscribe: (uri, params) => {
-      assert.equal(uri, 'luna://com.webos.service.systemUIManager/getForegroundAppInfo');
-      assert.deepEqual(params, { subscribe: true });
-      const s = new EventEmitter();
-      subs.push(s);
-      if (refuse) setImmediate(() => s.emit('response', { payload: { returnValue: false, errorText: 'Unknown method "getForegroundAppInfo"' } }));
-      return s;
-    }
-  };
-}
-
-function guard(sysui, clock) {
-  const logged = [];
-  const g = createReloadGuard({ luna: sysui.luna, subscribe: sysui.subscribe, log: (...p) => logged.push(p.join(' ')), now: () => clock.t });
-  g.start();
-  return Object.assign(g, { logged });
-}
-
-test('reload guard: Quick Settings or the Input picker on screen by themselves after a rebuild are closed, once a rebuild', async () => {
-  const sysui = stubSysui(), clock = { t: 1000 };
-  const g = guard(sysui, clock);
-  sysui.show([]);
-  g.rebuilt('Home+ changed the list');
-  clock.t = 1412;
-  sysui.show([QUICK_SETTINGS]);
-  await tick();
-  assert.deepEqual(sysui.closed, [QUICK_SETTINGS]);
-  assert.match(g.logged.join('\n'), /LG's Quick Settings came on screen by itself 412 ms after Home\+ changed the list; closing it/);
-  sysui.show([]);
-  clock.t = 3000;
-  sysui.show([QUICK_SETTINGS]);
-  await tick();
-  assert.deepEqual(sysui.closed, [QUICK_SETTINGS], 'once: the next is the owner\'s');
-  sysui.show([]);
-  sysui.show([INPUT_PICKER]);
-  await tick();
-  assert.deepEqual(sysui.closed, [QUICK_SETTINGS, INPUT_PICKER], 'the Input picker has its own');
-  g.rebuilt('the list changed');
-  sysui.show([]);
-  clock.t += 300;
-  sysui.show([QUICK_SETTINGS]);
-  await tick();
-  assert.deepEqual(sysui.closed, [QUICK_SETTINGS, INPUT_PICKER, QUICK_SETTINGS], 'a new rebuild, again');
-});
-
-test('reload guard: one asked for, one there already, Home+\'s own and one long after a rebuild stay', async () => {
-  const sysui = stubSysui(), clock = { t: 5000 };
-  const g = guard(sysui, clock);
-  g.rebuilt('Home+ changed the list');
-  sysui.show([INPUT_PICKER]); /* (the first answer: there before Home+ watched) */
-  clock.t += 200;
-  sysui.show([INPUT_PICKER, OVERLAY]);
-  g.asked(QUICK_SETTINGS); /* (its key, through Home+) */
-  clock.t += 2500;
-  sysui.show([INPUT_PICKER, OVERLAY, QUICK_SETTINGS]);
-  await tick();
-  assert.deepEqual(sysui.closed, []);
-
-  g.rebuilt('the list changed');
-  sysui.show([]);
-  clock.t += WATCH_MS;
-  sysui.show([QUICK_SETTINGS, INPUT_PICKER]);
-  await tick();
-  assert.deepEqual(sysui.closed, [], 'long after it');
-  assert.deepEqual(g.logged, []);
-});
-
-test('reload guard: a TV that can\'t say what\'s on screen says so once', async () => {
-  const sysui = stubSysui({ refuse: true }), clock = { t: 0 };
-  const g = guard(sysui, clock);
-  await tick();
-  g.rebuilt('Home+ changed the list');
-  assert.deepEqual(sysui.closed, []);
-  assert.match(g.logged.join('\n'), /can't watch them: Unknown method "getForegroundAppInfo"/);
-  assert.equal(g.logged.length, 1);
-});
+const QUICK_SETTINGS = 'com.webos.app.quicksettings';
+const KEY_FILTERS = 'com.webos.surfacemanager.keyFilters';
 
 /* the C3's list (webOS 23, configd's base layer), as getConfigs gave it on 2026-10-29 (keyfilter.test.js's) */
 const KF = '/usr/lib/qt5/qml/KeyFilters/';
@@ -145,7 +52,7 @@ test('reload guard: on the TV, Quick Settings up by itself as Home+\'s filter go
   let placed;
   try {
     await until(() => sets(first).length === 1, 8000, 'Home+\'s filter in the list');
-    placed = last(sets(first)).params.configs[KEY_FILTERS];
+    placed = sets(first).at(-1).params.configs[KEY_FILTERS];
     await until(() => closes(first).length === 1, 8000, 'Quick Settings closed');
     assert.deepEqual(closes(first)[0].params, { appId: QUICK_SETTINGS });
     assert.match(fs.readFileSync(path.join(dir, 'service.log'), 'utf8'), /LG's Quick Settings came on screen by itself \d+ ms after Home\+ changed the list; closing it/);
@@ -174,6 +81,6 @@ test('reload guard: on the TV, Quick Settings up by itself as Home+\'s filter go
     assert.doesNotMatch(fs.readFileSync(path.join(dir, 'service.log'), 'utf8'), /key filter: (settings|off)/);
   } finally {
     await svc.stop();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });

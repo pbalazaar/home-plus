@@ -275,6 +275,7 @@
   "Keys saved": "Claus desades",
   "LG Home": "Inici d’LG",
   "LG Home is not available for recovery": "L’inici d’LG no està disponible per a la recuperació",
+  "LG Input Hook didn’t start. Open its app once.": "LG Input Hook no s’ha iniciat. Obre’n l’app un cop.",
   "LG Input Hook isn't installed": "LG Input Hook no està instal·lat",
   "LG Input Hook's keybinds.json isn't valid JSON": "El keybinds.json d’LG Input Hook no és un JSON vàlid",
   "LG Input Picker": "Entrades d’LG",

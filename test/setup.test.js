@@ -39,8 +39,10 @@ test.before(async () => {
   fs.writeFileSync(path.join(initd, '90-someone-else'), '#!/bin/sh\n', { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boot.log'), 'homeplus boot\n');
   fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boot.log.1'), 'homeplus boot (the one before)\n');
-  /* the start-ups' history (service/boot-history.js), with this start-up's boot script in it, and the TV's /proc */
+  /* the start-ups' history (the service's boot_history.c), with this start-up's boot script in it, the mark that leaves,
+   * and the TV's /proc */
   fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boots.log'), '2026-11-28T14:04:30Z boot 3f2a9c1e up 51s: boot script started\n');
+  fs.mkdirSync(path.join(dir, 'boot-script-ran'));
   fs.writeFileSync(path.join(dir, 'boot_id'), '3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n');
   fs.writeFileSync(path.join(dir, 'uptime'), '54.12 100.00\n');
   bindsFile = path.join(dir, 'lginputhook', 'keybinds.json');
@@ -51,6 +53,7 @@ test.before(async () => {
   }, theirs)));
   svc = await startService(dir, {
     HOMEPLUS_APP_DIR: app, HOMEPLUS_INITD_DIR: initd, HOMEPLUS_INPUTHOOK_BINDS: bindsFile,
+    HOMEPLUS_BOOT_SCRIPT_MARK: path.join(dir, 'boot-script-ran'),
     HOMEPLUS_BOOT_ID_FILE: path.join(dir, 'boot_id'), HOMEPLUS_UPTIME_FILE: path.join(dir, 'uptime')
   });
 });
@@ -242,7 +245,7 @@ test('setup: FIFOs put at those names don\'t hold the service\'s start up', { sk
 
 test('setup: the service adds its start to the start-ups\' history, beside the boot script\'s log', async () => {
   const history = path.join(dir, 'webosbrew', 'homeplus-boots.log');
-  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'service', 'package.json'), 'utf8')).version;
+  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'native', 'appinfo.json'), 'utf8'));
   const said = fs.readFileSync(history, 'utf8'); /* (another test's service, on the same init.d, adds its start too) */
   assert.match(said, /^2026-11-28T14:04:30Z boot 3f2a9c1e up 51s: boot script started\n/, 'added to');
   const v = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); /* (as itself in a regular expression) */
@@ -271,7 +274,12 @@ test('setup: the service\'s log of its start before is kept beside this one\'s',
 test('setup: Remove Home+ takes away its boot script and log, its binds and its settings, and nothing else', async () => {
   const copy = () => { try { return fs.lstatSync(path.join(initd, '50-homeplus')).isFile(); } catch (e) { return false; } };
   await until(() => !copy(), 8000, 'the service to see to the boot script'); /* 2 s after it starts */
-  fs.writeFileSync(path.join(dir, 'config', 'wallpaper.jpg'), 'a picture'); /* (the wallpaper is kept there: wallpaper.js) */
+  fs.writeFileSync(path.join(dir, 'config', 'wallpaper.jpg'), 'a picture'); /* (the wallpaper is kept there: wallpaper.c) */
+  for (const i of [0, 1]) fs.writeFileSync(path.join(dir, `show${i}.jpg`), 'a picture'); /* (the harness's titles') */
+  const shelf = (await svc.call('GET', '/api/continue')).json.items.map((it) => it.background);
+  assert.equal((await svc.call('GET', shelf[0])).status, 200);
+  const kept = path.join(dir, 'config', 'images', shelf[0].slice('/img/'.length));
+  await until(() => fs.existsSync(kept), 5000, 'a picture of what\'s watched to be kept');
   const r = await svc.call('POST', '/api/uninstall');
   assert.equal(r.status, 200);
   assert.equal(r.json.bootScript, true);
@@ -284,6 +292,9 @@ test('setup: Remove Home+ takes away its boot script and log, its binds and its 
   for (const f of ['homeplus-home.sh', 'homeplus-settings.sh', 'homeplus-input.sh'])
     assert.equal(fs.existsSync(path.join(path.dirname(bindsFile), f)), false, `the binds' ${f}`);
   assert.equal(fs.existsSync(path.join(dir, 'config')), false, 'settings, sign-ins, the wallpaper and other pictures');
+  assert.equal((await svc.call('GET', shelf[1])).status, 200, 'the launcher is still there for a moment, and asks for one');
+  await sleep(200);
+  assert.equal(fs.existsSync(path.join(dir, 'config')), false, 'which isn\'t kept');
 });
 
 test('setup: Remove Home+ keeps its own elevation files until dev/remove runs, then cleans leftovers', async () => {

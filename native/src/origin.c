@@ -4,7 +4,7 @@
  * say "from the start", but the app's phone remote can: hold OK's Play From Beginning goes through its receiver, once
  * Home+ is paired with it as a phone is. The service opens it and asks for a code, which it shows at the top of its
  * screen; once the owner presses Home, Home+ asks for that code, typed on a row of keys like tvOS's (or with the
- * remote's number keys). The service does the talking (service/stremio-origin.js). */
+ * remote's number keys). The service does the talking (service/src/stremio_origin.c). */
 #include <stdio.h>
 #include <string.h>
 

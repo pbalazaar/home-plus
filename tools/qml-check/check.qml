@@ -12,7 +12,7 @@ Item {
     function fail(what) { failures.push(what); console.error("qml-check: " + what); }
     function expect(ok, what) { if (!ok) fail(what); }
 
-    // sample state, as the service sends it (control.js: state())
+    // sample state, as the service sends it (control.c)
     readonly property var sample: ({
         controls: [
             { id: "power", size: "large", title: "Power Off", kind: "action", icon: "power", value: "", on: null, available: true },
@@ -441,7 +441,7 @@ Item {
             break;
         case 78:
             expect(w.exited, "closed");
-            // another language: the service sends the panel its own words with the launch (service.js: overlayWords)
+            // another language: the service sends the panel its own words with the launch (overlay.c: overlay_words)
             relaunch({ words: { "Control Center": "Kontrollzentrum", "Edit Controls": "Steuerelemente bearbeiten", "Cancel": "Abbrechen",
                                 "No room for %s": "Für %1$s ist kein Platz", "%s is off": "%1$s ist zu 100 %% aus, %1$s!", "AM": "vorm.", "PM": "nachm.",
                                 "OK or → opens  ·  Back closes Settings": "OK oder → öffnet  ·  Zurück schließt die Einstellungen" } });

@@ -18,18 +18,4 @@ function gate(path) {
   };
 }
 
-/* The 3 s between two looks at a sign-in's code, cut to 10 ms for the test t */
-function quickPolls(t) {
-  const real = global.setTimeout;
-  t.mock.method(global, 'setTimeout', (fn, ms, ...args) => real(fn, ms === 3000 ? 10 : ms, ...args));
-}
-
-/* The clock, which the test t can move ahead: c.ahead(ms) */
-function clock(t) {
-  const real = Date.now;
-  let moved = 0;
-  t.mock.method(Date, 'now', () => real() + moved);
-  return { ahead(ms) { moved += ms; } };
-}
-
-module.exports = { gate, quickPolls, clock };
+module.exports = { gate };

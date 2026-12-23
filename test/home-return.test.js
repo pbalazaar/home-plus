@@ -66,8 +66,8 @@ describe('getting back to Home+', { concurrency: Math.min(4, Math.max(2, os.cpus
     try {
       await until(() => t.launches().length, 4000, 'Home+ launched');
       const ms = t.launches()[0].t - t.said('getForegroundAppInfo', '').t;
-      /* (45: the service's 50 ms timer can read a millisecond or two short here, as Node times it on libuv's
-       * clock, not Date.now()'s; CI saw 49) */
+      /* (45: the service's 50 ms can read a millisecond or two short here: it doesn't time them on Date.now()'s
+       * clock; CI saw 49) */
       assert.ok(ms >= 45 && ms < 300, `launched ${ms} ms after the app quit (50 ms for another app to say it's coming)`);
       /* (the service logs the takeover once SAM has answered, a moment after the launch) */
       await until(() => /home takeover \(netflix quit\) ->/.test(t.log()), 2000, 'the takeover in the service log');

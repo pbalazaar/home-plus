@@ -1,7 +1,7 @@
 /* The language the service starts in: `language` in config.json names a file in the app's assets/locales, or
  * it's English; the tag in use is written for the launcher, which reads it before it can ask; and the Control
  * Center over other apps, which can't read a file, is sent its own words with each launch. The real
- * service.js on the preview harness's stand-in webOS. */
+ * service on the preview harness's stand-in webOS. */
 'use strict';
 
 const test = require('node:test');
@@ -42,6 +42,7 @@ async function start(language, t, env) {
   }, language ? { HOMEPLUS_PREVIEW_LANGUAGE: language } : {}, env));
   t.after(() => svc.stop());
   return Object.assign(svc, {
+    home,
     said: () => fs.readFileSync(path.join(home, 'language'), 'utf8'), /* what the launcher reads */
     log: () => fs.readFileSync(path.join(home, 'service.log'), 'utf8'),
     forget: () => fs.unlinkSync(path.join(home, 'language')),
@@ -76,6 +77,26 @@ test('language: none chosen, and Home+ is in English', async (t) => {
   svc.forget(); /* (installing the launcher replaces its folder) */
   await svc.call('GET', '/api/status', { auth: false });
   assert.equal(svc.said(), 'en', 'written again when the launcher asks how Home+ is, as its token is');
+});
+
+test('language: the files the launcher reads are written when they aren\'t right, and left alone when they are', async (t) => {
+  const svc = await start('', t), files = ['language', 'api-token'].map((n) => path.join(svc.home, n));
+  const asked = async () => { await svc.call('GET', '/api/status', { auth: false }); return files.map((f) => fs.statSync(f).ino); };
+  const first = await asked(), right = files.map((f) => fs.readFileSync(f, 'utf8'));
+  assert.deepEqual(await asked(), first, 'the same files: each start of the launcher asks, and nothing has to be written');
+  files.forEach((f) => fs.writeFileSync(f, 'xx'));
+  await asked();
+  assert.deepEqual(files.map((f) => fs.readFileSync(f, 'utf8')), right, 'others are put right');
+  if (windows) return;
+  const others = files.map((f) => { /* a link in its place, to a file that says the same */
+    const other = `${f}-elsewhere`;
+    fs.renameSync(f, other);
+    fs.symlinkSync(other, f);
+    return other;
+  });
+  await asked();
+  assert.ok(files.every((f) => fs.lstatSync(f).isFile()), 'a link is replaced');
+  assert.deepEqual(others.map((f) => fs.readFileSync(f, 'utf8')), right, 'and not followed');
 });
 
 test('language: the panel over other apps is sent no words in English', { skip: windows }, async (t) => {

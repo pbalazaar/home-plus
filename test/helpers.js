@@ -1,5 +1,5 @@
 /* Helpers for Home+'s tests (Node's built-in test runner, no dependencies).
- * Nothing in test/ ships to the TV: tools/build.mjs packages service/ and native/ only. */
+ * Nothing in test/ ships to the TV: tools/build.mjs packages the service and native/ only. */
 'use strict';
 
 const fs = require('fs');
@@ -10,21 +10,6 @@ const { spawn } = require('child_process');
 const { URL } = require('url');
 
 const ROOT = path.join(__dirname, '..');
-
-/* Bind only the guard's POSIX launch boundary to this host. Linux keeps the real close loop
- * with a shell supporting the TV's high-FD syntax; Windows runs the real Node guard directly.
- * This preload is temporary test data, never an installed runtime selector. */
-function guardShellFixture(dir, shell = process.platform === 'win32' ? null : process.platform === 'linux' ? '/bin/bash' : '/bin/sh') {
-  const file = path.join(dir, 'guard-shell-fixture.js');
-  fs.writeFileSync(file, `
-    const cp = require('child_process'), spawn = cp.spawn, shell = ${JSON.stringify(shell)};
-    cp.spawn = function(command, args, options) {
-      if (command !== '/bin/sh' || !args || args[2] !== 'homeplus-guard') return spawn(command, args, options);
-      return shell === null ? spawn(args[3], args.slice(4), options) : spawn(shell, args, options);
-    };
-  `);
-  return file;
-}
 
 /* A local HTTP server standing in for an online service. route(req, url, body) returns
  * { status, json } or { status, body, type } (either with headers too), { hang: true } to never
@@ -50,32 +35,17 @@ async function mockServer(route) {
       res.end(r.json !== undefined ? JSON.stringify(r.json) : r.body || '');
     });
   });
-  const sockets = new Set(); /* (Node 8 has no closeAllConnections) */
-  server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     base: `http://127.0.0.1:${server.address().port}`,
     hits,
     close: () => new Promise((resolve) => {
-      for (const s of sockets) s.destroy();
       server.close(resolve);
+      server.closeAllConnections();
     })
   };
 }
 
-/* An in-memory config.json, as the service's readConfig/writeConfig see it. */
-function configStore(initial = {}) {
-  let cfg = JSON.parse(JSON.stringify(initial));
-  return {
-    readConfig: () => JSON.parse(JSON.stringify(cfg)),
-    writeConfig: (c) => { cfg = JSON.parse(JSON.stringify(c)); },
-    get: () => cfg
-  };
-}
-
-const quiet = () => {};
-/* A list's last item (Node 8 has no .at(-1)) */
-const last = (list) => list[list.length - 1];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /* Waits until check() is true, polling every 50 ms; fails after ms. */
@@ -85,13 +55,6 @@ async function until(check, ms = 8000, what = 'condition') {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(50);
   }
-}
-
-/* Loads a service module fresh (modules read their HOMEPLUS_* settings when loaded). */
-function freshRequire(file) {
-  const p = require.resolve(file);
-  delete require.cache[p];
-  return require(p);
 }
 
 function freePort() {
@@ -108,12 +71,12 @@ function logged(file) {
   try { return fs.lstatSync(file).isFile() ? fs.readFileSync(file, 'utf8') : ''; } catch (e) { return ''; }
 }
 
-/* The real service.js on the preview harness's stand-in webOS (tools/native-preview/harness.js;
- * dir holds its apps.txt and pictures), on a port of its own, with its config in dir/config and its
- * log in dir/service.log, so no root is needed; env adds HOMEPLUS_* settings. HOMEPLUS_SERVICE_NODE
- * runs it with another Node, such as webOS 22/23's Node 12 (CI does). Resolves once it answers (and has
- * heard which app is in front, when env names one: HOMEPLUS_PREVIEW_FOREGROUND), with
- * call() for requests as the launcher makes them (token, Host 127.0.0.1) unless told otherwise, and stop().
+/* The real service (`make -C service`, or HOMEPLUS_SERVICE_BIN's) on the preview harness's stand-in webOS
+ * (tools/native-preview/harness.js; dir holds its apps.txt and pictures), on a port of its own, with its
+ * config in dir/config and its log in dir/service.log, so no root is needed; env adds HOMEPLUS_* settings.
+ * Resolves once it answers (and has heard which app is in front, when env names one:
+ * HOMEPLUS_PREVIEW_FOREGROUND), with call() for requests as the launcher makes them (token, Host 127.0.0.1)
+ * unless told otherwise, and stop().
  * Test files run in parallel: another's service or server can take the port freePort() found before
  * this one listens on it. The service then only logs that it couldn't (on the TV, the old Home+'s
  * service has its port), and is started again on another port. env.HOMEPLUS_PORT: that port, as the
@@ -131,20 +94,15 @@ async function startService(dir, env = {}) {
 
 /* One try at startService. The service is asked whether it's up only once its log says it listens:
  * till then, whoever has its port would answer. With an app in front (HOMEPLUS_PREVIEW_FOREGROUND), its
- * log must then say it has heard so too. The stand-in webOS tells it by setImmediate as it starts, and on
- * Windows a request already waiting on its connection can be read before that runs (libuv's loop there
- * handles completed reads ahead of setImmediate's callbacks, and a read that finds its bytes waiting is
- * one): the service then acts on a test's first request as if no app were in front (seen once on CI: an
- * OK on a Stremio card given up as superseded, when Home+ "came" to the front after it). */
+ * log must then say it has heard so too: the stand-in webOS tells it as it starts, and a test's first
+ * request could come before that, to a service that thinks no app is in front (an OK on a Stremio card is
+ * then given up as superseded, when Home+ "comes" to the front after it). */
 async function launch(dir, env, logFile) {
   const port = env.HOMEPLUS_PORT ? Number(env.HOMEPLUS_PORT) : await freePort();
   const front = env.HOMEPLUS_PREVIEW_FOREGROUND;
-  const args = [path.join(ROOT, 'tools/native-preview/harness.js'), dir, path.join(ROOT, 'service')];
-  if (env.HOMEPLUS_PREVIEW_DEFAULT_HOME) args.unshift('-r', guardShellFixture(dir));
-  const child = spawn(process.env.HOMEPLUS_SERVICE_NODE || process.execPath,
-    args, {
+  const child = spawn(process.execPath,
+    [path.join(ROOT, 'tools/native-preview/harness.js'), dir, path.join(ROOT, 'service')], {
       env: Object.assign({}, process.env, {
-        NODE_PATH: path.join(ROOT, 'tools/native-preview/stub'),
         HOMEPLUS_CONFIG_DIR: path.join(dir, 'config'),
         HOMEPLUS_TOKEN_FILE: path.join(dir, 'api-token'),
         HOMEPLUS_LOG: logFile,
@@ -179,7 +137,7 @@ async function launch(dir, env, logFile) {
     },
     async stop() {
       if (stopped()) return;
-      const gone = new Promise((resolve) => child.once('exit', resolve)); /* Windows won't delete files the service still has open */
+      const gone = new Promise((resolve) => child.once('exit', resolve)); /* (it goes once the service has) */
       child.kill();
       await gone;
     }
@@ -211,4 +169,4 @@ async function launch(dir, env, logFile) {
   return svc;
 }
 
-module.exports = { mockServer, configStore, quiet, sleep, last, until, freshRequire, startService, guardShellFixture };
+module.exports = { mockServer, sleep, until, startService };

@@ -47,8 +47,8 @@
 
 ## Requirements
 
-- A **rooted** LG TV running **webOS 5 (2020) or later**, with the **[Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)** installed. Whether yours can be rooted depends on its firmware: [CanI.RootMy.TV](https://cani.rootmy.tv/) says. webOS 4 and older can be rooted too, but their Node.js (0.12 or older) can't run Home+'s service.
-- **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli), and runs the service's tests on each one's Node. If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not: on the TV, **Settings → About → Compatibility Report** shows a QR code for the form.
+- A **rooted** LG TV running **webOS 5 (2020) or later**, with the **[Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)** installed. Whether yours can be rooted depends on its firmware: [CanI.RootMy.TV](https://cani.rootmy.tv/) says.
+- **Tested on:** LG C3 (OLED), webOS 9.2.1 (firmware 23.20.59). People have also tried it on an LG C1 (webOS 6.5.3), an LG C4 (webOS 26) and an LG QNED80 (webOS 25); [COMPATIBILITY.md](COMPATIBILITY.md) says what each report covered. CI checks every build against LG's firmware for webOS 5 to 26 with [webOSbrew's compatibility checker](https://github.com/webosbrew/dev-toolbox-cli). If you try another TV, please [send a compatibility report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml), whether it went well or not: on the TV, **Settings → About → Compatibility Report** shows a QR code for the form.
 - **Optional:**
   - for Continue Watching, any of: a [Stremio](https://www.stremio.com) account and a Stremio app (in [Stremio Origin](#stremio-origin), **OK** plays a title from where you left off); a [Jellyfin](https://jellyfin.org) server and the Jellyfin app; a [Plex](https://www.plex.tv) server and the Plex app; an [Emby](https://emby.media) server and the Emby app;
   - a [Trakt](https://trakt.tv) account;
@@ -369,8 +369,9 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
   - `/tmp/homeplus-service.log`: the service, since it last started (`homeplus-service.log.1`: the time before). A restart of the TV empties `/tmp`.
   - `homeplus-native.log`: the launcher's own log, inside its app sandbox. Find it with `find / -name homeplus-native.log`.
   - `/var/lib/webosbrew/homeplus-boot.log`: the boot script, at the last start-up (`homeplus-boot.log.1`: the one before).
-  - `/var/lib/webosbrew/homeplus-boots.log`: every start-up, kept across restarts: when the boot script started and finished, and when the service started.
+  - `/var/lib/webosbrew/homeplus-boots.log`: every start-up, kept across restarts: when the boot script started and finished, when the service started, and what came of it when Home+ had to start LG Input Hook.
 - **The Home button still opens LG's home screen:** check **Settings → Remote & Startup → Home Button** (with Home Chooser installed, choose Home+ in Home Chooser). If you use lginputhook, restart the TV after changing its keybinds. With No Flash, `/tmp/homeplus-service.log` has a `key filter:` line, with the buttons it takes, whenever Home+ adds or changes its key filter.
+- **The Settings or Input button opens LG's own screen again:** where LG Input Hook catches those buttons (see [Home button](#home-button)), it may not be running: its start-up script removes itself after a single failed start. Home+ starts it again about a minute after the TV comes on, or when you choose Home+'s screen for the button in **Settings → Remote & Startup**. If Home+ says it didn't start, open the LG Input Hook app once. After a start-up in failsafe mode (see above), Home+ leaves it alone until you choose it there.
 - **Now and then the TV starts without Home+:** look in `/var/lib/webosbrew/homeplus-boots.log`. A start-up whose line says "Home+'s boot script didn't run in this start-up" is one the Homebrew Channel started in failsafe mode (see above), usually because the TV was turned off within a minute of being turned on. Restart the TV once, and give it a minute before turning it off again.
 - **No Continue Watching:** sign in under **Settings → Accounts**, and make sure the app's tile is in the top row.
 - **A streaming app shows a glow or your wallpaper, not what's popular:** check **Settings → Accounts → TMDB**, and that the app's name is one TMDB lists for your TV's country.
@@ -407,12 +408,12 @@ If the TV ever has trouble booting, the Homebrew Channel's failsafe skips boot s
 
 ## Building from source
 
-The launcher is built with the webOS TV toolchain ([openlgtv/buildroot-nc4](https://github.com/openlgtv/buildroot-nc4)), which runs on Linux. The easiest route is Docker, which works on Linux and macOS, Intel or Apple Silicon. On Windows, use WSL 2 ([how](CONTRIBUTING.md#building)).
+The launcher and the service are built with the webOS TV toolchain ([openlgtv/buildroot-nc4](https://github.com/openlgtv/buildroot-nc4)), which runs on Linux. The easiest route is Docker, which works on Linux and macOS, Intel or Apple Silicon. On Windows, use WSL 2 ([how](CONTRIBUTING.md#building)).
 
 ```sh
 tools/docker-build.sh                  # -> dist/com.github.pbalazaar.homeplus_<version>_all.ipk
 tools/install.sh <tv-ip>               # copy it to the TV over SSH, install, set up root, open it
-tools/test.sh                          # run the tests (tools/test.sh all: every check CI runs)
+tools/test.sh                          # run the tests (tools/test.sh all: every check there is)
 ```
 
 Without Docker, unpack the toolchain, run its `relocate-sdk.sh`, then `WEBOS_SDK=/path/to/arm-webos-linux-gnueabi_sdk-buildroot tools/build-release.sh`. `tools/native-preview/run.sh` renders screenshots on a Linux desktop. It runs the real service against a stand-in for webOS, and the shots land in `preview/`.
@@ -425,11 +426,11 @@ Thanks to [MoBluey](https://github.com/MoBluey) for contributing code and testin
 
 ## How Home+ is built and tested
 
-Home+ is designed by its author, who makes every decision about what it does and how it does it. Claude, an AI assistant, helps write its code and its documentation. Development checks have been run on the author's LG C3 (webOS 9.2.1, firmware 23.20.59); the individual pull requests record what was tried and what is still pending. The launcher is a native app, written in C. On every change CI runs the service's tests against the Node versions in webOS 5–26, drives the Control Center's QML, and builds and checks the package. The launcher's screens are rendered and checked locally.
+Home+ is designed by its author, who makes every decision about what it does and how it does it. Claude, an AI assistant, helps write its code and its documentation. Development checks have been run on the author's LG C3 (webOS 9.2.1, firmware 23.20.59); the individual pull requests record what was tried and what is still pending. The launcher is a native app and the service a native program, both written in C. On every change CI runs the service's tests, drives the Control Center's QML, and builds and checks the package. The launcher's screens are rendered and checked locally.
 
 ## How it works
 
-One package holds three things: the launcher (C, SDL2 and OpenGL ES 2), a Node.js service that runs as root, and a boot script. The launcher talks to the service over a local HTTP API. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details: the pieces, the API and the folders.
+One package holds three things: the launcher (C, SDL2 and OpenGL ES 2), a service in C that runs as root, and a boot script. The launcher talks to the service over a local HTTP API. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details: the pieces, the API and the folders.
 
 `CLAUDE.md` holds development notes, including the webOS quirks found along the way. Who makes Home+, and how: [How Home+ is built and tested](#how-home-is-built-and-tested).
 
@@ -439,4 +440,6 @@ Home+ is released under the [MIT License](LICENSE). The third-party code it incl
 - the SDL 2.0.14 and Khronos/SGI/Mesa OpenGL headers;
 - cJSON;
 - stb;
+- OpenSSL 3;
+- Mozilla's list of certificate authorities, as curl's maintainers extract it;
 - the Inter font.
