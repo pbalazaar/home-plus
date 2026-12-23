@@ -144,17 +144,12 @@ void on_trakt_signin(Result *r)
 {
     if (r->generation != S.signin_gen) return; /* about a sign-in that's over (signin_start) */
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
-    if (!o) {
-        if (r->tag == TAG_TRAKT_LINK) toast(T("Trakt isn\xE2\x80\x99t set up yet. The README\xE2\x80\x99s Trakt section says how."), 7000);
-        S.trakt_poll = 0;
-        return;
-    }
-    int connected = cJSON_IsTrue(cJSON_GetObjectItem(o, "connected"));
-    cJSON *pend = cJSON_GetObjectItem(o, "pending");
-    if (connected) {
+    cJSON *pend = o ? cJSON_GetObjectItem(o, "pending") : NULL;
+    int code_shown = S.sheet.open && S.sheet_big; /* this sign-in's: a code that leaves the screen ends its sign-in (sheet_close) */
+    if (o && cJSON_IsTrue(cJSON_GetObjectItem(o, "connected"))) {
         S.trakt_poll = 0;
         S.trakt_connected = 1;
-        if (S.sheet.open && S.sheet_big) signin_close();
+        if (code_shown) signin_close();
         toast(T("Trakt connected"), 3000);
         rail_request(SRC_STREMIO);
     } else if (cJSON_IsObject(pend)) {
@@ -175,7 +170,10 @@ void on_trakt_signin(Result *r)
         S.trakt_poll = (SDL_GetTicks() + 3000) | 1;
     } else {
         S.trakt_poll = 0;
-        if (r->tag == TAG_TRAKT_LINK) toast(T("Trakt sign-in didn\xE2\x80\x99t start. Check the Client ID (see README)."), 6000);
+        if (code_shown) signin_close();
+        if (r->tag == TAG_TRAKT_LINK && !o) toast(T("Trakt isn\xE2\x80\x99t set up yet. The README\xE2\x80\x99s Trakt section says how."), 7000);
+        else if (r->tag == TAG_TRAKT_LINK) toast(T("Trakt sign-in didn\xE2\x80\x99t start. Check the Client ID (see README)."), 6000);
+        else if (code_shown) toast(T("The code expired. Try again."), 5000);
     }
     cJSON_Delete(o);
 }

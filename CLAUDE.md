@@ -39,8 +39,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   are codes/QR codes approved on another device (Stremio's link.stremio.com, Jellyfin Quick Connect,
   Plex's PIN at plex.tv/link, Google's code at google.com/device), but Emby's, which has none: a user name and a
   password typed on a phone (First run, the keys page). `tools/native-preview/harness.js` mocks the first three and Emby
-  (`HOMEPLUS_PREVIEW_MEDIA`; Emby's app is there only with `HOMEPLUS_PREVIEW_EMBY`), TMDB (`HOMEPLUS_PREVIEW_TMDB`) and Google (`HOMEPLUS_PREVIEW_YOUTUBE`, on 47903: 47902 is
-  the stand-in HyperHDR's). LG's generic backgrounds (`*default_background*`, `*_preview.png`)
+  (`HOMEPLUS_PREVIEW_MEDIA`; Emby's app is there only with `HOMEPLUS_PREVIEW_EMBY`), TMDB (`HOMEPLUS_PREVIEW_TMDB`), Trakt's
+  sign-in (`HOMEPLUS_PREVIEW_TRAKT`, on 47905: nobody enters its code, which runs out after 2 s) and Google
+  (`HOMEPLUS_PREVIEW_YOUTUBE`, on 47903: 47902 is the stand-in HyperHDR's). LG's generic backgrounds (`*default_background*`, `*_preview.png`)
   don't count as artwork: those apps get the icon glow.
   Logs to `/tmp/homeplus-service.log` (the native app logs there too, via `POST /api/log`; the start before's is
   `.1`). What each start-up of the TV did, across restarts: `/var/lib/webosbrew/homeplus-boots.log`

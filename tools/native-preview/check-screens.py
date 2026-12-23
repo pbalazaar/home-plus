@@ -157,6 +157,18 @@ for name in scenes:
         code, cancel = lit.crop((0, 540, 1920, 600)).getbbox(), lit.crop((0, 690, 1920, 700)).getbbox()
         if not code or not cancel or min(code[0] - cancel[0], cancel[2] - code[2]) < 24:
             problems.append(f'{name}: the code has no room around it (code {code}, Cancel {cancel})')
+    if name == 'trakt-expired' and (out / 'native-topbar.png').exists():
+        # the code ran out: where its sheet was (trakt-signin), the home screen is as it was before Settings was opened
+        # (topbar, with the focus on the clock), and a toast at the bottom says why
+        def off_topbar(box):
+            was = Image.open(out / 'native-topbar.png').convert('RGB').crop(box)
+            diff = ImageChops.difference(img.crop(box), was).convert('L').histogram()
+            return sum(diff[17:]) / sum(diff)
+        sheet, toast = off_topbar((520, 355, 1400, 725)), off_topbar((800, 950, 1120, 1015))
+        if sheet > 0.02:
+            problems.append(f'{name}: the code is still on show after it ran out ({sheet:.0%} of its place differs from topbar)')
+        if toast < 0.2:
+            problems.append(f'{name}: no toast says that the code ran out ({toast:.0%} of its place differs from topbar)')
     if name == 'back-later' and (out / 'native-back-home.png').exists():
         # its render targets let go while it was away, and made again for the first frame back: the home
         # screen draws as it does after a moment away (back-home)

@@ -404,6 +404,11 @@ shot youtube-sheet "......R....H" 4800
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_YOUTUBE=signin
 shot youtube-accounts "UODDDDRODDDDDODDDD" 5200
 shot youtube-signin "UODDDDRODDDDDODDDDO" 6400
+# Trakt's sign-in (a stand-in Trakt, whose code runs out after 2 s): Settings -> Accounts, the code it shows, and once
+# that has run out, when Home+ next asks about it: the code has gone, and a toast says so
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TRAKT=1
+shot trakt-signin "UODDDDRODDDDDODO" 5800
+shot trakt-expired "UODDDDRODDDDDODO" 9000
 # Stremio Origin as Stremio's app, as on the C3 (a stand-in for its receiver). Not paired: OK plays its titles (by
 # the app's own link: the line under one says so); hold OK's Play From Beginning offers to pair; pairing opens it,
 # and back in Home+ (the Home button) its code is typed on a row of keys (two digits so far), then a wrong code;

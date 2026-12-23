@@ -93,6 +93,20 @@ if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
   cfg.language = process.env.HOMEPLUS_PREVIEW_LANGUAGE;
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
+// HOMEPLUS_PREVIEW_TRAKT: Trakt's sign-in can be started (its Client ID is there), with a stand-in for Trakt on 47905:
+// nobody enters its code, which runs out after 2 s
+if (process.env.HOMEPLUS_PREVIEW_TRAKT) {
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  cfg.traktClientId = 'preview';
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+  const code = { device_code: 'preview-device', user_code: '5055CC52', verification_url: 'https://trakt.tv/activate',
+    expires_in: 2, interval: 5 };
+  require('http').createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(req.url === '/oauth/device/code' ? code : { result: req.url.endsWith('datastoreGet') ? library : {} }));
+  }).listen(47905, '127.0.0.1');
+  process.env.HOMEPLUS_PREVIEW_HTTPS = 'http://127.0.0.1:47905'; /* (what Stremio is asked comes here too) */
+}
 // HOMEPLUS_PREVIEW_WALLPAPER: a picture of the owner's own is there already, as a phone sent it (the assets'
 // wallpaper.jpg): behind apps that have no artwork, and behind the apps below the first row. Without it there's
 // none, whatever the run before left.
