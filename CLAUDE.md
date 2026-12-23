@@ -567,7 +567,8 @@ appears in your own SSH command line** — it kills the session. Use:
   says when the hook didn't start; its bind stays. In `/api/home` a key's `available` needs the hook's service or its
   mark (its folder of binds outlives an uninstall) or Home+'s key filter, and `on` is false when neither takes the key,
   once Home+ has looked: till then the hook's own script may be about to load it. Restore LG Defaults turns both keys
-  off whatever they're said to be. Preview: `HOMEPLUS_PREVIEW_SCENE=remote-hook`. Not tried on a TV yet.
+  off whatever they're said to be. Preview: `HOMEPLUS_PREVIEW_SCENE=remote-hook`. On the C3 (2026-12-23, its script
+  moved away for one start-up) Home+ asked 61 s in, once, and the hook was loaded 0.7 s later.
 - Home+'s binds outlive a plain uninstall, so they're `exec` binds that check for Home+ and otherwise
   do the key's LG job: Home `[ -f <app>/appinfo.json ] && exec luna-send ... launch Home+; exec
   luna-send ... launch com.webos.app.home`, Settings settings-key.sh or LG's Quick Settings, Input
