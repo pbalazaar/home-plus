@@ -46,6 +46,7 @@ void focus_rect(float *x, float *y, float *w, float *h)
         *y = TOP_Y;
         *w = top_w();
         *h = BAR;
+    } else if (S.zone == ZONE_INPUTS && input_rect(S.input_index, x, y, w, h)) {
     } else if (S.zone == ZONE_GRID && S.focus < S.nitems) {
         *x = LEFT + (S.focus % COLS) * (GRID_W + GAP_X);
         *y = grid_y(S.focus);
@@ -66,7 +67,7 @@ int focus_tick(void)
 {
     if (S.recents.open) return S.recents.close_all ? SND_TICK : SND_TICK_LARGE;
     if (S.sheet.open || S.cc.open) return SND_TICK;
-    return S.zone == ZONE_TOP ? SND_TICK_SMALL : S.zone == ZONE_RAIL ? SND_TICK_LARGE : SND_TICK;
+    return S.zone == ZONE_TOP || S.zone == ZONE_INPUTS ? SND_TICK_SMALL : S.zone == ZONE_RAIL ? SND_TICK_LARGE : SND_TICK;
 }
 
 /* where focus is across the screen, from 0 (left) to 1 (right): sounds follow it
@@ -84,6 +85,10 @@ static void activate(void)
 {
     if (S.zone == ZONE_TOP) {
         cc_open();
+        return;
+    }
+    if (S.zone == ZONE_INPUTS) {
+        inputs_open();
         return;
     }
     if (S.zone == 1) {
@@ -148,8 +153,16 @@ void move_focus(int dx, int dy)
         }
         return;
     }
+    if (S.zone == ZONE_INPUTS) { /* the inputs' row, above the dock */
+        if (dy > 0) S.zone = ZONE_GRID; /* back to the app it came from */
+        else if (dy < 0) {
+            if (rail_active()) S.zone = ZONE_RAIL;
+            else enter_top(S.focus % COLS);
+        } else if (dx && S.input_index + dx >= 0 && S.input_index + dx < S.ninputs) S.input_index += dx, input_show(S.input_index);
+        return;
+    }
     if (S.zone == ZONE_RAIL) { /* stepping through the carousel's titles */
-        if (dy > 0) S.zone = ZONE_GRID; /* back to its app */
+        if (dy > 0) S.zone = S.ninputs ? ZONE_INPUTS : ZONE_GRID; /* back to the inputs' row, or its app */
         else if (dy < 0) enter_top(S.focus % COLS);
         else if (dx && S.rail_index + dx >= 0 && S.rail_index + dx < S.nrail) rail_focus(S.rail_index + dx);
         return;
@@ -168,9 +181,12 @@ void move_focus(int dx, int dy)
     }
     if (dy < 0) {
         if (i < COLS) {
-            /* up from the top row: into its Top Shelf carousel (the chevron), else the clock */
+            /* up from the top row: into the inputs' row, its Top Shelf carousel (the chevron), else the clock */
             if (!S.moving) {
-                if (rail_active()) S.zone = ZONE_RAIL;
+                if (S.ninputs) {
+                    S.zone = ZONE_INPUTS;
+                    S.input_index = input_nearest(LEFT + (i % COLS) * (GRID_W + GAP_X) + GRID_W / 2.0f);
+                } else if (rail_active()) S.zone = ZONE_RAIL;
                 else enter_top(i);
             }
             return;
@@ -557,6 +573,13 @@ int pointer_at(int mx, int my, int apply)
     if (S.scrolled < 0.5f) { /* the top bar and Continue Watching are only there at the top */
         if (mx >= top_x() && mx < top_x() + top_w() && my >= TOP_Y && my < TOP_Y + BAR) {
             if (apply && S.zone != ZONE_TOP) enter_top(S.focus % COLS);
+            return 1;
+        }
+    }
+    if (S.scrolled < 0.5f && S.ninputs) { /* the inputs' row */
+        int c = input_at(mx, my);
+        if (c >= 0) {
+            if (apply) S.zone = ZONE_INPUTS, S.input_index = c;
             return 1;
         }
     }

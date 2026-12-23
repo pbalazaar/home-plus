@@ -10,7 +10,11 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 out = Path(sys.argv[1])
-scenes = re.findall(r'^shot ([\w-]+) ', (Path(__file__).parent / 'run.sh').read_text(), re.M)
+run = (Path(__file__).parent / 'run.sh').read_text()
+# those of a whole run: at the start of a line, or in the function it calls for the inputs' row (the others that are
+# further in are of one workflow alone)
+scenes = re.findall(r'^shot ([\w-]+) ', run, re.M)
+scenes += re.findall(r'^  shot ([\w-]+) ', run[run.index('\ninputs_row() {'):run.index('\ncase "${HOMEPLUS_PREVIEW_SCENE')], re.M)
 problems, home = [], None
 # the wallpaper the scenes were given (run.sh's ASSETS, make-assets.py), and the part of the screen where nothing is
 # drawn over the Top Shelf's picture: right of the left scrim, above the bottom one, under the clock. A picture
@@ -103,8 +107,9 @@ for name in scenes:
             problems.append(f'{name}: Settings isn\'t open on its Wallpaper row ({sum(diff[17:]) / sum(diff):.1%} of the rows differ from wallpaper-row)')
     if name == 'wallpaper-saved':
         # a phone sent the picture while its QR code was on show: the sheet has gone (where the code's white card
-        # was, Settings' rows on their dark glass)
-        card = img.convert('L').crop((840, 452, 1080, 692)).histogram()
+        # was, Settings' rows on their dark glass). Only the card's top: with the Inputs Row below it, the list scrolls
+        # and the Wallpaper row in focus, white, is under the card's lower part
+        card = img.convert('L').crop((840, 452, 1080, 595)).histogram()
         if sum(card[200:]) / sum(card) > 0.2:
             problems.append(f'{name}: the QR code is still on show after the picture came')
     if name in ('wallpaper', 'wallpaper-artless', 'wallpaper-trending'):

@@ -188,7 +188,7 @@ static void on_apps(int err, const cJSON *list, const LangProblem *why, void *ct
 
 static void apps(HttpReq *req, const cJSON *body)
 {
-    apps_list(S.apps, on_apps, later(req));
+    apps_list_with_inputs(S.apps, on_apps, later(req));
 }
 
 static void continue_watching(HttpReq *req, const cJSON *body)

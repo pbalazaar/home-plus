@@ -21,6 +21,7 @@
 #include "home.h"
 #include "http_server.h"
 #include "images.h"
+#include "inputs.h"
 #include "jellyfin.h"
 #include "keys.h"
 #include "lang.h"
@@ -52,6 +53,7 @@ typedef struct {
     char app_dir[1024];      /* the same, but for tests that have it elsewhere */
 
     Events *events;
+    Inputs *inputs;
     Apps *apps;
     Images *images;
     Speech *speech;

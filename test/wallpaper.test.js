@@ -153,7 +153,7 @@ test('wallpaper api: with a wallpaper, an app with no artwork shows it, not what
 test('wallpaper api: Settings over other apps has its rows, and the choice between it and what\'s trending', async () => {
   const display = async () => (await call('POST', '/api/settings', { body: {} })).json.pages.find((p) => p.id === 'display').rows;
   const rows = await display(), ids = rows.map((r) => r.id);
-  assert.deepEqual(ids.slice(-3), ['topShelfDetails', 'wallpaper', 'appsWithoutArtwork']);
+  assert.deepEqual(ids.slice(-4), ['topShelfDetails', 'wallpaper', 'appsWithoutArtwork', 'inputsRow']);
   const wall = rows.find((r) => r.id === 'wallpaper');
   assert.deepEqual([wall.kind, wall.value, wall.page], ['home', 'On', 'display'], 'its QR code is on Home+\'s own screen');
   let heard = events();

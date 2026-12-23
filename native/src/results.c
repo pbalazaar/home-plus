@@ -131,6 +131,7 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"prefs\"")) net_get_json("/api/prefs", TAG_PREFS, 0, 0); /* TV Audio Guidance changed */
         if (r->body && strstr(r->body, "\"featured\"")) /* an app's Top Shelf changed (YouTube's subscriptions): asked again when on show */
             for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
+        if (r->body && strstr(r->body, "\"apps\"")) apps_ask(); /* an input plugged in or out: the inputs' row follows */
         if (r->body && strstr(r->body, "\"wallpaper\"")) wall_ask(); /* a picture sent from a phone, or removed */
         if (r->body) { /* asked for from the Control Center over another app, which brings Home+ to the front */
             int want = strstr(r->body, "\"settings\"") ? OPEN_SETTINGS : strstr(r->body, "\"recents\"") ? OPEN_RECENTS
@@ -235,6 +236,8 @@ int handle_result(Result *r)
             S.reduce_motion = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceMotion"));
             S.reduce_transparency = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceTransparency"));
             S.cc_blur_video = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "ccBlurVideo"));
+            S.inputs_off = !(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsRow"))); /* (off unless turned on) */
+            if (S.napps) inputs_rebuild(), rebuild_items_keep(); /* (turned off or on in Settings, maybe over another app) */
             double dm = jnum(o, "dimMinutes"), om = jnum(o, "offMinutes"); /* -1: never */
             S.idle_dim_ms = dm > 0 ? (Uint32)(dm * 60000) : dm < 0 ? IDLE_NEVER : 0;
             S.idle_off_ms = om > 0 ? (Uint32)(om * 60000) : om < 0 ? IDLE_NEVER : 0;

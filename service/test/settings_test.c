@@ -1044,23 +1044,24 @@ static void display_ids(MockEnv *e, char *out, size_t size)
 }
 
 #define USUAL "dimAfter,offAfter,pixelShift,calmColours,topShelf,topShelfDetails,wallpaper"
+#define LAST  ",inputsRow"
 
 static void test_22_wallpaper_and_apps_without_artwork(void)
 {
     MockEnv e; env_init(&e);
     char ids[256];
     display_ids(&e, ids, sizeof ids);
-    CHECK_STR(ids, USUAL, "t22 none");
+    CHECK_STR(ids, USUAL LAST, "t22 none");
     e.wallpaper = 1;
     display_ids(&e, ids, sizeof ids);
-    CHECK_STR(ids, USUAL, "t22 no TMDB key: nothing would be trending");
+    CHECK_STR(ids, USUAL LAST, "t22 no TMDB key: nothing would be trending");
     e.wallpaper = 0;
     patch_obj(e.accounts_obj, "{\"tmdb\":{\"configured\":true}}");
     display_ids(&e, ids, sizeof ids);
-    CHECK_STR(ids, USUAL, "t22 no picture: nothing to choose between");
+    CHECK_STR(ids, USUAL LAST, "t22 no picture: nothing to choose between");
     patch_obj(e.cfg, "{\"prefs\":{\"appsWithoutArtwork\":\"trending\"}}");
     display_ids(&e, ids, sizeof ids);
-    CHECK_STR(ids, USUAL, "t22 nor once it's removed");
+    CHECK_STR(ids, USUAL LAST, "t22 nor once it's removed");
 
     Settings *st = make_settings(&e, NULL);
     cJSON *res = get_state(st);
@@ -1077,7 +1078,7 @@ static void test_22_wallpaper_and_apps_without_artwork(void)
     e.wallpaper = 1;
     patch_obj(e.accounts_obj, "{\"tmdb\":{\"configured\":true}}");
     display_ids(&e, ids, sizeof ids);
-    CHECK_STR(ids, USUAL ",appsWithoutArtwork", "t22 both");
+    CHECK_STR(ids, USUAL ",appsWithoutArtwork" LAST, "t22 both");
     st = make_settings(&e, NULL);
     res = get_state(st);
     CHECK_STR(str_of(find_row(res, "display", "wallpaper"), "value"), "On", "t22 On");
@@ -1104,7 +1105,38 @@ static void test_22_wallpaper_and_apps_without_artwork(void)
     e.wallpaper = -1;
     patch_obj(e.accounts_obj, "{\"tmdb\":{\"configured\":true}}");
     display_ids(&e, ids, sizeof ids);
-    CHECK_STR(ids, USUAL, "t22 no callback");
+    CHECK_STR(ids, USUAL LAST, "t22 no callback");
+    env_free(&e);
+}
+
+/* The inputs' row above the apps: off until it's asked for, whatever else is in its place in config.json */
+static void test_22b_inputs_row(void)
+{
+    MockEnv e; env_init(&e);
+    Settings *st = make_settings(&e, NULL);
+    cJSON *res = get_state(st);
+    const cJSON *row = find_row(res, "display", "inputsRow");
+    CHECK_STR(str_of(row, "kind"), "step", "t22b kind");
+    CHECK_STR(str_of(row, "label"), "Inputs Row", "t22b label");
+    CHECK_STR(str_of(row, "value"), "Off", "t22b off until it's asked for");
+    CHECK_STR(str_of(row, "desc"), "Live TV and the inputs in use, above your apps.", "t22b desc");
+    cJSON_Delete(res);
+
+    CHECK(!do_act(st, "inputsRow", 1).has_err, "t22b on");
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(e.cfg, "prefs"), "inputsRow")),
+          "t22b true is what turns it on");
+    res = get_state(st);
+    CHECK_STR(str_of(find_row(res, "display", "inputsRow"), "value"), "On", "t22b On");
+    cJSON_Delete(res);
+    CHECK(!do_act(st, "inputsRow", SETTINGS_DIR_PREV).has_err, "t22b off");
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(e.cfg, "prefs"), "inputsRow")),
+          "t22b two choices: either way is the other one");
+
+    patch_obj(e.cfg, "{\"prefs\":{\"inputsRow\":1}}");
+    res = get_state(st);
+    CHECK_STR(str_of(find_row(res, "display", "inputsRow"), "value"), "Off", "t22b only true is on, as in the launcher");
+    cJSON_Delete(res);
+    settings_free(st);
     env_free(&e);
 }
 
@@ -1320,6 +1352,7 @@ int main(void)
     test_20_only_offered_can_be_changed();
     test_21_updates_rows_in_about();
     test_22_wallpaper_and_apps_without_artwork();
+    test_22b_inputs_row();
     test_23_why_a_change_failed();
     test_24_in_a_language();
 

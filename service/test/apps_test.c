@@ -38,6 +38,8 @@ typedef struct {
     int running_waits; /* /running isn't answered until answer_running() */
     LunaCallCb running_cb;
     void *running_ctx;
+    cJSON *eim_resp;
+    int eim_calls;
 } MockAppsBus;
 
 static uint64_t next_cid = 1;
@@ -58,6 +60,11 @@ static LunaCallId mock_call(const char *uri, const char *params_json, int timeou
             b->running_cb = cb;
             b->running_ctx = ctx;
         } else if (cb) cb(b->running_resp, ctx);
+        return id;
+    }
+    if (strcmp(uri, "luna://com.webos.service.eim/getAllInputStatus") == 0) {
+        b->eim_calls++;
+        if (cb) cb(b->eim_resp, ctx);
         return id;
     }
     if (strcmp(uri, LUNA_APPMGR "/closeByAppId") == 0) {
@@ -260,7 +267,7 @@ static void test_apps_all(void)
     luna_set_test_hooks(&hooks);
     util_set_clock_fn(test_clock_fn);
 
-    Apps *apps = apps_new(loop, recents_file);
+    Apps *apps = apps_new(loop, recents_file, NULL);
     CHECK(apps != NULL, "apps_new");
 
     /* apps_list filtering */
@@ -460,7 +467,7 @@ static void test_apps_more(void)
     MockAppsBus bus = { .list_apps_resp = fails, .running_resp = runs, .running_waits = 1 };
     LunaTestHooks hooks = { .call = mock_call, .hook_ctx = &bus };
     luna_set_test_hooks(&hooks);
-    Apps *apps = apps_new(loop, recents_file);
+    Apps *apps = apps_new(loop, recents_file, NULL);
 
     /* the list's failure is the answer at once, and the answer once */
     JsonCap cap = { 0 };
@@ -508,11 +515,175 @@ static void test_apps_more(void)
     rm_rf(dir);
 }
 
+/* ------------------------------------------------------------------ the inputs, above the apps */
+
+static void no_event(const char *event, void *ctx)
+{
+    CHECK(0, "nothing's late here: %s", event);
+}
+
+/* a list's items, "id title listed place active;" for each input and "id title;" for each app */
+static const char *in_short(const cJSON *list)
+{
+    static char out[1024];
+    const cJSON *it;
+    out[0] = '\0';
+    cJSON_ArrayForEach(it, list) {
+        size_t n = strlen(out);
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(it, "id")), *title = cJSON_GetStringValue(cJSON_GetObjectItem(it, "title"));
+        if (cJSON_IsTrue(cJSON_GetObjectItem(it, "input"))) {
+            snprintf(out + n, sizeof out - n, "%s=%s %s%d%s; ", id, title,
+                     cJSON_IsTrue(cJSON_GetObjectItem(it, "listed")) ? "tile " : "", cJSON_GetObjectItem(it, "place")->valueint,
+                     cJSON_IsTrue(cJSON_GetObjectItem(it, "active")) ? " active" : "");
+        } else {
+            snprintf(out + n, sizeof out - n, "%s=%s; ", id, title);
+        }
+    }
+    return out;
+}
+
+#define CHECK_LIST(list, want) CHECK(!strcmp(in_short(list), want), "got \"%s\", want \"%s\"", in_short(list), want)
+
+/* A C3's HDMI 2: a soundbar with a PlayStation 5 behind it, whose name the port's signal has while it's on. (webOS 9
+ * says nothing of its cecPower, and lists the soundbar itself at depth 1.) */
+#define SOUNDBAR(uid) \
+    "{\"id\":\"HDMI_2\",\"label\":\"HW-Q990F\",\"appId\":\"com.webos.app.hdmi2\",\"hdmiPlugIn\":true," \
+    "\"spdProductDescription\":\"PS5\",\"lastUniqueId\":" uid ",\"subList\":[" \
+    "{\"id\":\"SIMPLINK\",\"uniqueId\":4,\"depth\":2,\"osdName\":\"PlayStation 5\",\"physicalAddress\":8448}," \
+    "{\"id\":\"SIMPLINK\",\"uniqueId\":5,\"depth\":1,\"osdName\":\"HW-Q990F\",\"physicalAddress\":8192}]}"
+#define NOTHING(n) \
+    "{\"id\":\"HDMI_" n "\",\"label\":\"HDMI " n "\",\"appId\":\"com.webos.app.hdmi" n "\",\"hdmiPlugIn\":false,\"lastUniqueId\":-1,\"subList\":[]}"
+#define CONSOLE(n, name) \
+    "{\"id\":\"HDMI_" n "\",\"label\":\"HDMI " n "\",\"appId\":\"com.webos.app.hdmi" n "\",\"hdmiPlugIn\":true,\"spdProductDescription\":\"" name "\"}"
+#define SAYS(devices) "{\"returnValue\":true,\"devices\":[" devices "]}"
+
+static void test_inputs_row(void)
+{
+    puts("apps: the inputs' row, before the apps while Settings has it on");
+    char dir_tmpl[] = "/tmp/homeplus-apps3-XXXXXX";
+    char *dir = mkdtemp(dir_tmpl);
+    CHECK(dir != NULL, "mkdtemp");
+    if (!dir) return;
+    char recents_file[256];
+    snprintf(recents_file, sizeof recents_file, "%s/recents.json", dir);
+    setenv("HOMEPLUS_CONFIG_DIR", dir, 1);
+    config_reset_cache();
+    cJSON *cfg = cJSON_Parse("{\"prefs\":{\"inputsRow\":true}}");
+    config_write(cfg);
+
+    cJSON *list = cJSON_Parse("{\"apps\":["
+        "{\"id\":\"netflix\",\"title\":\"Netflix\",\"folderPath\":\"/a\",\"icon\":\"n.png\",\"removable\":true},"
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"visible\":false,\"folderPath\":\"/a\",\"icon\":\"tv.png\",\"bgImage\":\"tv.jpg\",\"iconColor\":\"#112233\"},"
+        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"folderPath\":\"/a\"},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HDMI 2\",\"folderPath\":\"/a\",\"icon\":\"2.png\",\"bgImage\":\"2.jpg\",\"iconColor\":\"\",\"bgColor\":\"#445566\",\"removable\":true}]}");
+    cJSON *runs = cJSON_Parse("{\"returnValue\":true,\"running\":[{\"id\":\"netflix\"},{\"id\":\"com.webos.app.livetv\"},{\"id\":\"com.webos.app.hdmi2\"}]}");
+    MockAppsBus bus = { .list_apps_resp = list, .running_resp = runs };
+    LunaTestHooks hooks = { .call = mock_call, .hook_ctx = &bus };
+    luna_set_test_hooks(&hooks);
+    util_set_clock_fn(test_clock_fn);
+    Loop *loop = loop_new();
+    Inputs *inputs = inputs_new(&(InputsOpts){ .loop = loop, .emit = no_event });
+    Apps *apps = apps_new(loop, recents_file, inputs);
+    JsonCap cap = { 0 };
+
+    /* every field of theirs, once */
+    bus.eim_resp = cJSON_Parse(SAYS(NOTHING("1") "," SOUNDBAR("4") "," CONSOLE("3", "Xbox One")));
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    char *all = cJSON_PrintUnformatted(cap.res);
+    CHECK(all && !strcmp(all, "["
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"device\":\"\",\"icon\":\"/icon/com.webos.app.livetv\",\"art\":\"\",\"color\":\"\","
+            "\"removable\":false,\"input\":true,\"listed\":false,\"place\":-1,\"active\":false},"
+        "{\"id\":\"com.webos.app.hdmi2\",\"title\":\"HW-Q990F\",\"device\":\"\",\"icon\":\"/icon/com.webos.app.hdmi2\",\"art\":\"/art/com.webos.app.hdmi2\",\"color\":\"#445566\","
+            "\"removable\":false,\"input\":true,\"listed\":true,\"place\":2,\"active\":false},"
+        "{\"id\":\"com.webos.app.hdmi2#4#2100\",\"title\":\"PlayStation 5\",\"device\":\"\",\"icon\":\"/icon/com.webos.app.hdmi2\",\"art\":\"\",\"color\":\"\","
+            "\"removable\":false,\"input\":true,\"listed\":false,\"place\":-1,\"active\":false},"
+        "{\"id\":\"com.webos.app.hdmi3\",\"title\":\"Xbox One\",\"device\":\"\",\"icon\":\"\",\"art\":\"\",\"color\":\"\","
+            "\"removable\":false,\"input\":true,\"listed\":false,\"place\":-1,\"active\":false},"
+        "{\"id\":\"netflix\",\"title\":\"Netflix\",\"icon\":\"/icon/netflix\",\"art\":\"\",\"color\":\"\",\"removable\":true},"
+        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"icon\":\"\",\"art\":\"\",\"color\":\"\",\"removable\":false}]"),
+        "the row, then the apps that aren't in it: %s", all ? all : cap.err_msg);
+    free(all);
+    cap_free(&cap);
+
+    /* its green dot: the one in front last, and behind a receiver the device the port is on */
+    fake_now = 1000; apps_note_foreground(apps, "com.webos.app.hdmi2");
+    fake_now = 2000; apps_note_foreground(apps, "netflix");
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK(strstr(in_short(cap.res), "hdmi2=HW-Q990F tile 2; com.webos.app.hdmi2#4#2100=PlayStation 5 -1 active; "), "the PS5: %s", in_short(cap.res));
+    cap_free(&cap);
+    cJSON_Delete(bus.eim_resp);
+    bus.eim_resp = cJSON_Parse(SAYS(NOTHING("1") "," SOUNDBAR("5")));
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK(strstr(in_short(cap.res), "hdmi2=HW-Q990F tile 2 active; com.webos.app.hdmi2#4#2100=PlayStation 5 -1; "), "the soundbar's own: %s", in_short(cap.res));
+    cap_free(&cap);
+    fake_now = 3000; apps_note_foreground(apps, "com.webos.app.livetv");
+    fake_now = 4000; apps_note_foreground(apps, "com.webos.app.hdmi1"); /* (nothing's plugged into it now) */
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK_LIST(cap.res, "com.webos.app.livetv=Live TV -1 active; com.webos.app.hdmi2=HW-Q990F tile 2; "
+                        "com.webos.app.hdmi2#4#2100=PlayStation 5 -1; netflix=Netflix; com.webos.app.hdmi1=HDMI 1; ");
+    cap_free(&cap);
+
+    /* Recents is of this list: by the row's names, Live TV too */
+    apps_running(apps, cap_json_cb, &cap);
+    CHECK_LIST(cJSON_GetObjectItem(cap.res, "apps"), "com.webos.app.livetv=Live TV -1 active; netflix=Netflix; com.webos.app.hdmi2=HW-Q990F tile 2; ");
+    cap_free(&cap);
+
+    /* eim refusing leaves Live TV, which is webOS's to list; no answer, no row */
+    cJSON_Delete(bus.eim_resp);
+    bus.eim_resp = cJSON_Parse("{\"returnValue\":false}");
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK_LIST(cap.res, "com.webos.app.livetv=Live TV -1 active; netflix=Netflix; com.webos.app.hdmi1=HDMI 1; com.webos.app.hdmi2=HDMI 2; ");
+    cap_free(&cap);
+    cJSON_Delete(bus.eim_resp);
+    bus.eim_resp = NULL;
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK_LIST(cap.res, "netflix=Netflix; com.webos.app.hdmi1=HDMI 1; com.webos.app.hdmi2=HDMI 2; ");
+    cap_free(&cap);
+
+    /* who only wants the apps doesn't ask eim, nor does anyone with the row off or before webOS has any */
+    bus.eim_resp = cJSON_Parse(SAYS(CONSOLE("3", "Xbox One")));
+    bus.eim_calls = 0;
+    apps_list(apps, cap_json_cb, &cap);
+    CHECK_LIST(cap.res, "netflix=Netflix; com.webos.app.hdmi1=HDMI 1; com.webos.app.hdmi2=HDMI 2; ");
+    cap_free(&cap);
+    cJSON *none = cJSON_Parse("{\"apps\":[]}");
+    bus.list_apps_resp = none;
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK_LIST(cap.res, "");
+    cap_free(&cap);
+    bus.list_apps_resp = NULL;
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK(cap.err == -1 && !strcmp(cap.err_msg, "the TV didn't list its apps: no answer"), "no list: %s", cap.err_msg);
+    cap_free(&cap);
+    bus.list_apps_resp = list;
+    cJSON_ReplaceItemInObject(cJSON_GetObjectItem(cfg, "prefs"), "inputsRow", cJSON_CreateString("yes"));
+    config_write(cfg);
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK_LIST(cap.res, "netflix=Netflix; com.webos.app.hdmi1=HDMI 1; com.webos.app.hdmi2=HDMI 2; ");
+    cap_free(&cap);
+    CHECK(bus.eim_calls == 0, "eim asked %d times", bus.eim_calls);
+
+    apps_free(apps);
+    inputs_free(inputs);
+    luna_set_test_hooks(NULL);
+    util_set_clock_fn(NULL);
+    loop_free(loop);
+    unsetenv("HOMEPLUS_CONFIG_DIR");
+    config_reset_cache();
+    cJSON_Delete(cfg);
+    cJSON_Delete(list);
+    cJSON_Delete(runs);
+    cJSON_Delete(none);
+    cJSON_Delete(bus.eim_resp);
+    rm_rf(dir);
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
     test_apps_all();
     test_apps_more();
+    test_inputs_row();
     printf(failures ? "apps_test: %d failed\n" : "apps_test: all passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -26,9 +26,11 @@ LangProblem *prefs_set(const cJSON *b)
     }
     const cJSON *was = js_get(js_get(cfg, "prefs"), "appsWithoutArtwork"), *is = js_get(prefs, "appsWithoutArtwork");
     int artless = (was || is) && !cJSON_Compare(was, is, 1);
+    int row = cJSON_IsTrue(js_get(js_get(cfg, "prefs"), "inputsRow")) != cJSON_IsTrue(js_get(prefs, "inputsRow"));
     js_set(cfg, "prefs", prefs);
     LangProblem *err = config_save(cfg);
     if (!err) {
+        if (row) emit("apps"); /* the inputs' row on or off: they're listed before the apps, or not */
         if (artless) emit("featured"); /* those apps' Top Shelf: the wallpaper, or what's trending */
         const cJSON *blur = js_get(b, "ccBlurVideo");
         if (cJSON_IsBool(blur)) overlay_set_frame_blur(S.overlay, cJSON_IsTrue(blur)); /* (the panel open now too) */

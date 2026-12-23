@@ -45,6 +45,11 @@ typedef struct {
 Control *control_new(const ControlOpts *opts);
 void control_free(Control *ctrl);
 
+/* The inputs, as the state lists them: Live TV if webOS has it, then each port of eim's getAllInputStatus (NULL: none),
+ * followed by the devices behind another on it: [{"appId","label","device","plugged"}]. Caller owns. */
+#define CONTROL_LIVE_TV "com.webos.app.livetv"
+cJSON *control_inputs(const cJSON *eim, int live_tv);
+
 /* What applicationManager/launch takes to open an app by its id, or an input as the state's inputs name it:
  * {"id": id}, or for a device behind another on a port ("<app>#<CEC uniqueId>#<physical address in hex, or
  * nothing>") {"id": app, "params": {"id": "uniqueId", "value": "<uniqueId>"}}, with "PhysicalAddress" in
