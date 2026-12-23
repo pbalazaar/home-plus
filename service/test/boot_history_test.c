@@ -26,6 +26,7 @@ typedef struct {
     char bid_file[256];
     char up_file[256];
     char script_file[256];
+    char mark[256]; /* the boot script's, in /tmp: there once it has run in this start-up */
     StrBuf logs;
     int writes;
     int64_t fake_now;
@@ -61,6 +62,7 @@ static void tv_init(TvFixture *t, const char *boot, const char *up, const char *
     snprintf(t->file, sizeof t->file, "%s/homeplus-boots.log", t->dir);
     snprintf(t->bid_file, sizeof t->bid_file, "%s/boot_id", t->dir);
     snprintf(t->up_file, sizeof t->up_file, "%s/uptime", t->dir);
+    snprintf(t->mark, sizeof t->mark, "%s/homeplus-boot-script", t->dir);
     if (boot) write_file_atomic(t->bid_file, boot, strlen(boot), 0644);
     if (up) write_file_atomic(t->up_file, up, strlen(up), 0644);
     if (before) write_file_atomic(t->file, before, strlen(before), 0644);
@@ -88,7 +90,7 @@ static void test_basic_and_started(void)
     TvFixture t;
     tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "54.3 120.50\n", NULL);
     BootHistoryOpts opts = {
-        .loop = t.loop, .file = t.file, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
+        .loop = t.loop, .file = t.file, .script_mark = t.mark, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
         .log_fn = cap_log, .write_fn = cap_write, .ctx = &t
     };
     BootHistory *bh = boot_history_new(&opts);
@@ -105,7 +107,8 @@ static void test_basic_and_started(void)
     tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "54.3 120.50\n",
             "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n"
             "2026-11-28T14:04:30Z boot 3f2a9c1e up 51s: boot script started\n");
-    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    opts.loop = t.loop; opts.file = t.file; opts.script_mark = t.mark; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    CHECK(mkdir(t.mark, 0755) == 0, "its mark");
     bh = boot_history_new(&opts);
     boot_history_start(bh, "0.26.0");
     raw = read_file_all(t.file, 65536, NULL);
@@ -124,7 +127,7 @@ static void test_failsafe_immediate_and_delayed(void)
     tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "4000.2 120.0\n",
             "2026-11-28T14:04:30Z boot 0badc0de up 51s: boot script started\n");
     BootHistoryOpts opts = {
-        .loop = t.loop, .file = t.file, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
+        .loop = t.loop, .file = t.file, .script_mark = t.mark, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
         .log_fn = cap_log, .write_fn = cap_write, .ctx = &t
     };
     BootHistory *bh = boot_history_new(&opts);
@@ -143,19 +146,15 @@ static void test_failsafe_immediate_and_delayed(void)
     for (int late = 0; late <= 1; late++) {
         tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "179.9 1.0\n",
                 "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n");
-        opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+        opts.loop = t.loop; opts.file = t.file; opts.script_mark = t.mark; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
         bh = boot_history_new(&opts);
         int64_t start = monotonic_ms();
         boot_history_start(bh, "0.26.0");
-        if (late) {
-            FILE *f = fopen(t.file, "a");
-            fputs("2026-11-28T14:05:00Z boot 3f2a9c1e up 95s: boot script started\n", f);
-            fclose(f);
-        }
+        if (late) CHECK(mkdir(t.mark, 0755) == 0, "its mark");
         while (monotonic_ms() - start < (late ? 1200 : 5000) && !t.logs.len) loop_step(t.loop, 50);
         CHECK(late || monotonic_ms() - start >= 990, "after %d ms", (int)(monotonic_ms() - start));
         raw = read_file_all(t.file, 65536, NULL);
-        CHECK(raw && count_lines(raw) == 3, "delayed late=%d lines=%d", late, raw ? count_lines(raw) : -1);
+        CHECK(raw && count_lines(raw) == (late ? 2 : 3), "delayed late=%d lines=%d", late, raw ? count_lines(raw) : -1);
         if (late) CHECK(raw && !strstr(raw, "failsafe mode"), "late script suppresses failsafe");
         else CHECK(raw && strstr(raw, "didn't run in this start-up"), "missing script logs failsafe");
         free(raw);
@@ -166,10 +165,30 @@ static void test_failsafe_immediate_and_delayed(void)
     /* 180 s in, it needn't wait */
     tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "180.0 1.0\n",
             "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n");
-    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    opts.loop = t.loop; opts.file = t.file; opts.script_mark = t.mark; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
     bh = boot_history_new(&opts);
     boot_history_start(bh, "0.26.0");
     CHECK(t.logs.data && strstr(t.logs.data, "failsafe mode"), "at once");
+    boot_history_free(bh);
+    tv_free(&t);
+}
+
+/* The C3 starts from a saved image: its boot id is the same in every start-up, so an earlier one's line isn't this one's */
+static void test_same_boot_id_every_time(void)
+{
+    TvFixture t;
+    tv_init(&t, "78750370-7d59-4355-8c75-19641c2529fb\n", "4000.2 120.0\n",
+            "2026-12-21T17:29:27Z boot 78750370 up 24s: boot script started\n"
+            "2026-12-22T01:15:29Z boot 78750370 up 27s: boot script started\n");
+    BootHistoryOpts opts = {
+        .loop = t.loop, .file = t.file, .script_mark = t.mark, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
+        .log_fn = cap_log, .write_fn = cap_write, .ctx = &t
+    };
+    BootHistory *bh = boot_history_new(&opts);
+    CHECK(boot_history_script_ran(bh) == 0, "it didn't run in this one: %d", boot_history_script_ran(bh));
+    boot_history_start(bh, "0.32.0");
+    CHECK(t.logs.data && !strcmp(t.logs.data, FAILSAFE), "said so: %s", t.logs.data ? t.logs.data : "nothing");
+    CHECK(mkdir(t.mark, 0755) == 0 && boot_history_script_ran(bh) == 1, "with its mark, it did: %d", boot_history_script_ran(bh));
     boot_history_free(bh);
     tv_free(&t);
 }
@@ -180,7 +199,7 @@ static void test_unknown_install_and_trim(void)
     TvFixture t;
     tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "4000.2 120.0\n", NULL);
     BootHistoryOpts opts = {
-        .loop = t.loop, .file = t.file, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
+        .loop = t.loop, .file = t.file, .script_mark = t.mark, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
         .log_fn = cap_log, .write_fn = cap_write, .ctx = &t
     };
     BootHistory *bh = boot_history_new(&opts);
@@ -206,7 +225,7 @@ static void test_unknown_install_and_trim(void)
     int64_t ctime_ms = (int64_t)st.st_ctim.tv_sec * 1000 + st.st_ctim.tv_nsec / 1000000;
 #endif
     t.fake_now = ctime_ms + 1000;
-    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    opts.loop = t.loop; opts.file = t.file; opts.script_mark = t.mark; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
     opts.script_file = t.script_file; opts.now_ms = fake_now_fn;
     bh = boot_history_new(&opts);
     boot_history_start(bh, "0.26.0");
@@ -221,7 +240,7 @@ static void test_unknown_install_and_trim(void)
 
     /* Away from TV (no /proc) */
     tv_init(&t, NULL, NULL, NULL);
-    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    opts.loop = t.loop; opts.file = t.file; opts.script_mark = t.mark; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
     opts.script_file = NULL; opts.now_ms = NULL;
     bh = boot_history_new(&opts);
     boot_history_start(bh, "0.26.0");
@@ -237,7 +256,7 @@ static void test_unknown_install_and_trim(void)
     for (int i = 0; i < 12; i++) sb_printf(&old, "2026-11-01T00:00:%02dZ boot 0badc0de up 9s: old %d\n", i, i);
     tv_init(&t, "3f2a9c1e\n", "10.0 10.0\n", old.data);
     sb_free(&old);
-    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    opts.loop = t.loop; opts.file = t.file; opts.script_mark = t.mark; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
     opts.keep = 10;
     bh = boot_history_new(&opts);
     boot_history_note(bh, "new");
@@ -258,7 +277,7 @@ static void test_unknown_install_and_trim(void)
     tv_init(&t, "3f2a9c1e\n", "10.0 10.0\n", old.data);
     CHECK(old.len > 1024 * 1024, "%zu", old.len);
     sb_free(&old);
-    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    opts.loop = t.loop; opts.file = t.file; opts.script_mark = t.mark; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
     opts.keep = 0;
     bh = boot_history_new(&opts);
     boot_history_note(bh, "new");
@@ -271,7 +290,7 @@ static void test_unknown_install_and_trim(void)
     /* Unwritable history logs and does not crash */
     tv_init(&t, "3f2a9c1e\n", "10.0 10.0\n", NULL);
     CHECK(mkdir(t.file, 0755) == 0, "mkdir blocking file");
-    opts.loop = t.loop; opts.file = t.file; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
+    opts.loop = t.loop; opts.file = t.file; opts.script_mark = t.mark; opts.boot_id_file = t.bid_file; opts.uptime_file = t.up_file;
     bh = boot_history_new(&opts);
     boot_history_note(bh, "something");
     CHECK(t.logs.data && strncmp(t.logs.data, "start-up history: ", 18) == 0, "logged write error");
@@ -279,39 +298,19 @@ static void test_unknown_install_and_trim(void)
     tv_free(&t);
 }
 
-/* What else the service asks of it: how often something was noted in this start-up, and how long ago that began */
-static void test_count_and_uptime(void)
+/* What else the service asks of it: how long ago the TV started */
+static void test_uptime(void)
 {
     TvFixture t;
-    tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "61.9 120.50\n",
-            "2026-11-28T14:04:30Z boot 0badc0de up 60s: the hook: started\n"
-            "2026-11-28T15:04:30Z boot 3f2a9c1e up 51s: boot script started\n"
-            "2026-11-28T15:04:40Z boot 3f2a9c1e up 60s: the hook: started\n"
-            "2026-11-28T15:04:41Z boot 3f2a9c1e up ?s: the hook: it said \"the hook: no\"\n"
-            "2026-11-28T15:04:42Z boot 3f2a9c1e up 62s: it said: the hook: started\n"
-            "2026-11-28T15:04:43Z boot 3f2a9c1e");
+    tv_init(&t, "3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n", "61.9 120.50\n", NULL);
     BootHistoryOpts opts = {
-        .loop = t.loop, .file = t.file, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
+        .loop = t.loop, .file = t.file, .script_mark = t.mark, .boot_id_file = t.bid_file, .uptime_file = t.up_file,
         .log_fn = cap_log, .write_fn = cap_write, .ctx = &t
     };
     BootHistory *bh = boot_history_new(&opts);
     CHECK(boot_history_uptime(bh) == 61, "whole seconds: %d", (int)boot_history_uptime(bh));
-    CHECK(boot_history_count(bh, "the hook") == 2, "this start-up's that begin so: %d", boot_history_count(bh, "the hook"));
-    CHECK(boot_history_count(bh, "another") == 0, "none: %d", boot_history_count(bh, "another"));
-    boot_history_note(bh, "the hook: again");
-    CHECK(boot_history_count(bh, "the hook") == 3, "and its own: %d", boot_history_count(bh, "the hook"));
-
-    /* another start-up's are none of this one's, nor are those of no known one */
-    write_file_atomic(t.bid_file, "77777777-77d0\n", 14, 0644);
-    CHECK(boot_history_count(bh, "the hook") == 0, "the next start-up: %d", boot_history_count(bh, "the hook"));
-    unlink(t.bid_file);
     unlink(t.up_file);
-    boot_history_note(bh, "the hook: once more");
-    CHECK(boot_history_count(bh, "the hook") == 0, "it isn't known which: %d", boot_history_count(bh, "the hook"));
-    CHECK(boot_history_uptime(bh) == -1, "nor since when: %d", (int)boot_history_uptime(bh));
-    unlink(t.file);
-    CHECK(boot_history_count(bh, "the hook") == 0, "no history");
-    CHECK(boot_history_count(NULL, "the hook") == 0 && boot_history_uptime(NULL) == -1, "nobody to ask");
+    CHECK(boot_history_uptime(bh) == -1 && boot_history_uptime(NULL) == -1, "it can't be told: %d", (int)boot_history_uptime(bh));
     boot_history_free(bh);
     tv_free(&t);
 }
@@ -320,8 +319,9 @@ int main(void)
 {
     test_basic_and_started();
     test_failsafe_immediate_and_delayed();
+    test_same_boot_id_every_time();
     test_unknown_install_and_trim();
-    test_count_and_uptime();
+    test_uptime();
     if (failures) {
         printf("boot_history_test: %d failure(s)\n", failures);
         return 1;

@@ -85,6 +85,8 @@ struct HomeFix {
     char dh_dir[300];
     char runtime_dir[300];
     char release_file[300];
+    char script_mark[300]; /* the boot script's: only there once a test has made it */
+    char hook_tries[300];
     char boot_id_file[300];
     char uptime_file[300];
 
@@ -442,6 +444,8 @@ static HomeFix *hf_new(int lg_web, int trial_ms, int kf_enable)
     snprintf(f->dh_dir, sizeof f->dh_dir, "%s/default-home", f->dir);
     snprintf(f->runtime_dir, sizeof f->runtime_dir, "%s/runtime", f->dir);
     snprintf(f->release_file, sizeof f->release_file, "%s/starfish-release", f->dir);
+    snprintf(f->script_mark, sizeof f->script_mark, "%s/homeplus-boot-script", f->dir);
+    snprintf(f->hook_tries, sizeof f->hook_tries, "%s/homeplus-inputhook-tries", f->dir);
     snprintf(f->boot_id_file, sizeof f->boot_id_file, "%s/boot_id", f->dir);
     snprintf(f->uptime_file, sizeof f->uptime_file, "%s/uptime", f->dir);
     log_init(f->log);
@@ -487,6 +491,7 @@ static HomeFix *hf_new(int lg_web, int trial_ms, int kf_enable)
         .initd_dir = f->initd_dir,
         .inputhook_binds = f->binds_file,
         .inputhook_mark = f->hook_mark,
+        .inputhook_tries = f->hook_tries,
         .elevation_dir = f->elev_dir,
         .mounts_file = f->mounts_file,
         .mountinfo_file = f->mountinfo_file,
@@ -495,6 +500,7 @@ static HomeFix *hf_new(int lg_web, int trial_ms, int kf_enable)
         .ls_control_bin = f->ls_ctrl_bin,
         .default_home_dir = f->dh_dir,
         .runtime_dir = f->runtime_dir,
+        .boot_script_mark = f->script_mark,
         .boot_id_file = f->boot_id_file,
         .uptime_file = f->uptime_file,
         .release_file = f->release_file,
@@ -1660,8 +1666,9 @@ static void test_hook_that_does_not_start(void)
         CHECK(!strcmp(state_of(f, "settingsKey"), ON), "on: %s", state_of(f, "settingsKey"));
         unlink(f->hook_mark);
 
-        /* and the next start-up of the TV begins anew */
-        put(f->boot_id_file, "77777777-77d0-4c1b-9a51-0d6c2b8e4f10\n");
+        /* and the next start-up of the TV, with nothing left in /tmp, begins anew (its boot id is the same: the C3's is) */
+        CHECK(is_text(f->hook_tries, "..."), "three were counted");
+        unlink(f->hook_tries);
         f->hook_fails = 0;
         hf_restart(f);
         home_start(f->h);
@@ -1746,14 +1753,13 @@ static void test_hook_in_failsafe_mode(void)
         put_stopped_hook(f);
         snprintf(script, sizeof script, "%s/init.d/50-homeplus", f->app_dir);
         unlink(script); /* (one just made would say that Home+ was installed in this start-up) */
-        put(f->boots_log, "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n");
+        put(f->boots_log, "2026-11-28T14:04:30Z boot 3f2a9c1e up 50s: boot script started\n"); /* (in the start-up before) */
         home_upgrade_binds(f->h); /* (what its bind runs is there: made now, it would have the binds looked at again) */
         home_start(f->h);
         pump_ms(f->loop, 60);
         CHECK(!hook_starts(f) && !strcmp(state_of(f, "settingsKey"), OFF), "left alone: %s", state_of(f, "settingsKey"));
         if (late) {
-            put(f->boots_log, "2026-11-28T14:04:30Z boot 0badc0de up 50s: boot script started\n"
-                              "2026-11-28T15:04:30Z boot 3f2a9c1e up 101s: boot script started\n");
+            mkdir_p(f->script_mark, 0755);
             UNTIL(f, access(f->hook_mark, F_OK) == 0, 3000);
         } else {
             pump_ms(f->loop, 700);

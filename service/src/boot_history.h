@@ -15,6 +15,7 @@ typedef struct {
     Loop *loop;
     const char *file;         /* e.g. /var/lib/webosbrew/homeplus-boots.log */
     const char *script_file;  /* the boot script itself, in Home+'s package: an install or update writes it */
+    const char *script_mark;  /* what it leaves in /tmp. NULL -> HOMEPLUS_BOOT_SCRIPT_MARK or /tmp/homeplus-boot-script */
     const char *boot_id_file; /* NULL -> HOMEPLUS_BOOT_ID_FILE or /proc/sys/kernel/random/boot_id */
     const char *uptime_file;  /* NULL -> HOMEPLUS_UPTIME_FILE or /proc/uptime */
     int keep;                 /* lines (0: 400, three a start-up, so months of them) */
@@ -32,10 +33,9 @@ void boot_history_free(BootHistory *bh);
 const char *boot_history_file(const BootHistory *bh);
 void boot_history_note(BootHistory *bh, const char *what);
 /* Whether the boot script started in this start-up of the TV: 1 or 0, or -1 when that can't be told (no line of the boot
- * script's yet, or Home+ installed or updated since the start-up began) */
+ * script's yet, or Home+ installed or updated since the start-up began). By its mark in /tmp, which a restart empties: the
+ * boot id in the lines is the same in every start-up of a TV that starts from a saved image, as the C3 does. */
 int boot_history_script_ran(const BootHistory *bh);
-/* How many notes of this start-up begin with what (0 when they can't be read, or it isn't known which start-up this is) */
-int boot_history_count(const BootHistory *bh, const char *what);
 /* Seconds since the TV started, or -1 when that can't be told */
 int64_t boot_history_uptime(const BootHistory *bh);
 void boot_history_start(BootHistory *bh, const char *version);

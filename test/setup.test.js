@@ -39,8 +39,10 @@ test.before(async () => {
   fs.writeFileSync(path.join(initd, '90-someone-else'), '#!/bin/sh\n', { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boot.log'), 'homeplus boot\n');
   fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boot.log.1'), 'homeplus boot (the one before)\n');
-  /* the start-ups' history (the service's boot_history.c), with this start-up's boot script in it, and the TV's /proc */
+  /* the start-ups' history (the service's boot_history.c), with this start-up's boot script in it, the mark that leaves,
+   * and the TV's /proc */
   fs.writeFileSync(path.join(dir, 'webosbrew', 'homeplus-boots.log'), '2026-11-28T14:04:30Z boot 3f2a9c1e up 51s: boot script started\n');
+  fs.mkdirSync(path.join(dir, 'boot-script-ran'));
   fs.writeFileSync(path.join(dir, 'boot_id'), '3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n');
   fs.writeFileSync(path.join(dir, 'uptime'), '54.12 100.00\n');
   bindsFile = path.join(dir, 'lginputhook', 'keybinds.json');
@@ -51,6 +53,7 @@ test.before(async () => {
   }, theirs)));
   svc = await startService(dir, {
     HOMEPLUS_APP_DIR: app, HOMEPLUS_INITD_DIR: initd, HOMEPLUS_INPUTHOOK_BINDS: bindsFile,
+    HOMEPLUS_BOOT_SCRIPT_MARK: path.join(dir, 'boot-script-ran'),
     HOMEPLUS_BOOT_ID_FILE: path.join(dir, 'boot_id'), HOMEPLUS_UPTIME_FILE: path.join(dir, 'uptime')
   });
 });

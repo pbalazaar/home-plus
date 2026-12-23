@@ -102,15 +102,16 @@ if (process.env.HOMEPLUS_PREVIEW_LANGUAGE) {
   else if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) try { fs.unlinkSync(kept); } catch (e) { /* (none) */ }
 }
 // LG Input Hook, where HOMEPLUS_INPUTHOOK_BINDS names its binds: it's running, unless HOMEPLUS_PREVIEW_HOOK says
-// "stopped" (its start loads it, as on a TV) or "broken" (webOS doesn't find its service). Its service's folder and the
-// mark it leaves once loaded are in <assets>: never this computer's.
+// "stopped" (its start loads it, as on a TV) or "broken" (webOS doesn't find its service). Its service's folder, the mark
+// it leaves once loaded and how often Home+ has asked it to start are in <assets>: never this computer's.
 const HOOK = process.env.HOMEPLUS_PREVIEW_HOOK;
 const HOOK_SERVICE = process.env.HOMEPLUS_INPUTHOOK_SERVICE || path.join(assets, 'org.webosbrew.inputhook.service');
 const HOOK_MARK = process.env.HOMEPLUS_INPUTHOOK_MARK || path.join(assets, 'inputhook');
-Object.assign(process.env, { HOMEPLUS_INPUTHOOK_SERVICE: HOOK_SERVICE, HOMEPLUS_INPUTHOOK_MARK: HOOK_MARK });
+const HOOK_TRIES = process.env.HOMEPLUS_INPUTHOOK_TRIES || path.join(assets, 'inputhook-tries');
+Object.assign(process.env, { HOMEPLUS_INPUTHOOK_SERVICE: HOOK_SERVICE, HOMEPLUS_INPUTHOOK_MARK: HOOK_MARK, HOMEPLUS_INPUTHOOK_TRIES: HOOK_TRIES });
 if (HOOK) {
   fs.mkdirSync(HOOK_SERVICE, { recursive: true });
-  fs.rmSync(HOOK_MARK, { force: true });
+  for (const f of [HOOK_MARK, HOOK_TRIES]) fs.rmSync(f, { force: true });
 } else fs.writeFileSync(HOOK_MARK, '');
 // HOMEPLUS_PREVIEW_CC: a Control Center list to start with, as JSON ([{"id":...,"size":...}])
 if (process.env.HOMEPLUS_PREVIEW_CC) {

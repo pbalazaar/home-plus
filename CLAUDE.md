@@ -47,7 +47,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (`boot_history.c`; the boot script adds its own lines), which tells a start-up whose boot script
   Homebrew Channel skipped (its failsafe mode, see Known TV quirks): not before the history has a line of the
   boot script's (a Home+ from before it wrote none), nor in a start-up Home+ was installed or updated in (the
-  script's ctime is after the start-up began).
+  script's ctime is after the start-up began). That the script ran in this start-up is told by the folder it makes
+  in /tmp (`homeplus-boot-script`), not by the boot id in the lines: the C3 starts from a saved image (`snapshot`
+  and `resume=` on its kernel's command line), so its `boot_id` was the same in all 33 start-ups from 2026-12-11
+  to 12-22, and up to 0.31.1 a skipped one couldn't be told there.
 - `native/qml/` — the Control Center over other apps: QML that LG's compositor (surface-manager) runs as a
   system UI, as it runs LG's Quick Settings, opened by the service on the Settings key when Home+ isn't in
   front (`systemUIManager/launch` with our own `main` and `windowType: _WEBOS_SYSTEM_UI_TYPE_OVERLAY`; the
@@ -356,7 +359,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `HOMEPLUS_APP_DIR`, `HOMEPLUS_INITD_DIR` and `HOMEPLUS_INPUTHOOK_BINDS` stand in for the app folder,
   Homebrew Channel's init.d and LG Input Hook's binds (`startService` in `test/helpers.js` starts it);
   `HOMEPLUS_INPUTHOOK_SERVICE` and `HOMEPLUS_INPUTHOOK_MARK` for the folder of that hook's service and the mark it
-  leaves once loaded, which the harness makes: it's loaded, unless `HOMEPLUS_PREVIEW_HOOK` is `stopped` or `broken`.
+  leaves once loaded, which the harness makes: it's loaded, unless `HOMEPLUS_PREVIEW_HOOK` is `stopped` or `broken`;
+  `HOMEPLUS_INPUTHOOK_TRIES` and `HOMEPLUS_BOOT_SCRIPT_MARK` for what Home+ itself keeps in /tmp about a start-up.
   `HOMEPLUS_SERVICE_BIN` runs the tests on another build of it (a sanitized one, an older one).
   `service/build/<system>/settings-pages` prints Settings' pages for the tests that compare the two panels' words.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
@@ -556,9 +560,9 @@ appears in your own SSH command line** — it kills the session. Use:
   answered isn't known), and Settings and Input opened LG's screens: with Home Chooser there nothing else takes them.
   So the service asks too (`look_at_hook()`, `home.c`), when a bind of Home+'s is there, the hook's service is
   installed and the mark isn't: a minute into the TV's start-up (its own script goes first), soon after Home+'s own
-  start when that's later, and when the binds change. Three times in a start-up of the TV, a minute apart; the tries
-  are counted by their notes in `homeplus-boots.log`, which say what `start` answered, so Home+'s restarts don't begin
-  anew. Not where Homebrew Channel ran no scripts (failsafe mode, `boot_history_script_ran()`): what they load may be
+  start when that's later, and when the binds change. Three times in a start-up of the TV, a minute apart, counted in
+  `/tmp/homeplus-inputhook-tries`, so Home+'s restarts don't begin anew; `homeplus-boots.log` keeps what `start`
+  answered. Not where Homebrew Channel ran no scripts (failsafe mode, `boot_history_script_ran()`): what they load may be
   why the start-up before didn't finish. A key turned on in Settings asks whatever was tried, waits for the answer, and
   says when the hook didn't start; its bind stays. In `/api/home` a key's `available` needs the hook's service or its
   mark (its folder of binds outlives an uninstall) or Home+'s key filter, and `on` is false when neither takes the key,

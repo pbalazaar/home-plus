@@ -105,6 +105,7 @@ typedef struct {
     char *boot_log, *boot_log_before, *boots_log;       /* what the boot script writes, and the start-ups' history */
     char *hook, *binds;                                 /* LG Input Hook's folder, and its binds in it */
     char *hook_service, *hook_mark;                     /* its service, and what that leaves in /tmp once it's loaded */
+    char *hook_tried;                                   /* a dot for each time Home+ asked it to start, in /tmp too */
     char *home_script, *settings_script, *input_script; /* what Home+'s binds run, beside them */
     char *settings_key, *input_key;                     /* Home+'s own scripts, in its service, which those run while it's installed */
     char *elevation, *mounts, *mountinfo;
@@ -847,7 +848,6 @@ int home_upgrade_binds(Home *h)
  * service isn't on the bus yet, say): then nothing takes the keys. So where a bind of Home+'s is there, Home+ asks too. */
 #define HOOK_AFTER_S 60 /* into the TV's start-up: its own script goes first (on the C3 they run 25 to 35 s in) */
 #define HOOK_TRIES 3    /* in a start-up, binds_retry_ms apart */
-#define HOOK_STARTED "LG Input Hook wasn't running." /* how a try's note in the history begins: they're counted by it */
 
 static int hook_loaded(const Home *h)
 {
@@ -885,7 +885,7 @@ static void on_hook_started(const cJSON *answer, void *arg)
     h->hook_starting = 0;
     if (!h->closing && !h->uninstalling) { /* (Remove Home+ has deleted the history) */
         char *said = answer ? cJSON_PrintUnformatted(answer) : NULL;
-        char *note = lang_fmt_dup(HOOK_STARTED " Its start said %s, and it%s", said ? said : "nothing",
+        char *note = lang_fmt_dup("LG Input Hook wasn't running. Its start said %s, and it%s", said ? said : "nothing",
                                   loaded ? "'s loaded now" : " still isn't loaded");
         log_msg("%s", text(note));
         boot_history_note(h->boot_history, note); /* (a restart of the TV empties the log) */
@@ -896,13 +896,21 @@ static void on_hook_started(const cJSON *answer, void *arg)
     call_waiters(&h->hook_waiters, loaded);
 }
 
+/* The tries of the service before this one count too, as long as the TV hasn't restarted: that empties /tmp */
+static void read_hook_tries(Home *h)
+{
+    size_t dots = 0;
+    free(tmp_read(h->at.hook_tried, 64, &dots));
+    h->hook_tries = (int)dots;
+}
+
 /* cb hears whether it's loaded then */
 static void start_hook(Home *h, YesNoCb cb, void *ctx)
 {
     if (cb) wait_in(&h->hook_waiters, cb, ctx);
     if (h->hook_starting) return;
     h->hook_starting = 1;
-    h->hook_tries++;
+    if (h->hook_tries++ < HOOK_TRIES) (void)tmp_append(h->at.hook_tried, ".", 1, 0);
     ask(h, "luna://" HOOK_SERVICE "/start", NULL, NULL, on_hook_started, h);
 }
 
@@ -2931,6 +2939,7 @@ static int set_paths(Home *h, const HomeOpts *o)
     char *hook_service = path_in(services, HOOK_SERVICE);
     p->hook_service = hook_service ? path_of(o->inputhook_service, "HOMEPLUS_INPUTHOOK_SERVICE", hook_service) : NULL;
     p->hook_mark = path_of(o->inputhook_mark, "HOMEPLUS_INPUTHOOK_MARK", "/tmp/inputhook");
+    p->hook_tried = path_of(o->inputhook_tries, "HOMEPLUS_INPUTHOOK_TRIES", "/tmp/homeplus-inputhook-tries");
     p->home_script = path_in(p->hook, "homeplus-home.sh");
     p->settings_script = path_in(p->hook, "homeplus-settings.sh");
     p->input_script = path_in(p->hook, "homeplus-input.sh");
@@ -2977,7 +2986,8 @@ static int make_parts(Home *h, const HomeOpts *o)
     char *api = lang_fmt_dup("http://127.0.0.1:%d/api/key", port);
     if (script && apps && api) {
         h->boot_history = boot_history_new(&(BootHistoryOpts){
-            .loop = h->loop, .file = h->at.boots_log, .script_file = script, .boot_id_file = o->boot_id_file, .uptime_file = o->uptime_file,
+            .loop = h->loop, .file = h->at.boots_log, .script_file = script, .script_mark = o->boot_script_mark,
+            .boot_id_file = o->boot_id_file, .uptime_file = o->uptime_file,
         });
         h->reload_guard = reload_guard_new(&(ReloadGuardOpts){ .loop = h->loop });
         h->keyfilter = keyfilter_new(&(KeyFilterOpts){
@@ -3077,7 +3087,7 @@ void home_start(Home *h)
         reload_guard_start(h->reload_guard); /* (watching before the key filter's first change) */
         keyfilter_start(h->keyfilter);
         home_chooser_start(h->chooser); /* (once the key filter is: Home Chooser there takes Home+'s out of its list) */
-        h->hook_tries = boot_history_count(h->boot_history, HOOK_STARTED);
+        read_hook_tries(h);
         watch_binds(h->loop, h);
     }
     if (!h->skip_startup_timers) {

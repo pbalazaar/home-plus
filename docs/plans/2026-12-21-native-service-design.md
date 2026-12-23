@@ -111,6 +111,9 @@ What only the TV can say is at the end of this file.
 - LG Input Hook is started when a bind of Home+'s is there and it isn't running, and its keys aren't said to be Home+'s
   while it doesn't start: Node's service took its folder for the hook, and never looked. A key can be given back to LG
   without the hook, which Node's refused.
+- That Homebrew Channel skipped the boot script (its failsafe mode) is told by a mark the script leaves in /tmp. Node's
+  went by the kernel's boot id, which is the same at every start of a TV that starts from a saved image, as the C3 does:
+  there it took an earlier start-up's line for this one's, and never said so.
 
 ## For the TV
 

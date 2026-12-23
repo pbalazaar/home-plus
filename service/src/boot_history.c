@@ -16,6 +16,7 @@ struct BootHistory {
     Loop *loop;
     char file[1024];
     char script_file[1024];
+    char script_mark[1024];
     char boot_id_file[1024];
     char uptime_file[1024];
     int keep;
@@ -132,6 +133,9 @@ BootHistory *boot_history_new(const BootHistoryOpts *opts)
     bh->loop = opts->loop;
     snprintf(bh->file, sizeof bh->file, "%s", opts->file);
     if (opts->script_file) snprintf(bh->script_file, sizeof bh->script_file, "%s", opts->script_file);
+    const char *mark = opts->script_mark ? opts->script_mark
+                                         : env_str("HOMEPLUS_BOOT_SCRIPT_MARK", "/tmp/homeplus-boot-script");
+    snprintf(bh->script_mark, sizeof bh->script_mark, "%s", mark);
     const char *bid = opts->boot_id_file ? opts->boot_id_file
                                          : env_str("HOMEPLUS_BOOT_ID_FILE", "/proc/sys/kernel/random/boot_id");
     const char *up = opts->uptime_file ? opts->uptime_file
@@ -220,31 +224,16 @@ void boot_history_note(BootHistory *bh, const char *what)
 int boot_history_script_ran(const BootHistory *bh)
 {
     if (!bh) return -1;
-    char bid[16], needle[32];
-    bh_boot_id(bh, bid);
-    snprintf(needle, sizeof needle, " boot %s ", bid);
+    if (access(bh->script_mark, F_OK) == 0) return 1;
 
     char *raw = read_file_all(bh->file, 0, NULL);
     char **lines = NULL;
-    int n = 0;
+    int n = 0, ever = 0;
     if (raw) (void)split_nonempty_lines(raw, &lines, &n);
     free(raw);
-
-    int saw_any_started = 0;
-    int saw_this_boot = 0;
-    for (int i = 0; i < n; i++) {
-        if (!ends_with(lines[i], " boot script started")) continue;
-        saw_any_started = 1;
-        const char *pos = strstr(lines[i], needle);
-        if (pos && pos > lines[i]) {
-            saw_this_boot = 1;
-            break;
-        }
-    }
+    for (int i = 0; i < n && !ever; i++) ever = ends_with(lines[i], " boot script started");
     free_lines(lines, n);
-
-    if (saw_this_boot) return 1;
-    if (!saw_any_started) return -1;
+    if (!ever) return -1;
 
     int64_t up = bh_uptime(bh);
     if (bh->script_file[0] && up >= 0) {
@@ -259,27 +248,6 @@ int boot_history_script_ran(const BootHistory *bh)
         }
     }
     return 0;
-}
-
-int boot_history_count(const BootHistory *bh, const char *what)
-{
-    if (!bh || !what) return 0;
-    char bid[16], needle[32];
-    bh_boot_id(bh, bid);
-    if (!strcmp(bid, "?")) return 0;
-    snprintf(needle, sizeof needle, " boot %s ", bid);
-
-    char *raw = read_file_all(bh->file, 0, NULL);
-    char **lines = NULL;
-    int n = 0, count = 0;
-    if (raw) (void)split_nonempty_lines(raw, &lines, &n);
-    free(raw);
-    for (int i = 0; i < n; i++) {
-        const char *pos = strstr(lines[i], needle), *said = pos ? strstr(pos, "s: ") : NULL; /* "... boot <id> up <n>s: <what>" */
-        if (said && !strncmp(said + 3, what, strlen(what))) count++;
-    }
-    free_lines(lines, n);
-    return count;
 }
 
 int64_t boot_history_uptime(const BootHistory *bh)

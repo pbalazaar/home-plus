@@ -51,6 +51,7 @@ typedef struct {
     const char *inputhook_binds;  /* NULL -> HOMEPLUS_INPUTHOOK_BINDS or /home/root/.config/lginputhook/keybinds.json */
     const char *inputhook_service; /* NULL -> HOMEPLUS_INPUTHOOK_SERVICE or its service's folder beside Home+'s */
     const char *inputhook_mark;   /* NULL -> HOMEPLUS_INPUTHOOK_MARK or /tmp/inputhook: there while it's loaded */
+    const char *inputhook_tries;  /* NULL -> HOMEPLUS_INPUTHOOK_TRIES or /tmp/homeplus-inputhook-tries */
     const char *elevation_dir;    /* NULL -> HOMEPLUS_ELEVATION_DIR or /var/luna-service2-dev */
     const char *mounts_file;      /* NULL -> HOMEPLUS_MOUNTS_FILE or /proc/mounts */
     const char *mountinfo_file;   /* NULL -> HOMEPLUS_MOUNTINFO_FILE or /proc/self/mountinfo */
@@ -59,6 +60,7 @@ typedef struct {
     const char *ls_control_bin;   /* NULL -> HOMEPLUS_LS_CONTROL_BIN or "ls-control" */
     const char *default_home_dir; /* NULL -> as default_home.h says, */
     const char *runtime_dir;      /* and this */
+    const char *boot_script_mark; /* NULL -> HOMEPLUS_BOOT_SCRIPT_MARK */
     const char *boot_id_file;     /* NULL -> HOMEPLUS_BOOT_ID_FILE */
     const char *uptime_file;      /* NULL -> HOMEPLUS_UPTIME_FILE */
     const char *release_file;     /* NULL -> HOMEPLUS_STARFISH_RELEASE or /etc/starfish-release */
