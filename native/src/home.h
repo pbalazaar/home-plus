@@ -376,6 +376,8 @@ typedef struct {
     int noflash_active, noflash_available; /* available: LG's home page can be replaced, or the key filter can take Home */
     int settings_key, settings_key_available; /* the remote's Settings key opens the Control Center (key filter, LG Input Hook) */
     int input_key;                    /* ... and its Input key, the Control Center's inputs */
+    int no_overlay;                   /* nothing can be shown over another app on this TV (webOS 4): the two keys stay LG's */
+    int no_lg_home_app;               /* LG's home is no app on this TV (webOS 4.0), so it never comes up before Home+: No Flash is no choice */
     int cc_blur_video, piccap; /* Settings -> Control Center: Blur Over Video (over other apps, with PicCap installed) */
     Uint32 trakt_poll; /* while showing a Trakt code: next status check */
     int youtube_configured, youtube_connected; /* YouTube: its Google client is in (the keys page), signed in */

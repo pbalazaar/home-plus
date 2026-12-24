@@ -683,6 +683,9 @@ static void test_unsupported_preflights(void)
         CallResult st = sync_status(f);
         CHECK(st.done && st.status && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(st.status, "defaultHomeAvailable")),
               "preflight case %zu unavailable", i);
+        const char *why = js_str(st.status, "defaultHomeReason"); /* (said in Settings: Home+'s words, not luna's) */
+        if (cases[i].unsupported || cases[i].old_profile)
+            CHECK(!strcmp(why, "This TV has not reported support for a default Home app"), "preflight case %zu says: %s", i, why);
         cJSON_Delete(st.status);
 
         CallResult en = sync_set_enabled(f, 1);
@@ -1040,6 +1043,14 @@ static void test_startup_and_power_reasons(void)
         CHECK(st.done && st.ok && st.launched == 1 && strcmp(f->foreground, APP) == 0, "launches on hdmi2");
         st = sync_startup(f);
         CHECK(st.done && st.ok && st.launched == 0, "second startup skipped once claimed");
+        /* (LG's own home screens: webOS 4.5 and 5 start with the second) */
+        static const char *const HOMES[] = { LG, "com.webos.app.fullhome" };
+        for (int i = 0; i < 2; i++) {
+            unlink(marker);
+            snprintf(f->foreground, sizeof f->foreground, "%s", HOMES[i]);
+            st = sync_startup(f);
+            CHECK(st.done && st.ok && st.launched == 1 && strcmp(f->foreground, APP) == 0, "launches on %s", HOMES[i]);
+        }
         cJSON *cfg = fix_read_cfg(f);
         CHECK(cJSON_IsFalse(js_get(cfg, "homeOverride")), "the Home button's as it was");
         cJSON_Delete(cfg);

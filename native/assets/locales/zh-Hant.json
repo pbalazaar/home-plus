@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "之後畫面會漸漸變黑。按任一按鍵即可喚醒。",
   "This Home button check is no longer available.": "此首頁按鈕檢查已失效。",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "此 Home+ 使用新的 App ID，而它所取代的舊版仍在電視上。\n請先解除安裝舊版 com.github.pmiraka.homeplus，然後再試一次。\n請勿使用舊版內的「移除 Home+」：那會刪除你的設定和登入資訊。",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "此電視無法在其他 App 上方顯示控制中心，因此「設定」和「輸入」按鈕仍會開啟 LG 的選單。",
   "This TV has not reported support for a default Home app": "此電視未回報支援預設首頁 App",
   "This browser can’t prepare the picture. Try another browser.": "此瀏覽器無法處理圖片。請換一個瀏覽器試試。",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "這會刪除 Home+ 的開機指令碼、設定和登入資訊，關閉首頁按鈕接管，並解除安裝 Home+。",

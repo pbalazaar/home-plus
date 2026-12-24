@@ -14,6 +14,7 @@
 #include "util.h"
 
 #define LUNA_POWER    "luna://com.webos.service.tvpower/power"
+#define LUNA_POWER_4  "luna://com.webos.service.tv.power" /* webOS 4.0's, for the screen */
 #define LUNA_SETTINGS "luna://com.webos.settingsservice"
 #define LUNA_TIMER    "luna://com.webos.service.tvReservationAgent/timer/sleep"
 #define LUNA_EIM      "luna://com.webos.service.eim"
@@ -1016,6 +1017,9 @@ static void state_finish(StateJob *j)
         sound_label = tr(mapped ? mapped : output);
     }
 
+    /* webOS 4 has no sleep timer of LG's to set */
+    int timer_at = -1;
+    if (luna_no_service(j->sleep_r) && find_entry(ctrl, "sleepTimer", &timer_at)) j->avail[timer_at] = 0;
     double left = parse_sleep_left(j->sleep_r);
     char sleep_str[32];
     int sleep_ceil = 0;
@@ -1439,6 +1443,7 @@ typedef struct {
     int pending;
     cJSON *eim;
     cJSON *apps;
+    char *refused; /* what tvpower said to Screen Off */
 } ActJob;
 
 static ActJob *act_job_new(Control *ctrl, const cJSON *value, ControlJsonCb cb, void *ctx)
@@ -1480,6 +1485,7 @@ static void act_job_free(ActJob *j)
     if (!j) return;
     cJSON_Delete(j->value);
     free(j->chosen);
+    free(j->refused);
     desc_free(&j->desc);
     cJSON_Delete(j->eim);
     cJSON_Delete(j->apps);
@@ -1534,6 +1540,42 @@ static void on_act_passthrough_reply(const cJSON *r, void *ctx)
         return;
     }
     act_ok(j, cJSON_Duplicate(r, 1));
+}
+
+/* Screen Off. webOS 4.0's tvpower can't: an older service does it, and says POWER_ERROR_0005 all the same (so
+ * aiowebostv, Home Assistant's library, found). Where that one can't either, tvpower's own word is what went wrong. */
+static void on_screen_off_4(const cJSON *r, void *ctx)
+{
+    ActJob *j = ctx;
+    if (luna_ok(r) || !strcmp(js_str(r, "errorCode"), "POWER_ERROR_0005")) {
+        cJSON *res = cJSON_CreateObject();
+        cJSON_AddTrueToObject(res, "returnValue");
+        act_ok(j, res);
+        return;
+    }
+    char *why = strdup(luna_no_method(r) && j->refused ? j->refused : luna_err_text(r)); /* (act_fail() frees j first) */
+    act_fail(j, why ? why : "out of memory");
+    free(why);
+}
+
+static cJSON *screen_off_params(void)
+{
+    cJSON *p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "standbyMode", "active");
+    return p;
+}
+
+static void on_screen_off(const cJSON *r, void *ctx)
+{
+    ActJob *j = ctx;
+    if (luna_ok(r)) {
+        on_act_passthrough_reply(r, j);
+        return;
+    }
+    j->refused = strdup(luna_err_text(r));
+    cJSON *p = screen_off_params();
+    luna_ask(LUNA_POWER_4 "/turnOffScreen", p, on_screen_off_4, j);
+    cJSON_Delete(p);
 }
 
 /* sound */
@@ -1879,9 +1921,8 @@ static void act(Control *ctrl, const char *action, const cJSON *value,
     if (strcmp(action, "screenOff") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
         if (!j) return;
-        cJSON *p = cJSON_CreateObject();
-        cJSON_AddStringToObject(p, "standbyMode", "active");
-        luna_ask(LUNA_POWER "/turnOffScreen", p, on_act_passthrough_reply, j);
+        cJSON *p = screen_off_params();
+        luna_ask(LUNA_POWER "/turnOffScreen", p, on_screen_off, j);
         cJSON_Delete(p);
         return;
     }

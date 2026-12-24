@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Puis l’écran passe au noir. Une touche le réveille.",
   "This Home button check is no longer available.": "La vérification du bouton Accueil n’est plus disponible.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "Ce Home+ a un nouvel ID d’app, et l’ancien est toujours installé.\nDésinstallez l’ancien, com.github.pmiraka.homeplus, puis réessayez.\nPas avec son option Supprimer Home+ : elle efface vos paramètres et vos connexions.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "Ce téléviseur ne peut pas afficher le Centre de contrôle sur les autres apps. Les boutons Paramètres et Entrée restent donc ceux de LG.",
   "This TV has not reported support for a default Home app": "Ce téléviseur ne prend pas en charge d’app d’accueil par défaut",
   "This browser can’t prepare the picture. Try another browser.": "Ce navigateur ne peut pas préparer l’image. Essayez un autre navigateur.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Cela supprime le script de démarrage, les paramètres et les connexions de Home+, rend le bouton Accueil à LG et désinstalle Home+.",

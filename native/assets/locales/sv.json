@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Sedan tonar skärmen ut till svart. En knapptryckning väcker den.",
   "This Home button check is no longer available.": "Kontrollen av hemknappen är inte längre tillgänglig.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "Den här Home+ har ett nytt app-ID, men den gamla är kvar på TV:n.\nAvinstallera den, com.github.pmiraka.homeplus, och försök igen.\nInte inifrån appen: det raderar dina inställningar och inloggningar.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "Den här TV:n kan inte visa Kontrollcenter ovanpå andra appar, så knapparna Inställningar och Ingång öppnar fortfarande LG:s menyer.",
   "This TV has not reported support for a default Home app": "Den här TV:n har inte angett stöd för förvald hemapp",
   "This browser can’t prepare the picture. Try another browser.": "Den här webbläsaren kan inte förbereda bilden. Prova en annan webbläsare.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Det här raderar startskriptet, inställningarna och inloggningarna för Home+, återställer hemknappen och avinstallerar Home+.",

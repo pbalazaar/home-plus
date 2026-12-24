@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Затем экран гаснет. Любая кнопка включает его.",
   "This Home button check is no longer available.": "Проверка кнопки «Домой» больше недоступна.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "У этого Home+ новый ID, а прежний Home+ еще установлен.\nУдалите старый, com.github.pmiraka.homeplus, и повторите.\nНе через «Удалить Home+»: сотрутся настройки и данные входа.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "Этот телевизор не может показать Пункт управления поверх других приложений, поэтому кнопки «Настройки» и «Вход» по-прежнему открывают меню LG.",
   "This TV has not reported support for a default Home app": "ТВ не сообщил о поддержке главного экрана по умолчанию",
   "This browser can’t prepare the picture. Try another browser.": "Этот браузер не может подготовить изображение. Попробуйте другой браузер.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Это удалит загрузочный скрипт, настройки и данные входа Home+, отключит перехват кнопки «Домой» и удалит Home+.",

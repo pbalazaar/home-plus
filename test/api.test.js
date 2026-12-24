@@ -266,6 +266,26 @@ test('api: the Control Center reads the TV and changes it', async () => {
   assert.equal((await call('GET', '/api/control')).json.sleepTimer, after.json.sleepTimer, 'and nothing changed');
 });
 
+test('api: on webOS 4.0 the Control Center has no Sleep Timer, and an older service turns the screen off', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-webos4-')), log = path.join(d, 'luna.log');
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  const s = await startService(d, { HOMEPLUS_PREVIEW_WEBOS4: '1', HOMEPLUS_PREVIEW_LUNA_LOG: log });
+  try {
+    const st = (await s.call('GET', '/api/control')).json;
+    const there = (id) => st.catalog.find((c) => c.id === id).available;
+    assert.deepEqual([there('sleepTimer'), there('screenOff'), there('brightness')], [false, true, true]);
+    assert.equal((await s.call('POST', '/api/control', { body: { action: 'screenOff' } })).status, 200);
+    const asked = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.uri.endsWith('/turnOffScreen'));
+    assert.deepEqual(asked.map((c) => [c.uri, c.params]), [
+      ['luna://com.webos.service.tvpower/power/turnOffScreen', { standbyMode: 'active' }],
+      ['luna://com.webos.service.tv.power/turnOffScreen', { standbyMode: 'active' }]
+    ]);
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('api: preferences are kept in the config file', async () => {
   await call('POST', '/api/prefs', { body: { clock24: true } });
   assert.equal((await call('GET', '/api/prefs')).json.clock24, true);

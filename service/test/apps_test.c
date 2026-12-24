@@ -227,8 +227,8 @@ static void test_apps_all(void)
     }
     /* Hidden / invisible / old / protected apps */
     {
-        const char *skip_ids[] = { NATIVE_ID, OLD_ID, LG_HOME_ID, "com.atvlauncher.old" };
-        for (size_t i = 0; i < 4; i++) {
+        const char *skip_ids[] = { NATIVE_ID, OLD_ID, LG_HOME_ID, "com.webos.app.fullhome", "com.atvlauncher.old" };
+        for (size_t i = 0; i < sizeof skip_ids / sizeof *skip_ids; i++) {
             cJSON *a = cJSON_CreateObject();
             cJSON_AddStringToObject(a, "id", skip_ids[i]);
             cJSON_AddStringToObject(a, "title", skip_ids[i]);
@@ -292,7 +292,7 @@ static void test_apps_all(void)
                 seen_hb = 1;
                 CHECK(cJSON_IsFalse(cJSON_GetObjectItem(it, "removable")), "hbchannel not removable");
             } else if (strcmp(id, NATIVE_ID) == 0 || strcmp(id, OLD_ID) == 0 ||
-                       strcmp(id, LG_HOME_ID) == 0 || strcmp(id, "hidden.app") == 0 ||
+                       strcmp(id, LG_HOME_ID) == 0 || strcmp(id, "com.webos.app.fullhome") == 0 || strcmp(id, "hidden.app") == 0 ||
                        strncmp(id, "com.atvlauncher.", 16) == 0) {
                 seen_hidden = 1;
             }

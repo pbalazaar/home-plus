@@ -16,14 +16,23 @@ const { startService, until, sleep } = require('./helpers');
 const KEY_FILTERS = 'com.webos.surfacemanager.keyFilters';
 const KF = '/usr/lib/qt5/qml/KeyFilters/';
 /* the C3's list (webOS 23, configd's base layer), as getConfigs gave it on 2026-10-29 */
-const LG_LIST = [
+const entries = (list) => list.map(([file, handler]) => ({ handler, file: `${KF}${file}.js` }));
+const LG_LIST = entries([
   ['preProcess', 'handleKeyBlockByApp'], ['systemUi', 'handleScreenSaver'], ['appLaunch', 'handleHotelmode'],
   ['appLaunch', 'handleAccessibility'], ['appLaunch', 'handleAvReset'], ['appLaunch', 'handleFreeSyncInfo'],
   ['appLaunch', 'handleFactoryReset'], ['appLaunch', 'handlePanelUTTUsbDownload'], ['appLaunch', 'handleExternalVendorOverlays'],
   ['appLaunch', 'handleLowSpeedDataBroadcast'], ['systemUi', 'handleGamepadKeys'], ['systemUi', 'handleSystemKeys'],
   ['appLaunch', 'handleHotkeys'], ['appLaunch', 'handleCPHotkeys'], ['appLaunch', 'handleFactoryKeys'],
   ['appLaunch', 'handleTvhotkeyAppLaunch'], ['appLaunch', 'handleLocalKeys'], ['systemUi', 'handleMagicNumber']
-].map(([file, handler]) => ({ handler, file: `${KF}${file}.js` }));
+]);
+/* webOS 4.0's (firmware 05.50.70, as Home Chooser's notes on it have it) */
+const LG_LIST_4 = entries([
+  ['systemUi', 'handleScreenSaver'], ['appLaunch', 'handleAccessibility'], ['appLaunch', 'handleAvReset'],
+  ['systemUi', 'handleMagnifier'], ['appLaunch', 'handleLowSpeedDataBroadcast'], ['systemUi', 'handleSystemKeys'],
+  ['appLaunch', 'handleHotkeys'], ['appLaunch', 'handleCPHotkeys'], ['appLaunch', 'handleFactoryKeys'],
+  ['appLaunch', 'handleTvhotkeyAppLaunch'], ['appLaunch', 'handleLocalKeys'], ['systemUi', 'handleMagicNumber']
+]);
+const configdSays = (list) => JSON.stringify({ getConfigs: [[100, { returnValue: true, subscribed: true, configs: { [KEY_FILTERS]: list } }]] });
 const handlers = (list) => list.map((f) => f.handler);
 const ID = 'com.github.pbalazaar.homeplus';
 const KEY = { home: 0x01000053, settings: 0x0200001b, input: 0x0200002f, up: 0x01000013 }; /* (any distinct numbers do) */
@@ -38,10 +47,10 @@ async function onTV(env = {}) {
     HOMEPLUS_INPUTHOOK_BINDS: path.join(dir, 'no-lginputhook', 'keybinds.json'),
     HOMEPLUS_APP_DIR: path.join(dir, 'app'), HOMEPLUS_INITD_DIR: path.join(dir, 'init.d'),
     HOMEPLUS_PREVIEW_LUNA_LOG: lunaLog,
-    HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify({ getConfigs: [[100, { returnValue: true, subscribed: true, configs: { [KEY_FILTERS]: LG_LIST } }]] })
+    HOMEPLUS_PREVIEW_SUBSCRIPTIONS: configdSays(LG_LIST)
   }, env));
   const home = async (body) => (await svc.call(body ? 'POST' : 'GET', '/api/home', { body })).json;
-  await until(async () => (await home()).settingsKey.available, 8000, 'the key filter');
+  await until(async () => (await home()).noFlashAvailable, 8000, 'the key filter');
   return {
     dir, svc, home,
     sets: () => fs.readFileSync(lunaLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.uri.endsWith('/setConfigs')),
@@ -245,6 +254,47 @@ test('key filter: what\'s saved while configd is asked about a button is still t
     const cfg = t.config();
     assert.equal(cfg.prefs.sounds, false, 'still as it was set');
     assert.notEqual(cfg.settingsKey, true, 'and the button is as it was');
+  } finally {
+    await t.clean();
+  }
+});
+
+test('key filter: on webOS 4.0 the compositor opens LG\'s home, and the Settings and Input keys stay LG\'s', async () => {
+  const t = await onTV({ HOMEPLUS_PREVIEW_WEBOS4: '1', HOMEPLUS_PREVIEW_SUBSCRIPTIONS: configdSays(LG_LIST_4) });
+  try {
+    await until(async () => (await t.home()).noFlashActive, 8000, 'the filter to take Home as the service starts (the harness\'s config: watch)');
+    await until(async () => !(await t.home()).overlayAvailable, 8000, 'the TV to say what it lacks');
+    const home = await t.home(), none = { available: false, on: false };
+    assert.deepEqual([home.settingsKey, home.inputKey], [none, none], 'nothing goes over another app there');
+    assert.equal(home.lgHomeApp, false);
+    assert.equal(home.defaultHomeAvailable, false);
+    assert.equal(home.defaultHomeReason, 'This TV has not reported support for a default Home app');
+    const refused = await t.svc.call('POST', '/api/home', { body: { settingsKey: true } });
+    assert.ok(refused.status >= 400);
+    assert.match(refused.json.errorText, /can’t show the Control Center over other apps/);
+
+    for (const mode of ['redirect', 'watch']) { /* (nothing would say that LG's home has come up, so it's the same) */
+      assert.equal((await t.home({ mode, asked: true })).noFlashActive, true, mode);
+      const placed = t.sets().at(-1).params.configs[KEY_FILTERS];
+      assert.deepEqual(handlers(placed).slice(4, 7), ['handleLowSpeedDataBroadcast', 'handleHomePlusKeys', 'handleSystemKeys']);
+      assert.equal(placed.length, LG_LIST_4.length + 1);
+      const opened = [];
+      const lg = shell(fs.readFileSync(placed[5].file, 'utf8'), {
+        global: { prepareToGoHome: () => opened.push('prepareToGoHome'), goHome: () => opened.push('goHome') }
+      });
+      assert.equal(lg.press(KEY.settings), NextPolicy);
+      assert.equal(lg.press(KEY.input), NextPolicy);
+      assert.equal(lg.press(KEY.home), Accepted);
+      assert.deepEqual(lg.sent[0].params, { id: ID });
+      lg.sent[0].cb('{"returnValue": true}');
+      assert.deepEqual(opened, [], 'Home+ opened');
+      lg.press(KEY.home);
+      lg.sent[1].cb('{"returnValue": false, "errorCode": -101, "errorText": "not found"}'); /* Home+ is gone */
+      assert.deepEqual(opened, ['prepareToGoHome', 'goHome'], 'as LG\'s own filter does it');
+      assert.equal(lg.sent.length, 2, 'there\'s no app of LG\'s to open');
+    }
+    assert.equal((await t.home({ mode: 'off' })).noFlashActive, false);
+    assert.equal(t.sets().at(-1).params.configs[KEY_FILTERS], null, 'LG\'s list again');
   } finally {
     await t.clean();
   }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|remote-hook|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -52,6 +52,9 @@ no_hook() { # the harness service, with LG Input Hook installed and not starting
   mkdir -p "$HOOK"
   echo "{\"139\":{\"action\":\"exec\",\"command\":\"sh $HOOK/homeplus-settings.sh\"},\"241\":{\"action\":\"exec\",\"command\":\"sh $HOOK/homeplus-input.sh\"}}" > "$HOOK/keybinds.json"
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_HOOK=broken HOMEPLUS_INPUTHOOK_BINDS="$HOOK/keybinds.json"
+}
+webos_4() { # the harness service on a webOS 4.0 TV, whose compositor has a list of key filters as any other's
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_WEBOS4=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS='{"getConfigs":[[0,{"returnValue":true,"subscribed":true,"configs":{"com.webos.surfacemanager.keyFilters":[{"handler":"handleSystemKeys","file":"/usr/lib/qt5/qml/KeyFilters/systemUi.js"}]}}]]}'
 }
 trap 'kill ${PHONE:-} ${ASKS:-} 2>/dev/null || true; kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps" "${TMPDIR:-/tmp}/homeplus-preview-locales" "${TMPDIR:-/tmp}/homeplus-preview-draft"' EXIT
 service HOMEPLUS_PREVIEW=1
@@ -226,6 +229,12 @@ JS
     grep -q homeplus-settings "$HOOK/keybinds.json"
     shot remote-hook-restored "UODDDDROODDDDDODOUO" 7200
     if grep homeplus- "$HOOK/keybinds.json"; then echo "remote-hook-restored: Home+'s binds are still there" >&2; exit 1; fi
+    exit 0 ;;
+  webos-4) # what a TV on webOS 4.0 can't do (as in the full run, below)
+    webos_4
+    shot webos-4-remote "UODDDDRO" 4600
+    shot webos-4-advanced "UODDDDROODDO" 4800
+    shot webos-4-control-center "UO" 3600
     exit 0 ;;
   about) # Settings -> About: into it, down to the last row on show and to its last row, and its sheets (as in the full run, below)
     shot settings-about "UODDDDRODDDDDDD" 5200
@@ -532,6 +541,12 @@ shot remote-hook "UODDDDROODDO" 4800
 grep -q homeplus-settings "$HOOK/keybinds.json"
 shot remote-hook-restored "UODDDDROODDDDDODOUO" 7200
 if grep homeplus- "$HOOK/keybinds.json"; then echo "remote-hook-restored: Home+'s binds are still there" >&2; exit 1; fi
+# A TV on webOS 4.0: the Settings and Input keys are LG's, and OK on one says why, with no word of LG Input Hook; no
+# Default Home App, and no choice of No Flash; no Sleep Timer in the Control Center
+webos_4
+shot webos-4-remote "UODDDDRO" 4600
+shot webos-4-advanced "UODDDDROODDO" 4800
+shot webos-4-control-center "UO" 3600
 # Home Chooser installed beside Home+: it sets what the Home button opens, so the Remote page and the welcome's
 # Home question ask it for Home+ (and with no LG Input Hook here, the page says what would take the Settings and Input keys)
 chooser HOMEPLUS_PREVIEW=1

@@ -33,8 +33,8 @@ A sentence is one text, not pieces put together, and a placeholder holds only a 
 
 What the TV allows:
 
-- **The launcher** is a 32-bit ARM program that uses the TV's own SDL, version 2.0.14. It's compiled against SDL 2.0.14's headers (`native/third_party/SDL2`), and the package check turns away a launcher that calls an SDL function the TV doesn't have. LG's additions to SDL are looked up while running, the way `input.c` finds `SDL_webOSCursorVisibility`.
-- **The service** is a 32-bit ARM program too, in C. It uses only libraries that every supported TV has (libluna-service2, GLib, zlib and the C library, as webOS 5 has them), and the package check turns away one that needs another library or a newer C library. OpenSSL 3 is linked into it, as the TVs' own differ from one webOS to another, with the certificates it trusts in `service/cacert.pem`. It needs no Node on the TV.
+- **The launcher** is a 32-bit ARM program that uses the TV's own SDL: 2.0.14 on the C3, down to 2.0.4 on webOS 4. It's compiled against SDL 2.0.14's headers (`native/third_party/SDL2`). The package check turns away a launcher that calls an SDL function 2.0.14 doesn't have, and CI's compatibility check one that an older TV's SDL doesn't. LG's additions to SDL are looked up while running, the way `input.c` finds `SDL_webOSCursorVisibility`.
+- **The service** is a 32-bit ARM program too, in C. It uses only libraries that every supported TV has (libluna-service2, GLib, zlib and the C library, as webOS 4 has them), and the package check turns away one that needs another library or a newer C library. OpenSSL 3 is linked into it, as the TVs' own differ from one webOS to another, with the certificates it trusts in `service/cacert.pem`. It needs no Node on the TV.
 - **The GPU and CPU** are shared with the TV's own apps, and often with PicCap and HyperHDR. Keep the launcher's use of them low.
 
 ## Building
@@ -99,7 +99,7 @@ CI runs all of it on every pull request, except the screens:
 
 - the service's tests (`service/test/` and `test/`), its C tests also under AddressSanitizer and UBSan, on Linux, and on Windows those of the languages' files and of the Control Center's sizes and words;
 - the launcher's own tests (`native/test/`), as they are and under AddressSanitizer and UBSan, every translation measured where it's drawn, and the Control Center's QML, loaded and driven;
-- the package, its service run on webOS's own bus, and its compatibility: [webOSbrew's checker](https://github.com/webosbrew/dev-toolbox-cli) against LG's firmware from webOS 5 (2020) on (`VERIFY_FW` in `ci.yml`). Its table is the job's summary.
+- the package, its service run on webOS's own bus, and its compatibility: [webOSbrew's checker](https://github.com/webosbrew/dev-toolbox-cli) against LG's firmware from webOS 4 (2018) on (`VERIFY_FW` in `ci.yml`). Its table is the job's summary.
 
 The screens are rendered on a desktop instead (`tools/test.sh screens`): in CI they took most of the run, and Mesa under Xvfb isn't the TV's GPU.
 

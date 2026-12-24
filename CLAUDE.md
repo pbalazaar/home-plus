@@ -335,9 +335,10 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
 - CI (`.github/workflows/ci.yml`) builds and tests every push; pushing a `v*` tag publishes a release
   once its build, service tests, launcher job (its own tests, the QML check) and compatibility check have
   passed. The compatibility job runs webOSbrew's `webosbrew-ipk-verify` (dev-toolbox-cli, built at
-  `VERIFY_REV`, cached with its firmware data) over the package for `VERIFY_FW` (`>=5.0`: webOS 5, 2020, on;
+  `VERIFY_REV`, cached with its firmware data) over the package for `VERIFY_FW` (`>=4.0`: webOS 4, 2018, on;
   every generation is rootable on some firmware, cani.rootmy.tv). The service no longer needs the TV's Node, which
-  webOS 4 and older had too old a version of, but nobody has tried Home+ there. The Windows job runs only what
+  webOS 4 had too old a version of; what webOS 4 lacks is in Known TV quirks, and nobody has reported this Home+
+  there yet. The Windows job runs only what
   doesn't start the service, which isn't built there; main's required checks name it. The
   launcher's screens aren't rendered in CI (they took most of a run, and a slow apt mirror then put it
   past its 15 minutes): render them with `tools/test.sh screens`. The toolchain is checked against
@@ -374,6 +375,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
   one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer
   (`HOMEPLUS_PREVIEW_LUNA_REFUSED` refuse, `HOMEPLUS_PREVIEW_LUNA_SLOW`, `<regular expression>=<ms>`, answer late),
+  `HOMEPLUS_PREVIEW_WEBOS4` makes the stand-in a webOS 4.0 TV, by the services and the LG Home app it lacks
+  (`HOMEPLUS_PREVIEW_SCENE=webos-4`),
   `HOMEPLUS_PREVIEW_NO_APPS` has webOS list no apps, `HOMEPLUS_PREVIEW_LAUNCH_REFUSED` names an app that won't
   open, and with `HOMEPLUS_PREVIEW_LAUNCH_FRONT` an app that opens comes to the front. `HOMEPLUS_PREVIEW_RUNNING`
   (ids, comma-separated) is what webOS runs, and one closed stops `HOMEPLUS_PREVIEW_QUIT_MS` later (or "never");
@@ -519,6 +522,21 @@ appears in your own SSH command line** — it kills the session. Use:
   Home+, LG's home never in front, and Settings and Input worked. With LG Input Hook's binds, the hook takes
   those keys before the compositor sees them. LG's Quick Settings and Input picker (`/usr/lib/qt5/qml/QuickSettings`,
   `InputPicker`) are preloaded when the compositor starts, so their QML can't be swapped after boot.
+- webOS 4 (4.0, 2018: starfish 4.4.x; 4.5, 2019: 4.10.x), from LG's firmware and others' notes on it, never tried here:
+  glibc 2.24, SDL 2.0.4, Qt 5.6. luna says `Service does not exist: <name>.` of a service the TV doesn't have
+  (`luna_no_service()`; one that's only not up yet "is not running"), and it lacks `com.webos.service.systemUIManager`:
+  nothing goes over another app, and LG's Quick Settings and Input picker don't open that way either, so the
+  Settings and Input keys stay LG's whatever they were set to (`reload_guard_missing()`). Home+'s binds of the two come out
+  of LG Input Hook as well (`match_key_binds()`), as it takes a key before the compositor does. Nor is there
+  `tvReservationAgent` (the sleep timer), `systemprofile` (Default Home App), `capture`, or `getAllContents`.
+  4.0's home is the compositor's own ribbon, not an app: nothing says when it's in front, so the key filter
+  takes Home in every mode but off (`lg_none` in `home.c`), and calls what LG's `handleSystemKeys` does
+  (`global.prepareToGoHome()`, then `global.goHome()`) should Home+ not open. But for that, the filter's text is the one
+  a port of 0.29.0 (github.com/pablo7798/home-plus-webos4) runs on a 50UK6950PLB, 4.4.3, where its author says the
+  Home button works; the fallback itself nobody has tried. Its `tvpower` has no `turnOffScreen`:
+  `com.webos.service.tv.power/turnOffScreen` does it, and says `POWER_ERROR_0005` having done it (aiowebostv's
+  finding). 4.5 and 5 have two homes, both apps: `com.webos.app.fullhome`, which they come with, and
+  `com.webos.app.home`.
 - Each change to that list makes the compositor rebuild every filter (`StarfishKeyFilter.qml`'s
   `onKeyFiltersChanged`: its timers cancelled, its filters' luna subscriptions dropped, a new loader and
   `init()` per file), and LG's `appLaunch.js`, started again, preloads Quick Settings and the Input picker

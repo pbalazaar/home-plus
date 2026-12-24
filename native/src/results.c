@@ -168,6 +168,8 @@ int handle_result(Result *r)
             S.settings_key = cJSON_IsTrue(cJSON_GetObjectItem(sk, "on"));
             S.settings_key_available = cJSON_IsTrue(cJSON_GetObjectItem(sk, "available"));
             S.input_key = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "inputKey"), "on"));
+            S.no_overlay = cJSON_IsFalse(cJSON_GetObjectItem(o, "overlayAvailable"));
+            S.no_lg_home_app = cJSON_IsFalse(cJSON_GetObjectItem(o, "lgHomeApp"));
             S.home_trial_available = !cJSON_IsFalse(cJSON_GetObjectItem(o, "trialAvailable"));
             if (r->kind != JOB_POST) {
                 snprintf(S.trial_id, sizeof S.trial_id, "%s", jstr(o, "trialId"));

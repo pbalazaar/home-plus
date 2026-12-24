@@ -421,6 +421,19 @@ const DESC = {
 let moved = 0; /* frames of moving video so far (capture.json, below) */
 const running = process.env.HOMEPLUS_PREVIEW_RUNNING === undefined ? null : process.env.HOMEPLUS_PREVIEW_RUNNING.split(',').filter(Boolean);
 const versions = JSON.parse(process.env.HOMEPLUS_PREVIEW_APP_VERSIONS || '{}');
+// HOMEPLUS_PREVIEW_WEBOS4: a TV on webOS 4.0 (2018), by what it lacks. LG's home isn't an app there (below: tvApps), luna
+// doesn't know these services, and tvpower can't turn the screen off: an older service does, with an error for an answer.
+const WEBOS4 = process.env.HOMEPLUS_PREVIEW_WEBOS4;
+const NOT_ON_WEBOS4 = ['systemUIManager', 'systemprofile', 'tvReservationAgent', 'capture'].map((name) => `com.webos.service.${name}`);
+/* What such a TV says no to, and how (null: it answers as any other) */
+const webos4Refusal = (uri) => {
+  const no = (errorText, errorCode = -1) => ({ returnValue: false, errorCode, errorText }), service = uri.split('/')[2];
+  if (!WEBOS4) return null;
+  if (NOT_ON_WEBOS4.includes(service)) return no(`Service does not exist: ${service}.`);
+  if (uri.endsWith('.tvpower/power/turnOffScreen')) return no('Unknown method "turnOffScreen" for category "/power"');
+  if (uri.endsWith('.tv.power/turnOffScreen')) return no('the screen is off already', 'POWER_ERROR_0005');
+  return null;
+};
 /* What the stand-in TV answers a call (or a promise of it), or nothing for the plain answer (startMockLunaServer) */
 const tvAnswer = (uri, params) => {
   if (uri.endsWith('/power/getPowerOnReason') && process.env.HOMEPLUS_PREVIEW_POWER_REASON) {
@@ -599,6 +612,9 @@ const tvApps = process.env.HOMEPLUS_PREVIEW_NO_APPS ? [] : APPS.map(([id, title]
 }));
 /* Live TV, as the C3 lists it: not for a launcher's list of apps (the inputs' row has it) */
 if (tvApps.length) tvApps.push({ id: 'com.webos.app.livetv', title: 'Live TV', visible: false, folderPath: assets, systemApp: true });
+/* LG's home screen, as the C3 lists it: a native app, so Home+ finds no page of it to replace */
+if (tvApps.length && !WEBOS4 && !process.env.HOMEPLUS_PREVIEW_REDIRECT && !tvApps.some((app) => app.id === STOCK_HOME))
+  tvApps.push({ id: STOCK_HOME, title: 'Home', visible: false, folderPath: `/usr/palm/applications/${STOCK_HOME}`, systemApp: true });
 // Test-only fake web LG Home (its mounts are stand-ins too: mountMocks, below)
 if (process.env.HOMEPLUS_PREVIEW_REDIRECT) {
   const folder = path.join(assets, 'lg-home');
@@ -787,6 +803,11 @@ function startMockLunaServer() {
       const id = msg.id, uri = String(msg.uri || ''), params = msg.params || {};
       const sysui = uri.startsWith('luna://com.webos.service.systemUIManager/');
       subs.set(id, { id, uri, params, sysui });
+      const no = webos4Refusal(uri);
+      if (no) {
+        setImmediate(() => emitSub(sock, id, no));
+        return;
+      }
       if (!sysui && uri.endsWith('/getForegroundAppInfo')) {
         frontSubId = id;
         if (process.env.HOMEPLUS_PREVIEW_FOREGROUND) {
@@ -827,6 +848,8 @@ function startMockLunaServer() {
       if (process.env.HOMEPLUS_PREVIEW_LUNA_SILENT && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_SILENT).test(uri)) return;
       if (process.env.HOMEPLUS_PREVIEW_LUNA_REFUSED && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_REFUSED).test(uri))
         return reply({ returnValue: false, errorText: 'refused' });
+      const no = webos4Refusal(uri);
+      if (no) return reply(no);
       if (uri.endsWith('/setSystemSettings') && params.category === 'option' &&
           params.settings && typeof params.settings.audioGuidance === 'string') {
         if (process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE_FAIL) return reply({ returnValue: false, errorText: 'refused' });

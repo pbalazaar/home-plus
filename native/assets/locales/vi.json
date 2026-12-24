@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Sau đó màn hình tối dần. Nhấn phím bất kỳ để bật lại.",
   "This Home button check is no longer available.": "Không còn có thể kiểm tra nút Home.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "Home+ này có ID ứng dụng mới, nhưng bản cũ vẫn đang được cài.\nHãy gỡ cài đặt bản cũ, com.github.pmiraka.homeplus, rồi thử lại.\nĐừng dùng Gỡ bỏ Home+ của bản cũ: nó sẽ xóa cài đặt và thông tin đăng nhập của bạn.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "TV này không thể hiện Trung tâm điều khiển trên các ứng dụng khác, nên nút Cài đặt và Đầu vào vẫn mở menu của LG.",
   "This TV has not reported support for a default Home app": "TV này chưa báo hỗ trợ ứng dụng màn hình chính mặc định",
   "This browser can’t prepare the picture. Try another browser.": "Trình duyệt này không chuẩn bị được ảnh. Hãy thử trình duyệt khác.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Thao tác này xóa tập lệnh khởi động, cài đặt và thông tin đăng nhập của Home+, trả nút Home về mặc định và gỡ cài đặt Home+.",
