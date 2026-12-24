@@ -422,13 +422,19 @@ void run_action(Action act, int arg, const char *id)
         net_post("/api/prefs", S.orbit_off ? "{\"pixelShift\":false}" : "{\"pixelShift\":true}", 0);
         settings_again();
         break;
-    case ACT_INPUTS_ROW: /* Live TV and the inputs in use, above the dock (inputs.c) */
-        S.inputs_off = !S.inputs_off;
-        net_post("/api/prefs", S.inputs_off ? "{\"inputsRow\":false}" : "{\"inputsRow\":true}", 0);
+    case ACT_INPUTS_ROW: {
+        int mode = (!S.inputs_off + 2 * S.inputs_grid + (arg < 0 ? 3 : 1)) % 4;
+        char body[64];
+        S.inputs_off = !(mode & 1);
+        S.inputs_grid = mode >= 2;
+        snprintf(body, sizeof body, "{\"inputsRow\":%s,\"inputsGrid\":%s}",
+                 S.inputs_off ? "false" : "true", S.inputs_grid ? "true" : "false");
+        net_post("/api/prefs", body, 0);
         inputs_rebuild();
-        rebuild_items_keep(); /* (an HDMI input is a tile again while the row is off; the service then sends "apps") */
+        rebuild_items_keep();
         settings_again();
         break;
+    }
     case ACT_CALM: /* covers are made from the icons: fetch them again to remake them */
         S.vivid_covers = !S.vivid_covers;
         net_post("/api/prefs", S.vivid_covers ? "{\"calmColours\":false}" : "{\"calmColours\":true}", 0);

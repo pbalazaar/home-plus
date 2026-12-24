@@ -19,7 +19,7 @@ void inputs_rebuild(void)
 {
     S.ninputs = 0;
     for (int i = 0; i < S.napps && S.ninputs < MAX_INPUTS && !S.inputs_off; i++) {
-        if (!S.apps[i].input || is_hidden(S.apps[i].id)) continue; /* (one hidden while it was a tile stays hidden) */
+        if (!S.apps[i].input) continue; /* Hide applies only to grid tiles. */
         int k = S.ninputs++;
         for (; k > 0 && S.apps[S.inputs[k - 1]].row > S.apps[i].row; k--) S.inputs[k] = S.inputs[k - 1];
         S.inputs[k] = i;
@@ -133,7 +133,7 @@ void inputs_update(float dt, int *anim, float on, float resp, float damp)
     for (int i = 0; i < S.ninputs; i++) {
         App *a = &S.apps[S.inputs[i]];
         int f = S.zone == ZONE_INPUTS && S.input_index == i && !S.sheet.open && !S.recents.open && !S.cc.open;
-        spring(&a->s, &a->sv, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, anim);
+        spring(&a->in_s, &a->in_sv, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, anim);
     }
 }
 
@@ -156,7 +156,7 @@ void draw_inputs(float alpha, int backdrop)
     for (int pass = 0; pass < 2; pass++) /* the focused one last: it grows over its neighbours */
         for (int i = 0; i < S.ninputs; i++) {
             App *a = &S.apps[S.inputs[i]];
-            float k = a->s, g = fminf(fmaxf(k, 0), 1);
+            float k = a->in_s, g = fminf(fmaxf(k, 0), 1);
             if ((g > 0.01f) != pass) continue;
             float x0, y0, w0, h0;
             if (!input_rect(i, &x0, &y0, &w0, &h0)) break;

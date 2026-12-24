@@ -42,9 +42,8 @@ void apps_forget_recent(Apps *apps, const char *app_id);
 /* Fetches listApps, indexes apps, and returns a cJSON array of visible home-screen apps. */
 void apps_list(Apps *apps, AppsJsonCb cb, void *ctx);
 
-/* The same, but while Settings' Inputs Row is on, Live TV and the inputs with something plugged in come first, for the
- * launcher's row above the apps ("input": true, "listed", "place", "active"). One that webOS lists as an app isn't in
- * the list twice. The apps wait for them 2 s at most (inputs.h). */
+/* Inputs come first: Live TV and connected inputs for the row ("input"), the same plus unplugged
+ * HDMI ports for the grid ("hdmiGrid"). An input also listed by webOS occurs once. Wait at most 2 s for eim (inputs.h). */
 void apps_list_with_inputs(Apps *apps, AppsJsonCb cb, void *ctx);
 
 /* Returns {"settings":[{"id":...,"label":...}, ...]} for installed LG settings apps. */

@@ -22,6 +22,12 @@ async function start(t, row, script) {
   return Object.assign(svc, { log: () => fs.readFileSync(path.join(home, 'service.log'), 'utf8') });
 }
 
+test('inputs watch: grid alone follows a port being plugged in', async (t) => {
+  const svc = await start(t, false, [[0, says(hdmi(1, { hdmiPlugIn: false }))], [1500, says(hdmi(1))]]);
+  await svc.call('POST', '/api/prefs', { body: { inputsGrid: true } });
+  await until(() => svc.log().includes(' inputs changed\n'), 5000, 'grid refresh');
+});
+
 async function heard(svc, ms) { /* the events the launcher hears in that while */
   const events = [];
   for (const till = Date.now() + ms; Date.now() < till;) events.push(...(await svc.call('GET', '/api/events')).json.events);

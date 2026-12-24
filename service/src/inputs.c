@@ -40,10 +40,16 @@ struct Inputs {
     int64_t kept_at;
 };
 
-static int row_on(void)
+int inputs_mode(const cJSON *prefs)
+{
+    return (cJSON_IsTrue(js_get(prefs, "inputsRow")) ? INPUTS_ROW : 0) |
+           (cJSON_IsTrue(js_get(prefs, "inputsGrid")) ? INPUTS_GRID : 0);
+}
+
+static int inputs_on(void)
 {
     cJSON *cfg = config_read();
-    int on = cJSON_IsTrue(js_get(js_get(cfg, "prefs"), "inputsRow"));
+    int on = inputs_mode(js_get(cfg, "prefs"));
     cJSON_Delete(cfg);
     return on;
 }
@@ -96,7 +102,7 @@ static void ask_eim(Inputs *in)
 
 void inputs_ask(Inputs *in, InputsCb cb, void *ctx)
 {
-    if (!in || !row_on()) {
+    if (!in || !inputs_on()) {
         cb(NULL, ctx);
         return;
     }
@@ -161,7 +167,7 @@ static void on_inputs(const cJSON *eim, void *ctx)
     free(before);
     if (!changed) return;
     start_over(in);
-    if (!row_on()) return;
+    if (!inputs_on()) return;
     log_msg("inputs changed");
     in->opts.emit("apps", in->opts.ctx);
 }

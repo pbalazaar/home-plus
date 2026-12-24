@@ -151,6 +151,10 @@ inputs_row() { # the inputs' row above the dock: at rest, an input in focus (Up 
   shot inputs-stremio "RR" 3000
   shot inputs-stremio-browse "RRUU" 3500
   shot inputs-settings "UUODDDDRODODDDDDDD" 6000
+  shot inputs-grid-settings "UUODDDDRODODDDDDDDR" 6500
+  shot inputs-grid "DDD" 3500
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_INPUTS=1 HOMEPLUS_PREVIEW_PREFS='{"inputsGrid":true,"showNames":true}'
+  shot inputs-both "DDDR" 3500
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_INPUTS=1 HOMEPLUS_PREVIEW_PREFS='{"reduceTransparency":true}'
   shot inputs-reduce-transparency "U" 3000
   # what's popular on Netflix (a synopsis, Full details) above the row; and Larger Text, names, a strong focus

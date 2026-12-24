@@ -207,7 +207,8 @@ void settings_page(int page, int index)
         if (S.wall_path[0] && S.tmdb_configured)
             row(T("Apps Without Artwork"), S.artless_trending ? T("Trending Now") : T("Wallpaper"), ACT_ARTLESS, 0, 0,
                 T("Your wallpaper, or what\xE2\x80\x99s trending now from TMDB."));
-        row(T("Inputs Row"), S.inputs_off ? T("Off") : T("On"), ACT_INPUTS_ROW, 0, 0, T("Live TV and the inputs in use, above your apps."));
+        row(T("Inputs"), S.inputs_grid ? (S.inputs_off ? T("Application Tile") : T("Both")) : (S.inputs_off ? T("Off") : T("Row")),
+            ACT_INPUTS_ROW, 0, 0, T("Active inputs in a row, all inputs as tiles."));
         break;
     case PAGE_ICONS: {
         static const char *const about[] = { TN("Each app\xE2\x80\x99s own colours."), TN("Each logo on a dark tile."),
