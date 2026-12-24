@@ -6,6 +6,7 @@
 #include "luna_bus.h"
 #include "util.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -93,6 +94,7 @@ struct HomeFix {
     int root;
     int kf_refuse;
     int kf_enable;
+    int no_lg_home; /* webOS 4.0: LG's home is no app */
     int remove_refused; /* appInstallService won't remove Home+ */
     int hook_fails; /* LG Input Hook's start is refused (1), or says it has started and loads nothing (2) */
     int fail_write; /* config.json can't be written */
@@ -286,10 +288,10 @@ static void deliver_call(Loop *loop, void *arg)
     if (strstr(ac->uri, "/listApps")) {
         cJSON_AddTrueToObject(r, "returnValue");
         cJSON *apps = cJSON_AddArrayToObject(r, "apps");
-        cJSON *lg = cJSON_CreateObject();
-        cJSON_AddStringToObject(lg, "id", HOME_LG_ID);
-        cJSON_AddStringToObject(lg, "folderPath", f->lg_dir);
-        cJSON_AddItemToArray(apps, lg);
+        cJSON *app = cJSON_CreateObject();
+        cJSON_AddStringToObject(app, "id", f->no_lg_home ? "com.webos.app.livetv" : HOME_LG_ID);
+        cJSON_AddStringToObject(app, "folderPath", f->lg_dir);
+        cJSON_AddItemToArray(apps, app);
     } else if (strstr(ac->uri, "/launch")) {
         if (*id) {
             f->launches++;
@@ -1554,6 +1556,7 @@ static void test_key_buttons(void)
 
 #define ON "{\"available\":true,\"on\":true}"
 #define OFF "{\"available\":true,\"on\":false}"
+#define NO_KEY "{\"available\":false,\"on\":false}"
 
 /* How often Home+ has asked it to start */
 static int hook_starts(const HomeFix *f)
@@ -1937,6 +1940,121 @@ static void test_lg_home_page(void)
     }
 }
 
+/* What the filter Home+ has in the compositor's list takes, as its text says it ("" without one). Good until the next. */
+static const char *filter_keys(HomeFix *f, const char *also)
+{
+    static char keys[80];
+    keys[0] = '\0';
+    DIR *d = opendir(f->cfg_dir);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        if (strncmp(e->d_name, "keyfilter-", 10)) continue;
+        char file[620];
+        snprintf(file, sizeof file, "%s/%s", f->cfg_dir, e->d_name);
+        char *js = text_of(file), *at = strstr(js, "var homeplusKeys = ");
+        CHECK(!*keys && at && strstr(js, also), "one filter, with %s in it:\n%s", also, js);
+        if (at) snprintf(keys, sizeof keys, "%.*s", (int)strcspn(at + 19, ";"), at + 19);
+        free(js);
+    }
+    if (d) closedir(d);
+    return keys;
+}
+
+#define TAKES_HOME "{\"home\":true,\"settings\":false,\"input\":false}"
+#define TAKES_KEYS "{\"home\":false,\"settings\":true,\"input\":true}"
+
+/* webOS 4.0's home is a part of the compositor: nothing says that it has come up, so the key filter takes the Home key
+ * with No Flash off too, and has the compositor open LG's home should Home+ be gone */
+static void test_lg_home_is_no_app(void)
+{
+    for (int none = 0; none <= 1; none++) {
+        HomeFix *f = hf_new(0, 0, 0);
+        f->kf_enable = 1;
+        f->no_lg_home = none;
+        with_started(f);
+        const char *fallback = none ? "global.goHome();" : "com.webos.app.home";
+        OpRes r = sync_home_set(f, "{\"mode\":\"redirect\",\"asked\":true}");
+        CHECK(r.ok && !strcmp(filter_keys(f, fallback), TAKES_HOME), "No Flash: %s %s", r.err, filter_keys(f, fallback));
+        r = sync_home_set(f, "{\"mode\":\"watch\"}");
+        CHECK(r.ok && !strcmp(filter_keys(f, fallback), none ? TAKES_HOME : ""), "without No Flash: %s %s", r.err, filter_keys(f, fallback));
+        CHECK(!strcmp(state_of(f, "noFlashActive"), none ? "true" : "false"), "and it says so");
+        CHECK(!strcmp(state_of(f, "lgHomeApp"), none ? "false" : "true"), "and that No Flash is no choice there");
+        r = sync_home_set(f, "{\"mode\":\"off\"}");
+        CHECK(r.ok && !*filter_keys(f, fallback), "LG's again: %s", r.err);
+        hf_free(f);
+    }
+}
+
+static void say_system_ui(const Sub *s, const char *json)
+{
+    cJSON *msg = cJSON_Parse(json);
+    s->on_msg(msg, s->ctx);
+    cJSON_Delete(msg);
+}
+
+/* webOS 4 has no system UI manager, so nothing goes over another app, LG's own Quick Settings by that way neither: Home+
+ * leaves the Settings and Input keys alone, whatever it was set to, and says why */
+static void test_keys_without_system_ui(void)
+{
+    HomeFix *f = hf_new(0, 0, 0);
+    f->kf_enable = 1;
+    put(f->cfg_file, "{\"homeMode\":\"off\",\"settingsKey\":true}");
+    hf_restart(f);
+    with_started(f);
+    Sub manager = *sub_of(f, "systemUIManager/getForegroundAppInfo"); /* (it ends once refused) */
+    OpRes r = sync_home_set(f, "{\"inputKey\":true}");
+    CHECK(r.ok && !strcmp(filter_keys(f, ""), TAKES_KEYS), "both, till the TV has said: %s", r.err);
+    CHECK(!strcmp(state_of(f, "overlayAvailable"), "true"), "as on any TV");
+
+    say_system_ui(&manager, "{\"returnValue\":false,\"errorCode\":-1,\"errorText\":\"Service does not exist: com.webos.service.systemUIManager.\"}");
+    UNTIL(f, !*filter_keys(f, ""), 3000);
+    CHECK(!*filter_keys(f, ""), "the keys are LG's");
+    CHECK(!strcmp(state_of(f, "settingsKey"), NO_KEY), "Settings: %s", state_of(f, "settingsKey"));
+    CHECK(!strcmp(state_of(f, "inputKey"), NO_KEY), "Input: %s", state_of(f, "inputKey"));
+    CHECK(!strcmp(state_of(f, "overlayAvailable"), "false"), "and the launcher hears why");
+    CHECK(has(f->log, " settings and input keys: LG's, as this TV can't show the Control Center over other apps\n"), "said in the log");
+    r = sync_home_set(f, "{\"settingsKey\":true}");
+    CHECK(!r.ok && !strncmp(r.err, "This TV can’t show the Control Center over other apps", 53), "not to be turned on: %s", r.err);
+    r = sync_home_set(f, "{\"inputKey\":false}");
+    CHECK(r.ok && has(f->cfg_file, "\"inputKey\":false") && has(f->cfg_file, "\"settingsKey\":true"), "off it can be: %s", r.err);
+
+    say_system_ui(&manager, "{\"returnValue\":true,\"foregroundAppInfo\":[]}");
+    UNTIL(f, !strcmp(state_of(f, "settingsKey"), ON), 3000);
+    CHECK(!strcmp(state_of(f, "settingsKey"), ON), "there after all: %s", state_of(f, "settingsKey"));
+    CHECK(!strcmp(filter_keys(f, ""), "{\"home\":false,\"settings\":true,\"input\":false}"), "Settings only: %s", filter_keys(f, ""));
+    hf_free(f);
+
+    /* LG Input Hook could take them, and couldn't open anything for them either */
+    f = hf_new(0, 0, 0);
+    char hook[300];
+    snprintf(hook, sizeof hook, "%s/lginputhook", f->dir);
+    mkdir_p(hook, 0755);
+    with_started(f);
+    CHECK(!strcmp(state_of(f, "settingsKey"), OFF), "the hook takes it: %s", state_of(f, "settingsKey"));
+    manager = *sub_of(f, "systemUIManager/getForegroundAppInfo");
+    say_system_ui(&manager, "{\"returnValue\":false,\"errorText\":\"Service does not exist: com.webos.service.systemUIManager.\"}");
+    CHECK(!strcmp(state_of(f, "settingsKey"), NO_KEY), "for nothing: %s", state_of(f, "settingsKey"));
+    hf_free(f);
+}
+
+/* Both of LG's home screens count, unless homeApps names others: webOS 4.5 and 5 come with the second */
+static void test_lg_new_home(void)
+{
+    static const struct { const char *app, *more; int taken; } CASES[] = {
+        { HOME_LG_ID, "", 1 }, { "com.webos.app.fullhome", "", 1 }, { "netflix", "", 0 },
+        { "com.webos.app.fullhome", ",\"homeApps\":[\"com.webos.app.home\"]", 0 },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        HomeFix *f = hf_new(0, 0, 0);
+        char cfg[200];
+        snprintf(cfg, sizeof cfg, "{\"homeAsked\":true,\"homeMode\":\"watch\"%s}", CASES[i].more);
+        put(f->cfg_file, cfg);
+        home_on_foreground(f->h, CASES[i].app);
+        pump_ms(f->loop, 60);
+        CHECK(f->launches == CASES[i].taken, "%s in front%s: %d", CASES[i].app, CASES[i].more, f->launches);
+        hf_free(f);
+    }
+}
+
 /* Only a redirect of Home+'s that's on top is unmounted, and none at all keeps a trial from starting */
 static void test_whose_redirect(void)
 {
@@ -1991,7 +2109,7 @@ static void test_whose_redirect(void)
 static void test_override_answer(void)
 {
     static const struct { const char *asked, *answer, *cfg; } CASES[] = {
-        { "{}", "{\"returnValue\":true,\"enabled\":true,\"mode\":\"off\",\"homeApps\":[\"com.webos.app.home\"],\"target\":\"auto\",\"lastForeground\":\"netflix\"}", "{}" },
+        { "{}", "{\"returnValue\":true,\"enabled\":true,\"mode\":\"off\",\"homeApps\":[\"com.webos.app.home\",\"com.webos.app.fullhome\"],\"target\":\"auto\",\"lastForeground\":\"netflix\"}", "{}" },
         { "{\"enabled\":true,\"mode\":\"watch\",\"homeApps\":[\"a\",1,null],\"target\":\"x\"}",
           "{\"returnValue\":true,\"enabled\":true,\"mode\":\"watch\",\"homeApps\":[\"a\",\"1\",\"null\"],\"target\":\"x\",\"lastForeground\":\"netflix\"}",
           "{\"homeOverride\":true,\"homeApps\":[\"a\",\"1\",\"null\"],\"homeTarget\":\"x\",\"homeMode\":\"watch\"}" },
@@ -2498,6 +2616,9 @@ int main(void)
     test_files_that_cannot_be_written();
     test_mode_of_a_config();
     test_lg_home_page();
+    test_lg_home_is_no_app();
+    test_keys_without_system_ui();
+    test_lg_new_home();
     test_whose_redirect();
     test_override_answer();
     test_late_keep();

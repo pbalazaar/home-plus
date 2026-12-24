@@ -3,6 +3,7 @@
 #include "default_home_guard.h"
 #include "js.h"
 #include "luna_bus.h"
+#include "luna_util.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -145,10 +146,11 @@ static const char *extract_fg_app(const cJSON *r)
     return NULL;
 }
 
+/* What the TV shows by itself as it starts: LG's home (webOS 4.5 and 5 come with the second), Live TV or an input */
 static int is_idle_startup_app(const char *id)
 {
     if (!id || !*id) return 0;
-    if (!strcmp(id, "com.webos.app.home") || !strcmp(id, "com.webos.app.livetv")) return 1;
+    if (!strcmp(id, "com.webos.app.home") || !strcmp(id, "com.webos.app.fullhome") || !strcmp(id, "com.webos.app.livetv")) return 1;
     if (strncmp(id, "com.webos.app.hdmi", 18) == 0 && isdigit((unsigned char)id[18])) {
         const char *p = id + 18;
         while (*p && isdigit((unsigned char)*p)) p++;
@@ -332,6 +334,10 @@ static void pf_on_reply(const cJSON *r, void *arg)
     PreflightOp *op = arg;
     LangProblem *err = NULL;
 
+    if (op->step == 0 && luna_no_method(r)) { /* (webOS 4 has no such profile) */
+        pf_fail(op, tn("This TV has not reported support for a default Home app"));
+        return;
+    }
     if (op->step < 3 && !reply_accepted(r, &err)) { pf_end(op, 0, NULL, err); return; }
 
     if (op->step == 0) {

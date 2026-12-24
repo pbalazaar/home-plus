@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Daarna wordt het scherm zwart. Een toets wekt het weer.",
   "This Home button check is no longer available.": "Deze controle van de Home-knop is verlopen.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "Deze Home+ heeft een nieuwe app-ID; de vorige staat nog op de tv.\nVerwijder com.github.pmiraka.homeplus en probeer het opnieuw.\nNiet met ‘Verwijder Home+’: dat wist je instellingen en inloggegevens.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "Deze tv kan het bedieningspaneel niet over andere apps tonen, dus de knoppen Instellingen en Ingang blijven die van LG.",
   "This TV has not reported support for a default Home app": "Deze tv meldt geen steun voor een standaard-Home-app",
   "This browser can’t prepare the picture. Try another browser.": "Deze browser kan de afbeelding niet voorbereiden. Probeer een andere browser.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Dit wist het opstartscript, de instellingen en de inloggegevens van Home+, zet de overname van de Home-knop uit en verwijdert Home+.",

@@ -12,3 +12,17 @@ The TVs Home+ has been tried on, from reports by the people who tried them. A re
 | LG OLED C4 (OLED65C4PSA) | 26, build 11.2.0-3703 (43.21.73) | 0.22.0, with [#43](https://github.com/pbalazaar/home-plus/pull/43)'s Trakt sign-in (without it, 0.22.0 couldn't sign in with a new Trakt Development app) | Setup, with the service still running after a TV restart; the Home button opening Home+ (LG's home screen shows for a moment first); Continue Watching from Stremio and Trakt (Trakt refreshed its token and stayed signed in after a restart) | No Flash isn't offered (LG's home screen is a Flutter app on webOS 26); without LG Input Hook, not tried: opening apps and HDMI inputs from Home+, the Control Center, standby and wake, giving the Home button back to LG | [MoBluey](https://github.com/MoBluey), [#44](https://github.com/pbalazaar/home-plus/issues/44) |
 
 **How to read it:** "webOS" and "firmware" are as **Settings → General → About This TV** shows them. "Works" lists what the reporter tried. Up to Home+ 0.22.0, the Control Center over other apps and a Home button without a flash need [LG Input Hook](https://github.com/Simon34545/lginputhook) on every TV; from 0.23.0, Home+ does both itself where LG's key handling lets it (it does on the C3). So a report says which Home+ it tried, and whether LG Input Hook was installed.
+
+## webOS 4
+
+That's 2018 TVs (webOS 4.0) and 2019 ones (webOS 4.5). Until 0.32.0, when Home+'s service became a program of its own, it needed a newer Node than theirs. Each build is now checked against LG's firmware for both (4.4.2 and 4.10.0): the libraries and functions Home+'s programs use are all there, which isn't to say that everything works. **Nobody has reported it on a webOS 4 TV yet**, so [your report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml) would be the first. [A port of 0.29.0](https://github.com/pablo7798/home-plus-webos4), with a service of its own, has run on an LG 50UK6950PLB (webOS 4.4.3, firmware 05.50.70): the launcher, the Home button, and coming back to Home+ after an app closes all worked.
+
+webOS 4 lacks what these need, so Home+ leaves them out there:
+
+- **the Control Center over other apps.** It opens in Home+ only (up to the clock, then **OK**), and the Settings and Input buttons stay LG's, with or without LG Input Hook;
+- **the Sleep Timer**, which the Control Center shows as Not Available;
+- **Default Home App.** Without it, **Open Home+ at Startup** works when the TV starts, not when it wakes from standby;
+- **apps' own recommendations** in Top Shelf (what's popular, from TMDB, is shown instead if you added its key);
+- **Blur Over Video.**
+
+On webOS 4.0, LG's home screen is a part of the system rather than an app. The Home button opens Home+ without it showing first, so Settings has no **No Flash** choice.

@@ -177,6 +177,7 @@ struct Home {
     /* LG Home's page, looked at once: it doesn't change while the service runs. NULL when it can't be redirected. */
     int lg_checked, lg_checking;
     char *lg_page;
+    int lg_none; /* LG Home is no app on this TV: webOS 4.0's is a part of the compositor */
     Waiter *lg_waiters;
 
     char *redirect_target; /* the page Home+'s is mounted over, if it is */
@@ -287,11 +288,16 @@ static const char *target_of(const cJSON *cfg)
     return *target ? target : HOME_NATIVE_ID;
 }
 
+static int is_lg_home(const char *app)
+{
+    return !strcmp(app, HOME_LG_ID) || !strcmp(app, HOME_LG_NEW_ID);
+}
+
 /* One of the apps that count as LG's home screen (homeApps) */
 static int is_home_app(const cJSON *cfg, const char *app)
 {
     const cJSON *apps = js_get(cfg, "homeApps"), *a;
-    if (!cJSON_IsArray(apps) || !apps->child) return !strcmp(app, HOME_LG_ID);
+    if (!cJSON_IsArray(apps) || !apps->child) return is_lg_home(app);
     cJSON_ArrayForEach(a, apps) {
         if (cJSON_IsString(a) && !strcmp(a->valuestring, app)) return 1;
     }
@@ -966,15 +972,16 @@ static int keyfilter_usable(const Home *h)
 
 /* A key's button: LG Input Hook or Home+'s key filter is there to take the key, and it's Home+'s. It isn't on while neither
  * takes it: a change configd didn't take, or LG Input Hook not running, once Home+ has looked (before that its own
- * start-up script may be about to load it). */
+ * start-up script may be about to load it). Without LG's system UI manager (webOS 4) both keys stay LG's: nothing puts the
+ * Control Center over another app there, and nothing would open LG's own in its place, so a key taken would do nothing. */
 HomeKeyState home_key_state(Home *h, const char *key)
 {
     HomeKeyState st = { 0, 0 };
     if (!h || !key) return st;
     int hook = hook_there(h);
     cJSON *cfg = read_cfg(h);
-    st.available = hook || keyfilter_usable(h);
-    st.on = key_on(h, key, cfg) && ((hook && (hook_loaded(h) || !h->hook_tries)) || filter_takes(h, key));
+    st.available = (hook || keyfilter_usable(h)) && !reload_guard_missing(h->reload_guard);
+    st.on = st.available && key_on(h, key, cfg) && ((hook && (hook_loaded(h) || !h->hook_tries)) || filter_takes(h, key));
     cJSON_Delete(cfg);
     return st;
 }
@@ -988,6 +995,10 @@ HomeKeyState home_settings_key_state(Home *h)
 static int set_key_bind(Home *h, const char *key, int on, cJSON *cfg, LangProblem **err)
 {
     int hook = hook_there(h);
+    if (on && reload_guard_missing(h->reload_guard)) {
+        *err = problem_raw(tn("This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s."));
+        return 0;
+    }
     if (on && !hook && !keyfilter_usable(h)) {
         *err = problem_raw(tn("LG Input Hook isn't installed"));
         return 0;
@@ -1117,9 +1128,11 @@ static void on_lg_apps(const cJSON *answer, void *arg)
     }
     const cJSON *apps = js_get(answer, "apps"), *app;
     const char *folder = "";
+    int listed = 0;
     cJSON_ArrayForEach(app, apps) {
         if (strcmp(js_str(app, "id"), HOME_LG_ID)) continue;
         folder = js_str(app, "folderPath");
+        listed = 1;
         break;
     }
     if (!*folder) folder = "/usr/palm/applications/" HOME_LG_ID;
@@ -1127,6 +1140,7 @@ static void on_lg_apps(const cJSON *answer, void *arg)
     char *file = join_path(folder, "appinfo.json"), *page = NULL, *why = NULL;
     cJSON *info = file ? read_json(file) : NULL;
     const char *type = js_str(info, "type"), *start = js_str(info, "main");
+    a.h->lg_none = !listed && !info && cJSON_GetArraySize(apps) > 0;
     if (!info) why = lang_fmt_dup("no appinfo in %s", folder);
     else if (*type && strcmp(type, "web")) why = lang_fmt_dup("LG home is a %s app", type);
     else page = join_path(folder, *start ? start : "index.html");
@@ -1347,14 +1361,16 @@ static void unmount_redirect(Home *h, StepCb cb, void *ctx)
 /* ------------------------------------------------------------------ the TV made to do what config.json says */
 
 /* No Flash without the redirect is the key filter's: it takes the Home key where LG Home's page can't be redirected (the
- * C3's home is a native app). It takes the Settings and Input keys while their buttons are Home+'s, and none in a list
- * that's Home Chooser's: Home+'s filter leaves that one. */
+ * C3's home is a native app), and with No Flash off too where LG's home is no app: nothing says then that it has come up.
+ * It takes the Settings and Input keys while their buttons are Home+'s, and none in a list that's Home Chooser's: Home+'s
+ * filter leaves that one. */
 static void set_filter(Home *h, KeyFilterCb cb, void *ctx)
 {
     cJSON *cfg = read_cfg(h);
     int ours = !home_chooser_owns_key_filters(h->chooser);
-    int home = ours && mode_is(h, cfg, "redirect") && !h->lg_page;
-    int settings = ours && key_on(h, HOME_KEY_SETTINGS, cfg), input = ours && key_on(h, HOME_KEY_INPUT, cfg);
+    int home = ours && ((mode_is(h, cfg, "redirect") && !h->lg_page) || (mode_is(h, cfg, "watch") && h->lg_none));
+    int keys = ours && !reload_guard_missing(h->reload_guard);
+    int settings = keys && key_on(h, HOME_KEY_SETTINGS, cfg), input = keys && key_on(h, HOME_KEY_INPUT, cfg);
     cJSON_Delete(cfg);
     keyfilter_set(h->keyfilter, home, settings, input, cb, ctx);
 }
@@ -1546,7 +1562,7 @@ static int is_hdmi(const char *app)
 /* What a TV shows as it comes on, before anybody opened anything */
 static int is_idle_app(const char *app)
 {
-    return !*app || !strcmp(app, HOME_LG_ID) || !strcmp(app, "com.webos.app.livetv") || is_hdmi(app);
+    return !*app || is_lg_home(app) || !strcmp(app, "com.webos.app.livetv") || is_hdmi(app);
 }
 
 /* Home+ opens as the TV is turned on (a default Home app that starts with it) */
@@ -1574,7 +1590,7 @@ void home_clear_wake(Home *h)
 static int wake_fallback(const Home *h, const char *app, const cJSON *cfg)
 {
     if (h->wake_from_home && !strcmp(app, "com.webos.app.livetv")) return 1;
-    return opens_with_tv(cfg) && (!strcmp(app, HOME_LG_ID) || (h->wake_direct && is_idle_app(app) &&
+    return opens_with_tv(cfg) && (is_lg_home(app) || (h->wake_direct && is_idle_app(app) &&
         (!is_hdmi(app) || !h->wake_input || !strcmp(app, h->wake_input))));
 }
 
@@ -2069,8 +2085,10 @@ static void state_ready(int yes, void *arg)
     cJSON_AddBoolToObject(o, "trialAvailable", h->lg_checked && can_try(h, cfg) && !left_redirect(h, 1));
     cJSON_AddBoolToObject(o, "noFlashActive", active);
     cJSON_AddBoolToObject(o, "noFlashAvailable", a.available && !chooser);
+    cJSON_AddBoolToObject(o, "lgHomeApp", !h->lg_none);
     cJSON_AddItemToObject(o, "settingsKey", key_json(home_key_state(h, HOME_KEY_SETTINGS)));
     cJSON_AddItemToObject(o, "inputKey", key_json(home_key_state(h, HOME_KEY_INPUT)));
+    cJSON_AddBoolToObject(o, "overlayAvailable", !reload_guard_missing(h->reload_guard));
     cJSON_AddBoolToObject(o, "piccap", a.piccap);
     const cJSON *v;
     cJSON_ArrayForEach(v, a.system) js_set(o, v->string, cJSON_Duplicate(v, 1));
@@ -2471,12 +2489,12 @@ static void on_override_applied(int ok, LangProblem *err, void *arg)
     cJSON *answer = NULL;
     if (ok) {
         const cJSON *apps = js_get(o->cfg, "homeApps");
-        const char *lg = HOME_LG_ID, *target = js_str(o->cfg, "homeTarget");
+        const char *lg[] = { HOME_LG_ID, HOME_LG_NEW_ID }, *target = js_str(o->cfg, "homeTarget");
         answer = cJSON_CreateObject();
         cJSON_AddTrueToObject(answer, "returnValue");
         cJSON_AddBoolToObject(answer, "enabled", !cJSON_IsFalse(js_get(o->cfg, "homeOverride")));
         cJSON_AddStringToObject(answer, "mode", home_mode(o->h, o->cfg));
-        cJSON_AddItemToObject(answer, "homeApps", js_yes(apps) ? cJSON_Duplicate(apps, 1) : cJSON_CreateStringArray(&lg, 1));
+        cJSON_AddItemToObject(answer, "homeApps", js_yes(apps) ? cJSON_Duplicate(apps, 1) : cJSON_CreateStringArray(lg, 2));
         cJSON_AddStringToObject(answer, "target", *target ? target : "auto");
         cJSON_AddStringToObject(answer, "lastForeground", text(o->h->last_foreground));
     }
@@ -2903,9 +2921,31 @@ static const char *key_token_for(void *arg)
     return home_key_token(arg);
 }
 
+static const char *lg_home_for(void *arg)
+{
+    return ((Home *)arg)->lg_none ? NULL : HOME_LG_ID;
+}
+
 static void on_filters_rebuilt(const char *what, void *arg)
 {
     reload_guard_rebuilt(((Home *)arg)->reload_guard, what);
+}
+
+static void on_keys_refiltered(int ok, const char *why, void *arg)
+{
+    if (!ok) log_msg("settings and input keys: %s", why);
+}
+
+/* Whether this TV has LG's system UI manager, said as the service starts: the two keys are taken, or let go of, to match */
+static void on_system_ui_known(void *arg)
+{
+    Home *h = arg;
+    if (h->closing || h->uninstalling) return;
+    if (reload_guard_missing(h->reload_guard)) log_msg("settings and input keys: LG's, as this TV can't show the Control Center over other apps");
+    cJSON *cfg = read_cfg(h);
+    int wanted = key_on(h, HOME_KEY_SETTINGS, cfg) || key_on(h, HOME_KEY_INPUT, cfg);
+    cJSON_Delete(cfg);
+    if (wanted) apply_key_filter(h, on_keys_refiltered, h);
 }
 
 /* ------------------------------------------------------------------ its start and its end */
@@ -2989,9 +3029,9 @@ static int make_parts(Home *h, const HomeOpts *o)
             .loop = h->loop, .file = h->at.boots_log, .script_file = script, .script_mark = o->boot_script_mark,
             .boot_id_file = o->boot_id_file, .uptime_file = o->uptime_file,
         });
-        h->reload_guard = reload_guard_new(&(ReloadGuardOpts){ .loop = h->loop });
+        h->reload_guard = reload_guard_new(&(ReloadGuardOpts){ .loop = h->loop, .missing_fn = on_system_ui_known, .ctx = h });
         h->keyfilter = keyfilter_new(&(KeyFilterOpts){
-            .loop = h->loop, .api = api, .app_id = HOME_NATIVE_ID, .lg_home = HOME_LG_ID, .dir_fn = cfg_dir_for, .token_fn = key_token_for,
+            .loop = h->loop, .api = api, .app_id = HOME_NATIVE_ID, .lg_home_fn = lg_home_for, .dir_fn = cfg_dir_for, .token_fn = key_token_for,
             .rebuilt_fn = on_filters_rebuilt, .ctx = h,
         });
         h->chooser = home_chooser_new(&(HomeChooserOpts){

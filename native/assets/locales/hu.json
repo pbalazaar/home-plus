@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Ezután a kép elsötétül. Egy gombnyomás felébreszti.",
   "This Home button check is no longer available.": "A Kezdőlap gomb ellenőrzése már nem érhető el.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "Ez a Home+ új appazonosítót kapott, és a régi még telepítve van.\nTávolítsa el a régit (com.github.pmiraka.homeplus), majd próbálja újra.\nNe a „Home+ eltávolítása” sorral: az törli a beállításait és bejelentkezéseit.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "Ez a TV nem tudja más appok felett megjeleníteni a Vezérlőközpontot, ezért a Beállítások és a Bemenet gomb továbbra is az LG menüit nyitja meg.",
   "This TV has not reported support for a default Home app": "A TV nem jelezte az alapértelmezett kezdőapp támogatását",
   "This browser can’t prepare the picture. Try another browser.": "Ez a böngésző nem tudja előkészíteni a képet. Próbálja meg egy másik böngészővel.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Ez törli a Home+ indítószkriptjét, beállításait és bejelentkezéseit, kikapcsolja a Kezdőlap gomb átvételét, és eltávolítja az appot.",

@@ -6,7 +6,7 @@
 #   and driven.
 #   Its screens are rendered on a desktop instead (tools/test.sh screens): here they took most of the
 #   run, and Mesa under Xvfb isn't the TV's GPU.
-# - compatibility: the package checked by webOSbrew's verifier against LG's firmware from webOS 5 on.
+# - compatibility: the package checked by webOSbrew's verifier against LG's firmware from webOS 4 on.
 # - bus: the package's service, the TV's own 32-bit ARM program, run on webOS's own bus, both emulated.
 # Pushing a tag like v1.0.0 does the same, and once all of it has passed, publishes a GitHub release
 # with the package and its manifest attached.
@@ -35,8 +35,8 @@ env:
   # firmware data from its own source folder, so that's cached along with the binary.
   VERIFY_REV: 2d5a7b6881850d825aa7fdc6c0b5e53c91dc40d3
   VERIFY_DIR: /home/runner/webosbrew-verify
-  # The firmware Home+ supports: webOS 5 (2020) and later.
-  VERIFY_FW: '>=5.0'
+  # The firmware Home+ supports: webOS 4 (2018) and later.
+  VERIFY_FW: '>=4.0'
 
 jobs:
   build:

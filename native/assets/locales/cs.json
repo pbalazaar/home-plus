@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Pak obrazovka ztmavne do černé. Probudí ji libovolné tlačítko.",
   "This Home button check is no longer available.": "Kontrola tlačítka Domů už není k dispozici.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "Tato verze Home+ má nové ID a ta původní je stále nainstalovaná.\nOdinstalujte com.github.pmiraka.homeplus a zkuste to znovu.\nNepoužívejte v ní „Remove Home+“: smaže nastavení a přihlášení.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "Tento televizor nedokáže zobrazit Ovládací centrum nad jinými aplikacemi, takže tlačítka Nastavení a Vstup dál otevírají nabídky LG.",
   "This TV has not reported support for a default Home app": "Televizor nehlásí podporu výchozí domovské aplikace",
   "This browser can’t prepare the picture. Try another browser.": "Tento prohlížeč nedokáže obrázek připravit. Zkuste jiný prohlížeč.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Smaže spouštěcí skript, nastavení a přihlášení Home+, vypne převzetí tlačítka Domů a Home+ odinstaluje.",

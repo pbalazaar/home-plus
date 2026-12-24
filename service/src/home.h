@@ -23,6 +23,7 @@
 #define HOME_NATIVE_ID      "com.github.pbalazaar.homeplus"
 #define HOME_OLD_ID         "com.github.pmiraka.homeplus"
 #define HOME_LG_ID          "com.webos.app.home"
+#define HOME_LG_NEW_ID      "com.webos.app.fullhome" /* webOS 4.5 and 5 have this one too, the "New Home", and come with it */
 #define HOME_KEY_HOME       "773"
 #define HOME_KEY_SETTINGS   "139"
 #define HOME_KEY_INPUT      "241"

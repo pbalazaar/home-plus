@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Després la pantalla es fon a negre. Qualsevol botó la reactiva.",
   "This Home button check is no longer available.": "La comprovació del botó d’inici ja no està disponible.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "Aquest Home+ té un ID d’app nou i l’anterior encara està instal·lat.\nDesinstal·la’l, com.github.pmiraka.homeplus, i torna-ho a provar.\nNo amb el seu «Elimina Home+»: perdries la configuració i les sessions.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "Aquest televisor no pot mostrar el centre de control sobre altres apps, de manera que els botons de configuració i d’entrada continuen sent els d’LG.",
   "This TV has not reported support for a default Home app": "Aquest televisor no indica que admeti una app d’inici per omissió",
   "This browser can’t prepare the picture. Try another browser.": "Aquest navegador no pot preparar la imatge. Prova amb un altre navegador.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Això elimina l’script d’arrencada, la configuració i les sessions iniciades de Home+, desactiva el control del botó d’inici i desinstal·la Home+.",

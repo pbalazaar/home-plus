@@ -158,7 +158,7 @@ if (!problems.length) {
   };
 
   // the launcher: linked only against SDL 2.0.14's functions (LG's extras, like SDL_webOSCursorVisibility, are looked
-  // up at run time with dlsym)
+  // up at run time with dlsym). Older TVs' SDL has fewer (webOS 4's is 2.0.4): CI's compatibility job checks those
   const bin = program(`${APP}/homeplus`, 'homeplus', 'native');
   if (bin) {
     const sdl = new Set();
@@ -173,7 +173,7 @@ if (!problems.length) {
     }
   }
 
-  // the service: LG's luna library and GLib, zlib and the C library, none newer than webOS 5's. OpenSSL is linked in,
+  // the service: LG's luna library and GLib, zlib and the C library, none newer than webOS 4's. OpenSSL is linked in,
   // as its version on the TVs differs from webOS to webOS
   const svcBin = program(`${SVC}/${svc.executable}`, svc.executable, 'service');
   if (svcBin) {
@@ -181,8 +181,8 @@ if (!problems.length) {
       'libdl.so.2', 'librt.so.1', 'libgcc_s.so.1', 'ld-linux.so.3'];
     const { needed, versions } = libraries(svcBin), other = needed.filter((l) => !TV.includes(l));
     check(needed.length && !other.length, `${svc.executable} needs libraries the TVs may not have: ${other.join(', ') || 'none listed'}`);
-    const newer = versions.map((v) => /^GLIBC_2\.(\d+)/.exec(v)).filter((m) => m && Number(m[1]) > 28).map((m) => m[0]);
-    check(!newer.length, `${svc.executable} needs a newer C library than webOS 5's (2.28): ${newer.join(', ')}`);
+    const newer = versions.map((v) => /^GLIBC_2\.(\d+)/.exec(v)).filter((m) => m && Number(m[1]) > 24).map((m) => m[0]);
+    check(!newer.length, `${svc.executable} needs a newer C library than webOS 4's (2.24): ${newer.join(', ')}`);
     check(svcBin.includes(version), `${svc.executable} isn't version ${version}: build it again (make -C service webos)`);
   }
   if (!problems.length) console.log(`${path.basename(ipk)}: ${data.size} entries, ${(fs.statSync(ipk).size / 1e6).toFixed(1)} MB, version ${version}: ok`);

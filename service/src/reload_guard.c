@@ -3,6 +3,7 @@
 #include "js.h"
 #include "lang.h"
 #include "luna_bus.h"
+#include "luna_util.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -34,6 +35,7 @@ typedef struct Closing {
 
 struct ReloadGuard {
     Loop *loop;
+    void (*missing_fn)(void *ctx);
     int64_t (*now_ms)(void *ctx);
     void (*log_fn)(const char *msg, void *ctx);
     void *ctx;
@@ -50,6 +52,7 @@ struct ReloadGuard {
     Closing *closing;
 
     char *refused;       /* why LG didn't say, said once in the log (NULL: it did) */
+    int missing;
     LunaSubId sub_id;
     LoopTimerId retry_timer;
     int watch_over;
@@ -190,6 +193,13 @@ static void rg_again(ReloadGuard *rg, int ms)
     }
 }
 
+static void set_missing(ReloadGuard *rg, int missing)
+{
+    if (rg->missing == missing) return;
+    rg->missing = missing;
+    if (rg->missing_fn) rg->missing_fn(rg->ctx);
+}
+
 static void on_sub_msg(const cJSON *payload, void *ctx)
 {
     ReloadGuard *rg = ctx;
@@ -198,6 +208,7 @@ static void on_sub_msg(const cJSON *payload, void *ctx)
         free(rg->refused);
         rg->refused = NULL;
         on_screen(rg, fg);
+        set_missing(rg, 0);
         return;
     }
     if (!cJSON_IsFalse(js_get(payload, "returnValue"))) return;
@@ -212,6 +223,7 @@ static void on_sub_msg(const cJSON *payload, void *ctx)
     rg_again(rg, 60000);
     luna_cancel(rg->sub_id);
     rg->sub_id = 0;
+    set_missing(rg, luna_no_service(payload));
 }
 
 static void on_sub_cancel(void *ctx)
@@ -242,6 +254,7 @@ ReloadGuard *reload_guard_new(const ReloadGuardOpts *opts)
     ReloadGuard *rg = calloc(1, sizeof *rg);
     if (!rg) return NULL;
     rg->loop = opts->loop;
+    rg->missing_fn = opts->missing_fn;
     rg->now_ms = opts->now_ms;
     rg->log_fn = opts->log_fn;
     rg->ctx = opts->ctx;
@@ -276,6 +289,11 @@ void reload_guard_rebuilt(ReloadGuard *rg, const char *what)
     rg->since = rg_now(rg);
     snprintf(rg->why, sizeof rg->why, "%s", what ? what : "");
     for (int i = 0; i < NPANELS; i++) rg->armed[i] = rg->since + RELOAD_GUARD_WATCH_MS;
+}
+
+int reload_guard_missing(const ReloadGuard *rg)
+{
+    return rg && rg->missing;
 }
 
 void reload_guard_asked(ReloadGuard *rg, const char *app_id)

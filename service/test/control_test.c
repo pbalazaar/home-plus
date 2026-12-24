@@ -1381,6 +1381,61 @@ static void test_26_in_a_language(void)
     rm_rf(dir);
 }
 
+/* webOS 4 has no sleep timer of LG's: its tile says so. webOS 4.0's screen is an older service's to turn off, whose error
+ * then means that it did; what it, or a newer TV, can't do is said as the TV said it. */
+static void test_27_webos_4(void)
+{
+    static const char NO_METHOD[] = "{\"returnValue\":false,\"errorCode\":-1,\"errorText\":\"Unknown method \\\"turnOffScreen\\\" for category \\\"/\\\"\"}";
+    static const struct { const char *tvpower, *older, *said; } OFF[] = {
+        { NO_METHOD, "{\"returnValue\":false,\"errorCode\":\"POWER_ERROR_0005\",\"errorText\":\"off already\"}", NULL },
+        { NO_METHOD, "{\"returnValue\":true}", NULL },
+        { NO_METHOD, "{\"returnValue\":false,\"errorCode\":\"POWER_ERROR_0001\",\"errorText\":\"not in standby\"}", "not in standby" },
+        { "{\"returnValue\":false,\"errorText\":\"the screen is off\"}", NO_METHOD, "the screen is off" },
+        { "{\"returnValue\":false,\"errorText\":\"the screen is off\"}",
+          "{\"returnValue\":false,\"errorText\":\"Service does not exist: com.webos.service.tv.power.\"}", "the screen is off" },
+    };
+    for (size_t i = 0; i < sizeof OFF / sizeof *OFF; i++) {
+        FakeTv tv; fake_tv_init(&tv);
+        MemCfg mem = { cJSON_CreateObject() };
+        Control *c = make_ctrl(&tv, &mem, NULL, 0);
+        own_reply(&tv, ".tvpower/power/turnOffScreen", NULL, OFF[i].tvpower);
+        own_reply(&tv, ".tv.power/turnOffScreen", NULL, OFF[i].older);
+        SyncRes s = sync_act(c, "screenOff", NULL, NULL);
+        CHECK(s.done == 1 && s.has_err == (OFF[i].said != NULL), "t27 screen off %zu: %s", i, s.has_err ? s.err : "done");
+        if (OFF[i].said) CHECK_STR(s.err, OFF[i].said, "t27 what went wrong %zu", i);
+        CHECK(tv.ncalls == 2, "t27 asked %d", tv.ncalls);
+        CHECK_STR(tv.calls[tv.ncalls - 1].uri, "luna://com.webos.service.tv.power/turnOffScreen", "t27 the older service");
+        CHECK(same_json(tv.calls[tv.ncalls - 1].params, "{\"standbyMode\":\"active\"}"), "t27 active");
+        cJSON_Delete(s.res);
+        control_free(c);
+        cJSON_Delete(mem.cfg);
+        fake_tv_free(&tv);
+    }
+
+    static const struct { const char *timer; int there; } TIMER[] = {
+        { "{\"returnValue\":false,\"errorCode\":-1,\"errorText\":\"Service does not exist: com.webos.service.tvReservationAgent.\"}", 0 },
+        { "{\"returnValue\":false,\"errorText\":\"no answer from luna://com.webos.service.tvReservationAgent/timer/sleep/getRemainTime\"}", 1 },
+    };
+    for (size_t i = 0; i < sizeof TIMER / sizeof *TIMER; i++) {
+        FakeTv tv; fake_tv_init(&tv);
+        MemCfg mem = { cJSON_CreateObject() };
+        Control *c = make_ctrl(&tv, &mem, NULL, 0);
+        own_reply(&tv, "/timer/sleep/getRemainTime", NULL, TIMER[i].timer);
+        SyncRes s = sync_state(c);
+        const cJSON *tile = find_by_id(cJSON_GetObjectItemCaseSensitive(s.res, "controls"), "sleepTimer");
+        const cJSON *offered = find_by_id(cJSON_GetObjectItemCaseSensitive(s.res, "catalog"), "sleepTimer");
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(tile, "available")) == TIMER[i].there, "t27 the tile %zu", i);
+        CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tile, "value")), TIMER[i].there ? "Off" : "Not Available", "t27 it says %zu", i);
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(offered, "available")) == TIMER[i].there, "t27 the gallery %zu", i);
+        const cJSON *other = find_by_id(cJSON_GetObjectItemCaseSensitive(s.res, "controls"), "screenOff");
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(other, "available")), "t27 the others stay %zu", i);
+        cJSON_Delete(s.res);
+        control_free(c);
+        cJSON_Delete(mem.cfg);
+        fake_tv_free(&tv);
+    }
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-ctrl-test-XXXXXX";
@@ -1420,6 +1475,7 @@ int main(void)
     test_24_behind_a_receiver();
     test_25_behind_a_receiver_left_out();
     test_26_in_a_language();
+    test_27_webos_4();
 
     luna_set_test_hooks(NULL);
     luna_shutdown();

@@ -392,6 +392,8 @@ Inter-Medium.ttf	24	760	The guide, the source and new releases, on your phone.
 Inter-Medium.ttf	24	760	The picture moves a pixel every minute.
 Inter-Medium.ttf	24	760	Then the screen fades to black. A key wakes it.
 Inter-Medium.ttf	26	900x8	This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.
+Inter-Medium.ttf	26	900x8	This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.
+Inter-Medium.ttf	26	900x6	This TV has not reported support for a default Home app
 Inter-Medium.ttf	26	900x8	This TV has not reported support for a default Home app
 Inter-Medium.ttf	26	900x8	This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.
 Inter-Medium.ttf	26	900x8	This translation is a draft: no native speaker has read it yet.

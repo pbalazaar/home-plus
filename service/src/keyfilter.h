@@ -22,7 +22,7 @@ typedef struct {
     const char *(*token_fn)(void *ctx); /* the one the filter sends, kept across restarts: a new one is a new file */
     const char *api;                    /* e.g. http://127.0.0.1:47823/api/key */
     const char *app_id;                 /* com.github.pbalazaar.homeplus */
-    const char *lg_home;                /* com.webos.app.home */
+    const char *(*lg_home_fn)(void *ctx); /* com.webos.app.home; NULL: LG's home is no app on this TV (keyfilter_source()) */
     void (*rebuilt_fn)(const char *what, void *ctx); /* the list changes now: the compositor rebuilds its filters */
     void (*log_fn)(const char *msg, void *ctx); /* NULL -> log_msg */
     void *ctx;
@@ -32,7 +32,8 @@ typedef struct {
  * handleSystemKeys (or stripped when file == NULL), or NULL if list is invalid/unknown. */
 cJSON *keyfilter_with_filter(const cJSON *list, const char *file);
 
-/* Generates the exact JS source loaded by LG's StarfishKeyFilterShell.js. Caller frees. */
+/* Generates the exact JS source loaded by LG's StarfishKeyFilterShell.js. lg_home NULL: webOS 4.0, whose home isn't an app
+ * but a part of the compositor, which the filter then asks for it. Caller frees. */
 char *keyfilter_source(int home, int settings, int input,
                        const char *api, const char *token,
                        const char *app_id, const char *lg_home);

@@ -171,6 +171,7 @@ static void cd_cancel(uint64_t id, void *hook)
 
 static const char *cd_dir(void *ctx) { return ((Configd *)ctx)->dir; }
 static const char *cd_token(void *ctx) { return ((Configd *)ctx)->token; }
+static const char *cd_lg_home(void *ctx) { return LG_HOME; }
 
 static void cd_rebuilt(const char *what, void *ctx)
 {
@@ -193,7 +194,7 @@ static void start(Configd *c, const char *token)
     snprintf(c->token, sizeof c->token, "%s", token);
     sb_free(&c->rebuilds);
     sb_free(&c->log);
-    KeyFilterOpts opts = { .loop = c->loop, .dir_fn = cd_dir, .token_fn = cd_token, .api = API, .app_id = APP_ID, .lg_home = LG_HOME,
+    KeyFilterOpts opts = { .loop = c->loop, .dir_fn = cd_dir, .token_fn = cd_token, .api = API, .app_id = APP_ID, .lg_home_fn = cd_lg_home,
                            .rebuilt_fn = cd_rebuilt, .log_fn = cd_log, .ctx = c };
     c->kf = keyfilter_new(&opts);
     keyfilter_start(c->kf);
@@ -322,6 +323,20 @@ static void test_source(void)
     sha1_hex(js, strlen(js), sha);
     CHECK(!strcmp(sha, "670690c1497a0d2a925594df6c7c0acb682714c3"), "quoted: %s\n%s", sha, js);
     free(js);
+}
+
+/* webOS 4.0's home is no app: its filter has the compositor open it, and is any other TV's but for that */
+static void test_source_without_lg_home(void)
+{
+    static const char APP[] = "lunaCall.send(\"com.webos.applicationManager\", \"/launch\", \"{\\\"id\\\":\\\"" LG_HOME "\\\"}\");\n";
+    static const char OWN[] = "{ global.prepareToGoHome(); global.goHome(); }\n";
+    char *app = keyfilter_source(1, 0, 0, API, "t1", APP_ID, LG_HOME), *own = keyfilter_source(1, 0, 0, API, "t1", APP_ID, NULL);
+    const char *at = strstr(app, APP);
+    CHECK(at != NULL, "LG Home, the app:\n%s", app);
+    size_t to = at ? (size_t)(at - app) : 0;
+    CHECK(at && !strncmp(own, app, to) && !strncmp(own + to, OWN, strlen(OWN)) && !strcmp(own + to + strlen(OWN), at + strlen(APP)), "%s", own);
+    free(app);
+    free(own);
 }
 
 /* ------------------------------------------------------------------ In configd's list */
@@ -571,6 +586,7 @@ int main(void)
 {
     test_list();
     test_source();
+    test_source_without_lg_home();
     test_in_and_out();
     test_started_again();
     test_not_taken();

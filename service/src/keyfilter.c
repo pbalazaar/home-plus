@@ -30,7 +30,7 @@ struct KeyFilter {
     const char *(*token_fn)(void *ctx);
     char *api;
     char *app_id;
-    char *lg_home;
+    const char *(*lg_home_fn)(void *ctx);
     void (*rebuilt_fn)(const char *what, void *ctx);
     void (*log_fn)(const char *msg, void *ctx);
     void *ctx;
@@ -121,12 +121,20 @@ char *keyfilter_source(int home, int settings, int input,
     char *id_quoted = json_quote_str(id_inner);
     free(id_inner);
 
-    cJSON *lg_obj = cJSON_CreateObject();
-    cJSON_AddStringToObject(lg_obj, "id", lg_home ? lg_home : "");
-    char *lg_inner = cJSON_PrintUnformatted(lg_obj);
-    cJSON_Delete(lg_obj);
-    char *lg_quoted = json_quote_str(lg_inner);
-    free(lg_inner);
+    /* LG's home screen: its app, or webOS 4.0's own calls for it (LG's handleSystemKeys: as Home is pressed, and let go) */
+    char *lg_open = NULL;
+    if (lg_home) {
+        cJSON *lg_obj = cJSON_CreateObject();
+        cJSON_AddStringToObject(lg_obj, "id", lg_home);
+        char *lg_inner = cJSON_PrintUnformatted(lg_obj);
+        cJSON_Delete(lg_obj);
+        char *lg_quoted = json_quote_str(lg_inner);
+        lg_open = lang_fmt_dup("lunaCall.send(\"com.webos.applicationManager\", \"/launch\", %s);", lg_quoted ? lg_quoted : "\"{}\"");
+        free(lg_inner);
+        free(lg_quoted);
+    } else {
+        lg_open = strdup("{ global.prepareToGoHome(); global.goHome(); }");
+    }
 
     char *api_quoted = json_quote_str(api);
     char *tok_quoted = json_quote_str(token);
@@ -169,7 +177,7 @@ char *keyfilter_source(int home, int settings, int input,
         "function homeplusHome() {\n"
         "    lunaCall.send(\"com.webos.applicationManager\", \"/launch\", %s, function (payload) {\n"
         "        if (!homeplusAnswer(payload).returnValue)\n"
-        "            lunaCall.send(\"com.webos.applicationManager\", \"/launch\", %s);\n"
+        "            %s\n"
         "    });\n"
         "}\n"
         "\n"
@@ -231,13 +239,13 @@ char *keyfilter_source(int home, int settings, int input,
         settings ? "true" : "false",
         input ? "true" : "false",
         id_quoted ? id_quoted : "\"{}\"",
-        lg_quoted ? lg_quoted : "\"{}\"",
+        lg_open ? lg_open : ";",
         api_quoted ? api_quoted : "\"\"",
         tok_quoted ? tok_quoted : "\"\"",
         KEYFILTER_HANDLER);
 
     free(id_quoted);
-    free(lg_quoted);
+    free(lg_open);
     free(api_quoted);
     free(tok_quoted);
     return sb_take(&sb);
@@ -344,7 +352,7 @@ static char *write_filter(KeyFilter *kf, int home, int settings, int input)
 {
     const char *dir = kf->dir_fn ? kf->dir_fn(kf->ctx) : config_dir_path();
     const char *token = kf->token_fn ? kf->token_fn(kf->ctx) : "";
-    char *text = keyfilter_source(home, settings, input, kf->api, token, kf->app_id, kf->lg_home), *file = NULL;
+    char *text = keyfilter_source(home, settings, input, kf->api, token, kf->app_id, kf->lg_home_fn ? kf->lg_home_fn(kf->ctx) : NULL), *file = NULL;
     if (text && dir) {
         char sha[41];
         sha1_hex(text, strlen(text), sha);
@@ -520,7 +528,7 @@ KeyFilter *keyfilter_new(const KeyFilterOpts *opts)
     kf->token_fn = opts->token_fn;
     set_text(&kf->api, opts->api);
     set_text(&kf->app_id, opts->app_id);
-    set_text(&kf->lg_home, opts->lg_home);
+    kf->lg_home_fn = opts->lg_home_fn;
     kf->rebuilt_fn = opts->rebuilt_fn;
     kf->log_fn = opts->log_fn;
     kf->ctx = opts->ctx;
@@ -543,7 +551,6 @@ void keyfilter_free(KeyFilter *kf)
     free(kf->next_file);
     free(kf->api);
     free(kf->app_id);
-    free(kf->lg_home);
     free(kf);
 }
 

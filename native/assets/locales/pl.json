@@ -544,6 +544,7 @@
   "Then the screen fades to black. A key wakes it.": "Potem ekran wygasa do czerni. Dowolny przycisk go wybudza.",
   "This Home button check is no longer available.": "Sprawdzenie przycisku głównego nie jest już dostępne.",
   "This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.": "Ta wersja ma nowy identyfikator, a stara nadal jest zainstalowana.\nOdinstaluj starą, com.github.pmiraka.homeplus, i spróbuj ponownie.\nNie używaj jej opcji Usuń Home+: usuwa ustawienia i dane logowania.",
+  "This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.": "Ten telewizor nie może wyświetlić Centrum sterowania nad innymi aplikacjami, więc przyciski Ustawienia i Wejście nadal otwierają menu LG.",
   "This TV has not reported support for a default Home app": "Telewizor nie zgłosił obsługi domyślnego ekranu głównego",
   "This browser can’t prepare the picture. Try another browser.": "Ta przeglądarka nie może przygotować obrazu. Spróbuj w innej przeglądarce.",
   "This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.": "Spowoduje to usunięcie skryptu startowego, ustawień i danych logowania Home+, wyłączenie przejęcia przycisku Strona główna i odinstalowanie Home+.",
