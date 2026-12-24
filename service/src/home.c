@@ -1025,6 +1025,31 @@ static int set_key_bind(Home *h, const char *key, int on, cJSON *cfg, LangProble
     return 1;
 }
 
+/* LG Input Hook takes a key before the compositor does, and what Home+'s binds of these two run can open nothing without
+ * LG's system UI manager (webOS 4). So there they go, and only they: the Home key's opens Home+ on any TV. config.json
+ * still says that the keys were Home+'s, and they come back should the TV say later that it has the manager after all. */
+static void match_key_binds(Home *h)
+{
+    static const char *const KEYS[] = { HOME_KEY_SETTINGS, HOME_KEY_INPUT };
+    int missing = reload_guard_missing(h->reload_guard), n = 0;
+    if (!missing && !hook_there(h)) return;
+    cJSON *binds = read_binds(h), *cfg = read_cfg(h);
+    LangProblem *err = NULL;
+    for (size_t i = 0; binds && i < sizeof KEYS / sizeof *KEYS; i++) {
+        const cJSON *bind = js_get(binds, KEYS[i]);
+        if (missing && is_our_bind(h, bind, KEYS[i])) cJSON_DeleteItemFromObjectCaseSensitive(binds, KEYS[i]);
+        else if (!missing && !bind && cJSON_IsTrue(js_get(cfg, key_pref(KEYS[i])))) js_set(binds, KEYS[i], our_bind(h, KEYS[i]));
+        else continue;
+        n++;
+    }
+    if (n && (missing || write_key_scripts(h, &err)) && write_binds(h, binds, &err))
+        log_msg("LG Input Hook binds of the settings and input keys: %s", missing ? "taken out, as they could open nothing" : "back");
+    if (err) log_msg("LG Input Hook binds: %s", problem_message(err));
+    problem_free(err);
+    cJSON_Delete(cfg);
+    cJSON_Delete(binds);
+}
+
 /* ------------------------------------------------------------------ what the Home button does */
 
 /* "off", "watch", "redirect" (No Flash), "system" (the TV's default Home app is Home+) or "chooser": Home Chooser goes
@@ -1937,6 +1962,7 @@ static void on_binds_settled(Loop *loop, void *arg)
     h->binds_timer = 0;
     if (h->uninstalling) return;
     home_upgrade_binds(h);
+    if (reload_guard_missing(h->reload_guard)) match_key_binds(h); /* (LG Input Hook's app may have put them back) */
     apply_key_filter(h, on_filter_set, NULL); /* (a key's bind may have come or gone) */
     look_at_hook(h);
 }
@@ -2945,6 +2971,7 @@ static void on_system_ui_known(void *arg)
     cJSON *cfg = read_cfg(h);
     int wanted = key_on(h, HOME_KEY_SETTINGS, cfg) || key_on(h, HOME_KEY_INPUT, cfg);
     cJSON_Delete(cfg);
+    match_key_binds(h);
     if (wanted) apply_key_filter(h, on_keys_refiltered, h);
 }
 

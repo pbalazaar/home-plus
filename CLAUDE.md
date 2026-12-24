@@ -526,8 +526,9 @@ appears in your own SSH command line** — it kills the session. Use:
   glibc 2.24, SDL 2.0.4, Qt 5.6. luna says `Service does not exist: <name>.` of a service the TV doesn't have
   (`luna_no_service()`; one that's only not up yet "is not running"), and it lacks `com.webos.service.systemUIManager`:
   nothing goes over another app, and LG's Quick Settings and Input picker don't open that way either, so the
-  Settings and Input keys stay LG's whatever they were set to (`reload_guard_missing()`), LG Input Hook or not. Nor is
-  there `tvReservationAgent` (the sleep timer), `systemprofile` (Default Home App), `capture`, or `getAllContents`.
+  Settings and Input keys stay LG's whatever they were set to (`reload_guard_missing()`). Home+'s binds of the two come out
+  of LG Input Hook as well (`match_key_binds()`), as it takes a key before the compositor does. Nor is there
+  `tvReservationAgent` (the sleep timer), `systemprofile` (Default Home App), `capture`, or `getAllContents`.
   4.0's home is the compositor's own ribbon, not an app: nothing says when it's in front, so the key filter
   takes Home in every mode but off (`lg_none` in `home.c`), and calls what LG's `handleSystemKeys` does
   (`global.prepareToGoHome()`, then `global.goHome()`) should Home+ not open. But for that, the filter's text is the one

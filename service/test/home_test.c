@@ -1991,6 +1991,8 @@ static void say_system_ui(const Sub *s, const char *json)
     cJSON_Delete(msg);
 }
 
+#define NO_SYSTEM_UI "{\"returnValue\":false,\"errorCode\":-1,\"errorText\":\"Service does not exist: com.webos.service.systemUIManager.\"}"
+
 /* webOS 4 has no system UI manager, so nothing goes over another app, LG's own Quick Settings by that way neither: Home+
  * leaves the Settings and Input keys alone, whatever it was set to, and says why */
 static void test_keys_without_system_ui(void)
@@ -2005,7 +2007,7 @@ static void test_keys_without_system_ui(void)
     CHECK(r.ok && !strcmp(filter_keys(f, ""), TAKES_KEYS), "both, till the TV has said: %s", r.err);
     CHECK(!strcmp(state_of(f, "overlayAvailable"), "true"), "as on any TV");
 
-    say_system_ui(&manager, "{\"returnValue\":false,\"errorCode\":-1,\"errorText\":\"Service does not exist: com.webos.service.systemUIManager.\"}");
+    say_system_ui(&manager, NO_SYSTEM_UI);
     UNTIL(f, !*filter_keys(f, ""), 3000);
     CHECK(!*filter_keys(f, ""), "the keys are LG's");
     CHECK(!strcmp(state_of(f, "settingsKey"), NO_KEY), "Settings: %s", state_of(f, "settingsKey"));
@@ -2031,8 +2033,51 @@ static void test_keys_without_system_ui(void)
     with_started(f);
     CHECK(!strcmp(state_of(f, "settingsKey"), OFF), "the hook takes it: %s", state_of(f, "settingsKey"));
     manager = *sub_of(f, "systemUIManager/getForegroundAppInfo");
-    say_system_ui(&manager, "{\"returnValue\":false,\"errorText\":\"Service does not exist: com.webos.service.systemUIManager.\"}");
+    say_system_ui(&manager, NO_SYSTEM_UI);
     CHECK(!strcmp(state_of(f, "settingsKey"), NO_KEY), "for nothing: %s", state_of(f, "settingsKey"));
+    hf_free(f);
+}
+
+/* Home+'s binds of the two keys in LG Input Hook, from a Home+ before this one: it takes a key before the compositor does, so
+ * they'd be dead. They go, and no others do. */
+static void test_hook_binds_without_system_ui(void)
+{
+    static const char OURS[] = "\"%d\":{\"action\":\"exec\",\"command\":\"sh %s/lginputhook/homeplus-%s.sh\"}";
+    static const char NETFLIX[] = "\"398\":{\"action\":\"launch\",\"id\":\"netflix\"}", MINE[] = "\"241\":{\"action\":\"exec\",\"command\":\"echo mine\"}";
+    HomeFix *f = hf_new(0, 0, 0);
+    char home[400], settings[400], input[400], binds[1400];
+    snprintf(home, sizeof home, OURS, 773, f->dir, "home");
+    snprintf(settings, sizeof settings, OURS, 139, f->dir, "settings");
+    snprintf(input, sizeof input, OURS, 241, f->dir, "input");
+    put_stopped_hook(f);
+    put(f->hook_mark, "");
+    snprintf(binds, sizeof binds, "{%s,%s,%s,%s}", settings, input, NETFLIX, home);
+    put(f->binds_file, binds);
+    put(f->cfg_file, "{\"homeMode\":\"off\",\"settingsKey\":true,\"inputKey\":true}");
+    hf_restart(f);
+    with_started(f);
+    Sub manager = *sub_of(f, "systemUIManager/getForegroundAppInfo"); /* (it ends once refused) */
+    CHECK(!strcmp(state_of(f, "settingsKey"), ON) && has(f->binds_file, "homeplus-input.sh"), "Home+'s, till the TV has said");
+
+    say_system_ui(&manager, NO_SYSTEM_UI);
+    CHECK(!has(f->binds_file, "homeplus-settings.sh") && !has(f->binds_file, "homeplus-input.sh"), "both are LG's");
+    CHECK(has(f->binds_file, "homeplus-home.sh") && has(f->binds_file, "netflix"), "the Home key and the owner's bind stay");
+    CHECK(has(f->log, " LG Input Hook binds of the settings and input keys: taken out, as they could open nothing\n"), "said in the log");
+    CHECK(has(f->cfg_file, "\"settingsKey\":true"), "what they were set to is kept");
+
+    snprintf(binds, sizeof binds, "{%s,%s,%s}", settings, MINE, home); /* (LG Input Hook's app writes all it had) */
+    put(f->binds_file, binds);
+    UNTIL(f, !has(f->binds_file, "homeplus-settings.sh"), 3000);
+    CHECK(!has(f->binds_file, "homeplus-settings.sh") && has(f->binds_file, "echo mine"), "gone again, and the owner's own stays");
+
+    say_system_ui(&manager, "{\"returnValue\":true,\"foregroundAppInfo\":[]}");
+    CHECK(has(f->binds_file, "homeplus-settings.sh") && has(f->binds_file, "echo mine"), "there after all: Home+'s is back, beside the owner's");
+    CHECK(!strcmp(state_of(f, "settingsKey"), ON), "and Settings says so: %s", state_of(f, "settingsKey"));
+
+    say_system_ui(&manager, NO_SYSTEM_UI);
+    OpRes r = sync_home_set(f, "{\"settingsKey\":false}");
+    say_system_ui(&manager, "{\"returnValue\":true,\"foregroundAppInfo\":[]}");
+    CHECK(r.ok && !has(f->binds_file, "homeplus-settings.sh"), "turned off meanwhile, it stays off: %s", r.err);
     hf_free(f);
 }
 
@@ -2618,6 +2663,7 @@ int main(void)
     test_lg_home_page();
     test_lg_home_is_no_app();
     test_keys_without_system_ui();
+    test_hook_binds_without_system_ui();
     test_lg_new_home();
     test_whose_redirect();
     test_override_answer();
