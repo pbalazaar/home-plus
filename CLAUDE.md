@@ -523,7 +523,7 @@ appears in your own SSH command line** — it kills the session. Use:
   those keys before the compositor sees them. LG's Quick Settings and Input picker (`/usr/lib/qt5/qml/QuickSettings`,
   `InputPicker`) are preloaded when the compositor starts, so their QML can't be swapped after boot.
 - webOS 4 (4.0, 2018: starfish 4.4.x; 4.5, 2019: 4.10.x), from LG's firmware and others' notes on it, never tried here:
-  glibc 2.24, SDL 2.0.4, Qt 5.6. luna says `Service does not exist: <name>.` of a service the TV doesn't have
+  glibc 2.24, SDL 2.0.5, Qt 5.6. luna says `Service does not exist: <name>.` of a service the TV doesn't have
   (`luna_no_service()`; one that's only not up yet "is not running"), and it lacks `com.webos.service.systemUIManager`:
   nothing goes over another app, and LG's Quick Settings and Input picker don't open that way either, so the
   Settings and Input keys stay LG's whatever they were set to (`reload_guard_missing()`). Home+'s binds of the two come out
@@ -537,6 +537,12 @@ appears in your own SSH command line** — it kills the session. Use:
   `com.webos.service.tv.power/turnOffScreen` does it, and says `POWER_ERROR_0005` having done it (aiowebostv's
   finding). 4.5 and 5 have two homes, both apps: `com.webos.app.fullhome`, which they come with, and
   `com.webos.app.home`.
+  SDL 2.0.5 (`libSDL2-2.0.so.0.4.1` there) sets aside 67 MB as it opens a sound device without a callback, for its own
+  queue (`SDL_QueueAudio`): 8,192 packets of 8 KB where one was meant, about half of it touched, until the queue is first
+  cleared (2.0.6 fixed it). Up to 0.32.0 Home+ had it do so at the first key, where it crashed on a UM7400PLB (firmware
+  05.40.97, issue 136): that this is why isn't confirmed. So `sound.c` hands the device its samples from a callback, on
+  every TV. Asking for a bigger buffer is no way round it, as SDL's PulseAudio driver halves it. With a callback, that
+  SDL gives the device's thread 64 KB of stack (later ones do so without one).
 - Each change to that list makes the compositor rebuild every filter (`StarfishKeyFilter.qml`'s
   `onKeyFiltersChanged`: its timers cancelled, its filters' luna subscriptions dropped, a new loader and
   `init()` per file), and LG's `appLaunch.js`, started again, preloads Quick Settings and the Input picker

@@ -33,7 +33,7 @@ A sentence is one text, not pieces put together, and a placeholder holds only a 
 
 What the TV allows:
 
-- **The launcher** is a 32-bit ARM program that uses the TV's own SDL: 2.0.14 on the C3, down to 2.0.4 on webOS 4. It's compiled against SDL 2.0.14's headers (`native/third_party/SDL2`). The package check turns away a launcher that calls an SDL function 2.0.14 doesn't have, and CI's compatibility check one that an older TV's SDL doesn't. LG's additions to SDL are looked up while running, the way `input.c` finds `SDL_webOSCursorVisibility`.
+- **The launcher** is a 32-bit ARM program that uses the TV's own SDL: 2.0.14 on the C3, down to 2.0.5 on webOS 4. It's compiled against SDL 2.0.14's headers (`native/third_party/SDL2`). The package check turns away a launcher that calls an SDL function 2.0.14 doesn't have, and CI's compatibility check one that an older TV's SDL doesn't. LG's additions to SDL are looked up while running, the way `input.c` finds `SDL_webOSCursorVisibility`.
 - **The service** is a 32-bit ARM program too, in C. It uses only libraries that every supported TV has (libluna-service2, GLib, zlib and the C library, as webOS 4 has them), and the package check turns away one that needs another library or a newer C library. OpenSSL 3 is linked into it, as the TVs' own differ from one webOS to another, with the certificates it trusts in `service/cacert.pem`. It needs no Node on the TV.
 - **The GPU and CPU** are shared with the TV's own apps, and often with PicCap and HyperHDR. Keep the launcher's use of them low.
 
