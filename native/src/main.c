@@ -58,19 +58,7 @@ int update(float dt)
     update_clock();
     language_tick();
     updates_tick();
-    int row = S.focus / COLS;
-    if (S.reduce_motion) S.scrolled = row > 0 ? 1.0f : 0.0f;
-    else approach(&S.scrolled, row > 0 ? 1.0f : 0.0f, 10, dt, &anim);
-    S.scroll_target = row == 0 ? 0 : 380 - (GRID_TOP + row * ROW_H);
-    if (row > 0) {
-        /* don't scroll past the point where the last row (and its label) sits at the
-         * bottom of the safe area: a short last stretch would otherwise stop mid-screen */
-        int rows = (S.nitems + COLS - 1) / COLS;
-        float lowest = (H - SAFE_Y) - (GRID_TOP + (rows - 1) * ROW_H + GRID_H + (S.show_names || S.large_text ? 80 : 60));
-        if (S.scroll_target < lowest) S.scroll_target = lowest;
-    }
-    if (S.reduce_motion) S.scroll = S.scroll_target, S.scroll_v = 0;
-    else spring(&S.scroll, &S.scroll_v, S.scroll_target, 0.5f, 1.0f, dt, &anim);
+    grid_scroll_tick(dt, &anim);
 
     /* the Top Shelf belongs to the last top-row app focused, also while it shows
      * Continue Watching: scrolled below the dock, its picture stays behind, blurred */

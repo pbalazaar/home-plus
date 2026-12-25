@@ -63,6 +63,7 @@
 #define NAME_CENTER ((PAD + NAME_SPACE) / 2)
 #define DOCK_H (GRID_H + 2 * PAD + NAME_SPACE)
 #define DOCK_Y (1015 - DOCK_H)
+#define GRID_SCROLL_TOP 32  /* top of the dock once the second row has focus */
 #define GRID_TOP (DOCK_Y + PAD)
 #define ROW_H (GRID_H + (S.show_names ? 100 + 8 * S.large_text : 80))            /* the next row peeks out under the dock; labels sit in the gap */
 #define FOCUS_SCALE 1.20f
@@ -392,7 +393,7 @@ typedef struct {
     Uint32 origin_asked_at;
     char origin_title[64], origin_typed[5];
     int moving;
-    float scroll, scroll_v, scroll_target; /* grid y offset */
+    float scroll, scroll_v; /* grid y offset */
     float scrolled;              /* 0 at the top row, 1 below it */
     int shelf_cur;               /* the item whose Top Shelf it is */
     /* The Top Shelf shows a page: an app's own (its name), or one of its carousel's titles
@@ -961,6 +962,7 @@ float top_x(void);
 void enter_top(int col);
 int top_down_tile(void);
 float grid_y(int i);
+void grid_scroll_tick(float dt, int *anim);
 void focus_rect(float *x, float *y, float *w, float *h);
 int focus_tick(void);
 float focus_x(void);

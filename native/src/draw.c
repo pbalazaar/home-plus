@@ -403,22 +403,15 @@ static void draw_scene(int backdrop)
         else r_backdrop_image(1, (Uint8)(255 * S.scrolled), (Uint8)(BLUR_DIM * S.scrolled));
     }
     draw_wall_grid(backdrop); /* ...or, with a wallpaper, that: sharp, and dimmed as much */
-    /* the shelf's content leaves faster than the grid arrives, drifting up behind it */
-    r_translate(0, 0.35f * S.scroll);
+    /* The Top Shelf content and the app rows move by the same amount. */
+    r_translate(0, S.scroll);
     draw_shelf_content((Uint8)(255 * fmaxf(0, 1 - 2.5f * S.scrolled)), backdrop);
     r_translate(0, 0);
-    /* Scrolling down, the dock's glass grows to the screen's edges and frosts over: it
-     * becomes the blurred background the grid sits on, crossfading into it at the end.
-     * (Its stand-in in the backdrop stays out meanwhile: blurred, it made a white band.) */
-    float dock_y = DOCK_Y + S.scroll, dock_a = 1 - S.scrolled, t = smooth01(0, 1, S.scrolled);
-    if (t < 0.999f && !S.high_contrast) {
-        float gx = DOCK_X * (1 - t), gy = dock_y * (1 - t), gw = W - 2 * gx, gh = dock_y + DOCK_H + (H - dock_y - DOCK_H) * t - gy;
-        float rad = (TILE_R + PAD) * (1 - t), ga = t < 0.75f ? 1 : 1 - (t - 0.75f) / 0.25f;
-        if (!backdrop && t <= 0.004f) glass_shadow(gx, gy, gw, gh, rad, 40, 14, 0.3f); /* only at rest: it'd be a big moving blur */
-        /* clear while it's the dock (its icons are opaque), frosted as soon as it moves: growing
-         * towards the whole screen, the clear glass's sharp, colour-split edge (four texture
-         * reads a pixel against one) dropped frames on the TV */
-        if (!backdrop || t <= 0.004f) panel(backdrop, gx, gy, gw, gh, rad, smooth01(0, 0.15f, t), 0, ga);
+    /* The dock keeps its shape and follows its tiles up the screen. */
+    float dock_y = DOCK_Y + S.scroll, dock_a = 1 - S.scrolled;
+    if (dock_y + DOCK_H > -60 && !S.high_contrast) {
+        if (!backdrop) glass_shadow(DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 40, 14, 0.3f);
+        panel(backdrop, DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 0, 0, 1);
     }
     if (!backdrop && S.chevron_a > 0.004f && dock_a > 0.004f) { /* tvOS's chevron, 30 px above the dock */
         float cs = 56, cx = (W - cs) / 2, cy = dock_y - 30 - cs / 2;
