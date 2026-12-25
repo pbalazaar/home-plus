@@ -52,9 +52,10 @@ OK plays from where the focus is too, at its full level and medium size.
   device opens on the first sound and closes after 30 quiet seconds. It now plays in stereo. A voice is
   a few partials gliding into their note, a short attack and a little low-passed noise. Each sound is
   two such layers sharing the hits.
-- A sound no longer cuts off the one before it. Under the device's lock, `snd_play` takes what's still
-  waiting in SDL's queue (the end of what it queued last), adds the new sound from its start and queues
-  the result again. An OK is no longer cut short by the tick that follows it.
+- A sound no longer cuts off the one before it. Under the device's lock, `snd_play` takes what the device
+  hasn't played yet, adds the new sound from its start and leaves the device the result. An OK is no
+  longer cut short by the tick that follows it. (The device takes it through a callback. Up to 0.32.0 it
+  waited in SDL's own queue, for which webOS 4's SDL sets aside 67 MB.)
 - `focus_tick()` and `focus_x()` (`input.c`) give the size and position of what has focus; every
   `snd_play` passes them.
 - The Control Center over other apps (`native/qml/Sounds.qml`) plays the same sounds from WAVs:
@@ -73,6 +74,7 @@ does.
 - `native/test/sound_test.c` (in `make test` and `make sanitize`) checks that `sound.c` makes the WAVs'
   samples (within 1, for the C library's rounding; they're identical today), that the small tick is
   sound, and that the mix pans, keeps the power and clips rather than wrapping. A change to the numbers
-  in one place and not the other fails it.
+  in one place and not the other fails it. With SDL's device stood in, it also checks that each sound
+  reaches the device whole, added to what it hasn't played yet.
 - When this was written, `sound.c` and `make-sounds.py` matched the listening page's own samples exactly.
 - Whether it feels like tvOS is for the ear, on the TV.

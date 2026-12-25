@@ -8,6 +8,7 @@
 #include <SDL.h>
 
 #define RATE 48000
+#define FRAME 4        /* bytes: 16 bits for each side */
 #define QUIET_MS 30000 /* a soundbar may clip the first sound after reopening */
 #define TICK_GAP 60    /* held arrows: one tick per 60 ms at most */
 
@@ -61,8 +62,8 @@ static struct {
     SDL_AudioDeviceID dev;
     Sint16 *buf[SND_COUNT];
     int len[SND_COUNT];
-    Sint16 *q; /* what was last queued, as stereo frames */
-    int qlen;
+    Sint16 *q; /* what the device plays, as stereo frames: qlen of them, qat taken so far */
+    int qlen, qat;
     int ready, on;
     Uint32 last;
 } A;
@@ -166,6 +167,20 @@ void snd_init(void)
 
 void snd_enable(int on) { A.on = on; }
 
+/* The device's next len bytes: what it hasn't taken of A.q yet, then silence. SDL calls this on the device's own
+ * thread, with the device locked.
+ * It's here because SDL's own queue (SDL_QueueAudio) won't do on webOS 4: for a device opened without a callback, the
+ * SDL there, 2.0.5, sets aside 67 MB (8,192 packets of 8 KB where one was meant; 2.0.6 fixed it). Keep it light: with
+ * a callback, that SDL gives the thread only 64 KB of stack. */
+static void SDLCALL feed(void *user, Uint8 *out, int len)
+{
+    int n = len / FRAME, left = A.qlen - A.qat;
+    if (n > left) n = left;
+    memcpy(out, A.q + 2 * A.qat, (size_t)n * FRAME);
+    memset(out + n * FRAME, 0, (size_t)(len - n * FRAME));
+    A.qat += n;
+}
+
 void snd_play(int which, float x)
 {
     if (!A.ready || !A.on || which < 0 || which >= SND_COUNT || !A.len[which]) return;
@@ -185,25 +200,21 @@ void snd_play(int which, float x)
         want.format = AUDIO_S16SYS;
         want.channels = 2;
         want.samples = 512;
+        want.callback = feed;
         A.dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
         if (!A.dev) return;
-        A.qlen = 0;
         SDL_PauseAudioDevice(A.dev, 0);
     }
-    /* Mixed into what is still to be heard, so a tick doesn't cut an OK short.
-     * The queue only ever holds the tail of what was queued last: the device
-     * pulls from its front, and nothing pulls while it's locked. */
+    /* Mixed into what is still to be heard, so a tick doesn't cut an OK short:
+     * the device takes from the front, and takes nothing while it's locked. */
     SDL_LockAudioDevice(A.dev);
-    int left = (int)(SDL_GetQueuedAudioSize(A.dev) / (2 * sizeof *A.q)), n;
-    if (left > A.qlen) left = A.qlen;
-    n = A.len[which] > left ? A.len[which] : left;
-    memmove(A.q, A.q + 2 * (A.qlen - left), (size_t)left * 2 * sizeof *A.q);
-    memset(A.q + 2 * left, 0, (size_t)(n - left) * 2 * sizeof *A.q);
+    int left = A.qlen - A.qat, n = A.len[which] > left ? A.len[which] : left;
+    memmove(A.q, A.q + 2 * A.qat, (size_t)left * FRAME);
+    memset(A.q + 2 * left, 0, (size_t)(n - left) * FRAME);
     snd_mix(A.q, A.buf[which], A.len[which], g, x);
-    SDL_ClearQueuedAudio(A.dev);
-    SDL_QueueAudio(A.dev, A.q, (Uint32)((size_t)n * 2 * sizeof *A.q));
-    SDL_UnlockAudioDevice(A.dev);
     A.qlen = n;
+    A.qat = 0;
+    SDL_UnlockAudioDevice(A.dev);
     A.last = now;
 }
 
@@ -217,7 +228,7 @@ void snd_suspend(void)
     if (!A.dev) return;
     SDL_CloseAudioDevice(A.dev);
     A.dev = 0;
-    A.qlen = 0;
+    A.qlen = A.qat = 0;
 }
 
 int snd_active(void) { return A.dev != 0; }

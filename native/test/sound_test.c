@@ -1,9 +1,12 @@
 /* Focus sounds: the launcher's synth makes the Control Center's sounds (tools/make-sounds.py's WAVs, the
- * directory given), the small tick is sound, and the stereo mix pans and clips as sound.h says. */
+ * directory given), the small tick is sound, the stereo mix pans and clips as sound.h says, and the audio device
+ * (SDL's, stood in) gets each sound whole, added to what it hasn't played yet. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <SDL.h>
 
 #include "sound.h"
 
@@ -71,6 +74,123 @@ static void same(const char *dir, int which, const char *name)
     free(b);
 }
 
+/* The audio device: it takes its next frames when the test says so, and AROUND of them just before it's locked and as
+ * soon as it's let go, as SDL's thread may. */
+#define AROUND 256
+static struct {
+    SDL_AudioSpec spec;
+    int opened, closed, paused, locked, refuse;
+    int16_t heard[2 * 48000]; /* what it has taken: n frames */
+    int n;
+} dev;
+static Uint32 now_ms = 1000;
+
+static void take_bytes(int len)
+{
+    Uint8 *to = (Uint8 *)(dev.heard + 2 * dev.n);
+    int asks = !dev.paused && dev.spec.callback;
+    memset(to, asks ? 0x55 : 0, (size_t)len); /* (SDL leaves clearing it to the callback) */
+    if (asks) dev.spec.callback(dev.spec.userdata, to, len);
+    dev.n += len / 4;
+}
+static void take(int frames) { take_bytes(4 * frames); }
+
+int SDL_InitSubSystem(Uint32 flags) { return 0; }
+Uint32 SDL_GetTicks(void) { return now_ms; }
+SDL_AudioDeviceID SDL_OpenAudioDevice(const char *name, int capture, const SDL_AudioSpec *want, SDL_AudioSpec *have,
+                                      int changes)
+{
+    if (dev.refuse) return 0;
+    dev.spec = *want;
+    dev.paused = 1;
+    dev.opened++;
+    return 2;
+}
+void SDL_PauseAudioDevice(SDL_AudioDeviceID id, int pause_on) { dev.paused = pause_on; }
+void SDL_LockAudioDevice(SDL_AudioDeviceID id)
+{
+    take(AROUND);
+    dev.locked++;
+}
+void SDL_UnlockAudioDevice(SDL_AudioDeviceID id)
+{
+    dev.locked--;
+    take(AROUND);
+}
+void SDL_CloseAudioDevice(SDL_AudioDeviceID id) { dev.closed++; }
+
+/* the device has heard just these sounds, each whole, from the frame it was played at */
+typedef struct { int which, at; float x; } Played;
+static int heard(const Played *p, int np)
+{
+    int16_t *want = calloc((size_t)dev.n * 2 + 2, sizeof *want);
+    int good = want != NULL;
+    for (int i = 0; good && i < np; i++) {
+        int n;
+        int16_t *s = render(p[i].which, &n);
+        good = s && p[i].at + n <= dev.n;
+        if (good) snd_mix(want + 2 * p[i].at, s, n, 1, p[i].x);
+        free(s);
+    }
+    good = good && !memcmp(want, dev.heard, (size_t)dev.n * 4);
+    free(want);
+    return good;
+}
+
+static void device(void)
+{
+    snd_init();
+    check(!snd_active() && !dev.opened, "no device before the first sound");
+    snd_enable(0);
+    snd_play(SND_SELECT, 0.5f);
+    check(!dev.opened, "none with the sounds off");
+    snd_enable(1);
+    dev.refuse = 1;
+    snd_play(SND_SELECT, 0.5f);
+    check(!snd_active(), "a device that can't be opened isn't one");
+    dev.refuse = 0;
+
+    snd_play(SND_SELECT, 0.25f);
+    check(snd_active() && dev.opened == 1 && !dev.paused, "the first sound opens it, and it plays");
+    check(dev.spec.freq == 48000 && dev.spec.format == AUDIO_S16SYS && dev.spec.channels == 2, "16-bit stereo at 48 kHz");
+    check(dev.spec.callback != NULL,
+          "it's opened with a callback (without one, webOS 4's SDL 2.0.5 sets aside 67 MB for SDL's own queue)");
+    if (!dev.spec.callback) return;
+
+    take(512);
+    now_ms += 400; /* (ticks any closer are softer) */
+    int tick = dev.n + AROUND;
+    snd_play(SND_TICK, 0.75f);
+    check(!dev.locked, "it's let go again");
+    take_bytes(2229); /* 557 frames and a byte: what SDL 2.0.5 asks for when it converts to 44.1 kHz */
+    take(9600);
+    check(heard((Played[]){ { SND_SELECT, AROUND, 0.25f }, { SND_TICK, tick, 0.75f } }, 2),
+          "a tick is added to the rest of the OK before it, and silence follows");
+
+    int later = dev.n + AROUND;
+    snd_play(SND_SELECT, 1);
+    take(9600);
+    check(heard((Played[]){ { SND_SELECT, AROUND, 0.25f }, { SND_TICK, tick, 0.75f }, { SND_SELECT, later, 1 } }, 3),
+          "a sound after the silence starts at once, on its own");
+
+    now_ms += 30000;
+    snd_idle();
+    check(snd_active() && !dev.closed, "it stays open for 30 quiet seconds");
+    now_ms++;
+    snd_idle();
+    check(!snd_active() && dev.closed == 1, "then it's closed");
+
+    snd_play(SND_SELECT, 0.5f);
+    snd_suspend(); /* another app is in front */
+    check(!snd_active() && dev.closed == 2, "it's closed at once for another app");
+    dev.n = 0;
+    snd_play(SND_TICK_LARGE, 0.5f);
+    take(9600);
+    check(dev.opened == 3 && heard((Played[]){ { SND_TICK_LARGE, AROUND, 0.5f } }, 1),
+          "opened again, it plays the new sound, and nothing of the one cut off");
+    snd_suspend();
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : "qml/sounds";
@@ -110,6 +230,8 @@ int main(int argc, char **argv)
     snd_mix(quiet, neg, 1, 1, 0.5f);
     check(loud[0] == 32767 && loud[1] == -20000, "it adds to what's there, clipping at full scale");
     check(quiet[0] == -32768 && quiet[1] == 20000, "...below as well as above");
+
+    device();
 
     printf(failures ? "sound: %d failed\n" : "sound: all passed\n", failures);
     return failures != 0;
