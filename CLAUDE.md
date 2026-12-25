@@ -360,8 +360,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   passed. The compatibility job runs webOSbrew's `webosbrew-ipk-verify` (dev-toolbox-cli, built at
   `VERIFY_REV`, cached with its firmware data) over the package for `VERIFY_FW` (`>=4.0`: webOS 4, 2018, on;
   every generation is rootable on some firmware, cani.rootmy.tv). The service no longer needs the TV's Node, which
-  webOS 4 had too old a version of; what webOS 4 lacks is in Known TV quirks, and nobody has reported this Home+
-  there yet. The Windows job runs only what
+  webOS 4 had too old a version of; what webOS 4 lacks is in Known TV quirks, and one TV there is known to run this
+  Home+ (issue 136). The Windows job runs only what
   doesn't start the service, which isn't built there; main's required checks name it. The
   launcher's screens aren't rendered in CI (they took most of a run, and a slow apt mirror then put it
   past its 15 minutes): render them with `tools/test.sh screens`. The toolchain is checked against
@@ -560,12 +560,20 @@ appears in your own SSH command line** — it kills the session. Use:
   `com.webos.service.tv.power/turnOffScreen` does it, and says `POWER_ERROR_0005` having done it (aiowebostv's
   finding). 4.5 and 5 have two homes, both apps: `com.webos.app.fullhome`, which they come with, and
   `com.webos.app.home`.
-  SDL 2.0.5 (`libSDL2-2.0.so.0.4.1` there) sets aside 67 MB as it opens a sound device without a callback, for its own
-  queue (`SDL_QueueAudio`): 8,192 packets of 8 KB where one was meant, about half of it touched, until the queue is first
-  cleared (2.0.6 fixed it). Up to 0.32.0 Home+ had it do so at the first key, where it crashed on a UM7400PLB (firmware
-  05.40.97, issue 136): that this is why isn't confirmed. So `sound.c` hands the device its samples from a callback, on
-  every TV. Asking for a bigger buffer is no way round it, as SDL's PulseAudio driver halves it. With a callback, that
-  SDL gives the device's thread 64 KB of stack (later ones do so without one).
+  Its SDL, 2.0.5 (`libSDL2-2.0.so.0.4.1`), picks LG's own sound driver by itself, which crashes on some of these TVs as
+  the device is opened: Home+ 0.32.0 did at the first key on a UM7400PLB (4.10, firmware 05.40.97, issue 136), its
+  crash reports naming `libkadaptor.so.1.0.0`, `delete_flow()` + 0x99. Other apps crash at that place on the same chip,
+  Realtek's k5lp (renjfk/hotaru-webos#29), and one of them plays through PulseAudio on a 43UM7400PLB
+  (laurorual/sysdvr-webos#8). So `snd_init()` has an SDL older than webOS 5's 2.0.10 use PulseAudio
+  (`SDL_AUDIODRIVER`, which that SDL reads from the environment only); where it can't, there are no sounds. On that
+  UM7400PLB "now it works perfectly" (its owner, 2026-12-25). The port of 0.29.0 leaves the choice to SDL and ran on a
+  2018 50UK6950PLB, so not every webOS 4 TV crashes.
+  That SDL also sets aside 67 MB as it opens a sound device without a callback, for its own queue (`SDL_QueueAudio`):
+  8,192 packets of 8 KB where one was meant, about half of it touched, until the queue is first cleared (2.0.6 fixed
+  it), whichever driver it is. That isn't the crash, which stayed without it, and sysdvr-webos plays there in spite of
+  it: what it saves is memory. So `sound.c` hands the device its samples from a callback, on every TV. Asking for a
+  bigger buffer is no way round it, as SDL's PulseAudio driver halves it. With a callback, that SDL gives the device's
+  thread 64 KB of stack (later ones do so without one).
 - Each change to that list makes the compositor rebuild every filter (`StarfishKeyFilter.qml`'s
   `onKeyFiltersChanged`: its timers cancelled, its filters' luna subscriptions dropped, a new loader and
   `init()` per file), and LG's `appLaunch.js`, started again, preloads Quick Settings and the Input picker

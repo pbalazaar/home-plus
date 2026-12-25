@@ -152,6 +152,13 @@ static float softer(Uint32 dt)
 
 void snd_init(void)
 {
+    /* webOS 4's SDL, 2.0.5, picks LG's own driver by itself, which crashed on a UM7400PLB as the first sound opened
+     * the device (in LG's libkadaptor: issue 136). PulseAudio plays on that model; where it can't be reached, there are
+     * no sounds. webOS 5 has 2.0.10. */
+    SDL_version sdl;
+    SDL_GetVersion(&sdl);
+    if (SDL_VERSIONNUM(sdl.major, sdl.minor, sdl.patch) < SDL_VERSIONNUM(2, 0, 10))
+        SDL_setenv("SDL_AUDIODRIVER", "pulseaudio", 0);
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return;
     int most = 0;
     for (int i = 0; i < SND_COUNT; i++) {
