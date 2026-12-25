@@ -3,6 +3,7 @@
  *
  * Its files, each with a feature's data, logic and drawing:
  *   main.c      start-up, the frame loop, update()          results.c  the service's answers
+ *   folders.c   folders in the app grid, their editor and open view
  *   apps.c      the app list, your layout, launching        shelf.c    the Top Shelf and its carousel
  *   cc.c        the Control Center                          cc_list.c  its lists and gallery
  *   design.c    welcome, remote and accessibility layouts
@@ -129,8 +130,12 @@
 #define INPUTS_H 51                    /* the inputs' row (inputs.c): glass capsules between the Top Shelf and the dock */
 #define INPUTS_Y (DOCK_Y - 12 - INPUTS_H)
 #define SHELF_FOOT (S.ninputs ? INPUTS_Y : DOCK_Y) /* where the Top Shelf's words end: above the inputs' row, or the dock */
+#define MAX_FOLDERS 16
+#define FOLDER_APPS 16
+#define MAX_ORDER (MAX_APPS + MAX_FOLDERS)
+#define ITEM_HIDDEN (-1)
 #define MAX_RAIL 16
-#define MAX_SHEET 64
+#define MAX_SHEET (MAX_APPS + 2)         /* a picker can list every app and its footer */
 #define MAX_LANGUAGES 32
 #define ID_LEN 160
 
@@ -186,7 +191,7 @@ typedef struct {
 
 /* Settings pages (a sheet's page; 0 = not a Settings page) */
 enum { PAGE_MAIN = 1, PAGE_HOME, PAGE_DISPLAY, PAGE_CC, PAGE_ACCESS, PAGE_ACCOUNTS, PAGE_TV, PAGE_ABOUT, PAGE_CONFIRM, PAGE_SIGNIN, PAGE_ICONS,
-       PAGE_WELCOME, PAGE_KEYS, PAGE_GENERAL, PAGE_SO_CODE /* Stremio Origin's code, typed (origin.c) */, PAGE_UPDATES, PAGE_LANGUAGE_OFFER, PAGE_LANGUAGES,
+       PAGE_WELCOME, PAGE_KEYS, PAGE_GENERAL, PAGE_SO_CODE /* Stremio Origin's code, typed (origin.c) */, PAGE_UPDATES, PAGE_LANGUAGE_OFFER, PAGE_LANGUAGES, PAGE_FOLDER_VIEW,
        PAGE_GUIDE, PAGE_ADVANCED, PAGE_TRIAL, PAGE_PRESETS, PAGE_TEXT, PAGE_FOCUS, PAGE_MOTION, PAGE_MOTOR, PAGE_AUDIO,
        PAGE_HOME_CHOICE };
 
@@ -260,6 +265,7 @@ enum { PIC_NONE, PIC_ART, PIC_GLOW, PIC_COVER, PIC_RAIL, PIC_HELD, PIC_WALL };
 typedef struct { int kind, i; } Pic;
 
 typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELETE, ACT_UNHIDE, ACT_UNHIDE_ALL, ACT_CANCEL,
+               ACT_FOLDER_PICK, ACT_FOLDER_MEMBER, ACT_FOLDER_UNGROUP, ACT_FOLDER_LAUNCH,
                ACT_LAUNCH_ID, ACT_PLAY_START, ACT_TRAKT_LINK, ACT_TRAKT_UNLINK, ACT_MEDIA_LINK, ACT_MEDIA_UNLINK, ACT_ACCOUNT_ASK, ACT_UP, ACT_KEYS, ACT_SHELF,
                ACT_HOME_MODE, ACT_DEFAULT_HOME, ACT_STARTUP, ACT_SOUNDS, ACT_SHELF_DETAILS,
                ACT_SETUP_RETRY, ACT_HOME_YES, ACT_HOME_NO, ACT_WELCOME_NEXT, ACT_WELCOME_SKIP, ACT_HOME_TOGGLE, ACT_REMOVE_ASK, ACT_REMOVE,
@@ -303,6 +309,16 @@ typedef struct {
     int keypad;  /* the code sheet's digits, a row of keys: Left and Right pick one, OK types it (origin.c) */
 } SheetItem;
 
+enum { FOLDER_CREATE, FOLDER_ADD, FOLDER_REMOVE };
+typedef struct {
+    char id[ID_LEN], title[ID_LEN];
+    char members[FOLDER_APPS][ID_LEN];
+    int count, visible[FOLDER_APPS], nvisible; /* positions in apps, rebuilt with the grid */
+    Tex *label, *headline;
+    int lw, lh, hw, hh;
+    float s, sv;
+} Folder;
+
 typedef struct {
     SDL_Window *win;
     Font *f_medium, *f_semi, *f_bold;
@@ -323,9 +339,12 @@ typedef struct {
     int napps, generation; /* generation: bumps when the app list is rebuilt */
     Uint64 apps_sig;
     int apps_sig_n;
-    int items[MAX_APPS + 1], nitems; /* indices into apps; -1 = "Hidden" tile */
+    int items[MAX_ORDER + 1], nitems; /* apps >= 0, Hidden = -1, folders = -2 minus their slot */
 
-    char order[MAX_APPS][ID_LEN];
+    char order[MAX_ORDER][ID_LEN];
+    Folder folders[MAX_FOLDERS];
+    int folder_for_app[MAX_APPS]; /* folder slot + 1, or zero */
+    char folder_edit[ID_LEN];    /* the source app or folder ID for the picker */
     int norder;
     char hidden[MAX_APPS][ID_LEN];
     int nhidden;
@@ -847,6 +866,7 @@ void draw_shelf_art(Uint8 alpha, int backdrop);
 void draw_shelf_content(Uint8 alpha, int backdrop);
 
 /* apps.c */
+int in_row(const App *a);
 void rebuild_items(void);
 void rebuild_items_keep(void);
 void save_layout(void);
@@ -866,6 +886,27 @@ void open_at_title(const App *a, const char *name);
 void open_hidden_sheet(void);
 void move_item_to(int to);
 int apps_loading(void);
+
+/* folders.c */
+Folder *folder_at(int item);
+int folder_value(int slot);
+void folder_cache(void);
+void folder_parse(const cJSON *layout);
+void folder_write(cJSON *layout);
+int folder_can_create(void);
+void folder_options(Folder *folder);
+void folder_picker(int mode);
+void folder_member(int mode, const char *id);
+void folder_ungroup(void);
+void folder_open(Folder *folder);
+void folder_launch(const char *id);
+int folder_key(SDL_Keycode key);
+int folder_hit(int x, int y, int apply);
+void folder_grid_size(float *w, float *h);
+void folder_draw_grid(float x, float y, float w, Uint8 alpha);
+void folder_draw_minis(const Folder *folder, float x, float y, float w, float h, Uint8 alpha, int backdrop);
+void folder_draw_label(Folder *folder, float x, float y, Uint8 alpha);
+void folder_draw_shelf(Folder *folder, float dy, Uint8 alpha, int backdrop);
 
 /* setup.c */
 void setup_check(void);

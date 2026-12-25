@@ -9,24 +9,40 @@
 
 /* an input that's in the inputs' row, not the grid: one webOS doesn't list as an app (Live TV) is in neither while the
  * row is off */
-static int in_row(const App *a) { return a->input && (!S.inputs_off || !a->listed); }
+int in_row(const App *a) { return a->input && (!S.inputs_off || !a->listed); }
 
 void rebuild_items(void)
 {
     int used[MAX_APPS] = { 0 };
+    int shown[MAX_FOLDERS] = { 0 };
+    folder_cache();
     S.nitems = 0;
     for (int o = 0; o < S.norder; o++) {
+        if (!strncmp(S.order[o], "folder:", 7)) {
+            for (int f = 0; f < MAX_FOLDERS; f++) {
+                if (!shown[f] && S.folders[f].nvisible && !strcmp(S.folders[f].id, S.order[o])) {
+                    S.items[S.nitems++] = folder_value(f);
+                    shown[f] = 1;
+                    break;
+                }
+            }
+            continue;
+        }
         for (int i = 0; i < S.napps; i++) {
             if (!used[i] && !in_row(&S.apps[i]) && !strcmp(S.apps[i].id, S.order[o])) {
                 used[i] = 1;
-                if (!is_hidden(S.apps[i].id) && !S.apps[i].deleted) S.items[S.nitems++] = i;
+                if (!S.folder_for_app[i] && !is_hidden(S.apps[i].id) && !S.apps[i].deleted) S.items[S.nitems++] = i;
+                break;
             }
         }
     }
-    for (int i = 0; i < S.napps; i++) if (!used[i] && !in_row(&S.apps[i]) && !is_hidden(S.apps[i].id) && !S.apps[i].deleted) S.items[S.nitems++] = i;
+    for (int i = 0; i < S.napps; i++)
+        if (!used[i] && !in_row(&S.apps[i]) && !S.folder_for_app[i] && !is_hidden(S.apps[i].id) && !S.apps[i].deleted) S.items[S.nitems++] = i;
+    for (int f = 0; f < MAX_FOLDERS; f++)
+        if (!shown[f] && S.folders[f].nvisible) S.items[S.nitems++] = folder_value(f);
     int any_hidden = 0;
     for (int i = 0; i < S.napps; i++) if (is_hidden(S.apps[i].id)) any_hidden = 1;
-    if (any_hidden) S.items[S.nitems++] = -1;
+    if (any_hidden) S.items[S.nitems++] = ITEM_HIDDEN;
     if (S.focus >= S.nitems) S.focus = S.nitems > 0 ? S.nitems - 1 : 0;
 }
 
@@ -36,9 +52,13 @@ void rebuild_items_keep(void)
     char keep[ID_LEN] = "";
     App *fa = item_app(S.focus);
     if (fa) copy_id(keep, fa->id);
+    else if (folder_at(S.focus)) copy_id(keep, folder_at(S.focus)->id);
     rebuild_items();
-    for (int i = 0; keep[0] && i < S.nitems; i++)
-        if (S.items[i] >= 0 && !strcmp(S.apps[S.items[i]].id, keep)) S.focus = i;
+    for (int i = 0; keep[0] && i < S.nitems; i++) {
+        App *a = item_app(i);
+        Folder *f = folder_at(i);
+        if ((a && !strcmp(a->id, keep)) || (f && !strcmp(f->id, keep))) S.focus = i;
+    }
 }
 
 static int app_index(const char *id)
@@ -51,14 +71,19 @@ void save_layout(void)
 {
     /* order = what's on screen, then hidden apps (their position doesn't matter). An HDMI input in the inputs' row
      * isn't on screen but keeps its place: after the app it followed before */
-    static char old[MAX_APPS][ID_LEN];
+    static char old[MAX_ORDER][ID_LEN];
     int nold = S.norder;
     for (int i = 0; i < nold; i++) copy_id(old[i], S.order[i]);
     S.norder = 0;
-    for (int i = 0; i < S.nitems && S.norder < MAX_APPS; i++) if (S.items[i] >= 0) copy_id(S.order[S.norder++], S.apps[S.items[i]].id);
-    for (int k = 0; k < nold && S.norder < MAX_APPS; k++) {
+    for (int i = 0; i < S.nitems && S.norder < MAX_ORDER; i++) {
+        App *a = item_app(i);
+        Folder *f = folder_at(i);
+        if (a) copy_id(S.order[S.norder++], a->id);
+        else if (f) copy_id(S.order[S.norder++], f->id);
+    }
+    for (int k = 0; k < nold && S.norder < MAX_ORDER; k++) {
         int a = app_index(old[k]);
-        if (a < 0 || !S.apps[a].input || !S.apps[a].listed || !in_row(&S.apps[a]) || is_hidden(old[k])) continue;
+        if (a < 0 || S.folder_for_app[a] || !S.apps[a].input || !S.apps[a].listed || !in_row(&S.apps[a]) || is_hidden(old[k])) continue;
         int at = 0; /* after the nearest app before it that's still in the order */
         for (int p = k - 1; p >= 0 && !at; p--)
             for (int j = 0; j < S.norder; j++) if (!strcmp(S.order[j], old[p])) { at = j + 1; break; }
@@ -66,11 +91,12 @@ void save_layout(void)
         copy_id(S.order[at], old[k]);
         S.norder++;
     }
-    for (int i = 0; i < S.napps && S.norder < MAX_APPS; i++) if (is_hidden(S.apps[i].id)) copy_id(S.order[S.norder++], S.apps[i].id);
+    for (int i = 0; i < S.napps && S.norder < MAX_ORDER; i++) if (is_hidden(S.apps[i].id)) copy_id(S.order[S.norder++], S.apps[i].id);
 
     cJSON *o = cJSON_CreateObject(), *ord = cJSON_AddArrayToObject(o, "order"), *hid = cJSON_AddArrayToObject(o, "hidden");
     for (int i = 0; i < S.norder; i++) cJSON_AddItemToArray(ord, cJSON_CreateString(S.order[i]));
     for (int i = 0; i < S.nhidden; i++) cJSON_AddItemToArray(hid, cJSON_CreateString(S.hidden[i]));
+    folder_write(o);
     char *body = cJSON_PrintUnformatted(o);
     net_post("/api/layout", body, 0);
     free(body);
@@ -84,9 +110,10 @@ void parse_layout(const char *json)
     cJSON *v;
     S.norder = S.nhidden = 0;
     cJSON_ArrayForEach(v, cJSON_GetObjectItem(o, "order"))
-        if (cJSON_IsString(v) && S.norder < MAX_APPS) snprintf(S.order[S.norder++], ID_LEN, "%s", v->valuestring);
+        if (cJSON_IsString(v) && S.norder < MAX_ORDER) snprintf(S.order[S.norder++], ID_LEN, "%s", v->valuestring);
     cJSON_ArrayForEach(v, cJSON_GetObjectItem(o, "hidden"))
         if (cJSON_IsString(v) && S.nhidden < MAX_APPS) snprintf(S.hidden[S.nhidden++], ID_LEN, "%s", v->valuestring);
+    folder_parse(o);
     cJSON_Delete(o);
     S.layout_loaded = 1;
     if (S.napps) { /* the apps arrived first (the requests race): put them in this order now */
@@ -251,7 +278,9 @@ int parse_apps(const char *json, int asked)
 
     char keep[ID_LEN] = "";
     App *fa = item_app(S.focus);
+    Folder *ff = folder_at(S.focus);
     if (fa) snprintf(keep, sizeof keep, "%s", fa->id);
+    else if (ff) copy_id(keep, ff->id);
 
     /* the Top Shelf's picture stays until one from the new list covers it */
     for (int l = 0; l < 2; l++) {
@@ -275,11 +304,20 @@ int parse_apps(const char *json, int asked)
     rebuild_items();
     for (int i = 0; i < S.nitems; i++) {
         App *a = item_app(i);
-        if (a && keep[0] && !strcmp(a->id, keep)) S.focus = i;
+        Folder *f = folder_at(i);
+        if (keep[0] && ((a && !strcmp(a->id, keep)) || (f && !strcmp(f->id, keep)))) S.focus = i;
     }
     request_icons();
     S.shelf_cur = -1;
     return 1;
+}
+
+static void request_icon(int i, int d, int *asked)
+{
+    if (i < 0 || asked[i] || !S.apps[i].icon[0]) return;
+    asked[i] = 1;
+    S.apps[i].icon_state = 1;
+    net_get_image(S.apps[i].icon, TAG_ICON, i, S.generation, 1, ICON_FIT, ICON_FIT, d <= 1 ? PRIO_NOW : d <= 3 ? PRIO_SOON : PRIO_LATER);
 }
 
 /* Every app's icon (its tile's logo and cover are made from it): the rows on screen first, then the
@@ -287,14 +325,14 @@ int parse_apps(const char *json, int asked)
 void request_icons(void)
 {
     int asked[MAX_APPS] = { 0 }, row = S.focus / COLS;
-    for (int k = 0; k < S.nitems + S.napps; k++) {
-        int i = k < S.nitems ? S.items[k] : k - S.nitems; /* (in their order on screen, then any left: hidden) */
-        if (i < 0 || asked[i] || !S.apps[i].icon[0]) continue;
-        asked[i] = 1;
-        int d = k < S.nitems ? abs(k / COLS - row) : 99;
-        S.apps[i].icon_state = 1;
-        net_get_image(S.apps[i].icon, TAG_ICON, i, S.generation, 1, ICON_FIT, ICON_FIT, d <= 1 ? PRIO_NOW : d <= 3 ? PRIO_SOON : PRIO_LATER);
+    for (int k = 0; k < S.nitems; k++) {
+        Folder *f = folder_at(k);
+        int d = abs(k / COLS - row);
+        if (f) {
+            for (int i = 0; i < f->nvisible; i++) request_icon(f->visible[i], d, asked);
+        } else request_icon(S.items[k], d, asked);
     }
+    for (int i = 0; i < S.napps; i++) request_icon(i, 99, asked);
 }
 
 /* Opens an app. params: where in it (its launch parameters, as JSON), or NULL; hint: an
@@ -382,8 +420,11 @@ App *app_by_id(const char *id)
 
 void open_app_sheet(void)
 {
+    if (S.zone != ZONE_GRID) return;
+    Folder *f = folder_at(S.focus);
+    if (f) { folder_options(f); return; }
     App *a = item_app(S.focus);
-    if (!a || S.zone != 0) return;
+    if (!a) return;
     sheet_open(a->title);
     sheet_add(T("Move"), ACT_MOVE, 0, 0);
     sheet_add(T("Move to Front"), ACT_FRONT, 0, 0);
@@ -399,6 +440,7 @@ void open_app_sheet(void)
     }
     sheet_add(T("Hide App"), ACT_HIDE, 0, 0); /* not red: Hidden gives it back */
     if (a->removable) sheet_add_app(T("Delete App"), ACT_DELETE_ASK, a->id, 1); /* from the TV, like tvOS's */
+    if (folder_can_create()) sheet_add(T("Create Folder"), ACT_FOLDER_PICK, FOLDER_CREATE, 0);
     sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
 }
 
@@ -436,7 +478,7 @@ void open_hidden_sheet(void)
 void move_item_to(int to)
 {
     int last = S.nitems - 1;
-    if (last >= 0 && S.items[last] < 0) last--; /* never past the Hidden tile */
+    if (last >= 0 && S.items[last] == ITEM_HIDDEN) last--; /* never past the Hidden tile */
     if (to > last) to = last;
     if (to < 0 || to == S.focus) return;
     int v = S.items[S.focus];

@@ -76,6 +76,10 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_MOVE: S.moving = 1; break;
     case ACT_FRONT: move_item_to(0); save_layout(); break;
+    case ACT_FOLDER_PICK: folder_picker(arg); break;
+    case ACT_FOLDER_MEMBER: folder_member(arg, id); break;
+    case ACT_FOLDER_UNGROUP: folder_ungroup(); break;
+    case ACT_FOLDER_LAUNCH: folder_launch(id); break;
     case ACT_DELETE_ASK: { /* tvOS's question */
         char t[ID_LEN + 32];
         text_fmt(t, sizeof t, T("Delete \xE2\x80\x9C%s\xE2\x80\x9D?"), chosen->title);

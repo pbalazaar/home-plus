@@ -106,8 +106,11 @@ int update(float dt)
     float on = pressed ? 0.6f : 1.0f, resp = pressed ? 0.12f : 0.35f, damp = pressed ? 1.0f : 0.7f;
     for (int i = 0; i < S.nitems; i++) {
         App *a = item_app(i);
+        Folder *folder = folder_at(i);
         int f = i == S.focus && S.zone == ZONE_GRID;
-        spring(a ? &a->s : &S.special_s, a ? &a->sv : &S.special_v, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
+        float *s = a ? &a->s : folder ? &folder->s : &S.special_s;
+        float *v = a ? &a->sv : folder ? &folder->sv : &S.special_v;
+        spring(s, v, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
     }
     inputs_update(dt, &anim, on, resp, damp);
     for (int i = 0; i < TOP_COUNT; i++) {
@@ -420,6 +423,7 @@ int main(int argc, char **argv)
             case SDL_MOUSEWHEEL:
                 if (wake(0)) break;
                 if (S.recents.open) sw_key(e.wheel.y < 0 ? SDLK_RIGHT : SDLK_LEFT);
+                else if (S.sheet.open && folder_key(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP)) break;
                 else if (S.sheet.open && design_key(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP)) break;
                 else if (S.sheet.open && S.sheet.split && (S.sheet.side || (S.ptr_mode && S.sheet.px + SIDE_W > 0))) {
                     int mx = 0, my = 0;

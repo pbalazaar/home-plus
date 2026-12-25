@@ -127,7 +127,9 @@ static void activate(void)
         save_layout();
         return;
     }
-    if (S.focus < S.nitems && S.items[S.focus] < 0) {
+    Folder *folder = folder_at(S.focus);
+    if (folder) { folder_open(folder); return; }
+    if (S.focus < S.nitems && S.items[S.focus] == ITEM_HIDDEN) {
         open_hidden_sheet();
         return;
     }
@@ -194,7 +196,7 @@ void move_focus(int dx, int dy)
         next = i - COLS;
     }
     if (S.moving) {
-        if (S.items[next] >= 0) move_item_to(next);
+        if (S.items[next] != ITEM_HIDDEN) move_item_to(next);
         return;
     }
     S.focus = next;
@@ -389,6 +391,7 @@ void on_key_down(SDL_KeyboardEvent *e)
         return;
     }
     if (S.sheet.open) {
+        if (folder_key(k)) return;
         if (design_key(k)) return;
         if (origin_key(k, digit_key(&e->keysym))) return; /* Stremio Origin's code being typed */
         if (settings_keydown(k)) return;
@@ -438,7 +441,7 @@ void on_key_down(SDL_KeyboardEvent *e)
     case WEBOS_KEY_YELLOW: if (!S.moving) open_app_sheet(); break;
     case WEBOS_KEY_BLUE:
         if (S.moving) { S.moving = 0; save_layout(); }
-        else if (S.zone == ZONE_GRID && item_app(S.focus)) S.moving = 1;
+        else if (S.zone == ZONE_GRID && S.focus < S.nitems && S.items[S.focus] != ITEM_HIDDEN) S.moving = 1;
         break;
     default:
         if (is_back(k)) {
@@ -469,7 +472,7 @@ void ok_release(void)
         S.at_page = S.sheet.page; /* a Settings action rebuilds its page in place */
         S.at_index = S.sheet.index;
         S.at_parent_index = S.sheet.parent_index;
-        if (!S.at_page || it.act == ACT_CANCEL || it.act == ACT_LAUNCH_ID) sheet_dismiss(); /* else its page is rebuilt */
+        if (!S.at_page || it.act == ACT_CANCEL || it.act == ACT_LAUNCH_ID || it.act == ACT_FOLDER_LAUNCH) sheet_dismiss();
         if (it.act == ACT_LAUNCH_ID) launch(it.id, NULL);
         else run_action(it.act, it.arg, it.id);
     } else if (S.cc.open) {
@@ -542,6 +545,8 @@ int pointer_at(int mx, int my, int apply)
         return 0;
     }
     if (S.sheet.open) {
+        int folder = folder_hit(mx, my, apply);
+        if (folder >= 0) return folder;
         int hit = design_hit(mx, my, apply);
         if (hit >= 0) return hit;
         if (S.sheet.split) return settings_pointer(mx, my, apply);

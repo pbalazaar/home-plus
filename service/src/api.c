@@ -659,11 +659,64 @@ static cJSON *texts_of(const cJSON *list)
     return out;
 }
 
-static cJSON *new_layout(const cJSON *order, const cJSON *hidden)
+/* Keep folder limits in sync with the launcher's MAX_FOLDERS, FOLDER_APPS and ID_LEN. */
+static int folder_id(const char *id)
+{
+    if (strncmp(id, "folder:", 7) || id[7] < '1' || id[7] > '9') return 0;
+    size_t digits = strspn(id + 7, "0123456789");
+    return digits <= 8 && !id[7 + digits];
+}
+
+static int folder_has(const cJSON *folders, const char *id, int member)
+{
+    const cJSON *folder, *app;
+    cJSON_ArrayForEach(folder, folders) {
+        if (!member && !strcmp(js_str(folder, "id"), id)) return 1;
+        if (member) {
+            cJSON_ArrayForEach(app, js_get(folder, "apps"))
+                if (!strcmp(app->valuestring, id)) return 1;
+        }
+    }
+    return 0;
+}
+
+static cJSON *folders_of(const cJSON *list)
+{
+    cJSON *out = cJSON_CreateArray();
+    if (!out) return NULL;
+    const cJSON *folder, *app;
+    cJSON_ArrayForEach(folder, list) {
+        const char *id = js_str(folder, "id");
+        const cJSON *apps = js_get(folder, "apps");
+        if (!folder_id(id) || folder_has(out, id, 0) || !cJSON_IsArray(apps)) continue;
+        char *title = js_trimmed(js_str(folder, "title"));
+        if (!title || !title[0] || strlen(title) >= 160) { free(title); continue; }
+        cJSON *entry = cJSON_CreateObject();
+        if (!entry) { free(title); break; }
+        cJSON_AddStringToObject(entry, "id", id);
+        cJSON_AddStringToObject(entry, "title", title);
+        free(title);
+        cJSON *members = cJSON_AddArrayToObject(entry, "apps");
+        if (!members || !cJSON_AddItemToArray(out, entry)) { cJSON_Delete(entry); break; }
+        cJSON_ArrayForEach(app, apps) {
+            if (!cJSON_IsString(app) || !app->valuestring[0] || strlen(app->valuestring) >= 160 ||
+                !strncmp(app->valuestring, "folder:", 7) || folder_has(out, app->valuestring, 1)) continue;
+            cJSON_AddItemToArray(members, cJSON_CreateString(app->valuestring));
+            if (cJSON_GetArraySize(members) == 16) break;
+        }
+        if (!members->child) cJSON_Delete(cJSON_DetachItemViaPointer(out, entry));
+        if (cJSON_GetArraySize(out) == 16) break;
+    }
+    return out;
+}
+
+static cJSON *new_layout(const cJSON *body)
 {
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddItemToObject(o, "order", texts_of(order));
-    cJSON_AddItemToObject(o, "hidden", texts_of(hidden));
+    cJSON_AddItemToObject(o, "order", texts_of(js_get(body, "order")));
+    cJSON_AddItemToObject(o, "hidden", texts_of(js_get(body, "hidden")));
+    const cJSON *folders = js_get(body, "folders");
+    if (cJSON_IsArray(folders)) cJSON_AddItemToObject(o, "folders", folders_of(folders));
     return o;
 }
 
@@ -672,12 +725,12 @@ static void layout(HttpReq *req, const cJSON *body)
     cJSON *cfg = config_read();
     LangProblem *why = NULL;
     if (body) {
-        js_set(cfg, "layout", new_layout(js_get(body, "order"), js_get(body, "hidden")));
+        js_set(cfg, "layout", new_layout(body));
         why = config_save(cfg);
     }
     const cJSON *kept = js_get(cfg, "layout");
     if (why) fail(req, why);
-    else reply(req, 200, js_yes(kept) ? cJSON_Duplicate(kept, 1) : new_layout(NULL, NULL));
+    else reply(req, 200, js_yes(kept) ? cJSON_Duplicate(kept, 1) : new_layout(NULL));
     cJSON_Delete(cfg);
 }
 

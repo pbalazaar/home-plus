@@ -620,6 +620,13 @@
   "the TV didn't take Home+'s key filter: %s": "Der TV hat den Tastenfilter von Home+ nicht übernommen: %s",
   "“%s” is in %s’s Continue Watching": "„%s“ findest du bei %s unter „Weiterschauen“",
   "• • •   Hidden": "Ausgeblendet",
-  "← → change  ·  Back returns to the list": "← → ändern  ·  Zurück führt zur Liste"
+  "← → change  ·  Back returns to the list": "← → ändern  ·  Zurück führt zur Liste",
+  "%s Folder": "Ordner „%s“",
+  "Add App": "App hinzufügen",
+  "Add App to Folder": "App zum Ordner hinzufügen",
+  "Choose an App to Group With": "Zweite App für den Ordner wählen",
+  "Create Folder": "Ordner erstellen",
+  "Move App Out": "App aus dem Ordner verschieben",
+  "Ungroup Apps": "Ordner auflösen"
  }
 }

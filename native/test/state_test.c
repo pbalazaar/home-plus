@@ -1489,6 +1489,46 @@ static void test_wallpaper_behind_the_grid(void)
     check(live_tex == 0, "nothing of it is left");
 }
 
+static void test_folders(void)
+{
+    reset();
+    S.napps = 3;
+    copy_id(S.apps[0].id, "alpha");
+    copy_id(S.apps[1].id, "beta");
+    copy_id(S.apps[2].id, "gamma");
+    parse_layout("{\"order\":[\"gamma\",\"alpha\",\"beta\"],\"hidden\":[]}");
+    check(S.nitems == 3 && item_app(0) == &S.apps[2], "an older layout without folders keeps its order");
+    parse_layout("{\"order\":[\"gamma\",\"folder:1\",\"alpha\"],\"folders\":["
+                 "{\"id\":\"folder:1\",\"title\":\"Apps\",\"apps\":[\"alpha\",\"beta\",\"missing\"]}]}");
+    Folder *f = folder_at(1);
+    check(S.nitems == 2 && f && f->nvisible == 2 && f->visible[1] == 1, "members appear once, inside the ordered folder");
+    if (!f) return;
+    S.apps[1].input = S.apps[1].listed = 1;
+    S.inputs_off = 0;
+    inputs_rebuild();
+    rebuild_items_keep();
+    check(S.ninputs == 1 && f->nvisible == 1, "an input in the row is not repeated in a folder");
+    S.inputs_off = 1;
+    inputs_rebuild();
+    rebuild_items_keep();
+    check(!S.ninputs && f->nvisible == 2, "turning off the row returns the input to its folder");
+    folder_open(f);
+    check(S.sheet.n == 2 && folder_key(SDLK_RIGHT) && !strcmp(S.sheet.it[S.sheet.index].id, "beta"),
+          "the open folder focuses the second app with Right");
+    sheet_close();
+    S.focus = 1;
+    folder_picker(FOLDER_REMOVE);
+    sheet_close();
+    folder_member(FOLDER_REMOVE, "alpha");
+    check(S.nitems == 3 && S.focus == 2 && item_app(2) == &S.apps[0] && f->nvisible == 1,
+          "moving a member out restores its tile next to the folder");
+    S.focus = 1;
+    folder_ungroup();
+    check(S.nitems == 3 && !folder_at(1) && item_app(1) == &S.apps[1],
+          "ungrouping keeps the installed members at the folder's position");
+    reset();
+}
+
 int main(void)
 {
     test_art_leak_and_bounds();
@@ -1507,6 +1547,7 @@ int main(void)
     test_rail_switch_to_empty();
     test_wallpaper();
     test_wallpaper_behind_the_grid();
+    test_folders();
     printf(failures ? "state: %d failed\n" : "state: all passed\n", failures);
     return failures != 0;
 }

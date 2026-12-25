@@ -554,6 +554,7 @@ static int page_wall(const App *a, int rail)
 int shelf_wants_wall(void)
 {
     App *a = item_app(S.shelf_cur), *p = item_app(S.page_app);
+    if (S.wall_path[0] && (folder_at(S.shelf_cur) || folder_at(S.page_app))) return 1;
     if (a && !carousel_coming(a) && page_wall(a, rail_for(a) ? S.rail_index : -1)) return 1;
     return p && page_wall(p, S.page_rail);
 }
@@ -587,7 +588,14 @@ static Pic page_pic(int item, int rail)
     int mine = a && rail_for(a);
     if (rail == -2 || (rail >= 0 && !mine)) return S.pic_top;
     if (rail >= 0 && rail < S.nrail && S.rail[rail].bg_tex) return (Pic){ PIC_RAIL, rail };
-    if (!a) return (Pic){ PIC_NONE, 0 };
+    if (!a) {
+        Folder *f = folder_at(item);
+        if (f && f->nvisible) {
+            if (S.wall_tex) return (Pic){ PIC_WALL, 0 };
+            return (Pic){ PIC_COVER, f->visible[0] };
+        }
+        return (Pic){ PIC_NONE, 0 };
+    }
     if (page_wall(a, rail)) {
         if (S.wall_tex) return (Pic){ PIC_WALL, 0 };
         /* another picture was sent while the one before was on show (wall_set left it with the layer): it
@@ -982,8 +990,14 @@ void draw_shelf_art(Uint8 alpha, int backdrop)
 /* a page's text: its app's name, or its carousel's title (-2: none) */
 static void draw_page(int item, int rail, Uint8 alpha, float title, float skel, float dy, int backdrop)
 {
+    if (!alpha) return;
+    Folder *f = folder_at(item);
+    if (f) {
+        if (S.sheet.page != PAGE_FOLDER_VIEW) folder_draw_shelf(f, dy, alpha, backdrop);
+        return;
+    }
     App *a = item_app(item);
-    if (!a || !alpha) return;
+    if (!a) return;
     if (rail == -1) draw_app_text(a, alpha, dy);
     else if (rail >= 0 && rail < S.nrail && rail_for(a)) draw_rail_content(a, &S.rail[rail], alpha, title, skel, backdrop);
 }

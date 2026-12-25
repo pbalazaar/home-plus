@@ -82,6 +82,23 @@ test('api: everything else needs the token', async () => {
   assert.equal(inputs[0].listed, false, 'Live TV is no app to show: no tile while the row is off');
 });
 
+test('api: folders survive a layout save and each app belongs to one folder', async () => {
+  const order = ['folder:1', 'folder:2'], hidden = [];
+  const folders = [
+    { id: 'folder:1', title: '  Video  ', apps: ['netflix', 'netflix', 'youtube'] },
+    { id: 'folder:2', title: 'More', apps: ['youtube', 'folder:1', 'stremio'] },
+    { id: 'folder:2', title: 'Duplicate', apps: ['extra'] }
+  ];
+  const expected = { order, hidden, folders: [
+    { id: 'folder:1', title: 'Video', apps: ['netflix', 'youtube'] },
+    { id: 'folder:2', title: 'More', apps: ['stremio'] }
+  ] };
+  assert.deepEqual((await call('POST', '/api/layout', { body: { order, hidden, folders } })).json, expected);
+  assert.deepEqual((await call('GET', '/api/layout')).json, expected);
+  const old = { order: ['youtube'], hidden: [] };
+  assert.deepEqual((await call('POST', '/api/layout', { body: old })).json, old);
+});
+
 test('api: web pages and other hosts are turned away, even with the token', async () => {
   assert.equal((await call('GET', '/api/apps', { headers: { Origin: 'http://example.com' } })).status, 403);
   assert.equal((await call('GET', '/api/status', { auth: false, headers: { Origin: 'http://example.com' } })).status, 403);

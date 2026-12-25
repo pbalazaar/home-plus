@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key|folders
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -303,6 +303,24 @@ JS
     pointer_case pointer-home netflix "......ML.X.YVJC" "500,850 800,850"
     pointer_case pointer-home-move youtube.leanback.v4 "......ML.X.YVJMC" "500,850 800,850 500,850"
     pointer_case pointer-cold netflix "......VJC" "800,850"
+    exit 0 ;;
+  folders)
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_LUNA_LOG="$HOMEPLUS_CONFIG_DIR/folder-luna.log"
+    shot folder-closed "HDDDDOO" 4200
+    shot folder-open "O" 3200
+    shot folder-launch "ORO" 3100
+    node - "$HOMEPLUS_CONFIG_DIR" <<'JS'
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const dir = process.argv[2];
+const { order, folders } = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).layout;
+assert.strictEqual(order[0], folders[0].id);
+assert.strictEqual(folders[0].apps.length, 2);
+assert(!folders[0].apps.some((id) => order.includes(id)));
+const calls = fs.readFileSync(path.join(dir, 'folder-luna.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+assert(calls.some(({ uri, params }) => uri.endsWith('/launch') && params.id === folders[0].apps[1]));
+JS
     exit 0 ;;
   "") ;;
   *) echo "Unknown HOMEPLUS_PREVIEW_SCENE: $HOMEPLUS_PREVIEW_SCENE" >&2; exit 1 ;;

@@ -57,6 +57,10 @@ int cc_rect(int i, float *x, float *y, float *w, float *h) { (void)i; (void)x; (
 void sw_open(void) {}
 void open_settings_sheet(void) {}
 void open_app_sheet(void) {}
+Folder *folder_at(int item) { (void)item; return NULL; }
+void folder_open(Folder *folder) { (void)folder; }
+int folder_key(SDL_Keycode key) { (void)key; return 0; }
+int folder_hit(int x, int y, int apply) { (void)x; (void)y; (void)apply; return -1; }
 void save_layout(void) {}
 void move_item_to(int to) { (void)to; }
 static int has_titles;

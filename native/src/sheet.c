@@ -414,6 +414,7 @@ void draw_sheet(void)
     if (S.sheet_big && S.sheet_big_w + 4 * PAD > pw) pw = S.sheet_big_w + 4 * PAD; /* a sign-in code, with room around it */
     float ph = sheet_head() + (rows + nfoot) * (BH + BGAP) - (S.sheet.n ? BGAP : 24) + PAD;
     if (S.sheet.split) pw = SPLIT_W, ph = SPLIT_H;
+    else if (S.sheet.page == PAGE_FOLDER_VIEW) folder_grid_size(&pw, &ph);
     float px = (W - pw) / 2, py = (H - ph) / 2;
     S.sheet.px = px; S.sheet.py = py; S.sheet.pw = pw; S.sheet.ph = ph; S.sheet.pr = rad;
     /* grows out of the button it came from on a spring, and its lensing
@@ -434,6 +435,10 @@ void draw_sheet(void)
     if (!ca) return;
     if (S.sheet.split) {
         draw_split(px, py, pw, ph, ca);
+        return;
+    }
+    if (S.sheet.page == PAGE_FOLDER_VIEW) {
+        folder_draw_grid(px, py, pw, ca);
         return;
     }
     draw_text(S.sheet.title, S.sheet.tw, S.sheet.th, px + (pw - S.sheet.tw) / 2, py + PAD, (Uint8)(TEXT_STATIC * ca / 255));

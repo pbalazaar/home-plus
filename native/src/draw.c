@@ -295,19 +295,21 @@ int app_shown(int i)
     if (S.recents.t > 0.004f || S.sheet.open || S.ghost.on || S.cc.t > 0.004f || S.moving || S.pic_a < 1) return 1;
     const App *a = &S.apps[i];
     if (a == item_app(S.shelf_cur) || a == item_app(S.focus)) return 1;
+    int item = S.folder_for_app[i] ? folder_value(S.folder_for_app[i] - 1) : i;
     for (int k = 0; k < S.nitems; k++)
-        if (S.items[k] == i) return tile_on_screen(k);
+        if (S.items[k] == item) return tile_on_screen(k);
     return 0;
 }
 
 static void draw_tile(int i, int backdrop)
 {
     App *a = item_app(i);
+    Folder *folder = folder_at(i);
     float bx = LEFT + (i % COLS) * (GRID_W + GAP_X);
     float by = grid_y(i);
     if (!tile_on_screen(i)) return;
     int focused = i == S.focus && S.zone == ZONE_GRID;
-    float k = a ? a->s : S.special_s;
+    float k = a ? a->s : folder ? folder->s : S.special_s;
     float grow = S.strong_focus ? 1.05f : COLS < 6 ? 1.13f : FOCUS_SCALE;
     float sc = 1 + (grow - 1) * k;
     int launching = S.launching && i == S.launch_item;
@@ -328,10 +330,14 @@ static void draw_tile(int i, int backdrop)
         y += dy * k;
     }
     if (k > 0.01f && !backdrop) { /* an app's face covers its tile: opaque, or glass at full strength */
-        if (a) glass_shadow(x, y, w, h, rad, 28, 16, 0.5f * k);
+        if (a || folder) glass_shadow(x, y, w, h, rad, 28, 16, 0.5f * k);
         else r_shadow(x, y, w, h, rad, 28, 16, 0.5f * k);
     }
-    if (!a) {
+    if (folder) {
+        panel(backdrop, x, y, w, h, rad, 1, k, 1);
+        r_shape(x, y, w, h, rad, 255, 255, 255, (Uint8)(S.high_contrast ? 180 : 32 + 28 * k), 2, 1, 1);
+        folder_draw_minis(folder, x, y, w, h, 255, backdrop);
+    } else if (!a) {
         static Tex *ht;
         static int hw, hh, ht_cols, ht_large;
         static unsigned seen; /* (made again in another language, or when grid size / text size changes) */
@@ -374,7 +380,10 @@ static void draw_tile(int i, int backdrop)
             r_shape(hx, hy, hw * fminf(p, 1), 4, 2, 255, 255, 255, 230, 0, 1, 1);
         }
     }
-    if (a && !backdrop && (S.show_names || (k > 0.01f && (i >= COLS || launching)))) {
+    if (folder && !backdrop && S.sheet.page != PAGE_FOLDER_VIEW && (S.show_names || k > 0.01f)) {
+        float opacity = S.show_names ? fminf(fmaxf((by + GRID_H) / 48, 0), 1) : fminf(k, 1);
+        folder_draw_label(folder, bx + GRID_W / 2, by + GRID_H + NAME_CENTER, (Uint8)(TEXT_STATIC * opacity));
+    } else if (a && !backdrop && (S.show_names || (k > 0.01f && (i >= COLS || launching)))) {
         ensure_label(a);
         float ly = i < COLS ? DOCK_Y + S.scroll + DOCK_H + 6 : by + GRID_H + 26; /* "Opening…" under the dock */
         Tex *lt = launching && S.launch_tex ? S.launch_tex : a->label;

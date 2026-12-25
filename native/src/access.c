@@ -25,6 +25,10 @@ void access_read(cJSON *o)
             tex_free(&S.apps[i].label);
             if (S.large_text != size) tex_free(&S.apps[i].big);
         }
+        for (int i = 0; i < MAX_FOLDERS; i++) {
+            tex_free(&S.folders[i].label);
+            tex_free(&S.folders[i].headline);
+        }
         S.clock_min = -1;
     }
     int resized = S.large_text != size;
@@ -213,7 +217,8 @@ void access_speak(void)
     }
     else if (S.zone == ZONE_GRID && S.focus >= 0 && S.focus < S.nitems) {
         App *a = item_app(S.focus);
-        text = a ? a->title : T("Hidden Apps");
+        Folder *folder = folder_at(S.focus);
+        text = a ? a->title : folder ? folder->title : T("Hidden Apps");
     }
     Uint32 now = SDL_GetTicks();
     int entering = page != speak_last_page;
