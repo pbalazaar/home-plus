@@ -29,13 +29,34 @@ static int dock_tile(int col)
  * Center a key opened below the first row gives it back to the tile it was on (settings_key(), cc.c) */
 int top_down_tile(void) { return S.cc.from_row ? S.focus : dock_tile(S.top_col); }
 
-/* The dock contains a caption row when names are always visible. Leave the second
- * row below the screen until the user scrolls, then close the extra gap. */
+/* Leave the next row offscreen at home when the dock contains captions. */
+static float row_y(int row)
+{
+    return GRID_TOP + row * ROW_H + (S.show_names && row > 0 ? 68 : 0);
+}
+
 float grid_y(int i)
 {
-    int row = i / COLS;
-    float extra = S.show_names && row > 0 ? 68 * (1 - S.scrolled) : 0;
-    return GRID_TOP + row * ROW_H + S.scroll + extra;
+    return row_y(i / COLS) + S.scroll;
+}
+
+void grid_scroll_tick(float dt, int *anim)
+{
+    int row = S.focus / COLS;
+    float target = 0;
+    if (row > 0) {
+        /* Bring the dock up with the grid, then scroll farther only to fit the focused row and its label. */
+        float bottom = row_y(row) + GRID_H + (S.show_names || S.large_text ? 80 : 60);
+        target = fminf(GRID_SCROLL_TOP - DOCK_Y, H - SAFE_Y - bottom);
+    }
+    if (S.reduce_motion) {
+        S.scroll = target;
+        S.scroll_v = 0;
+        S.scrolled = row > 0;
+    } else {
+        spring(&S.scroll, &S.scroll_v, target, 0.5f, 1.0f, dt, anim);
+        approach(&S.scrolled, row > 0 ? 1.0f : 0.0f, 10, dt, anim);
+    }
 }
 
 /* rect of the focused element: where a sheet grows from */
