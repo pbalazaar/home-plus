@@ -1253,7 +1253,7 @@ cJSON *config_read(void)
     if (!raw) {
         int why = errno;
         cJSON *none = cJSON_CreateObject();
-        if (none && why != ENOENT) none->valueint = why; /* (an object has no number of its own) for config_write() */
+        if (none && why != ENOENT) none->valueint = why; /* (an object has no number of its own) for config_unread() */
         return none;
     }
     cJSON *obj = cJSON_Parse(raw);
@@ -1266,13 +1266,18 @@ cJSON *config_read(void)
     return obj;
 }
 
+int config_unread(const cJSON *cfg)
+{
+    return cfg ? cfg->valueint : 0;
+}
+
 int config_write(const cJSON *cfg)
 {
     const char *p = config_file_path();
     if (!p || !cfg) return -1;
     char *json = cJSON_Print(cfg);
     if (!json) return -1;
-    int unread = cfg->valueint; /* (config_read() says why) */
+    int unread = config_unread(cfg); /* (why, too) */
     int rc = unread ? -1 : write_file_atomic(p, json, strlen(json), 0600), why = unread ? unread : errno;
     free(json);
     if (rc != 0) {

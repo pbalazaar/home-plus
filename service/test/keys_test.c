@@ -954,6 +954,132 @@ static void test_wallpaper_page(Loop *loop, WorkPool *pool)
     rm_rf(dir);
 }
 
+/* An album in the picture's place: a form the browser sends by itself, whose answer waits for the album */
+static struct {
+    int asked;
+    char link[512];
+    KeysStillOpenFn still_open;
+    void *still_ctx;
+    KeysDoneCb done;
+    void *done_ctx;
+} album;
+
+static void take_album(const char *link, KeysStillOpenFn still_open, void *still_ctx, KeysDoneCb done, void *done_ctx, void *ctx)
+{
+    (void)ctx;
+    album.asked++;
+    snprintf(album.link, sizeof album.link, "%s", link);
+    album.still_open = still_open;
+    album.still_ctx = still_ctx;
+    album.done = done;
+    album.done_ctx = done_ctx;
+}
+
+static FetchWait album_sent; /* the phone's request, still open */
+
+static void send_album(Loop *loop, WorkPool *pool, const char *url, const char *link)
+{
+    static char *body;
+    const char *k[] = { "immichLink" }, *v[] = { link };
+    free(body);
+    body = form_encode_kv(k, v, 1);
+    HttpClientReq req = {
+        .method = "POST", .url = url, .body = body, .body_len = strlen(body), .content_type = "application/x-www-form-urlencoded",
+        .timeout_ms = 5000, .deadline_ms = 5000
+    };
+    memset(&album_sent, 0, sizeof album_sent);
+    int asked = album.asked;
+    http_fetch_async(pool, loop, &req, on_fetch_done, &album_sent);
+    for (int64_t end = monotonic_ms() + 5000; album.asked == asked && monotonic_ms() < end;) loop_step(loop, 10);
+}
+
+static void test_album_form(Loop *loop, WorkPool *pool)
+{
+    MockState m;
+    memset(&m, 0, sizeof m);
+    KeysOpts o = make_opts(loop, &m);
+    o.wallpaper_save = save_wallpaper;
+    KeysPage *kp = keys_new(&o);
+    LangProblem *err = NULL;
+    HttpClientResp r;
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "open without albums");
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    CHECK(r.body && !strstr(r.body, "name=\"immichLink\"") && strstr(r.body, "id=\"file\""), "a picture only");
+    http_client_resp_free(&r);
+    fetch_sync_on_loop(loop, pool, keys_url(kp), "immichLink=https%3A%2F%2Fa.b%2Fshare%2Fk", &r);
+    CHECK(r.status == 415, "and a link isn't taken");
+    http_client_resp_free(&r);
+    keys_free(kp);
+
+    memset(&album, 0, sizeof album);
+    o.wallpaper_album = take_album;
+    kp = keys_new(&o);
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "open");
+    fetch_sync_on_loop(loop, pool, keys_url(kp), NULL, &r);
+    const char *picture = r.body ? strstr(r.body, "<form id=\"form\">") : NULL;
+    const char *form = r.body ? strstr(r.body, "<form id=\"album\" method=\"post\" action=\"#album\">") : NULL;
+    CHECK(picture && form && picture < form && strstr(picture, "</form>") < form, "two forms, the picture's first");
+    CHECK(form && strstr(form, "<h2>Or an Immich Album</h2>") && strstr(form, " value=\"\" required ") && strstr(form, "<button id=\"use\">Use This Album</button>"),
+          "a field for the link, and a button");
+    CHECK(form && !strstr(form, "class=\"err\""), "nothing's wrong yet");
+    CHECK(r.body && strstr(r.body, "\"checking\":\"Checking\xE2\x80\xA6\""), "what the button says while the TV looks");
+    http_client_resp_free(&r);
+
+    /* The answer waits for the album. Why not, beside the form, and the link still in its field */
+    send_album(loop, pool, keys_url(kp), " https://a.b/share/k?x=\"1\"&y \n");
+    CHECK(album.asked == 1 && !strcmp(album.link, "https://a.b/share/k?x=\"1\"&y"), "the link as it was pasted, without the spaces around it");
+    pump_ms(loop, 50);
+    CHECK(!album_sent.done && album.still_open(album.still_ctx), "the phone waits, and the page is open");
+    album.done(0, problem("That share link has a password. Home+ needs one without."), album.done_ctx);
+    pump_until(loop, &album_sent.done, 5000);
+    r = album_sent.resp;
+    form = r.body ? strstr(r.body, "<form id=\"album\"") : NULL;
+    CHECK(r.status == 200 && form && strstr(form, "<p class=\"err\">That share link has a password. Home+ needs one without.</p>"), "why, in the album's form");
+    CHECK(form && strstr(form, " value=\"https://a.b/share/k?x=&quot;1&quot;&amp;y\" "), "with the link, which can't break out of its field");
+    CHECK(r.body && strstr(r.body, "id=\"file\""), "and the picture's form is there too");
+    http_client_resp_free(&r);
+    pump_ms(loop, 650);
+    CHECK(keys_is_open(kp) && keys_wallpaper_open(kp), "the page stays for another try");
+
+    /* Saved: the page says so, and closes */
+    send_album(loop, pool, keys_url(kp), "https://a.b/share/k");
+    album.done(1, NULL, album.done_ctx);
+    pump_until(loop, &album_sent.done, 5000);
+    r = album_sent.resp;
+    CHECK(r.status == 200 && r.body && strstr(r.body, "<p class=\"ok\">Wallpaper saved. It\xE2\x80\x99s on your TV now.</p>") &&
+          strstr(r.body, "You can close this page.") && !strstr(r.body, "<form"), "saved, and no form any more");
+    http_client_resp_free(&r);
+    CHECK(m.emit_count == 0, "the wallpaper tells the launcher itself");
+    pump_ms(loop, 650);
+    CHECK(!keys_is_open(kp) && !keys_wallpaper_open(kp), "once used, the page closes");
+
+    /* The TV closes the page, or opens it for something else, with an album on its way */
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "open again");
+    send_album(loop, pool, keys_url(kp), "https://a.b/share/k");
+    CHECK(keys_open(kp, NULL, &err) == 0 && !album.still_open(album.still_ctx), "the keys' page now");
+    CHECK(keys_is_open(kp) && !keys_wallpaper_open(kp), "a page, but not for a wallpaper");
+    album.done(1, NULL, album.done_ctx); /* (it was on time, all the same) */
+    pump_ms(loop, 650);
+    CHECK(keys_is_open(kp), "which doesn't close for it");
+    http_client_resp_free(&album_sent.resp);
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "for the wallpaper once more");
+    send_album(loop, pool, keys_url(kp), "https://a.b/share/k");
+    keys_close(kp);
+    CHECK(!album.still_open(album.still_ctx), "closed: nobody waits for it");
+    album.done(0, problem_raw("cancelled"), album.done_ctx);
+    pump_until(loop, &album_sent.done, 5000);
+    CHECK(album_sent.resp.err != HTTP_OK, "the phone's request ended with the page");
+    http_client_resp_free(&album_sent.resp);
+    CHECK(keys_open(kp, "wallpaper", &err) == 0, "and the last time");
+    send_album(loop, pool, keys_url(kp), "https://a.b/share/k");
+    keys_free(kp);
+    CHECK(!album.still_open(album.still_ctx), "the page itself is gone");
+    album.done(1, NULL, album.done_ctx);
+    pump_until(loop, &album_sent.done, 5000);
+    http_client_resp_free(&album_sent.resp);
+    CHECK(album.asked == 5, "five links");
+}
+
 /* The page's words, a translation's: escaped where they're HTML, and unable to end the script they're written into. */
 static void test_wallpaper_words(Loop *loop, WorkPool *pool)
 {
@@ -1255,6 +1381,7 @@ int main(void)
     test_emby_and_async_suggest(loop, pool);
     test_slow_async_races(loop, pool);
     test_wallpaper_page(loop, pool);
+    test_album_form(loop, pool);
     test_wallpaper_words(loop, pool);
     test_form_as_browsers_write_it(loop, pool);
     test_every_word_in_a_language(loop, pool);

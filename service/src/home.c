@@ -1089,6 +1089,11 @@ int home_is_uninstalling(const Home *h)
     return h && h->uninstalling;
 }
 
+int home_on_screen(const Home *h)
+{
+    return h && h->tv_on && !strcmp(text(h->last_foreground), HOME_NATIVE_ID);
+}
+
 const char *home_last_foreground(const Home *h)
 {
     return h ? text(h->last_foreground) : "";

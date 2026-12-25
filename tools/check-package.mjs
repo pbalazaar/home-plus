@@ -158,7 +158,7 @@ if (!problems.length) {
   };
 
   // the launcher: linked only against SDL 2.0.14's functions (LG's extras, like SDL_webOSCursorVisibility, are looked
-  // up at run time with dlsym). Older TVs' SDL has fewer (webOS 4's is 2.0.4): CI's compatibility job checks those
+  // up at run time with dlsym). Older TVs' SDL has fewer (webOS 4's is 2.0.5): CI's compatibility job checks those
   const bin = program(`${APP}/homeplus`, 'homeplus', 'native');
   if (bin) {
     const sdl = new Set();

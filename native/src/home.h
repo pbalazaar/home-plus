@@ -139,7 +139,7 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
        TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE,
-       TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */ };
+       TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */ };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
@@ -148,7 +148,7 @@ enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
 #define YOUTUBE_APP "youtube.leanback.v4" /* its Top Shelf has your subscriptions, signed in */
 #define ACCOUNT_STREMIO_ORIGIN (SRC_COUNT + 3) /* Settings -> Accounts: Home+ paired with Stremio Origin */
 #define STREMIO_ORIGIN_APP "tv.stremioorigin.app" /* a Stremio for webOS that opens a title Home+ names (origin.c) */
-#define KEYS_WALLPAPER (SRC_COUNT + 4) /* the phone's page, opened for a wallpaper's picture (keys_for) */
+#define KEYS_WALLPAPER (SRC_COUNT + 4) /* the phone's page, opened for a wallpaper: a picture, or an album's link (keys_for) */
 
 /* Control Center, like tvOS's: opened from the clock, its controls float under it on the
  * right, on Apple's grid of four round-button-sized units (91 px, 20 px apart). Which
@@ -269,7 +269,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET,
                ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE, ACT_LANGUAGE_OFFER, ACT_LANGUAGE_REPORT, ACT_DESIGN, ACT_ACCESS_STEP, ACT_PRESET,
-               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_ARTLESS } Action;
+               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_WALL_EVERY, ACT_ARTLESS } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -415,6 +415,10 @@ typedef struct {
     char wall_path[40];
     Tex *wall_tex;
     int wall_state, wall_gen, wall_req;
+    /* It may be one photo after another from an Immich album, which the service brings: the album's name ("": it has
+     * none), how often in minutes (15, 60, else every day), and Next Picture's request on its way (0: none) */
+    int wall_from_album, wall_minutes, wall_next, wall_nexts;
+    char wall_album[256];
     /* ...and behind the apps below the first row: how far it's in there (0 on the first row, 1 below it), and
      * the picture before it, which stays there until the next has covered it, or fades out if none comes */
     float grid_wall, grid_old_a;
@@ -945,6 +949,8 @@ int keypad_at(float mx);
 int wall_for(const App *a);
 int wall_wanted(void);
 void wall_set(const char *path);
+void wall_album(cJSON *name);
+const char *wall_every(void);
 void wall_ask(void);
 void wall_load(void);
 void wall_release(int keep);
@@ -953,6 +959,7 @@ void wall_grid_tick(float dt, int *anim);
 int wall_grid_covers(void);
 void draw_wall_grid(int backdrop);
 void on_wallpaper(Result *r);
+void on_wall_next(Result *r);
 void wall_action(int arg);
 
 /* input.c */
