@@ -3,7 +3,7 @@
 **A home screen replacement for rooted LG webOS TVs**, with Continue Watching from Plex, Jellyfin, Emby and Stremio, and no ads.
 
 <p align="center">
-  <img src="docs/screenshots/homeplus-demo.gif" alt="Home+ on an LG C3: navigating apps, Recents, Control Center, and two-pane Settings, with Prime Video" width="100%">
+  <img src="docs/screenshots/homeplus-demo.gif" alt="Home+ on an LG C3: navigating apps, Recents, Control Center, and two-pane Settings, with Prime Video" width="800" height="450">
 </p>
 
 *Recorded on an LG C3. [Watch the MP4](docs/screenshots/homeplus-demo.mp4).*
