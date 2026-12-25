@@ -600,6 +600,30 @@ cJSON *control_input_launch(const char *id)
     return p;
 }
 
+/* Some TVs omit the tuner from listApps. Only offer it if webOS confirms its app ID. */
+typedef struct {
+    ControlBoolCb cb;
+    void *ctx;
+} LiveCheck;
+
+static void on_live_info(const cJSON *reply, void *ctx)
+{
+    LiveCheck check = *(LiveCheck *)ctx;
+    free(ctx);
+    const cJSON *info = js_get(reply, "appInfo");
+    check.cb(cJSON_IsTrue(js_get(reply, "returnValue")) && !strcmp(js_str(info, "id"), CONTROL_LIVE_TV), check.ctx);
+}
+
+void control_check_live_tv(int listed, ControlBoolCb cb, void *ctx)
+{
+    if (listed) { cb(1, ctx); return; }
+    LiveCheck *check = malloc(sizeof *check);
+    if (!check) { cb(0, ctx); return; }
+    *check = (LiveCheck){ cb, ctx };
+    if (!luna_call(LUNA_APPMGR_C "/getAppInfo", "{\"id\":\"" CONTROL_LIVE_TV "\"}", 2000, on_live_info, check))
+        on_live_info(NULL, check);
+}
+
 static int has_live_tv(const cJSON *apps_resp)
 {
     const cJSON *a = NULL;
@@ -923,7 +947,7 @@ struct StateJob {
     cJSON *sound;
     cJSON *sleep_r;
     cJSON *eim;
-    cJSON *apps;
+    int live_tv;
     cJSON *pic;
     SettingDesc pic_desc;
 
@@ -947,7 +971,6 @@ static void state_job_free(StateJob *j)
     cJSON_Delete(j->sound);
     cJSON_Delete(j->sleep_r);
     cJSON_Delete(j->eim);
-    cJSON_Delete(j->apps);
     cJSON_Delete(j->pic);
     desc_free(&j->pic_desc);
     free(j->avail);
@@ -1074,7 +1097,7 @@ static void state_finish(StateJob *j)
     cJSON_AddStringToObject(st, "eyeComfort", eye ? eye : "");
 
     /* inputs */
-    cJSON_AddItemToObject(st, "inputs", control_inputs(j->eim, has_live_tv(j->apps)));
+    cJSON_AddItemToObject(st, "inputs", control_inputs(j->eim, j->live_tv));
 
     /* controls (placed) */
     cJSON *ctrls_j = cJSON_CreateArray();
@@ -1320,11 +1343,16 @@ static void on_state_eim(const cJSON *p, void *ctx)
     state_step_done(j);
 }
 
-static void on_state_apps(const cJSON *p, void *ctx)
+static void on_state_live(int live_tv, void *ctx)
 {
     StateJob *j = ctx;
-    j->apps = p ? cJSON_Duplicate(p, 1) : NULL;
+    j->live_tv = live_tv;
     state_step_done(j);
+}
+
+static void on_state_apps(const cJSON *p, void *ctx)
+{
+    control_check_live_tv(has_live_tv(p), on_state_live, ctx);
 }
 
 static void on_state_pic(const cJSON *p, void *ctx)
@@ -1442,7 +1470,7 @@ typedef struct {
     /* For input action (2 parallel calls) */
     int pending;
     cJSON *eim;
-    cJSON *apps;
+    int live_tv;
     char *refused; /* what tvpower said to Screen Off */
 } ActJob;
 
@@ -1488,7 +1516,6 @@ static void act_job_free(ActJob *j)
     free(j->refused);
     desc_free(&j->desc);
     cJSON_Delete(j->eim);
-    cJSON_Delete(j->apps);
     ctrl_unref(j->ctrl);
     free(j);
 }
@@ -1727,7 +1754,7 @@ static void on_eye_get_reply(const cJSON *r, void *ctx)
 static void on_input_parts_done(ActJob *j)
 {
     if (--j->pending > 0) return;
-    cJSON *list = control_inputs(j->eim, has_live_tv(j->apps));
+    cJSON *list = control_inputs(j->eim, j->live_tv);
     int found = 0;
     const cJSON *it = NULL;
     cJSON_ArrayForEach(it, list) {
@@ -1754,11 +1781,16 @@ static void on_input_eim(const cJSON *r, void *ctx)
     on_input_parts_done(j);
 }
 
-static void on_input_apps(const cJSON *r, void *ctx)
+static void on_input_live(int live_tv, void *ctx)
 {
     ActJob *j = ctx;
-    j->apps = r ? cJSON_Duplicate(r, 1) : NULL;
+    j->live_tv = live_tv;
     on_input_parts_done(j);
+}
+
+static void on_input_apps(const cJSON *r, void *ctx)
+{
+    control_check_live_tv(has_live_tv(r), on_input_live, ctx);
 }
 
 /* run */

@@ -611,7 +611,7 @@ const tvApps = process.env.HOMEPLUS_PREVIEW_NO_APPS ? [] : APPS.map(([id, title]
   removable: !BUILT_IN.includes(id), systemApp: BUILT_IN.includes(id)
 }));
 /* Live TV, as the C3 lists it: not for a launcher's list of apps (the inputs' row has it) */
-if (tvApps.length) tvApps.push({ id: 'com.webos.app.livetv', title: 'Live TV', visible: false, folderPath: assets, systemApp: true });
+if (tvApps.length && !process.env.HOMEPLUS_PREVIEW_UNLISTED_LIVE_TV) tvApps.push({ id: 'com.webos.app.livetv', title: 'Live TV', visible: false, folderPath: assets, systemApp: true });
 /* LG's home screen, as the C3 lists it: a native app, so Home+ finds no page of it to replace */
 if (tvApps.length && !WEBOS4 && !process.env.HOMEPLUS_PREVIEW_REDIRECT && !tvApps.some((app) => app.id === STOCK_HOME))
   tvApps.push({ id: STOCK_HOME, title: 'Home', visible: false, folderPath: `/usr/palm/applications/${STOCK_HOME}`, systemApp: true });
