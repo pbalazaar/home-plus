@@ -75,7 +75,10 @@
 #define OVERVIEW_LINES 4               /* provider synopsis lines in the Top Shelf */
 #define BAR (S.large_text ? 68 : 56)                         /* the clock capsule (34 + 68 = 102, clear of Settings at y=110) */
 #define TOP_Y (S.large_text ? 34 : 52)                       /* where tvOS 26 has it */
-#define TOP_DOT (BAR - 10)             /* its circle: Settings, where tvOS shows the profile picture */
+#define TOP_DOT (BAR - 12)             /* the header's circular buttons */
+#define TOP_GAP 10
+#define TOP_PAD 6
+#define TOP_CLOCK_PAD 20
 #define SW_W 680                       /* App Switcher cards: the app's tile, large */
 #define SW_H (SW_W * TILE_H / TILE_W)
 #define SW_PITCH (SW_W + 80)
@@ -207,9 +210,8 @@ static const struct {
 #define NTINTS (int)(sizeof TINTS / sizeof TINTS[0])
 static const char *const LOOK_NAME[] = { TN("Default"), TN("Dark"), TN("Clear"), TN("Tinted") };
 #define TINT_INDIGO 6
-/* the top bar: the clock capsule, with Settings in the circle at its end (Recents is
- * Back on the first app, or Red; Inputs are the remote's Input key) */
-enum { TOP_SETTINGS, TOP_COUNT };
+/* The clock opens Control Center. The circle at its end opens Accounts. */
+enum { TOP_SETTINGS, TOP_ACCOUNTS, TOP_COUNT };
 #define MAX_RUNNING 32
 #define MAX_SYS 16
 
@@ -350,8 +352,6 @@ typedef struct {
     int inputs_off;                 /* Settings -> Display -> Inputs Row is off (prefs inputsRow; off unless true) */
     int top_index, top_col; /* the top bar's focus; the column it was entered from */
     float top_s[TOP_COUNT], top_v[TOP_COUNT];
-    Tex *top_tex[TOP_COUNT];
-    int top_w[TOP_COUNT], top_h[TOP_COUNT];
 
     /* Control Center data from /api/system */
     struct { char id[ID_LEN], label[96]; } settings[MAX_SYS];
@@ -539,6 +539,7 @@ typedef struct {
     Tex *chevron;  /* above the dock: Up leads into Continue Watching */
     struct { /* the Control Center */
         int open, index, ninputs;    /* index: the focused control (n: the + slot, n + 1: Reset, while editing) */
+        int header;                 /* focus is on a button above the controls */
         float t, tv;
         CCItem it[MAX_CC];
         int n, plus_col, plus_row;   /* the + slot's place (row -1: no room) */
@@ -773,12 +774,11 @@ void parse_control(const char *json, int asked);
 void parse_system(const char *json);
 float cc_grid_x(void);
 float cc_grid_y(void);
-float cc_slide(float in, float left);
 void cc_pack(void);
 int cc_placed(void);
 int cc_fit(int i, const char *sizes, int need);
 int cc_rect(int i, float *x, float *y, float *w, float *h);
-float cc_shift(int i);
+void cc_pointer_coords(float *x, float *y);
 int cc_find(const char *id);
 void cc_problem(const char *text);
 void cc_post(const char *body);
@@ -814,9 +814,9 @@ void cc_list_texts(void);
 void cc_list_open(int which);
 void cc_list_key(SDL_Keycode k);
 void cc_list_ok(void);
-int cc_list_pointer(int mx, int my, int apply);
-void draw_cc_list(float a, float in);
-void draw_cc_gallery(float a, float in);
+int cc_list_pointer(float mx, float my, int apply);
+void draw_cc_list(float a);
+void draw_cc_gallery(float a);
 
 /* shelf.c */
 void pic_hold(Pic *p, Tex **tex);
@@ -956,8 +956,15 @@ void on_wallpaper(Result *r);
 void wall_action(int arg);
 
 /* input.c */
-float top_w(void);
-float top_x(void);
+float top_open_amount(void);
+float top_button_x(int i);
+float top_clock_x(void);
+float top_button_reveal(int i);
+static inline void move_top_focus(int dx)
+{
+    int next = S.top_index + dx;
+    if (next >= 0 && next < TOP_COUNT) S.top_index = next;
+}
 void enter_top(int col);
 int top_down_tile(void);
 float grid_y(int i);

@@ -6,9 +6,37 @@
 
 #include "home.h"
 
-/* the clock capsule: the time, then the circle; its right edge lines up with the dock's */
-float top_w(void) { return S.clock_w + 24 + 14 + TOP_DOT + 5; }
-float top_x(void) { return RIGHT - top_w() - (S.large_text ? PAD_X * (1 - fminf(1, S.cc.t)) : 0); }
+float top_open_amount(void)
+{
+    return S.reduce_motion ? (float)S.cc.open : fminf(fmaxf(S.cc.t, 0), 1);
+}
+
+float top_button_x(int i)
+{
+    return RIGHT - TOP_PAD - TOP_DOT - (TOP_COUNT - 1 - i) * (TOP_DOT + TOP_GAP);
+}
+
+float top_clock_x(void)
+{
+    return top_button_x(TOP_ACCOUNTS) - TOP_GAP - S.clock_w;
+}
+
+float top_button_reveal(int i)
+{
+    if (i == TOP_ACCOUNTS) return 1;
+    return smooth01(0.29f, 0.86f, top_open_amount());
+}
+
+static int top_at(int mx, int my)
+{
+    if (my < TOP_Y || my >= TOP_Y + BAR) return -1;
+    float accounts = top_button_x(TOP_ACCOUNTS);
+    if (mx >= accounts && mx < accounts + TOP_DOT + TOP_PAD) return TOP_ACCOUNTS;
+    if (!S.cc.open) return mx >= top_clock_x() - TOP_CLOCK_PAD && mx < accounts ? TOP_SETTINGS : -1;
+    float controls = top_button_x(TOP_SETTINGS);
+    if (top_button_reveal(TOP_SETTINGS) > 0.15f && mx >= controls && mx < controls + TOP_DOT) return TOP_SETTINGS;
+    return -1;
+}
 
 /* Up into the top bar remembers the column it came from, for Down */
 void enter_top(int col)
@@ -41,11 +69,15 @@ float grid_y(int i)
 /* rect of the focused element: where a sheet grows from */
 void focus_rect(float *x, float *y, float *w, float *h)
 {
-    if (S.zone == ZONE_TOP) {
-        *x = top_x();
+    if (S.zone == ZONE_TOP && !S.cc.open && S.top_index == TOP_SETTINGS) {
+        *x = top_clock_x() - TOP_CLOCK_PAD;
         *y = TOP_Y;
-        *w = top_w();
+        *w = RIGHT - *x;
         *h = BAR;
+    } else if (S.zone == ZONE_TOP) {
+        *x = top_button_x(S.top_index);
+        *y = TOP_Y + TOP_PAD;
+        *w = *h = TOP_DOT;
     } else if (S.zone == ZONE_INPUTS && input_rect(S.input_index, x, y, w, h)) {
     } else if (S.zone == ZONE_GRID && S.focus < S.nitems) {
         *x = LEFT + (S.focus % COLS) * (GRID_W + GAP_X);
@@ -76,15 +108,26 @@ float focus_x(void)
 {
     float x, y, w, h;
     if (S.recents.open || S.sheet.open) return 0.5f;
-    if (S.cc.open) return cc_rect(S.cc.index, &x, &y, &w, &h) ? (x + w / 2) / W : 0.5f;
+    if (S.cc.open && !S.cc.header) return cc_rect(S.cc.index, &x, &y, &w, &h) ? (x + w / 2) / W : 0.5f;
     focus_rect(&x, &y, &w, &h);
     return (x + w / 2) / W;
+}
+
+static void activate_top(void)
+{
+    int item = S.top_index;
+    if (S.cc.open) cc_close();
+    else if (item == TOP_SETTINGS) cc_open();
+    if (item == TOP_ACCOUNTS) {
+        S.top_index = TOP_ACCOUNTS;
+        settings_page(PAGE_ACCOUNTS, 0);
+    }
 }
 
 static void activate(void)
 {
     if (S.zone == ZONE_TOP) {
-        cc_open();
+        activate_top();
         return;
     }
     if (S.zone == ZONE_INPUTS) {
@@ -150,7 +193,7 @@ void move_focus(int dx, int dy)
         if (dy > 0) { /* down: back to the app it came from */
             S.zone = ZONE_GRID;
             S.focus = top_down_tile();
-        }
+        } else if (dx) move_top_focus(dx);
         return;
     }
     if (S.zone == ZONE_INPUTS) { /* the inputs' row, above the dock */
@@ -473,7 +516,8 @@ void ok_release(void)
         if (it.act == ACT_LAUNCH_ID) launch(it.id, NULL);
         else run_action(it.act, it.arg, it.id);
     } else if (S.cc.open) {
-        cc_activate();
+        if (S.cc.header) activate_top();
+        else cc_activate();
     } else {
         activate();
     }
@@ -558,23 +602,35 @@ int pointer_at(int mx, int my, int apply)
     if (S.cc.open) {
         if (S.cc.list) return cc_list_pointer(mx, my, apply);
         if (S.cc.picked >= 0) return 1; /* OK anywhere puts the moved control down */
+        int button = S.cc.editing ? -1 : top_at(mx, my);
+        if (button >= 0) {
+            if (apply) S.cc.header = 1, S.top_index = button;
+            return 1;
+        }
+        float px = mx, py = my;
+        cc_pointer_coords(&px, &py);
         for (int i = 0; i < S.cc.n + (S.cc.editing ? 2 : 0); i++) {
             float x, y, w, h;
             if (!cc_rect(i, &x, &y, &w, &h)) continue;
-            x += cc_shift(i); /* (opening, it's still on its way: where it's drawn) */
-            if (mx >= x && mx < x + w && my >= y && my < y + h) {
-                if (apply && S.cc.index != i) S.cc.index = i, cc_problem(NULL);
+            if (px >= x && px < x + w && py >= y && py < y + h) {
+                if (apply) {
+                    if (S.cc.header || S.cc.index != i) cc_problem(NULL);
+                    S.cc.header = 0;
+                    S.cc.index = i;
+                }
                 return 1;
             }
         }
         return 0;
     }
     if (S.moving) return 1; /* OK anywhere puts the moved app down */
-    if (S.scrolled < 0.5f) { /* the top bar and Continue Watching are only there at the top */
-        if (mx >= top_x() && mx < top_x() + top_w() && my >= TOP_Y && my < TOP_Y + BAR) {
-            if (apply && S.zone != ZONE_TOP) enter_top(S.focus % COLS);
-            return 1;
+    int button = S.scrolled < 0.5f ? top_at(mx, my) : -1;
+    if (button >= 0) {
+        if (apply) {
+            if (S.zone != ZONE_TOP) enter_top(S.focus % COLS);
+            S.top_index = button;
         }
+        return 1;
     }
     if (S.scrolled < 0.5f && S.ninputs) { /* the inputs' row */
         int c = input_at(mx, my);

@@ -107,21 +107,23 @@ int update(float dt)
     for (int i = 0; i < S.nitems; i++) {
         App *a = item_app(i);
         int f = i == S.focus && S.zone == ZONE_GRID;
-        spring(a ? &a->s : &S.special_s, a ? &a->sv : &S.special_v, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
+        float *s = a ? &a->s : folder ? &folder->s : &S.special_s;
+        float *v = a ? &a->sv : folder ? &folder->sv : &S.special_v;
+        spring(s, v, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
     }
     inputs_update(dt, &anim, on, resp, damp);
     for (int i = 0; i < TOP_COUNT; i++) {
-        int f = S.zone == ZONE_TOP && S.top_index == i && !S.cc.open; /* open, focus is in the Control Center */
+        int f = S.zone == ZONE_TOP && S.top_index == i && (!S.cc.open || S.cc.header);
         spring(&S.top_s[i], &S.top_v[i], f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
     }
-    /* the Control Center slides in and settles without a bounce, and goes back out quicker (cc.c: cc_in) */
-    spring(&S.cc.t, &S.cc.tv, S.cc.open ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : S.cc.open ? 0.42f : 0.3f, 1.0f, dt, &anim);
+    /* A shared, critically damped progress drives the clock, header, and the panel beneath it. */
+    spring(&S.cc.t, &S.cc.tv, S.cc.open ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : S.cc.open ? 0.56f : 0.36f, 1.0f, dt, &anim);
     if (S.cc.marquee && S.cc.open) anim = 1; /* a long name is scrolling */
     Uint32 tick = SDL_GetTicks();
     int cc_vis = S.cc.open || S.cc.t > 0.004f;
     for (int i = 0; i < S.cc.n; i++) {
         CCItem *c = &S.cc.it[i];
-        int f = S.cc.open && S.cc.index == i && !S.cc.list;
+        int f = S.cc.open && S.cc.index == i && !S.cc.list && !S.cc.header;
         spring(&c->s, &c->sv, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
         if (c->shake) {
             if (tick - c->shake < 450) { if (cc_vis) anim = 1; }
@@ -171,7 +173,7 @@ int update(float dt)
     int layer = S.recents.open ? 2 : S.sheet.open ? 1 : S.cc.open ? 3 : 0; /* home, a sheet, Recents, Control Center */
     int key = layer == 2 ? 2000000 + S.recents.index * 2 + S.recents.close_all
             : layer == 1 ? 1000000 + (S.sheet.split && S.sheet.side ? 1000 + S.sheet.cat : S.sheet.index)
-            : layer == 3 ? 3000000 + (S.cc.list ? 1000 + S.cc.list * 100 + S.cc.list_index : S.cc.index)
+            : layer == 3 ? 3000000 + (S.cc.list ? 1000 + S.cc.list * 100 + S.cc.list_index : S.cc.header ? 500 + S.top_index : S.cc.index)
                          : S.zone * 100000 + S.focus * 1000 + S.top_index * 100 + (S.zone == ZONE_RAIL ? S.rail_index : 0) +
                                (S.zone == ZONE_INPUTS ? S.input_index : 0);
     if (key != S.focus_key) {
@@ -275,10 +277,10 @@ static int load_assets(void)
     S.scrim_h = gfx_gradient(0, 0.72f, 0.0f); /* text over daylight artwork stays readable */
     S.scrim_top = gfx_gradient(1, 0.45f, 0.0f);
     home_texts();
-    S.top_tex[TOP_SETTINGS] = gfx_icon(ICON_CONTROLS, 64); /* the Control Center's glyph: drawn at 30 px, 64 stays sharp */
-    S.cc.picked = S.cc.ran = -1; /* the controls come from the service (their glyphs are made when first drawn) */
     S.chevron = gfx_icon(ICON_CHEVRON, 64);
-    S.top_w[TOP_SETTINGS] = S.top_h[TOP_SETTINGS] = 30;
+    cc_glyph(ICON_PERSON, 0);
+    cc_glyph(ICON_CONTROLS, 0);
+    S.cc.picked = S.cc.ran = -1; /* the controls come from the service (their glyphs are made when first drawn) */
     return 1;
 }
 

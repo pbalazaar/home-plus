@@ -40,13 +40,16 @@ static const char *VS =
     "uniform vec2 u_view;\n"  /* logical size */
     "uniform vec4 u_uv;\n"    /* u0, v0, u1, v1 */
     "uniform vec2 u_offset;\n" /* OLED pixel orbit: moves the picture, not what glass samples */
+    "uniform vec4 u_transform;\n" /* scale, then translation in logical px */
     "varying vec2 v_uv;\n"
     "varying vec2 v_px;\n"
+    "varying vec2 v_scene;\n"
     "void main() {\n"
     "    vec2 p = u_rect.xy + a_pos * u_rect.zw;\n"
     "    v_px = p;\n"
     "    v_uv = mix(u_uv.xy, u_uv.zw, a_pos);\n"
-    "    vec2 q = p + u_offset;\n"
+    "    v_scene = p * u_transform.x + u_transform.yz;\n"
+    "    vec2 q = v_scene + u_offset;\n"
     "    gl_Position = vec4(q.x / u_view.x * 2.0 - 1.0, 1.0 - q.y / u_view.y * 2.0, 0.0, 1.0);\n"
     "}\n";
 
@@ -195,6 +198,7 @@ static const char *FS_UP =
  * the rim's work changes a pixel, so it's skipped there: the same picture for
  * a quarter of the work, where the dock and a sheet filled the C3's GPU. */
 static const char *FS_GLASS =
+    "varying vec2 v_scene;\n"
     "uniform sampler2D u_sharp;\n"
     "uniform sampler2D u_soft;\n"
     "uniform vec4 u_rect;\n"
@@ -224,7 +228,7 @@ static const char *FS_GLASS =
     "        n /= max(length(n), 0.0001);\n" /* outward normal */
     "        float t = clamp(1.0 - depth / band, 0.0, 1.0);\n" /* 1 at the rim, 0 past the bevel */
     "        bevel = t * t;\n" /* a gentle profile: the picture bends without smearing into streaks */
-    "        vec2 sp = v_px - n * (bevel * band * 0.9 * u_lens);\n" /* sample further in: the edge magnifies */
+    "        vec2 sp = v_scene - n * (bevel * band * 0.9 * u_lens);\n" /* sample further in: the edge magnifies */
     "        vec2 uv = to_uv(sp);\n"
     "        col = texture2D(u_soft, uv).rgb;\n"
     "        float clear = (1.0 - max(u_legible, bevel * 0.35)) * (1.0 - u_behind.x);\n"
@@ -236,7 +240,7 @@ static const char *FS_GLASS =
     "        facing = dot(n, u_light);\n"
     "        rim = 1.0 - smoothstep(0.0, 2.5, depth);\n"
     "    } else {\n" /* past the bevel (and the rim, at most 2.5 px in): the backdrop straight through */
-    "        vec2 uv = to_uv(v_px);\n"
+    "        vec2 uv = to_uv(v_scene);\n"
     "        col = texture2D(u_soft, uv).rgb;\n"
     "        float clear = (1.0 - u_legible) * (1.0 - u_behind.x);\n"
     "        if (clear > 0.0) col = mix(col, texture2D(u_sharp, uv).rgb, clear);\n"
@@ -298,9 +302,10 @@ static const char *FS_SHEEN =
 
 typedef struct {
     GLuint id;
-    GLint rect, view, uv, offset, color, radius, tex, stroke, grad, shape, blur, halfpix;
+    GLint rect, view, uv, offset, transform, color, radius, tex, stroke, grad, shape, blur, halfpix;
     GLint sharp, soft, lens, legible, light, focus, tint, alpha, mono, behind;
     float off_x, off_y, uv_cur[4];
+    float scale, dx, dy;
     int off_set;
 } Prog;
 
@@ -318,6 +323,7 @@ static struct {
     int dw, dh;         /* drawable size */
     float orbit_x, orbit_y; /* OLED pixel orbit, screen only */
     float tx, ty;           /* r_translate(), on every target */
+    float scale, dx, dy;    /* r_transform(), including the glass's sample coordinates */
     float ox, oy;       /* offset for the current target */
     Prog tex, logo, shape, shadow, rim, down, up, glass, sheen;
     Prog *cur;
@@ -353,7 +359,7 @@ static int noting(unsigned kind, const Tex *t, const float *v, int n)
 {
     if (!H.on) return 0;
     unsigned id[2] = { kind, t ? t->serial : 0 };
-    float at[2] = { R.tx, R.ty };
+    float at[] = { R.tx, R.ty, R.scale, R.dx, R.dy };
     note(id, sizeof id);
     note(at, sizeof at);
     note(v, (size_t)n * sizeof *v);
@@ -406,6 +412,7 @@ static int program(Prog *p, const char *fs)
     }
 #define U(field, name) p->field = gl.GetUniformLocation(p->id, name);
     U(rect, "u_rect") U(view, "u_view") U(uv, "u_uv") U(offset, "u_offset") U(color, "u_color") U(radius, "u_radius")
+    U(transform, "u_transform")
     U(tex, "u_tex") U(stroke, "u_stroke") U(grad, "u_grad") U(shape, "u_shape") U(blur, "u_blur")
     U(halfpix, "u_halfpix") U(sharp, "u_sharp") U(soft, "u_soft") U(lens, "u_lens")
     U(legible, "u_legible")
@@ -571,6 +578,12 @@ static void quad(Prog *p, float x, float y, float w, float h)
         p->off_y = oy;
         p->off_set = 1;
     }
+    if (p->scale != R.scale || p->dx != R.dx || p->dy != R.dy) {
+        gl.Uniform4f(p->transform, R.scale, R.dx, R.dy, 0);
+        p->scale = R.scale;
+        p->dx = R.dx;
+        p->dy = R.dy;
+    }
     gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -593,6 +606,7 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
     R.win = win;
     R.lw = logical_w;
     R.lh = logical_h;
+    R.scale = 1;
     R.ctx = SDL_GL_CreateContext(win);
     if (!R.ctx) {
         fprintf(stderr, "homeplus: GL context: %s\n", SDL_GetError());
@@ -687,6 +701,13 @@ void r_translate(float dx, float dy)
 {
     R.tx = dx;
     R.ty = dy;
+}
+
+void r_transform(float scale, float dx, float dy)
+{
+    R.scale = scale;
+    R.dx = dx;
+    R.dy = dy;
 }
 
 /* ------------------------------------------------------------------ textures */

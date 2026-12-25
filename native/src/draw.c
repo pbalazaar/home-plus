@@ -42,7 +42,7 @@ void home_texts(void)
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, words, RAIL_TEXT_MAX_W, &S.rail_hint_w, &S.rail_hint_h);
     }
-    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps") };
+    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps"), TN("Accounts") };
     for (int i = 0; i < TOP_COUNT; i++) {
         tex_free(&S.top_hint[i]);
         S.top_hint[i] = text_render(S.f_medium, HINT_PX, T(top_hints[i]), RAIL_TEXT_MAX_W, &S.top_hw[i], &S.top_hh[i]);
@@ -244,41 +244,50 @@ void preview_tile(int index, int look, float x, float y, float w, float h, Uint8
     else tile_face(a, x, y, w, h, radius, alpha, 0, 0, 1, look);
 }
 
-/* The clock capsule, like tvOS 26's: the time, and at its end a circle (the Control
- * Center's glyph, where tvOS shows the profile picture). The whole capsule is the
- * button: focused, it lifts and turns into a white platter. With the Control Center
- * open, it's tvOS's header: the capsule's glass goes, the time stays on its own, and
- * the circle grows into the selected tab, solid white with the glyph dark. */
-static void draw_clock(Uint8 alpha, int backdrop)
+/* The clock moves with the expanding capsule. Its background fades as the header buttons appear. */
+static void draw_top_bar(Uint8 alpha, int backdrop)
 {
-    if (!alpha) return;
-    float k = S.top_s[TOP_SETTINGS], g = fminf(fmaxf(k, 0), 1), sc = 1 + 0.08f * k;
-    float w0 = top_w(), pw = w0 * sc, ph = BAR * sc, cx = top_x() + w0 / 2, cy = TOP_Y + BAR / 2.0f;
-    if (k > 0.01f) {
-        float dx, dy;
-        sway(&dx, &dy);
-        cx += dx * k;
-        cy += dy * k;
+    float open = top_open_amount();
+    float visible = alpha / 255.0f * (1 - open) + open;
+    if (visible <= 0.004f) return;
+    float cy = TOP_Y + BAR / 2.0f;
+    float x = top_clock_x();
+    x += (cc_grid_x() - x) * open;
+    float left = x - TOP_CLOCK_PAD * (1 - open), width = RIGHT - left;
+    float capsule = 1 - smooth01(0.46f, 0.94f, open);
+    panel(backdrop, left, TOP_Y, width, BAR, BAR / 2, 1, 0, capsule * visible);
+    float clock_focus = fminf(fmaxf(S.top_s[TOP_SETTINGS], 0), 1) * capsule * (1 - top_button_reveal(TOP_SETTINGS));
+    if (clock_focus > 0.004f) {
+        r_shape(left, TOP_Y, width, BAR, BAR / 2, 245, 245, 247, (Uint8)(255 * visible * clock_focus), 0, 1, 1);
+        if (S.strong_focus && !backdrop)
+            r_shape(left - 6, TOP_Y - 6, width + 12, BAR + 12, BAR / 2 + 6, 255, 255, 255, (Uint8)(255 * visible * clock_focus), 4, 1, 1);
     }
-    float x = cx - pw / 2, y = cy - ph / 2, o = fminf(fmaxf(S.cc.t, 0), 1) * (1 - g);
-    if (k > 0.01f && !backdrop) r_shadow(x, y, pw, ph, ph / 2, 16, 6, 0.35f * k * alpha / 255.0f);
-    panel(backdrop, x, y, pw, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
-    if (g > 0.01f) /* focused: an opaque white platter with dark contents, like the sheet buttons */
-        r_shape(x, y, pw, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
-    if (S.strong_focus && S.zone == ZONE_TOP && !S.cc.open && !backdrop)
-        r_shape(x - 9, y - 9, pw + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
-    Uint8 tc = (Uint8)(255 - 227 * g); /* the time stays its own size, so it stays sharp */
-    r_image(S.clock_tex, x + 24 * sc, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
-            S.high_contrast ? alpha : (Uint8)(alpha * (TEXT_STATIC + (255 - TEXT_STATIC) * g) / 255), 0);
-    float dc = x + pw - 5 * sc - TOP_DOT * sc / 2; /* the circle's centre: it grows around it */
-    float d = (TOP_DOT + (BAR + 2 - TOP_DOT) * o) * sc, ox = dc - d / 2, oy = cy - d / 2;
-    if (o > 0.01f && !backdrop) r_shadow(ox, oy, d, d, d / 2, 14, 5, 0.3f * o * alpha / 255.0f);
-    if (!S.high_contrast || o > 0.01f) r_shape(ox, oy, d, d, d / 2, 255, 255, 255, (Uint8)(alpha * (0.16f * (1 - g) * (1 - o) + 0.97f * o)), 0, 1, 1);
-    if (g > 0.01f) r_shape(ox, oy, d, d, d / 2, 0, 0, 0, (Uint8)(alpha * 0.07f * g), 0, 1, 1);
-    float is = S.top_w[TOP_SETTINGS] * (S.large_text ? 1.28f : 1) * sc * (1 + 0.2f * o), gk = fmaxf(g, o);
-    Uint8 gc = (Uint8)(255 - 227 * gk);
-    r_image(S.top_tex[TOP_SETTINGS], ox + (d - is) / 2, oy + (d - is) / 2, is, is, gc, gc, (Uint8)(255 - 225 * gk),
-            (Uint8)(alpha * (0.85f + 0.15f * gk)), 0);
+    Uint8 clock_ink = (Uint8)(255 - 227 * clock_focus);
+    r_image(S.clock_tex, x, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, clock_ink, clock_ink, clock_ink,
+            (Uint8)(visible * (S.high_contrast ? 255 : TEXT_STATIC + (255 - TEXT_STATIC) * fmaxf(open, clock_focus))), 0);
+    for (int i = 0; i < TOP_COUNT; i++) {
+        float a = visible * top_button_reveal(i);
+        if (a <= 0.004f) continue;
+        float focus = fminf(fmaxf(S.top_s[i], 0), 1);
+        float selected = i == TOP_SETTINGS && !S.cc.header ? open : 0;
+        float fill = fmaxf(focus, selected);
+        float d = TOP_DOT * (1 + 0.08f * fill * open), radius = d / 2;
+        float bx = top_button_x(i) + (TOP_DOT - d) / 2, by = cy - d / 2;
+        panel(backdrop, bx, by, d, d, radius, 1, 0, a * (1 - capsule));
+        float light_pill = i == TOP_ACCOUNTS ? clock_focus : 0;
+        Uint8 disc = (Uint8)(255 * (1 - light_pill));
+        r_shape(bx, by, d, d, radius, disc, disc, disc, (Uint8)(26 * a), 0, 1, 1);
+        if (fill > 0.004f)
+            r_shape(bx, by, d, d, radius, 245, 245, 247, (Uint8)(255 * a * fill), 0, 1, 1);
+        if (focus > 0.004f && S.strong_focus && !backdrop) {
+            float ring = 3 + 3 * open;
+            r_shape(bx - ring, by - ring, d + 2 * ring, d + 2 * ring, radius + ring, 255, 255, 255, (Uint8)(255 * a * focus), 4, 1, 1);
+        }
+        float size = S.large_text ? 32 : 26;
+        Uint8 ink = (Uint8)(255 - 227 * fmaxf(fill, light_pill));
+        r_image(cc_glyph(i == TOP_SETTINGS ? ICON_CONTROLS : ICON_PERSON, 0),
+                bx + (d - size) / 2, by + (d - size) / 2, size, size, ink, ink, ink, (Uint8)(255 * a), 0);
+    }
 }
 
 /* item i's tile is on screen (draw_tile draws it) */
@@ -428,7 +437,7 @@ static void draw_scene(int backdrop)
     }
     draw_inputs(dock_a * (1 - smooth01(0, 0.4f, S.scrolled)), backdrop); /* the inputs' row, above the dock */
     int dimmed = !backdrop && S.dim > 0.004f, top = S.zone == ZONE_TOP;
-    if (!(dimmed && top)) draw_clock((Uint8)(255 * (1 - S.scrolled)), backdrop);
+    if (dimmed && !top) draw_top_bar(shelf_a, backdrop);
     if (apps_loading()) /* the apps are on their way: placeholders in the dock */
         for (int c = 0; c < COLS; c++) draw_skeleton(LEFT + c * (GRID_W + GAP_X), GRID_TOP + S.scroll, GRID_W, GRID_H, TILE_R, 1);
     for (int i = 0; i < S.nitems; i++)
@@ -439,7 +448,7 @@ static void draw_scene(int backdrop)
         if (d > 0) r_fill(0, 0, 0, (Uint8)(77 * fminf(d, 1)));
     }
     if (S.focus < S.nitems) draw_tile(S.focus, backdrop);
-    if (dimmed && top) draw_clock((Uint8)(255 * (1 - S.scrolled)), backdrop);
+    if (!dimmed || top) draw_top_bar(shelf_a, backdrop);
     if (S.moving && !S.hide_hints) { /* how to finish, in a capsule at the top while an app is being moved */
         static Tex *hint;
         static int hw, hh;
