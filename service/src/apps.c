@@ -630,9 +630,9 @@ static cJSON *input_item(const Apps *apps, const cJSON *eim, const cJSON *inputs
 
 /* The apps (it takes listed), after Live TV and the inputs with something plugged in: those that are both are in the
  * row alone. eim is getAllInputStatus's answer. */
-static cJSON *with_inputs(const Apps *apps, const cJSON *eim, cJSON *listed)
+static cJSON *with_inputs(const Apps *apps, const cJSON *eim, cJSON *listed, int live_tv)
 {
-    cJSON *inputs = control_inputs(eim, apps_is_known(apps, CONTROL_LIVE_TV)), *row = cJSON_CreateArray(), *app;
+    cJSON *inputs = control_inputs(eim, live_tv), *row = cJSON_CreateArray(), *app;
     const char *in_front = NULL; /* the port in front last (a device behind another opens its port's app) */
     int64_t at = 0;
     const cJSON *d;
@@ -664,16 +664,31 @@ typedef struct {
     AppsJsonCb cb;
     void *ctx;
     Inputs *inputs; /* NULL: the apps alone */
-    cJSON *listed;
+    cJSON *listed, *eim;
 } ListOp;
+
+static void finish_list(ListOp *op, const cJSON *eim, int live_tv)
+{
+    if (eim) op->listed = with_inputs(op->apps, eim, op->listed, live_tv);
+    if (op->cb) op->cb(0, op->listed, NULL, op->ctx);
+    cJSON_Delete(op->listed);
+    cJSON_Delete(op->eim);
+    free(op);
+}
+
+static void on_list_live(int live_tv, void *ctx)
+{
+    ListOp *op = ctx;
+    finish_list(op, op->eim, live_tv);
+}
 
 static void on_list_inputs(const cJSON *eim, void *ctx)
 {
-    ListOp op = *(ListOp *)ctx;
-    free(ctx);
-    if (eim) op.listed = with_inputs(op.apps, eim, op.listed);
-    if (op.cb) op.cb(0, op.listed, NULL, op.ctx);
-    cJSON_Delete(op.listed);
+    ListOp *op = ctx;
+    if (!eim) { finish_list(op, NULL, 0); return; }
+    if (apps_is_known(op->apps, CONTROL_LIVE_TV)) { finish_list(op, eim, 1); return; }
+    op->eim = cJSON_Duplicate(eim, 1);
+    control_check_live_tv(0, on_list_live, op);
 }
 
 static void fail(AppsJsonCb cb, void *ctx, const char *why)
