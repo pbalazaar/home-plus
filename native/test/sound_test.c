@@ -1,6 +1,6 @@
 /* Focus sounds: the launcher's synth makes the Control Center's sounds (tools/make-sounds.py's WAVs, the
- * directory given), the small tick is sound, the stereo mix pans and clips as sound.h says, and the audio device
- * (SDL's, stood in) gets each sound whole, added to what it hasn't played yet. */
+ * directory given), the small tick is sound, the stereo mix pans and clips as sound.h says, webOS 4's SDL is told which
+ * driver to use, and the audio device (SDL's, stood in) gets each sound whole, added to what it hasn't played yet. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,7 +95,24 @@ static void take_bytes(int len)
 }
 static void take(int frames) { take_bytes(4 * frames); }
 
-int SDL_InitSubSystem(Uint32 flags) { return 0; }
+/* SDL itself: 2.0.<patch>, which reads SDL_AUDIODRIVER as its sound starts, and only then */
+static struct { int patch, refuse; char asked[16], driver[16]; } sdl;
+void SDL_GetVersion(SDL_version *v)
+{
+    v->major = 2;
+    v->minor = 0;
+    v->patch = (Uint8)sdl.patch;
+}
+int SDL_setenv(const char *name, const char *value, int overwrite)
+{
+    if (!strcmp(name, "SDL_AUDIODRIVER")) snprintf(sdl.asked, sizeof sdl.asked, "%s", value);
+    return 0;
+}
+int SDL_InitSubSystem(Uint32 flags)
+{
+    memcpy(sdl.driver, sdl.asked, sizeof sdl.driver);
+    return sdl.refuse ? -1 : 0;
+}
 Uint32 SDL_GetTicks(void) { return now_ms; }
 SDL_AudioDeviceID SDL_OpenAudioDevice(const char *name, int capture, const SDL_AudioSpec *want, SDL_AudioSpec *have,
                                       int changes)
@@ -139,7 +156,17 @@ static int heard(const Played *p, int np)
 
 static void device(void)
 {
+    sdl.patch = 5; /* webOS 4's */
+    sdl.refuse = 1;
     snd_init();
+    check(!strcmp(sdl.driver, "pulseaudio"), "webOS 4's SDL uses PulseAudio (LG's own driver crashes there)");
+    snd_play(SND_SELECT, 0.5f);
+    check(!snd_active() && !dev.opened, "without PulseAudio there are no sounds, and no device is opened");
+    sdl.patch = 10; /* webOS 5's */
+    sdl.refuse = 0;
+    sdl.asked[0] = 0;
+    snd_init();
+    check(!sdl.driver[0], "a later SDL picks its own driver");
     check(!snd_active() && !dev.opened, "no device before the first sound");
     snd_enable(0);
     snd_play(SND_SELECT, 0.5f);

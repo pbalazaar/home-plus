@@ -115,6 +115,27 @@ if (process.env.HOMEPLUS_PREVIEW_TRAKT) {
   if (process.env.HOMEPLUS_PREVIEW_WALLPAPER) fs.copyFileSync(path.join(assets, 'wallpaper.jpg'), kept);
   else if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) try { fs.unlinkSync(kept); } catch (e) { /* (none) */ }
 }
+// HOMEPLUS_PREVIEW_IMMICH: an Immich server on 47906 (immich.js), with an album whose share link a phone can send,
+// http://127.0.0.1:47906/share/preview: the assets' pictures, and a portrait among them. With HOMEPLUS_PREVIEW_WALLPAPER
+// too, the wallpaper that's there is the first of them. "away": the album is there, and its server isn't.
+if (process.env.HOMEPLUS_PREVIEW_IMMICH) {
+  const photo = (id, month, ratio, file) => ({ id, month, ratio, jpeg: fs.readFileSync(path.join(assets, file)) });
+  const album = { key: 'preview', slug: 'holidays', name: 'Holidays 2026', photos: [photo('hills', '2026-07-01', 1.778, 'wallpaper.jpg'),
+    photo('lake', '2026-07-01', 1.778, 'album-lake.jpg'), photo('door', '2026-05-01', 0.75, 'album-lake.jpg'), photo('coast', '2026-05-01', 1.333, 'album-coast.jpg')] };
+  const answer = require('./immich')(album);
+  if (process.env.HOMEPLUS_PREVIEW_IMMICH !== 'away') {
+    trackServer(http.createServer((req, res) => {
+      const r = answer(new URL(req.url, 'http://127.0.0.1'));
+      res.writeHead(r.status || 200, { 'Content-Type': r.type || 'application/json' });
+      res.end(r.json ? JSON.stringify(r.json) : r.body);
+    }), 47906);
+  }
+  if (process.env.HOMEPLUS_PREVIEW_WALLPAPER) {
+    const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    cfg.immich = { server: 'http://127.0.0.1:47906', key: album.key, album: 'preview', name: album.name, at: 0, asset: 'hills', changed: Date.now() };
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+  }
+}
 // LG Input Hook, where HOMEPLUS_INPUTHOOK_BINDS names its binds: it's running, unless HOMEPLUS_PREVIEW_HOOK says
 // "stopped" (its start loads it, as on a TV) or "broken" (webOS doesn't find its service). Its service's folder, the mark
 // it leaves once loaded and how often Home+ has asked it to start are in <assets>: never this computer's.
