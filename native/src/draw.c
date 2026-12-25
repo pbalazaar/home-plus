@@ -410,8 +410,15 @@ static void draw_scene(int backdrop)
     /* The dock keeps its shape and follows its tiles up the screen. */
     float dock_y = DOCK_Y + S.scroll, dock_a = 1 - S.scrolled;
     if (dock_y + DOCK_H > -60 && !S.high_contrast) {
-        if (!backdrop) glass_shadow(DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 40, 14, 0.3f);
-        panel(backdrop, DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 0, 0, 1);
+        if (backdrop || (S.scrolled <= 0.004f && fabsf(S.scroll) < 0.5f)) {
+            if (!backdrop) glass_shadow(DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 40, 14, 0.3f);
+            panel(backdrop, DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 0, 0, 1);
+        } else {
+            /* Frost while moving and sample the same dimmed backdrop as the app tiles. */
+            Glass dock = { DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 1, 1, -0.6f, -0.8f,
+                           0, 1, 0, 0, 0, 0, S.scrolled, S.scrolled * BLUR_DIM / 255.0f };
+            glass(&dock);
+        }
     }
     if (!backdrop && S.chevron_a > 0.004f && dock_a > 0.004f) { /* tvOS's chevron, 30 px above the dock */
         float cs = 56, cx = (W - cs) / 2, cy = dock_y - 30 - cs / 2;

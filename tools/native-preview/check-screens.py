@@ -19,12 +19,12 @@ problems, home = [], None
 # the wallpaper the scenes were given (run.sh's ASSETS, make-assets.py), and the part of the screen where nothing is
 # drawn over the Top Shelf's picture: right of the left scrim, above the bottom one, under the clock. A picture
 # there is at 80% on black (home.h: BACKDROP_IMAGE_OPACITY). Below the first row the wallpaper is behind the apps,
-# dimmed as the blurred picture there was (BLUR_DIM: 116 of 255 in all). Sample the gap between the dock and
-# the next row, including the upper rim of the sun (make-assets.py), which tells a sharp
+# dimmed as the blurred picture there was (BLUR_DIM: 116 of 255 in all). Sample below the three rows
+# and separately check the upper rim of the sun (make-assets.py), which tells a sharp
 # picture from a blurred one (blurred, about a fifth of that box is off; the rest of the sky hardly changes).
 WALLPAPER = Path(os.environ.get('TMPDIR') or '/tmp') / 'homeplus-native-preview' / 'wallpaper.jpg'
 CLEAR = (1200, 130, 1850, 570)
-ABOVE_GRID = (60, 262, 1860, 282)
+BELOW_GRID = (60, 750, 1860, 1055)
 SUN_RIM = (1470, 273, 1650, 297)
 # ...and in Clear a tile is glass over it: the left edge of some tiles out of focus, clear of their logos (the
 # first, third and fifth of the first row, the first and last of the second)
@@ -125,13 +125,13 @@ for name in scenes:
     if name in ('wallpaper-grid', 'wallpaper-grid-clear', 'scrolled'):
         # below the first row, the wallpaper behind the apps, dimmed and sharp (its tiles opaque, or in Clear);
         # with no wallpaper (scrolled), the Top Shelf's picture, blurred, as before
-        off, rim = off_wallpaper(img, ABOVE_GRID, 116 / 255), off_wallpaper(img, SUN_RIM, 116 / 255)
+        off, rim = off_wallpaper(img, BELOW_GRID, 116 / 255), off_wallpaper(img, SUN_RIM, 116 / 255)
         if off is None:
             problems.append(f'{name}: nothing to compare with (no {WALLPAPER})')
         elif name == 'scrolled' and rim < 0.5:
             problems.append(f'{name}: the wallpaper is behind the apps, and there\'s none')
         elif name != 'scrolled' and off > 0.02:
-            problems.append(f'{name}: {off:.0%} of what\'s between the rows isn\'t the wallpaper')
+            problems.append(f'{name}: {off:.0%} of what\'s below the rows isn\'t the wallpaper')
         elif name != 'scrolled' and rim > 0.02:
             problems.append(f'{name}: the wallpaper behind the apps isn\'t sharp ({rim:.0%} of its sun\'s rim is off)')
         elif name == 'wallpaper-grid-clear' and glass_off_wallpaper(img):
