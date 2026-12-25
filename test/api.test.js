@@ -56,6 +56,30 @@ test('api: the welcome steps: done once finished or skipped; an install that ans
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'config', 'config.json'), 'utf8')).onboarded, true, 'kept in config.json');
 });
 
+test('api: Live TV missing from listApps needs confirmation from getAppInfo', async (t) => {
+  const tv = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-tuner-'));
+  t.after(() => fs.rmSync(tv, { recursive: true, force: true, maxRetries: 5 }));
+  fs.writeFileSync(path.join(tv, 'apps.txt'), 'netflix|Netflix');
+  const id = 'com.webos.app.livetv';
+  for (const found of [false, true]) {
+    const service = await startService(tv, {
+      HOMEPLUS_PREVIEW_UNLISTED_LIVE_TV: '1',
+      HOMEPLUS_PREVIEW_APP_VERSIONS: JSON.stringify(found ? { [id]: '1.0' } : {})
+    });
+    try {
+      await service.call('POST', '/api/prefs', { body: { inputsRow: true } });
+      const { apps } = (await service.call('GET', '/api/apps')).json;
+      const { inputs } = (await service.call('GET', '/api/control')).json;
+      assert.equal(apps.some((app) => app.id === id && app.input), found);
+      assert.equal(inputs.some((input) => input.appId === id), found);
+      if (found) {
+        const opened = await service.call('POST', '/api/control', { body: { action: 'input', value: id } });
+        assert.equal(opened.status, 200);
+      }
+    } finally { await service.stop(); }
+  }
+});
+
 test('api: everything else needs the token', async () => {
   assert.equal((await call('GET', '/api/apps', { auth: false })).status, 403);
   assert.equal((await call('GET', '/api/apps', { headers: { 'X-Homeplus-Token': 'wrong' } })).status, 403);
@@ -80,30 +104,6 @@ test('api: everything else needs the token', async () => {
   assert.equal(inputs[1].title, 'PS5', 'one name: what\'s plugged in, not the port\'s with it');
   assert.equal(inputs[1].device, '');
   assert.equal(inputs[0].listed, false, 'Live TV is no app to show: no tile while the row is off');
-});
-
-test('api: Live TV missing from listApps needs confirmation from getAppInfo', async (t) => {
-  const tv = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-tuner-'));
-  t.after(() => fs.rmSync(tv, { recursive: true, force: true, maxRetries: 5 }));
-  fs.writeFileSync(path.join(tv, 'apps.txt'), 'netflix|Netflix');
-  const id = 'com.webos.app.livetv';
-  for (const found of [false, true]) {
-    const service = await startService(tv, {
-      HOMEPLUS_PREVIEW_UNLISTED_LIVE_TV: '1',
-      HOMEPLUS_PREVIEW_APP_VERSIONS: JSON.stringify(found ? { [id]: '1.0' } : {})
-    });
-    try {
-      await service.call('POST', '/api/prefs', { body: { inputsRow: true } });
-      const { apps } = (await service.call('GET', '/api/apps')).json;
-      const { inputs } = (await service.call('GET', '/api/control')).json;
-      assert.equal(apps.some((app) => app.id === id && app.input), found);
-      assert.equal(inputs.some((input) => input.appId === id), found);
-      if (found) {
-        const opened = await service.call('POST', '/api/control', { body: { action: 'input', value: id } });
-        assert.equal(opened.status, 200);
-      }
-    } finally { await service.stop(); }
-  }
 });
 
 test('api: web pages and other hosts are turned away, even with the token', async () => {
