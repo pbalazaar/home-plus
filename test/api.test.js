@@ -62,7 +62,9 @@ test('api: Live TV missing from listApps needs confirmation from getAppInfo', as
   fs.writeFileSync(path.join(tv, 'apps.txt'), 'netflix|Netflix');
   const id = 'com.webos.app.livetv';
   for (const found of [false, true]) {
+    const log = path.join(tv, String(found) + '.log');
     const service = await startService(tv, {
+      HOMEPLUS_PREVIEW_LUNA_LOG: log,
       HOMEPLUS_PREVIEW_UNLISTED_LIVE_TV: '1',
       HOMEPLUS_PREVIEW_APP_VERSIONS: JSON.stringify(found ? { [id]: '1.0' } : {})
     });
@@ -76,6 +78,8 @@ test('api: Live TV missing from listApps needs confirmation from getAppInfo', as
         const opened = await service.call('POST', '/api/control', { body: { action: 'input', value: id } });
         assert.equal(opened.status, 200);
       }
+      const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+      assert.equal(calls.filter((c) => c.uri.endsWith('/getAppInfo') && c.params?.id === id).length, 1);
     } finally { await service.stop(); }
   }
 });

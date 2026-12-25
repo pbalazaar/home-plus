@@ -600,28 +600,46 @@ cJSON *control_input_launch(const char *id)
     return p;
 }
 
-/* Some TVs omit the tuner from listApps. Only offer it if webOS confirms its app ID. */
-typedef struct {
+/* If listApps omits the tuner, share one lookup across both views on the service loop.
+ * The built-in tuner stays the same for the service lifetime. Retry transport failures. */
+typedef struct LiveCheck {
     ControlBoolCb cb;
     void *ctx;
+    struct LiveCheck *next;
 } LiveCheck;
+
+static int tuner_present = -1;
+static LiveCheck *tuner_waiters;
 
 static void on_live_info(const cJSON *reply, void *ctx)
 {
-    LiveCheck check = *(LiveCheck *)ctx;
-    free(ctx);
-    const cJSON *info = js_get(reply, "appInfo");
-    check.cb(cJSON_IsTrue(js_get(reply, "returnValue")) && !strcmp(js_str(info, "id"), CONTROL_LIVE_TV), check.ctx);
+    (void)ctx;
+    const cJSON *ok = js_get(reply, "returnValue");
+    const char *id = js_str(js_get(reply, "appInfo"), "id");
+    if (cJSON_IsFalse(ok)) tuner_present = 0;
+    if (cJSON_IsTrue(ok) && !strcmp(id, CONTROL_LIVE_TV)) tuner_present = 1;
+
+    LiveCheck *check = tuner_waiters;
+    tuner_waiters = NULL;
+    while (check) {
+        LiveCheck *next = check->next;
+        check->cb(tuner_present == 1, check->ctx);
+        free(check);
+        check = next;
+    }
 }
 
 void control_check_live_tv(int listed, ControlBoolCb cb, void *ctx)
 {
     if (listed) { cb(1, ctx); return; }
+    if (tuner_present >= 0) { cb(tuner_present, ctx); return; }
     LiveCheck *check = malloc(sizeof *check);
     if (!check) { cb(0, ctx); return; }
-    *check = (LiveCheck){ cb, ctx };
-    if (!luna_call(LUNA_APPMGR_C "/getAppInfo", "{\"id\":\"" CONTROL_LIVE_TV "\"}", 2000, on_live_info, check))
-        on_live_info(NULL, check);
+    *check = (LiveCheck){ cb, ctx, tuner_waiters };
+    tuner_waiters = check;
+    if (check->next) return;
+    if (!luna_call(LUNA_APPMGR_C "/getAppInfo", "{\"id\":\"" CONTROL_LIVE_TV "\"}", 2000, on_live_info, NULL))
+        on_live_info(NULL, NULL);
 }
 
 static int has_live_tv(const cJSON *apps_resp)

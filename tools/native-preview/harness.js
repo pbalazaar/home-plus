@@ -547,6 +547,8 @@ const tvAnswer = (uri, params) => {
   }
   // HOMEPLUS_PREVIEW_APP_VERSIONS (tests): {"<app id>": "<version>"}, as getAppInfo gives an app's
   if (uri.endsWith('/getAppInfo') && versions[params.id]) return { returnValue: true, appInfo: { id: params.id, version: versions[params.id] } };
+  if (process.env.HOMEPLUS_PREVIEW_UNLISTED_LIVE_TV && uri.endsWith('/getAppInfo') && params.id === 'com.webos.app.livetv')
+    return { returnValue: false, errorText: 'App not found' };
   // Recents: Netflix, YouTube and Spotify were opened; webOS also runs Disney+ in the background.
   // HOMEPLUS_PREVIEW_RUNNING (tests): the apps it runs instead, and one of them closed stops, HOMEPLUS_PREVIEW_QUIT_MS
   // later (as an app takes a moment to quit), or never ("never": one that won't)
