@@ -48,6 +48,7 @@ typedef struct {
     int elevated;
     int apps_calls;
     int wallpaper; /* -1: the service has no wallpaper to ask about */
+    int album;     /* ...and it's from an Immich album */
     /* What fails, and how */
     const char *home_fails; /* the TV's answer about Home */
     int set_home_fails, set_prefs_fails, updates_fail;
@@ -159,6 +160,12 @@ static int mock_wallpaper(void *ctx)
     return e->wallpaper;
 }
 
+static int mock_album(void *ctx)
+{
+    MockEnv *e = ctx;
+    return e->album;
+}
+
 static int mock_elevated(void *ctx)
 {
     MockEnv *e = ctx;
@@ -207,6 +214,7 @@ static Settings *make_settings(MockEnv *e, const char *version)
         .tv_apps = mock_tv_apps,
         .updates_act = e->has_updates ? mock_updates_act : NULL,
         .wallpaper = e->wallpaper < 0 ? NULL : mock_wallpaper,
+        .wallpaper_album = e->wallpaper < 0 ? NULL : mock_album,
         .version = version ? version : "1.2.3"
     };
     return settings_new(&opts);
@@ -1109,6 +1117,42 @@ static void test_22_wallpaper_and_apps_without_artwork(void)
     env_free(&e);
 }
 
+/* How often an album's picture changes: a row only while there's an album */
+static void test_22a_new_picture(void)
+{
+    MockEnv e; env_init(&e);
+    char ids[256];
+    e.wallpaper = 1;
+    e.album = 1;
+    patch_obj(e.accounts_obj, "{\"tmdb\":{\"configured\":true}}");
+    display_ids(&e, ids, sizeof ids);
+    CHECK_STR(ids, USUAL ",wallpaperEvery,appsWithoutArtwork" LAST, "t22a under the wallpaper");
+    Settings *st = make_settings(&e, NULL);
+    static const struct { int dir, minutes; const char *value; } steps[] = {
+        { SETTINGS_DIR_NEXT, 15, "Every 15 Minutes" }, { SETTINGS_DIR_NEXT, 60, "Every Hour" }, { SETTINGS_DIR_NEXT, 1440, "Every Day" },
+        { SETTINGS_DIR_PREV, 60, "Every Hour" }, { SETTINGS_DIR_PREV, 15, "Every 15 Minutes" }, { SETTINGS_DIR_PREV, 1440, "Every Day" }
+    };
+    cJSON *res = get_state(st);
+    const cJSON *row = find_row(res, "display", "wallpaperEvery");
+    CHECK_STR(str_of(row, "value"), "Every Day", "t22a every day, to start with");
+    CHECK_STR(str_of(row, "kind"), "step", "t22a changed in place");
+    cJSON_Delete(res);
+    for (size_t i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        CHECK(!do_act(st, "wallpaperEvery", steps[i].dir).has_err, "t22a step");
+        const cJSON *m = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(e.cfg, "prefs"), "wallpaperMinutes");
+        CHECK(cJSON_IsNumber(m) && m->valueint == steps[i].minutes, "t22a its minutes");
+        res = get_state(st);
+        CHECK_STR(str_of(find_row(res, "display", "wallpaperEvery"), "value"), steps[i].value, "t22a its words");
+        cJSON_Delete(res);
+    }
+    e.album = 0;
+    display_ids(&e, ids, sizeof ids);
+    CHECK_STR(ids, USUAL ",appsWithoutArtwork" LAST, "t22a a picture from a phone doesn't change");
+    CHECK(do_act(st, "wallpaperEvery", SETTINGS_DIR_NEXT).has_err, "t22a nor can the row that isn't there");
+    settings_free(st);
+    env_free(&e);
+}
+
 /* The inputs' row above the apps: off until it's asked for, whatever else is in its place in config.json */
 static void test_22b_inputs_row(void)
 {
@@ -1278,6 +1322,7 @@ static void test_24_in_a_language(void)
     MockEnv e; env_init(&e);
     e.has_updates = 1;
     e.wallpaper = 1;
+    e.album = 1;
     cJSON_Delete(e.tv_arr);
     e.tv_arr = cJSON_Parse("[{\"id\":\"com.palm.app.settings\",\"label\":\"tv:All Settings\"}]");
     cJSON_Delete(e.apps_arr);
@@ -1352,6 +1397,7 @@ int main(void)
     test_20_only_offered_can_be_changed();
     test_21_updates_rows_in_about();
     test_22_wallpaper_and_apps_without_artwork();
+    test_22a_new_picture();
     test_22b_inputs_row();
     test_23_why_a_change_failed();
     test_24_in_a_language();

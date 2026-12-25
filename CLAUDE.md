@@ -277,15 +277,16 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `net.c` decodes nothing over 16): `wallpaper.jpg` beside config.json (0600), served at `/wallpaper/<version>`
   (the first 16 hex digits of its SHA-1: another picture is another address, and the one before answers 404). `/api/apps` says
   where it is, so the first page drawn has it; a save or a removal is the event `wallpaper`, on which the launcher
-  asks `/api/wallpaper`, lets go of the old texture (a layer showing it keeps it until the next covers it) and asks
-  its apps about their Top Shelf again. Late answers: a picture's by `S.wall_gen`, the service's by `S.wall_req`.
+  asks `/api/wallpaper`, lets go of the old texture (a layer showing it keeps it until the next covers it) and, when a
+  wallpaper came or went (not at another picture), asks its apps about their Top Shelf again. Late answers: a
+  picture's by `S.wall_gen`, the service's by `S.wall_req`.
   With a TMDB key, an app with no artwork gets Trending Now only with no wallpaper, or with prefs
   `appsWithoutArtwork` `"trending"` (`apiFeatured`; the row Apps Without Artwork, there only with a wallpaper and a
   key; changing it emits `featured`). Over another app, the Wallpaper row opens Home+ on Display & OLED with the
   focus on it (the event `display`: the QR code needs Home+'s own screen). Remove Wallpaper doesn't ask first, and
   Remove Home+ takes the picture with its folder. Preview: `HOMEPLUS_PREVIEW_WALLPAPER=1` gives the harness a
-  picture (`make-assets.py` draws it) and `HOMEPLUS_PREVIEW_SCENE=wallpaper` renders its thirteen scenes alone; in
-  `wallpaper-saved` a stand-in for the phone posts the picture to the page while the launcher shows the QR code.
+  picture (`make-assets.py` draws it) and `HOMEPLUS_PREVIEW_SCENE=wallpaper` renders its twenty scenes alone (seven are
+  an album's); in `wallpaper-saved` a stand-in for the phone posts the picture to the page while the launcher shows the QR code.
   The page was driven in headless Chromium (Playwright from the npx cache, at a phone's size: wide, tall, large,
   small, EXIF-turned and too-small pictures, a file that's no picture). Tried on the C3 on 2026-12-18: the row, the
   QR code (read back from a capture of the screen), a picture from that Chromium, one from iOS Safari in the
@@ -301,6 +302,28 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   6 of 320 frames came late where the launcher before had 0 to 3 of about 300, the backdrop drawn again on 28 to
   53 frames a move (about 5 ms of GPU each, by the probe). Not tried there: a picture replaced or removed while
   it's behind the rows, coming back from an app with the focus below the first row, High Contrast.
+- Wallpaper from an Immich album (`service/src/immich.c`; design: `docs/plans/2026-12-25-immich-wallpaper-design.md`):
+  the wallpaper's page has a second form, for an album's share link (`immichLink`), tried at once: nothing is kept
+  unless its first picture came and is one the launcher opens. config.json's `immich` has `server`, `key` or `slug`,
+  `album`, `name`, `at` (the place in the album), `asset`, `changed`; prefs `wallpaperMinutes` is 15 or 60, else a day.
+  An album and a phone's picture take each other's place, and Remove Wallpaper forgets the album. It asks what Immich's
+  own page for a link asks, with the link as `?key=` or `?slug=`: `/api/shared-links/me` (at each change: the other
+  calls answer for a link that has a password too), `/api/timeline/buckets` and `/bucket` (internal to Immich since 3.0:
+  an update of it may break them), `/api/assets/<id>/thumbnail?size=preview&edited=true`. Previews are JPEG unless the
+  server's admin changed that; WebP and JPEG XL are refused in words, as `stb_image` opens neither. They're larger than
+  a phone's picture (2560×1440 for 16:9), so `wallpaper_save_album()` has limits of its own (8.3 megapixels, 8 MB).
+  Landscape photos only, in steps of about 0.62 of the album's length that share no factor with it (`immich_step()`):
+  each once before one comes again. One job at a time, on a worker (`im->job`: a link, a phone's picture or a removal
+  drops it). It looks once a minute whether a picture is due: not with the phone's page open for a wallpaper (the launcher
+  takes a `wallpaper` event then for the phone's picture), and only one while Home+ is behind another app. No line in the log
+  has the link, the server or the album's name. In the launcher, New Picture (a row, only with an album) and, on the
+  Wallpaper sheet, Next Picture (`POST /api/wallpaper {"next": true}`, `wall_action()`), which leaves the sheet open.
+  Preview: `HOMEPLUS_PREVIEW_IMMICH=1` (a stand-in server on 47906, `tools/native-preview/immich.js`, the tests' too;
+  `away`: the album without its server; with `HOMEPLUS_PREVIEW_WALLPAPER=1` the album is set already);
+  `HOMEPLUS_IMMICH_START_MS` is the first look's wait (30 s). Tried on 2026-12-25 with real servers (2.7.5 and 4.0.1,
+  Docker on a Mac), the service and the launcher built for this computer, and the phone's page in headless Chromium and in
+  Safari on a simulated iPhone, whose Back shows a page as it was left (so the script puts its button right again); not
+  on a TV, nor with a phone itself.
 
 ## The service's C
 - One thread owns every module's state: `loop.c`, a `poll()` loop with timers. What blocks (a request, a tree of files,

@@ -173,15 +173,27 @@ static void updates(HttpReq *req, const cJSON *body)
     else fail(req, err);
 }
 
+/* The picture on show, and the name of the album it's from: "" for one with no name, and no "album" for a picture of a
+ * phone's */
+static cJSON *wallpaper_now(void)
+{
+    cJSON *o = wallpaper_status(S.wallpaper);
+    char *album = immich_album(S.immich);
+    if (album) cJSON_AddStringToObject(o, "album", album);
+    free(album);
+    return o;
+}
+
 static void on_apps(int err, const cJSON *list, const LangProblem *why, void *ctx)
 {
     if (err) {
         later_fail(ctx, why);
         return;
     }
-    cJSON *o = cJSON_CreateObject(), *wall = wallpaper_status(S.wallpaper);
+    cJSON *o = cJSON_CreateObject(), *wall = wallpaper_now();
     cJSON_AddItemToObject(o, "apps", cJSON_Duplicate(list, 1));
     cJSON_AddStringToObject(o, "wallpaper", js_str(wall, "path"));
+    if (js_get(wall, "album")) cJSON_AddStringToObject(o, "wallpaperAlbum", js_str(wall, "album"));
     cJSON_Delete(wall);
     later_json(ctx, 200, o);
 }
@@ -417,15 +429,32 @@ static void remote_key(HttpReq *req, const cJSON *body)
 
 /* ------------------------------------------------------------------ the wallpaper, and the page a phone opens */
 
+static void on_next_picture(LangProblem *err, void *ctx)
+{
+    if (err) later_fail(ctx, err);
+    else later_json(ctx, 200, wallpaper_now());
+    problem_free(err);
+}
+
 static void wallpaper(HttpReq *req, const cJSON *body)
 {
-    if (cJSON_IsTrue(js_get(body, "remove")) && wallpaper_remove(S.wallpaper) != 0) {
-        char why[256];
-        snprintf(why, sizeof why, "the wallpaper can't be removed: %s", strerror(errno));
-        fail(req, problem_raw(why));
+    if (cJSON_IsTrue(js_get(body, "next"))) {
+        immich_next(S.immich, on_next_picture, later(req));
         return;
     }
-    reply(req, 200, wallpaper_status(S.wallpaper));
+    if (cJSON_IsTrue(js_get(body, "remove"))) {
+        if (immich_forget(S.immich) != 0) { /* (first: with its picture gone, an album brings another) */
+            fail(req, problem_raw(CONFIG_NOT_WRITTEN));
+            return;
+        }
+        if (wallpaper_remove(S.wallpaper) != 0) {
+            char why[256];
+            snprintf(why, sizeof why, "the wallpaper can't be removed: %s", strerror(errno));
+            fail(req, problem_raw(why));
+            return;
+        }
+    }
+    reply(req, 200, wallpaper_now());
 }
 
 static void keys(HttpReq *req, const cJSON *body)

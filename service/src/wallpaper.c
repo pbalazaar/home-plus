@@ -14,6 +14,8 @@
 #define MAX_H 1080
 #define MIN_W 640 /* a smaller picture would be a blur behind the apps */
 #define MIN_H 360
+#define ALBUM_SIDE   8192          /* an album's, whose server doesn't cut it: what the launcher opens (native/src/net.c), */
+#define ALBUM_PIXELS (3840 * 2160) /* ...and no more pixels than the largest artwork it opens has (33 MB decoded) */
 #define NAME  "wallpaper.jpg"
 
 struct Wallpaper {
@@ -102,18 +104,31 @@ static int file_path(const Wallpaper *w, char *out, size_t cap)
     return n < 0 || (size_t)n >= cap ? -1 : 0;
 }
 
+static int album_size(int w, int h)
+{
+    return w <= ALBUM_SIDE && h <= ALBUM_SIDE && (int64_t)w * h <= ALBUM_PIXELS;
+}
+
+WallpaperFit wallpaper_album_fit(const void *data, size_t len)
+{
+    int w = 0, h = 0, cut[6];
+    if (!wallpaper_jpeg_size(data, len, &w, &h)) return WALLPAPER_NOT_JPEG;
+    if (len > WALLPAPER_ALBUM_BYTES || !album_size(w, h)) return WALLPAPER_TOO_LARGE;
+    return wallpaper_cut(w, h, cut) ? WALLPAPER_FITS : WALLPAPER_TOO_SMALL;
+}
+
 /* The file, if it's a picture the launcher opens; NULL if not. Read each time: it may have changed under us. */
 static uint8_t *load(const Wallpaper *w, size_t *len)
 {
     char path[2048];
     struct stat st;
     if (file_path(w, path, sizeof path) < 0 || stat(path, &st) < 0 || !S_ISREG(st.st_mode) ||
-        st.st_size > WALLPAPER_MAX_BYTES)
+        st.st_size > WALLPAPER_ALBUM_BYTES)
         return NULL;
     size_t n = 0;
-    uint8_t *buf = (uint8_t *)read_file_all(path, WALLPAPER_MAX_BYTES, &n);
+    uint8_t *buf = (uint8_t *)read_file_all(path, WALLPAPER_ALBUM_BYTES, &n);
     int pw = 0, ph = 0;
-    if (buf && !(wallpaper_jpeg_size(buf, n, &pw, &ph) && pw <= MAX_W && ph <= MAX_H)) {
+    if (buf && !(wallpaper_jpeg_size(buf, n, &pw, &ph) && album_size(pw, ph))) {
         free(buf);
         buf = NULL;
     }
@@ -172,13 +187,8 @@ cJSON *wallpaper_status(Wallpaper *w)
     return o;
 }
 
-LangProblem *wallpaper_save(Wallpaper *w, const void *data, size_t len)
+static LangProblem *keep(Wallpaper *w, const void *data, size_t len, int pw, int ph)
 {
-    int pw = 0, ph = 0;
-    if (!data || !len) return problem("No picture arrived");
-    if (len > WALLPAPER_MAX_BYTES) return problem("The picture is too large");
-    if (!wallpaper_jpeg_size(data, len, &pw, &ph)) return problem("That isn’t a JPEG picture");
-    if (pw > MAX_W || ph > MAX_H) return problem("The picture is too large");
     char path[2048];
     if (file_path(w, path, sizeof path) < 0) return problem_raw("No writable config directory");
     if (write_file_atomic(path, data, len, 0600) < 0) return problem_raw(strerror(errno));
@@ -187,6 +197,24 @@ LangProblem *wallpaper_save(Wallpaper *w, const void *data, size_t len)
     log_msg("wallpaper: saved, %dx%d, %zu bytes", pw, ph, len);
     if (w->changed) w->changed(w->ctx);
     return NULL;
+}
+
+LangProblem *wallpaper_save(Wallpaper *w, const void *data, size_t len)
+{
+    int pw = 0, ph = 0;
+    if (!data || !len) return problem("No picture arrived");
+    if (len > WALLPAPER_MAX_BYTES) return problem("The picture is too large");
+    if (!wallpaper_jpeg_size(data, len, &pw, &ph)) return problem("That isn’t a JPEG picture");
+    if (pw > MAX_W || ph > MAX_H) return problem("The picture is too large");
+    return keep(w, data, len, pw, ph);
+}
+
+LangProblem *wallpaper_save_album(Wallpaper *w, const void *data, size_t len)
+{
+    int pw = 0, ph = 0;
+    if (wallpaper_album_fit(data, len) != WALLPAPER_FITS) return problem_raw("not a picture the launcher opens");
+    wallpaper_jpeg_size(data, len, &pw, &ph);
+    return keep(w, data, len, pw, ph);
 }
 
 int wallpaper_remove(Wallpaper *w)

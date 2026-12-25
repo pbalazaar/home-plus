@@ -177,6 +177,8 @@ const char *config_file_path(void);
 void config_reset_cache(void);
 /* Reads config.json; always returns a valid cJSON object ({} if it's missing, corrupt, or can't be read). */
 cJSON *config_read(void);
+/* Whether that's what it made of a file that's there but couldn't be read: what's in it isn't known. */
+int config_unread(const cJSON *cfg);
 /* Atomically writes config.json with mode 0600. Returns 0 on ok, -1 on error: nothing has changed then, and
  * CONFIG_NOT_WRITTEN is what to say to whoever asked (errno, and the log, have the reason). What config_read() made of
  * a file that's there but couldn't be read is refused: it would take the place of everything in it. */

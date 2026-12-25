@@ -1,5 +1,5 @@
 /* Home+ native service: the keys page, served on the local network while the TV shows its QR code.
- * It takes the keys, or Emby's sign-in, or the wallpaper's picture. */
+ * It takes the keys, or Emby's sign-in, or the wallpaper: a picture, or an Immich album's share link. */
 #include "keys.h"
 
 #include <arpa/inet.h>
@@ -39,6 +39,7 @@ typedef struct KeysFormData {
     char *emby_server;
     char *emby_user;
     char *emby_password; /* untrimmed: spaces may be part of a password */
+    char *immich_link;
 } KeysFormData;
 
 /* What the page is open for. */
@@ -353,6 +354,12 @@ static const char WALLPAPER_SCRIPT[] =
     ";\n"
     "  var form = document.getElementById('form'), file = document.getElementById('file'), canvas = document.getElementById('cut');\n"
     "  var fit = document.getElementById('fit'), note = document.getElementById('note'), send = document.getElementById('send');\n"
+    /* (Safari's Back shows the page as it was left: the button works again then) */
+    "  var album = document.getElementById('album'), use = document.getElementById('use'), label = use && use.textContent;\n"
+    "  if (album) {\n"
+    "    album.onsubmit = function () { use.disabled = true; use.textContent = say.checking; };\n"
+    "    window.onpageshow = function () { use.disabled = false; use.textContent = label; };\n"
+    "  }\n"
     "  function tell(text, ok) { note.className = ok ? 'ok' : 'err'; note.textContent = text; }\n"
     "  function ready(on) { send.disabled = !on; canvas.hidden = !on; fit.hidden = !on; }\n"
     "  file.onchange = function () {\n"
@@ -388,6 +395,7 @@ static const char WALLPAPER_SCRIPT[] =
     "      try { a = JSON.parse(x.responseText) || {}; } catch (e) { /* (not the page's answer) */ }\n"
     "      if (x.status !== 200 || !a.ok) return failed(a.error);\n"
     "      while (form.firstChild) form.removeChild(form.firstChild);\n"
+    "      if (album) album.parentNode.removeChild(album);\n"
     "      var done = document.createElement('p'), close = document.createElement('p');\n"
     "      done.className = 'ok';\n"
     "      done.textContent = say.saved;\n"
@@ -409,10 +417,38 @@ static const char WALLPAPER_SCRIPT[] =
     "  };\n"
     "})();</script>";
 
+/* The other way to a wallpaper: an album's share link, and why the last one sent wasn't taken (NULL: none was). The
+ * answer to it opens at this form (#album), which is below the picture's. */
+static void append_album_form(StrBuf *sb, const char *link, const char *why)
+{
+    sb_puts(sb, "\n<form id=\"album\" method=\"post\" action=\"#album\">\n  <h2>");
+    sb_append_esc(sb, tr("Or an Immich Album"));
+    sb_puts(sb, "</h2>\n");
+    if (why) {
+        sb_puts(sb, "  <p class=\"err\">");
+        sb_append_esc(sb, why);
+        sb_puts(sb, "</p>\n");
+    }
+    sb_puts(sb, "  <p>");
+    sb_append_esc(sb, tr("Your TV shows its landscape photos, one after another."));
+    sb_puts(sb, "\n  ");
+    sb_append_esc(sb, tr("In Immich, open the album, choose Share, then Create link, and leave its password empty."));
+    sb_puts(sb, "</p>\n  <label>");
+    sb_append_esc(sb, tr("Share link"));
+    sb_puts(sb, "<input name=\"immichLink\" inputmode=\"url\" placeholder=\"https://immich.example.com/share/\xE2\x80\xA6\" value=\"");
+    sb_append_esc(sb, link);
+    sb_puts(sb, "\" required autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"></label>\n  <p class=\"small\">");
+    sb_append_esc(sb, tr("The link stays on your TV."));
+    sb_puts(sb, "</p>\n  <button id=\"use\">");
+    sb_append_esc(sb, tr("Use This Album"));
+    sb_puts(sb, "</button>\n</form>");
+}
+
 /* The wallpaper: a picture from the phone. Its script draws the one chosen on a canvas, cut as the TV will show it
  * (wallpaper_cut_js: the same cut()), so what's seen on the phone is what's sent: a JPEG no larger than the TV's
- * screen, as the request's body. A photo as the phone keeps it is too big for the TV to open. */
-static char *render_wallpaper_form(void)
+ * screen, as the request's body. A photo as the phone keeps it is too big for the TV to open. Or an album, which needs
+ * no script. */
+static char *render_wallpaper_form(const KeysPage *kp, const char *link, const char *why)
 {
     cJSON *say = cJSON_CreateObject();
     cJSON_AddStringToObject(say, "unread", tr("This page can\xE2\x80\x99t open that picture. Try another one."));
@@ -423,6 +459,7 @@ static char *render_wallpaper_form(void)
                             tr("The picture didn\xE2\x80\x99t reach the TV. Is the QR code still on its screen?"));
     cJSON_AddStringToObject(say, "saved", tr("Wallpaper saved. It\xE2\x80\x99s on your TV now."));
     cJSON_AddStringToObject(say, "close", tr("You can close this page."));
+    cJSON_AddStringToObject(say, "checking", tr("Checking\xE2\x80\xA6"));
     char *json = cJSON_PrintUnformatted(say);
     cJSON_Delete(say);
 
@@ -442,7 +479,9 @@ static char *render_wallpaper_form(void)
     sb_append_esc(&sb, tr("Send to TV"));
     sb_puts(&sb, "</button>\n  <noscript><p class=\"err\">");
     sb_append_esc(&sb, tr("This page needs JavaScript, to shrink the picture before it\xE2\x80\x99s sent."));
-    sb_puts(&sb, "</p></noscript>\n</form>\n<script>(function () {\n  var say = ");
+    sb_puts(&sb, "</p></noscript>\n</form>");
+    if (kp->opts.wallpaper_album) append_album_form(&sb, link, why);
+    sb_puts(&sb, "\n<script>(function () {\n  var say = ");
     sb_append_js(&sb, json ? json : "{}");
     sb_puts(&sb, ", cut = ");
     sb_puts(&sb, wallpaper_cut_js());
@@ -504,6 +543,7 @@ static void form_free(KeysFormData *f)
         memset(f->emby_password, 0, strlen(f->emby_password));
         free(f->emby_password);
     }
+    free(f->immich_link);
     memset(f, 0, sizeof *f);
 }
 
@@ -602,6 +642,7 @@ static void form_parse(const char *body, size_t body_len, KeysFormData *out)
             else if (strcmp(k, "embyServer") == 0) slot = &out->emby_server;
             else if (strcmp(k, "embyUser") == 0) slot = &out->emby_user;
             else if (strcmp(k, "embyPassword") == 0) { slot = &out->emby_password; trim = 0; }
+            else if (strcmp(k, "immichLink") == 0) slot = &out->immich_link;
             if (slot && !*slot) *slot = trim ? dup_trimmed(v, vl) : dup_raw(v, vl);
         }
         sb_free(&kb);
@@ -934,8 +975,49 @@ static void send_answer(HttpReq *req, int status, const char *error)
     cJSON_Delete(o);
 }
 
+static void send_wallpaper_page(HttpReq *req, const KeysNote *note, char *form_html) /* takes form_html */
+{
+    char *html = render_page(tr("Home+ Wallpaper"), note, note ? 1 : 0, form_html);
+    send_html(req, 200, html);
+    free(form_html);
+    free(html);
+}
+
+/* The album's first picture is on the TV (the launcher has heard of it from wallpaper.c), or the reason why not */
+static void on_album_done(int ok, LangProblem *err, void *done_ctx)
+{
+    KeysWaiter *w = done_ctx;
+    if (w->kp && w->req && http_req_is_open(w->req)) {
+        char *why = ok ? NULL : err ? lang_shown(err) : strdup("error");
+        KeysNote saved = { 1, (char *)tr("Wallpaper saved. It\xE2\x80\x99s on your TV now.") };
+        send_wallpaper_page(w->req, ok ? &saved : NULL, ok ? render_closing() : render_wallpaper_form(w->kp, w->form.immich_link, why));
+        free(why);
+    }
+    if (ok && waiter_still_open(w)) close_soon(w->kp);
+    problem_free(err);
+    waiter_free(w);
+}
+
+/* 1 if what was sent is the album's form, which is then on its way */
+static int take_album(KeysPage *kp, HttpReq *req)
+{
+    size_t len = 0;
+    const char *body = http_req_body(req, &len);
+    KeysFormData form;
+    form_parse(body, len, &form);
+    KeysWaiter *w = form.immich_link && kp->opts.wallpaper_album ? waiter_new(kp, req, 0) : NULL;
+    if (!w) {
+        form_free(&form);
+        return 0;
+    }
+    w->form = form;
+    kp->opts.wallpaper_album(w->form.immich_link, waiter_still_open_cb, w, on_album_done, w, kp->opts.ctx);
+    return 1;
+}
+
 /* The wallpaper's page, and the picture its script sends back: kept if it's what that script makes (wallpaper.c
- * looks), and the launcher hears of it from there. The script reads the answer, so it's JSON. */
+ * looks), and the launcher hears of it from there. The script reads the answer, so it's JSON. The album's form is one
+ * the browser sends by itself: a page is the answer to that. */
 static void handle_picture(KeysPage *kp, HttpReq *req, int is_post)
 {
     if (kp->mode != PAGE_WALLPAPER) {
@@ -943,14 +1025,11 @@ static void handle_picture(KeysPage *kp, HttpReq *req, int is_post)
         return;
     }
     if (!is_post) {
-        char *form_html = render_wallpaper_form();
-        char *html = render_page(tr("Home+ Wallpaper"), NULL, 0, form_html);
-        send_html(req, 200, html);
-        free(form_html);
-        free(html);
+        send_wallpaper_page(req, NULL, render_wallpaper_form(kp, "", NULL));
         return;
     }
     if (!is_jpeg_type(http_req_header(req, "Content-Type"))) {
+        if (take_album(kp, req)) return;
         send_answer(req, 415, tr("That isn\xE2\x80\x99t a JPEG picture"));
         return;
     }
@@ -1207,6 +1286,11 @@ cJSON *keys_status_json(const KeysPage *kp)
 int keys_is_open(const KeysPage *kp)
 {
     return kp && kp->server != NULL;
+}
+
+int keys_wallpaper_open(const KeysPage *kp)
+{
+    return keys_is_open(kp) && kp->mode == PAGE_WALLPAPER;
 }
 
 const char *keys_url(const KeysPage *kp)

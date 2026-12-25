@@ -305,12 +305,22 @@ void run_action(Action act, int arg, const char *id)
         if (S.sheet.parent) settings_page(S.sheet.parent, S.sheet.parent_index);
         else sheet_dismiss();
         break;
-    case ACT_KEYS: /* TMDB's, Trakt's, YouTube's keys, Jellyfin's server address and Emby's sign-in, entered on a phone: the service opens a page for it, its link a QR code. A wallpaper's picture is sent from there too */
+    case ACT_KEYS: /* TMDB's, Trakt's, YouTube's keys, Jellyfin's server address and Emby's sign-in, entered on a phone: the service opens a page for it, its link a QR code. A wallpaper's picture, or its album's link, is sent from there too */
         S.keys_for = arg;
         net_post("/api/keys/open", arg == SRC_EMBY ? "{\"for\":\"emby\"}" : arg == KEYS_WALLPAPER ? "{\"for\":\"wallpaper\"}" : "{}", TAG_KEYS);
         if (S.at_page != PAGE_CONFIRM) settings_again();
         break;
     case ACT_WALLPAPER: wall_action(arg); break; /* Settings' Wallpaper row and its sheet (wallpaper.c) */
+    case ACT_WALL_EVERY: { /* how often another photo comes from the wallpaper's album (the service keeps to it) */
+        static const int every[] = { 15, 60, 1440 };
+        char body[48];
+        int k = S.wall_minutes == 15 ? 0 : S.wall_minutes == 60 ? 1 : 2;
+        S.wall_minutes = every[(k + (arg < 0 ? 2 : 1)) % 3];
+        snprintf(body, sizeof body, "{\"wallpaperMinutes\":%d}", S.wall_minutes);
+        net_post("/api/prefs", body, 0);
+        settings_again();
+        break;
+    }
     case ACT_ARTLESS: /* with a wallpaper and a TMDB key: which of the two an app with no artwork shows. The service says
                        * their Top Shelf changed (the "featured" event), and they ask again */
         S.artless_trending = !S.artless_trending;

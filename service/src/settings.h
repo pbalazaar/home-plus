@@ -33,6 +33,7 @@ typedef struct {
     cJSON *(*language)(void *ctx);      /* optional; NULL -> English only */
     cJSON *(*updates_state)(void *ctx); /* optional; NULL -> no Updates rows */
     int (*wallpaper)(void *ctx);        /* whether there's a picture behind apps; optional, NULL -> none */
+    int (*wallpaper_album)(void *ctx);  /* whether it comes from an Immich album; optional, NULL -> it doesn't */
 
     /* Async providers (must invoke cb on the event-loop thread; may be synchronous). */
     void (*home)(void *ctx, SettingsJsonCb cb, void *cb_ctx);
