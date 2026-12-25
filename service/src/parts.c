@@ -55,6 +55,7 @@ static void on_foreground(const char *app_id, void *ctx)
     open_foreground(app_id);
     overlay_close(S.overlay);
     apps_note_foreground(S.apps, app_id);
+    if (home_on_screen(S.home)) immich_seen(S.immich);
 }
 
 static void on_app_life(const char *app_id, const char *event, void *ctx)
@@ -209,14 +210,42 @@ static void keys_sign_in_emby(const char *url, const char *user, const char *pas
     }
 }
 
+/* A picture of its own takes the place of an album's. (Looked at first: an album that can't be forgotten would bring
+ * another of its own, with this one on the TV already.) */
 static LangProblem *keys_save_wallpaper(const void *data, size_t len, void *ctx)
 {
-    return wallpaper_save(S.wallpaper, data, len);
+    if (!config_writable()) return problem_raw(CONFIG_NOT_WRITTEN);
+    LangProblem *err = wallpaper_save(S.wallpaper, data, len);
+    return err || immich_forget(S.immich) == 0 ? err : problem_raw(CONFIG_NOT_WRITTEN);
+}
+
+static void on_album(LangProblem *err, void *ctx)
+{
+    KeysDone k = *(KeysDone *)ctx;
+    free(ctx);
+    k.done(!err, err, k.ctx);
+}
+
+static void keys_use_album(const char *link, KeysStillOpenFn still_open, void *still_open_ctx, KeysDoneCb done, void *done_ctx, void *ctx)
+{
+    KeysDone *k = malloc(sizeof *k);
+    *k = (KeysDone){ done, done_ctx };
+    immich_use(S.immich, link, still_open, still_open_ctx, on_album, k);
 }
 
 static void on_wallpaper(void *ctx)
 {
     emit("wallpaper");
+}
+
+static int home_shown(void *ctx)
+{
+    return home_on_screen(S.home);
+}
+
+static int phone_page_open(void *ctx)
+{
+    return keys_wallpaper_open(S.keys);
 }
 
 /* ------------------------------------------------------------------ the Control Center over other apps */
@@ -395,6 +424,13 @@ static int settings_wallpaper(void *ctx)
     return wallpaper_is_set(S.wallpaper);
 }
 
+static int settings_wallpaper_album(void *ctx)
+{
+    char *album = immich_album(S.immich);
+    free(album);
+    return album != NULL;
+}
+
 static void on_settings_home(int ok, cJSON *state, const LangProblem *err, void *ctx)
 {
     Asked a = *(Asked *)ctx;
@@ -484,11 +520,15 @@ void parts_new(void)
     S.plex = plex_new(S.loop, S.work, NULL);
     S.emby = emby_new(S.loop, S.work, NULL);
     S.wallpaper = wallpaper_new(&(WallpaperOpts){ .changed = on_wallpaper });
+    S.immich = immich_new(&(ImmichOpts){
+        .loop = S.loop, .work = S.work, .wallpaper = S.wallpaper, .in_front = home_shown, .busy = phone_page_open,
+    });
     S.keys = keys_new(&(KeysOpts){
         .loop = S.loop, .tmdb_configured = keys_tmdb, .trakt_configured = keys_trakt, .youtube_configured = keys_youtube,
         .jellyfin_server_url = keys_jellyfin_url, .emby_connected = keys_emby, .tmdb_set_key = keys_set_tmdb,
         .trakt_setup = keys_set_trakt, .youtube_setup = keys_set_youtube, .jellyfin_set_server = keys_set_jellyfin,
-        .emby_suggest = keys_find_emby, .emby_sign_in = keys_sign_in_emby, .wallpaper_save = keys_save_wallpaper, .emit = on_emit,
+        .emby_suggest = keys_find_emby, .emby_sign_in = keys_sign_in_emby, .wallpaper_save = keys_save_wallpaper,
+        .wallpaper_album = keys_use_album, .emit = on_emit,
     });
     int extras = 0;
     const ControlExtra *extra = ambient_controls(S.ambient, &extras);
@@ -506,7 +546,8 @@ void parts_new(void)
     S.updates = updates_new(&(UpdatesOpts){ .loop = S.loop, .work = S.work, .startup_delay_ms = -1 });
     S.settings = settings_new(&(SettingsOpts){
         .read_config = settings_config, .set_prefs = settings_set_prefs, .accounts = settings_accounts, .elevated = settings_elevated,
-        .language = settings_language, .updates_state = settings_updates, .wallpaper = settings_wallpaper, .home = settings_home,
+        .language = settings_language, .updates_state = settings_updates, .wallpaper = settings_wallpaper,
+        .wallpaper_album = settings_wallpaper_album, .home = settings_home,
         .set_home = settings_set_home, .apps = settings_apps, .tv_apps = settings_tv_apps, .updates_act = settings_updates_act,
     });
 }
@@ -520,4 +561,5 @@ void parts_start(void)
     youtube_start(S.youtube);
     overlay_start_preload(S.overlay);
     updates_start(S.updates);
+    immich_start(S.immich);
 }

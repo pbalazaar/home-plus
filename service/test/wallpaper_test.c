@@ -419,10 +419,10 @@ static void test_what_isnt_one(const char *dir)
     put(file, b, len);
     free(b);
     w = make(dir);
-    CHECK(status_path(w)[0] == '\0', "nor one larger than the screen");
+    CHECK(status_path(w)[0] == '\0', "nor one larger than an album's may be");
     wallpaper_free(w);
     Kind k = BASELINE;
-    k.fill = WALLPAPER_MAX_BYTES;
+    k.fill = WALLPAPER_ALBUM_BYTES;
     b = jpeg(1920, 1080, k, &len);
     put(file, b, len);
     free(b);
@@ -446,6 +446,53 @@ static void test_what_isnt_one(const char *dir)
     unlink(file);
     CHECK(wallpaper_read(w, v, &n) == NULL, "gone");
     CHECK(status_path(w)[0] == '\0', "and looked for again");
+    wallpaper_free(w);
+}
+
+/* An album's picture comes as its server makes it: larger than a phone's, though not than what the launcher opens. */
+static void test_album(const char *dir)
+{
+    static const struct { int w, h; WallpaperFit fit; } sizes[] = {
+        { 1920, 1440, WALLPAPER_FITS }, { 2560, 1440, WALLPAPER_FITS }, { 3840, 2160, WALLPAPER_FITS }, { 640, 360, WALLPAPER_FITS },
+        { 1440, 2560, WALLPAPER_FITS }, { 3841, 2160, WALLPAPER_TOO_LARGE }, { 6480, 1440, WALLPAPER_TOO_LARGE }, { 8193, 700, WALLPAPER_TOO_LARGE },
+        { 8192, 1012, WALLPAPER_FITS }, { 500, 300, WALLPAPER_TOO_SMALL }, { 5000, 300, WALLPAPER_TOO_SMALL }, { 639, 1000, WALLPAPER_TOO_SMALL }
+    };
+    size_t len, before_len;
+    for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+        uint8_t *b = jpeg(sizes[i].w, sizes[i].h, BASELINE, &len);
+        char what[64];
+        snprintf(what, sizeof what, "%dx%d", sizes[i].w, sizes[i].h);
+        CHECK(wallpaper_album_fit(b, len) == sizes[i].fit, what);
+        free(b);
+    }
+    CHECK(wallpaper_album_fit("RIFF....WEBPVP8 ", 16) == WALLPAPER_NOT_JPEG && wallpaper_album_fit(NULL, 0) == WALLPAPER_NOT_JPEG, "no JPEG");
+    Kind k = BASELINE;
+    k.fill = WALLPAPER_ALBUM_BYTES;
+    uint8_t *b = jpeg(1920, 1440, k, &len);
+    CHECK(wallpaper_album_fit(b, len) == WALLPAPER_TOO_LARGE, "too many bytes");
+    free(b);
+
+    Wallpaper *w = make(dir);
+    changes = 0;
+    k.fill = WALLPAPER_MAX_BYTES; /* (more than a phone may send) */
+    uint8_t *before = jpeg(2560, 1440, k, &before_len);
+    CHECK(wallpaper_save_album(w, before, before_len) == NULL && changes == 1, "kept, and told");
+    char v[32];
+    snprintf(v, sizeof v, "%s", status_path(w) + 11);
+    b = jpeg(6480, 1440, BASELINE, &len);
+    LangProblem *why = wallpaper_save_album(w, b, len);
+    CHECK(why != NULL && changes == 1, "one that doesn't fit is turned down");
+    problem_free(why);
+    free(b);
+    wallpaper_free(w);
+    w = make(dir); /* (as after a restart) */
+    size_t n = 0;
+    b = wallpaper_read(w, v, &n);
+    CHECK(b && n == before_len && !memcmp(b, before, n), "the one before stays, and is there after a restart");
+    free(b);
+    CHECK(turned_down(w, before, before_len, "The picture is too large"), "from a phone it would be too large still");
+    free(before);
+    CHECK(wallpaper_remove(w) == 0, "removed");
     wallpaper_free(w);
 }
 
@@ -477,6 +524,7 @@ int main(void)
     test_save_and_remove(dir);
     test_turned_down(dir);
     test_what_isnt_one(dir);
+    test_album(dir);
     rm_rf(dir);
     rm_rf(cfg);
     printf("wallpaper_test: %d checks, %d failed\n", checks, fails);

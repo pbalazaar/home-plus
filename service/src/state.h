@@ -21,6 +21,7 @@
 #include "home.h"
 #include "http_server.h"
 #include "images.h"
+#include "immich.h"
 #include "inputs.h"
 #include "jellyfin.h"
 #include "keys.h"
@@ -70,6 +71,7 @@ typedef struct {
     StremioServer *stremio_server;
     StremioOrigin *origin;
     Wallpaper *wallpaper;
+    Immich *immich;
     KeysPage *keys;
     Ambient *ambient;
     Control *control;

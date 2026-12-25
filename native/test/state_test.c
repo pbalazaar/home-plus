@@ -1489,6 +1489,207 @@ static void test_wallpaper_behind_the_grid(void)
     check(live_tex == 0, "nothing of it is left");
 }
 
+/* the sheet on show says so much, on one line (this test's text is ten pixels to a byte) */
+static int sheet_says(const char *words)
+{
+    return S.sheet.nbody == 1 && S.sheet.bw[0] == (int)strlen(words) * 10 + 4;
+}
+
+/* The wallpaper from an Immich album: the app list and the service's answers say so and name it; its row in Settings
+ * and its sheet; Next Picture, whose answer comes beside the picture's own; and the pictures that come by themselves,
+ * which ask nothing of the apps and are in when Home+ is back. */
+static void test_wallpaper_album(void)
+{
+    static const char second[] = "/wallpaper/fedcba9876543210";
+    static const char list[] = "{\"apps\":[{\"id\":\"com.example.plain\",\"title\":\"Plain\"}],"
+                               "\"wallpaper\":\"/wallpaper/0123456789abcdef\",\"wallpaperAlbum\":\"Alps 2026\"}";
+    static const char event[] = "{\"events\":[\"wallpaper\"]}", none[] = "{\"set\":false,\"path\":\"\"}";
+    static const char mine[] = "{\"set\":true,\"path\":\"/wallpaper/0123456789abcdef\"}";
+    static const char is_first[] = "{\"set\":true,\"path\":\"/wallpaper/0123456789abcdef\",\"album\":\"Alps 2026\"}";
+    static const char is_second[] = "{\"set\":true,\"path\":\"/wallpaper/fedcba9876543210\",\"album\":\"Alps 2026\"}";
+    static const char nameless[] = "{\"set\":true,\"path\":\"/wallpaper/fedcba9876543210\",\"album\":\"\"}";
+    reset();
+    S.page_rail = S.prev_rail = S.want_rail = -2, S.feat_req = -1; /* (as Home+ starts) */
+
+    /* where it's from comes with where it is */
+    apps_ask();
+    answer(TAG_APPS, 0, asked.generation, 200, list);
+    check(S.wall_from_album && !strcmp(S.wall_album, "Alps 2026"), "the app list names the wallpaper's album");
+    apps_ask();
+    int stale = asked.generation;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, mine);
+    check(S.wall_path[0] && !S.wall_from_album && !S.wall_album[0], "a picture from a phone is from no album");
+    answer(TAG_APPS, 0, stale, 200, list);
+    check(!S.wall_from_album, "an app list asked for before that says how it was");
+
+    /* Settings: New Picture, under Wallpaper, only with an album; on show, the rows follow */
+    settings_page(PAGE_DISPLAY, 6);
+    check(S.sheet.n == 8 && S.sheet.it[6].act == ACT_WALLPAPER, "with a picture from a phone, no New Picture");
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(S.wall_from_album && S.sheet.n == 9 && S.sheet.index == 6 && S.sheet.it[7].act == ACT_WALL_EVERY && settings_steps(ACT_WALL_EVERY),
+          "with an album, New Picture is under it, and Left and Right change it");
+    S.tmdb_configured = 1;
+    settings_page(PAGE_DISPLAY, 6);
+    check(S.sheet.n == 10 && S.sheet.it[7].act == ACT_WALL_EVERY && S.sheet.it[8].act == ACT_ARTLESS, "and Apps Without Artwork after it");
+    check(!strcmp(wall_every(), "Every Day"), "every day, unless it was chosen");
+    answer(TAG_PREFS, 0, 0, 200, "{\"wallpaperMinutes\":15}");
+    check(!strcmp(wall_every(), "Every 15 Minutes"), "every 15 minutes");
+    answer(TAG_PREFS, 0, 0, 200, "{\"wallpaperMinutes\":60}");
+    check(!strcmp(wall_every(), "Every Hour"), "every hour");
+    answer(TAG_PREFS, 0, 0, 200, "{\"wallpaperMinutes\":1440}");
+    check(!strcmp(wall_every(), "Every Day"), "every day again");
+
+    /* the row's sheet: the album's name, and Next Picture first */
+    S.at_page = PAGE_DISPLAY, S.at_index = 6;
+    wall_action(0);
+    check(S.sheet.page == PAGE_CONFIRM && S.sheet.parent == PAGE_DISPLAY && S.sheet.parent_index == 6 && S.sheet.n == 4 &&
+          S.sheet.it[0].act == ACT_WALLPAPER && S.sheet.it[0].arg == 3 && S.sheet.it[1].arg == 1 && S.sheet.it[2].arg == 2 && S.sheet.it[3].act == ACT_UP,
+          "with an album: Next Picture, Choose Another, Remove Wallpaper, Cancel");
+    check(sheet_says("From your Immich album \xE2\x80\x9C" "Alps 2026\xE2\x80\x9D."), "and which album it is");
+
+    /* Next Picture: one at a time, the sheet stays, and the picture comes with the event as any does */
+    S.at_page = PAGE_CONFIRM, S.at_index = 0, S.at_parent_index = 6;
+    int posts = posts_sent;
+    wall_action(3);
+    int one = asked.generation;
+    check(posts_sent == posts + 1 && !strcmp(asked.path, "/api/wallpaper") && asked.tag == TAG_WALL_NEXT && !strcmp(posted, "{\"next\":true}"),
+          "Next Picture asks the service for one");
+    check(S.sheet.page == PAGE_CONFIRM && toast_on() && !strcmp(said, "Getting the next picture\xE2\x80\xA6"), "and says so, the sheet still there");
+    wall_action(3);
+    check(posts_sent == posts + 1, "pressed again meanwhile, it's the same one");
+    S.apps[0].feat = 3, S.apps[0].feat_refresh = 0;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(!strcmp(S.wall_path, second) && S.sheet.page == PAGE_CONFIRM && S.sheet.n == 4, "the picture is another, under the same sheet");
+    check(!S.apps[0].feat_refresh, "one picture after another asks nothing of the apps");
+    answer(TAG_WALL_NEXT, 0, one, 200, is_second);
+    check(!strcmp(said, "Wallpaper changed") && S.sheet.page == PAGE_CONFIRM, "and it says so");
+    wall_action(3);
+    check(posts_sent == posts + 2 && asked.generation != one, "pressed again after that, it's the next one");
+    answer(TAG_WALL_NEXT, 0, one, 200, is_second);
+    check(!strcmp(said, "Getting the next picture\xE2\x80\xA6"), "whose answer isn't the one before's");
+    answer(TAG_WALL_NEXT, 0, asked.generation, 500, "{\"errorText\":\"Home+ couldn\xE2\x80\x99t reach that server\"}");
+    check(!strcmp(said, "Home+ couldn\xE2\x80\x99t reach that server") && !strcmp(S.wall_path, second), "none came: why, in the service's words");
+    wall_action(3);
+    answer(TAG_WALL_NEXT, 0, asked.generation, 0, NULL);
+    check(!strcmp(said, "Couldn\xE2\x80\x99t get the next picture"), "no answer at all: in Home+'s");
+
+    /* back to Settings and on the row again while one is on its way: how it went is still said */
+    wall_action(3);
+    one = asked.generation;
+    settings_page(PAGE_DISPLAY, 6);
+    S.at_page = PAGE_DISPLAY, S.at_index = 6;
+    wall_action(0);
+    check(S.sheet.page == PAGE_CONFIRM && toast_on() && !strcmp(said, "Getting the next picture\xE2\x80\xA6"), "the sheet again, and one's still on its way");
+    posts = posts_sent;
+    S.at_page = PAGE_CONFIRM, S.at_index = 0, S.at_parent_index = 6;
+    wall_action(3);
+    check(posts_sent == posts, "so pressed there, it's the same one");
+    answer(TAG_WALL_NEXT, 0, one, 200, is_second);
+    check(!strcmp(said, "Wallpaper changed"), "and what came of it is said");
+
+    /* Change Album or Picture while one is on its way: nothing more is said of that one */
+    wall_action(3);
+    one = asked.generation;
+    int ran = actions_run;
+    wall_action(1);
+    check(actions_run == ran + 1 && !toast_on(), "Change Album or Picture opens the phone's page");
+    S.keys_for = KEYS_WALLPAPER;
+    answer(TAG_KEYS, 0, 0, 200, "{\"open\":true}");
+    said[0] = 0;
+    answer(TAG_WALL_NEXT, 0, one, 500, "{\"errorText\":\"cancelled\"}");
+    check(!said[0] && !toast_on() && S.sheet.page == PAGE_KEYS, "and the picture given up for it isn't a failure");
+
+    /* an album from the phone: the page closes on the row with its first picture, whose name may be empty */
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, nameless);
+    check(S.sheet.page == PAGE_DISPLAY && S.sheet.index == 6 && S.sheet.n == 10 && !strcmp(said, "Wallpaper saved") && S.wall_from_album && !S.wall_album[0],
+          "an album's first picture closes the phone's page, back on its row");
+    wall_action(0);
+    check(S.sheet.n == 4 && sheet_says("From your Immich album."), "an album with no name is an album too");
+
+    /* only what it's from changes: the rows on show follow that as well */
+    settings_page(PAGE_DISPLAY, 6);
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, "{\"set\":true,\"path\":\"/wallpaper/fedcba9876543210\"}");
+    check(!strcmp(S.wall_path, second) && !S.wall_from_album && S.sheet.n == 9 && S.sheet.it[7].act == ACT_ARTLESS,
+          "the same picture and no album any more: New Picture goes");
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(S.sheet.n == 10, "and comes back with one");
+
+    /* Remove Wallpaper forgets the album, and the apps ask again (Trending Now may come instead); so with a first one */
+    S.at_page = PAGE_CONFIRM, S.at_index = 2, S.at_parent_index = 6;
+    S.apps[0].feat = 3, S.apps[0].feat_refresh = 0;
+    wall_action(2);
+    check(!S.wall_path[0] && !S.wall_from_album && !S.wall_album[0] && !strcmp(posted, "{\"remove\":true}") && S.sheet.n == 8,
+          "Remove Wallpaper: no picture, no album, neither row");
+    check(S.apps[0].feat_refresh, "with no wallpaper any more, the apps ask about their Top Shelf again");
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, none);
+    S.apps[0].feat_refresh = 0;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(S.apps[0].feat_refresh, "and so with the first one");
+
+    /* a picture that comes while another app is in front is loaded there and then, so it's in when Home+ is back;
+     * one nothing wants waits */
+    sheet_close();
+    S.apps[0].feat = 3, S.apps[0].feat_refresh = 0;
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.pic_top.kind == PIC_WALL && S.pic_a >= 1, "the wallpaper is on show");
+    int shown = live_tex, before = pictured.n;
+    S.offscreen = 1;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(pictured.n == before + 1 && !strcmp(pictured.path, second) && S.wall_state == 1, "hidden, the next picture is asked for at once");
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    check(live_tex == shown, "in: the one before goes at once, with nobody to see it change");
+    S.offscreen = 0;
+    frames(200);
+    check(S.pic_top.kind == PIC_WALL && S.pic_a >= 1 && live_tex == shown, "and it's the one on show when Home+ is back");
+    S.apps[0].art_state = 2;
+    snprintf(S.apps[0].art, sizeof S.apps[0].art, "/art/com.example.plain"); /* an app with artwork of its own */
+    S.apps[0].art_tex = r_tex(NULL, 2, 2);
+    frames(200);
+    wall_release(wall_wanted());
+    S.offscreen = 1;
+    before = pictured.n;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(pictured.n == before && S.wall_state == 0 && !S.wall_tex, "hidden with nothing that wants it, it isn't");
+    S.offscreen = 0;
+    reset();
+
+    /* hidden below the first row: the new picture takes the place of the one before as it comes, unseen */
+    static const char rows[] = "{\"apps\":[{\"id\":\"a.one\",\"title\":\"One\"},{\"id\":\"a.two\",\"title\":\"Two\"},{\"id\":\"a.three\",\"title\":\"Three\"},"
+                               "{\"id\":\"a.four\",\"title\":\"Four\"},{\"id\":\"a.five\",\"title\":\"Five\"},{\"id\":\"a.six\",\"title\":\"Six\"},"
+                               "{\"id\":\"b.seven\",\"title\":\"Seven\"}],\"wallpaper\":\"/wallpaper/0123456789abcdef\",\"wallpaperAlbum\":\"Alps 2026\"}";
+    S.page_rail = S.prev_rail = S.want_rail = -2, S.feat_req = -1;
+    apps_ask();
+    answer(TAG_APPS, 0, asked.generation, 200, rows);
+    S.focus = 6;
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.grid_wall >= 1 && !S.grid_old, "behind the apps, the album's picture");
+    shown = live_tex;
+    S.offscreen = 1;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(S.grid_old && !S.wall_tex, "another while hidden: the one before is kept until it's in");
+    wall_release(wall_wanted());
+    check(S.grid_old && live_tex == shown, "with nothing yet to take its place, it stays");
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    check(!S.grid_old && S.grid_old_a == 0 && S.wall_tex && S.grid_wall >= 1 && live_tex == shown, "in: the one before goes, with nobody to see it change");
+    S.offscreen = 0;
+    reset();
+    check(live_tex == 0, "nothing of it is left");
+}
+
 int main(void)
 {
     test_art_leak_and_bounds();
@@ -1507,6 +1708,7 @@ int main(void)
     test_rail_switch_to_empty();
     test_wallpaper();
     test_wallpaper_behind_the_grid();
+    test_wallpaper_album();
     printf(failures ? "state: %d failed\n" : "state: all passed\n", failures);
     return failures != 0;
 }
