@@ -1,8 +1,12 @@
+# Home+
+
+**A home screen replacement for rooted LG webOS TVs**, with Continue Watching from Plex, Jellyfin, Emby and Stremio, and no ads.
+
 <p align="center">
-  <img src="docs/banner.jpg" alt="Home+ on an LG TV: what's popular on Prime Video with Full Top Shelf Details over the dock's apps as clear glass tiles" width="100%">
+  <img src="docs/screenshots/homeplus-demo.gif" alt="Home+ on an LG C3: navigating apps, Recents, Control Center, and two-pane Settings, with Prime Video" width="100%">
 </p>
 
-# Home+
+*Recorded on an LG C3. [Watch the MP4](docs/screenshots/homeplus-demo.mp4).*
 
 [![Latest release](https://img.shields.io/github/v/release/pbalazaar/home-plus)](https://github.com/pbalazaar/home-plus/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/pbalazaar/home-plus/ci.yml?branch=main&label=CI)](https://github.com/pbalazaar/home-plus/actions/workflows/ci.yml)
@@ -10,7 +14,7 @@
 [![Downloads](https://img.shields.io/github/downloads/pbalazaar/home-plus/total)](https://github.com/pbalazaar/home-plus/releases)
 [![Platform: rooted LG webOS TVs](https://img.shields.io/badge/platform-rooted%20LG%20webOS%20TVs-blue)](#requirements)
 
-**A home screen replacement for rooted LG webOS TVs.** Set as your home screen, it's there after the TV starts, the Home button goes to it, and closing an app comes back to it. Its Control Center handles the settings you change every day, and it shows no ads. tvOS-style, in a Liquid Glass look, with Continue Watching from Plex, Jellyfin, Emby and Stremio. Free and open source.
+Set as your home screen, it's there after the TV starts, the Home button goes to it, and closing an app comes back to it. Its Control Center handles the settings you change every day. tvOS-style, in a Liquid Glass look. Free and open source.
 
 > **Can I use it?**
 > - Your LG TV is **rooted** and has the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel). Most current LG firmware can't be rooted; the Homebrew Channel's page explains how to check yours.
@@ -19,9 +23,9 @@
 
 **Install:** on the TV, open the **Homebrew Channel**, choose **Home+** in its list and press **Install**, then open **Home+**. Changed your mind? **Settings → About → Remove Home+** removes its setup and uninstalls it. More in [Install](#install).
 
-![Home+ on an LG C3: navigating apps, Recents, Control Center, and two-pane Settings, with Prime Video](docs/screenshots/homeplus-demo.gif)
-
-*Recorded on an LG C3. [Watch the MP4](docs/screenshots/homeplus-demo.mp4).*
+<p align="center">
+  <img src="docs/banner.jpg" alt="Home+ on an LG TV: what's popular on Prime Video with Full Top Shelf Details over the dock's apps as clear glass tiles" width="100%">
+</p>
 
 *Screenshots show a real LG C3's apps, icons and catalogs; the Control Center over video shows the overlay over a still frame, and Jellyfin uses sample library artwork.*
 
