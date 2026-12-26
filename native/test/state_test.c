@@ -401,11 +401,11 @@ static void test_inputs_row(void)
     rebuild_items();
     check(S.nitems == 4 && item_app(1) && !strcmp(item_app(1)->id, "com.webos.app.hdmi1"), "the row off: its tile is back in its place");
 
-    /* Hiding a tile doesn't hide its capsule. */
-    snprintf(S.hidden[S.nhidden++], ID_LEN, "%s", "com.webos.app.hdmi1");
+    /* The saved layout can arrive after the apps. */
     S.inputs_off = 0;
     inputs_rebuild();
-    check(S.ninputs == 1, "a hidden tile stays in the row");
+    parse_layout("{\"hidden\":[\"com.webos.app.hdmi1\"]}");
+    check(S.ninputs == 0 && S.nitems == 4 && !item_app(3), "a hidden port leaves the row but can be restored from Hidden");
     reset();
     const char *both = "{\"apps\":[{\"id\":\"com.webos.app.hdmi2\",\"title\":\"PS5\",\"input\":true,\"hdmiGrid\":true},"
                        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"hdmiGrid\":true},{\"id\":\"a\"}]}";
@@ -425,14 +425,15 @@ static void test_inputs_row(void)
     check(S.norder == 3, "hiding a port saves its ID just once");
     rebuild_items();
     inputs_rebuild();
-    check(S.ninputs == 1 && S.nitems == 3 && !item_app(2), "hidden tile leaves capsule and Hidden");
+    check(S.ninputs == 0 && S.nitems == 3 && !item_app(2), "Hide removes both the tile and capsule");
     parse_apps("{\"apps\":[{\"id\":\"a\"}]}", 0);
     save_layout();
     parse_apps(both, 0);
-    check(S.nhidden == 1 && S.ninputs == 1 && !item_app(2), "hidden port stays hidden after Off");
+    check(S.nhidden == 1 && S.ninputs == 0 && !item_app(2), "hidden port stays hidden after Off");
     S.nhidden = 0;
     rebuild_items();
-    check(item_app(0) && !strcmp(item_app(0)->title, "PS5"), "restore HDMI tile");
+    inputs_rebuild();
+    check(S.ninputs == 1 && item_app(0) == &S.apps[S.inputs[0]] && !strcmp(item_app(0)->title, "PS5"), "restore HDMI tile and capsule");
     parse_apps("{\"apps\":[{\"id\":\"a\"}]}", 0);
     save_layout();
     parse_apps(both, 0);

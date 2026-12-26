@@ -32,7 +32,7 @@ void rebuild_items(void)
     }
     for (int i = 0; i < S.napps; i++) if (!used[i] && in_grid(&S.apps[i]) && !is_hidden(S.apps[i].id) && !S.apps[i].deleted) S.items[S.nitems++] = i;
     int any_hidden = 0;
-    for (int i = 0; i < S.napps; i++) if (in_grid(&S.apps[i]) && is_hidden(S.apps[i].id)) any_hidden = 1;
+    for (int i = 0; i < S.napps; i++) if (is_hidden(S.apps[i].id)) any_hidden = 1;
     if (any_hidden) S.items[S.nitems++] = -1;
     if (S.focus >= S.nitems) S.focus = S.nitems > 0 ? S.nitems - 1 : 0;
 }
@@ -95,6 +95,7 @@ void parse_layout(const char *json)
     cJSON_Delete(o);
     S.layout_loaded = 1;
     if (S.napps) { /* the apps arrived first (the requests race): put them in this order now */
+        inputs_rebuild();
         rebuild_items();
         S.shelf_cur = S.page_app = S.prev_app = -1;
     }
@@ -434,7 +435,7 @@ void open_hidden_sheet(void)
     sheet_open(T("Hidden Apps"));
     int n = 0;
     for (int i = 0; i < S.napps; i++) {
-        if (!in_grid(&S.apps[i]) || !is_hidden(S.apps[i].id)) continue;
+        if (!is_hidden(S.apps[i].id)) continue;
         char label[200];
         text_fmt(label, sizeof label, T("Show \xE2\x80\x9C%s\xE2\x80\x9D"), S.apps[i].title);
         sheet_add_app(label, ACT_UNHIDE, S.apps[i].id, 0);

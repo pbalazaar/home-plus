@@ -107,6 +107,7 @@ void run_action(Action act, int arg, const char *id)
             text_fmt(msg, sizeof msg, T("%s is now in Hidden, at the end"), a->title);
             copy_id(S.hidden[S.nhidden++], a->id);
             save_layout();
+            inputs_rebuild();
             rebuild_items();
             toast(msg, 3000);
         }
@@ -120,6 +121,7 @@ void run_action(Action act, int arg, const char *id)
                 i--;
             }
         }
+        inputs_rebuild();
         rebuild_items();
         save_layout();
         break;
