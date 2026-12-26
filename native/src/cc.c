@@ -310,8 +310,6 @@ void cc_ask(int quiet) { net_get_json("/api/control", TAG_CONTROL, quiet, S.cc.e
 void cc_open(void)
 {
     S.cc.open = 1;
-    S.cc.header = 0;
-    S.top_index = TOP_SETTINGS;
     S.cc.editing = S.cc.list = S.cc.list_only = 0;
     cc_problem(NULL);
     S.cc.picked = S.cc.ran = -1;
@@ -328,8 +326,7 @@ void cc_close(void)
         S.cc.picked = -1;
         cc_save();
     }
-    S.cc.open = S.cc.header = S.cc.editing = S.cc.list = S.cc.list_only = 0;
-    S.top_index = TOP_SETTINGS;
+    S.cc.open = S.cc.editing = S.cc.list = S.cc.list_only = 0;
     if (S.cc.from_row) { /* a key opened it below the first row (settings_key()): the tile there has the focus again */
         S.cc.from_row = 0;
         S.zone = ZONE_GRID;
@@ -384,17 +381,11 @@ static void cc_move_picked(int dx, int dy)
     cc_pack();
 }
 
-/* the nearest control that way (they come in three sizes); Up past the grid reaches the header */
+/* the nearest control that way (they come in three sizes); up past the top row: the clock */
 void cc_move(int dx, int dy)
 {
     if (S.cc.picked >= 0) {
         cc_move_picked(dx, dy);
-        return;
-    }
-    if (S.cc.header) {
-        if (dx) move_top_focus(dx);
-        else if (dy > 0) S.cc.header = 0, S.cc.focus_at = SDL_GetTicks();
-        else if (dy < 0) cc_close();
         return;
     }
     float x, y, w, h, best_d = 1e9f;
@@ -412,14 +403,7 @@ void cc_move(int dx, int dy)
         if (d < best_d) best_d = d, best = i;
     }
     if (best >= 0) S.cc.index = best, S.cc.focus_at = SDL_GetTicks(), cc_problem(NULL); /* what went wrong goes with the focus */
-    else if (dy < 0 && !S.cc.editing) {
-        if (S.cc.from_row) cc_close();
-        else {
-            S.cc.header = 1;
-            S.top_index = TOP_SETTINGS;
-            cc_problem(NULL);
-        }
-    }
+    else if (dy < 0 && !S.cc.editing) cc_close();
 }
 
 /* While the Control Center is being edited, or its last row is over the dock, the home screen steps
@@ -462,7 +446,7 @@ static int cc_cat(const char *id)
 /* holding OK: Edit Controls; while editing, the focused control's sizes and Remove */
 void cc_long_press(void)
 {
-    if (S.cc.list || S.cc.header || S.cc.picked >= 0) return;
+    if (S.cc.list || S.cc.picked >= 0) return;
     if (!S.cc.editing) {
         sheet_open(T("Control Center"));
         sheet_add(T("Edit Controls"), ACT_CC_EDIT, 0, 0);
@@ -657,7 +641,7 @@ void draw_control_center(void)
         if (lift > 0.01f) r_shadow(rx, ry, rw, rh, rad, 18, 8, 0.4f * lift * ti);
         panel(0, rx, ry, rw, rh, rad, 1, k, ti);
         if (g > 0.01f) r_shape(rx, ry, rw, rh, rad, 245, 245, 247, (Uint8)(255 * ti * g), 0, 1, 1);
-        if (S.strong_focus && i == S.cc.index && !S.cc.header) {
+        if (S.strong_focus && i == S.cc.index) {
             r_shape(rx-6,ry-6,rw+12,rh+12,rad+6,0,0,0,(Uint8)(255*ti),6,1,1);
             r_shape(rx-8,ry-8,rw+16,rh+16,rad+8,255,255,255,(Uint8)(255*ti),4,1,1);
         }
@@ -679,7 +663,7 @@ void draw_control_center(void)
             if (disc) cc_disc(ix + is / 2, cy, is * 1.4f, g, ti);
             r_image(cc_glyph(c->icon, 0), ix, cy - is / 2, is, is, gr, gg, gb, ca, 0);
             float vh = c->value ? c->vh : 0, ty = cy - (c->th + vh) / 2;
-            Uint32 since = i == S.cc.index && S.cc.open && !S.cc.editing && !S.cc.header ? S.cc.focus_at : 0; /* only the focused one scrolls */
+            Uint32 since = i == S.cc.index && S.cc.open && !S.cc.editing ? S.cc.focus_at : 0; /* only the focused one scrolls */
             draw_marquee(c->title, c->tw, c->th, tx, ty, room, col, ca, since);
             draw_marquee(c->value, c->vw, c->vh, tx, ty + c->th, room, col, (Uint8)(TEXT_SECONDARY * ca / 255), since);
         } else { /* Small: the glyph; a stepper's new value shows under it for a moment */

@@ -323,7 +323,6 @@ shot input-key-row "DRI" 3600
 shot input-key-back "DRI....B" 4200
 shot sheet "H" 3500
 shot topbar "U" 3000
-shot topbar-accounts "URO" 3500
 shot control-center "UO" 3600
 shot cc-picture "UODDLDO" 4400
 shot cc-editing "UOHO" 4800

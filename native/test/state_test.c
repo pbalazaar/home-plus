@@ -855,12 +855,6 @@ static void test_keys_below_the_first_row(void)
     S.focus = 2;
     settings_key();
     check(S.cc.open && S.zone == ZONE_TOP, "on the first row the key opens it from the clock too");
-    cc_move(0, -1);
-    check(S.cc.header && S.top_index == TOP_SETTINGS, "Up from the first control reaches the header");
-    cc_move(1, 0);
-    check(S.cc.header && S.top_index == TOP_ACCOUNTS, "Right reaches Accounts in the expanded header");
-    cc_move(0, 1);
-    check(!S.cc.header && S.cc.open, "Down returns focus to the controls");
     cc_close();
     check(S.zone == ZONE_TOP && S.focus == 2, "and closed, the clock has the focus, as it had before");
 

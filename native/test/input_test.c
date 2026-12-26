@@ -46,8 +46,7 @@ void snd_play(int which, float x) { (void)which; (void)x; }
 void updates_keep(void) {}
 void language_offer_answer(int use) { (void)use; }
 void keys_close(void) {}
-static int selected_page;
-void settings_page(int page, int index) { selected_page = page; (void)index; }
+void settings_page(int page, int index) { (void)page; (void)index; }
 void sheet_dismiss(void) {}
 void cc_list_key(SDL_Keycode k) { (void)k; }
 void cc_move(int dx, int dy) { (void)dx; (void)dy; }
@@ -278,19 +277,6 @@ int main(void)
     has_titles = 0;
     move_focus(0, -1);
     check(S.zone == ZONE_TOP, "without titles, one Up reaches the clock");
-    move_focus(-1, 0);
-    check(S.top_index == TOP_SETTINGS && top_button_reveal(TOP_SETTINGS) == 0,
-          "the closed capsule exposes the clock and account shortcut only");
-    move_focus(1, 0);
-    check(S.top_index == TOP_ACCOUNTS, "Right from Control Center reaches Accounts");
-    S.clock_w = 90;
-    check(pointer_at(top_button_x(TOP_ACCOUNTS) + TOP_DOT / 2, TOP_Y + BAR / 2, 1) &&
-          S.top_index == TOP_ACCOUNTS, "the account circle is clickable inside the clock capsule");
-    ok_release();
-    check(selected_page == PAGE_ACCOUNTS, "the account shortcut opens Accounts");
-    float bx = top_clock_x() + S.clock_w / 2.0f;
-    check(pointer_at((int)bx, TOP_Y + BAR / 2, 1) && S.top_index == TOP_SETTINGS,
-          "the pointer selects the button it is over");
     /* the inputs' row (Settings -> Display & OLED -> Inputs Row): between the dock and the carousel */
     move_focus(0, 1);
     S.zone = ZONE_GRID;

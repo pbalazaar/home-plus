@@ -112,7 +112,6 @@ static void cc_gallery_move(int dx, int dy)
 
 void cc_list_open(int which)
 {
-    S.cc.header = 0;
     S.cc.list = S.cc.list_kind = which;
     S.cc.list_index = S.cc.list_first = 0;
     if (which == 3) {

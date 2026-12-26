@@ -15,7 +15,7 @@ Tex *gfx_gradient(int vertical, float a0, float a1);
 
 /* White line icons, drawn once at start-up: the chevron above the dock (Up leads
  * into the Top Shelf), and the Control Center's: its own glyph (two switches, on
- * the expanded header) and its controls'. */
+ * the clock) and its controls'. */
 enum { ICON_RECENTS, ICON_SETTINGS, ICON_CHEVRON, ICON_CONTROLS, ICON_POWER, ICON_WIFI, ICON_SCREEN_OFF,
        ICON_SOUND, ICON_TIMER, ICON_INPUT, ICON_ACCESS, ICON_ETHERNET, ICON_PICTURE, ICON_EYE,
        ICON_SOUND_MODE, ICON_BRIGHTNESS, ICON_ENERGY, ICON_GAME, ICON_HDR, ICON_AMBIENT, ICON_CAPTURE, ICON_PLUS,

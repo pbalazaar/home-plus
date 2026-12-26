@@ -182,7 +182,6 @@ void access_speak(void)
         if (S.cc.list == 1 && i >= 0 && i < S.cc.nmodes) text = S.cc.modes[i].name;
         else if (S.cc.list == 2 && i >= 0 && i < S.cc.ninputs) text = S.cc.inputs[i].name;
         else if (S.cc.list == 3 && i >= 0 && i < S.cc.gal_n) text = S.cc.cat[S.cc.gal_cat[i]].title;
-        else if (S.cc.header) text = S.top_index == TOP_ACCOUNTS ? T("Accounts") : T("Control Center");
         else if (!S.cc.list && S.cc.index >= 0 && S.cc.index < S.cc.n) {
             CCItem *it = &S.cc.it[S.cc.index];
             text = it->name_s[0] ? it->name_s : it->title_s;
@@ -203,7 +202,7 @@ void access_speak(void)
         }
     } else if (S.zone == ZONE_RAIL && S.rail_index >= 0 && S.rail_index < S.nrail) {
         text = S.rail[S.rail_index].name;
-    } else if (S.zone == ZONE_TOP) text = S.top_index == TOP_ACCOUNTS ? T("Accounts") : T("Control Center");
+    } else if (S.zone == ZONE_TOP) text = T("Control Center");
     else if (S.zone == ZONE_INPUTS && S.input_index >= 0 && S.input_index < S.ninputs) { /* the inputs' row (inputs.c) */
         App *a = &S.apps[S.inputs[S.input_index]];
         text = a->title;
