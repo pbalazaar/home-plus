@@ -56,6 +56,8 @@ async function start(env = {}) {
     state,
     resume: (body) => svc.call('POST', '/api/resume', { body: Object.assign({ app: JF, source: 'jellyfin' }, body) }),
     launch: (body) => svc.call('POST', '/api/launch', { body }),
+    /* the service has heard that app came to the front, over from: webOS says so a moment after it has opened it */
+    front: (from, app) => until(() => fs.readFileSync(path.join(dir, 'service.log'), 'utf8').includes(` foreground ${from} -> ${app}\n`), 5000, `${app} in front`),
     list: () => svc.call('GET', '/api/continue?source=jellyfin'),
     launches: () => lines().filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params.id),
     toasts: () => lines().filter((l) => l.uri.endsWith('/createToast')).map((l) => l.params.message),
@@ -155,6 +157,7 @@ describe('OK on a Jellyfin card', { concurrency: true }, () => {
     t.state.connected = false;
     assert.equal((await t.resume({ id: 'm1' })).status, 200);
     await t.launch({ id: 'youtube' }); /* (it came to the front, and now another did) */
+    await t.front(JF, 'youtube');
     t.state.connected = true;
     await sleep(2500); /* a poll has seen the session, and the first toast has shown */
     assert.equal(t.sent().length, 0);
@@ -166,6 +169,7 @@ describe('OK on a Jellyfin card', { concurrency: true }, () => {
     assert.equal((await t.resume({ id: 'm1' })).status, 200);
     await t.launch({ id: 'youtube' });
     await t.launch({ id: JF }); /* (back before the next poll, which then sees it in front) */
+    await t.front('youtube', JF);
     t.state.connected = true;
     await sleep(2500);
     assert.equal(t.sent().length, 0, 'nothing replaces what you came back to');
