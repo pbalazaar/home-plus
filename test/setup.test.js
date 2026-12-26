@@ -12,7 +12,7 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { startService, until, sleep } = require('./helpers');
+const { startService, until, sleep, jsonLines } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const OLD_SCRIPT = path.join(ROOT, 'service', 'settings-key.sh'); /* (0.11's) */
@@ -334,7 +334,7 @@ test('setup: Remove Home+ keeps its own elevation files until dev/remove runs, t
   const otherRole = path.join(roles, 'org.webosbrew.hbchannel.service.json');
   for (const f of [ownRole, oldRole, otherRole]) fs.writeFileSync(f, '{}');
   const lunaLog = path.join(d, 'luna.log');
-  const lines = () => (fs.existsSync(lunaLog) ? fs.readFileSync(lunaLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const lines = () => jsonLines(lunaLog);
   const s = await startService(d, {
     HOMEPLUS_APP_DIR: appDir,
     HOMEPLUS_INITD_DIR: path.join(d, 'init.d'),

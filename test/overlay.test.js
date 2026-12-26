@@ -10,15 +10,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { fileURLToPath } = require('url');
-const { until, sleep, startService } = require('./helpers');
+const { until, sleep, startService, jsonLines } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const windows = process.platform === 'win32' && 'the TV\'s: file URLs of Unix paths, links and Unix modes'; /* a reason to skip */
 let svc, port, token, dir;
 const call = (...args) => svc.call(...args);
 
-const lines = (file) => (fs.existsSync(path.join(dir, file)) ? fs.readFileSync(path.join(dir, file), 'utf8') : '')
-  .split('\n').filter(Boolean).map((l) => JSON.parse(l));
+const lines = (file) => jsonLines(path.join(dir, file));
 const lunaLog = () => lines('luna.log');
 const calls = (uri) => lunaLog().filter((c) => c.uri === uri);
 const SHOT = 'luna://com.webos.service.capture/executeOneShot', LAUNCH = 'luna://com.webos.service.systemUIManager/launch';
@@ -623,7 +622,7 @@ async function startIsolatedOverlay(extraEnv = {}, { withHomeChooser = false } =
     HOMEPLUS_HOME_CHOOSER_CLOSE_MS: '450',
     HOMEPLUS_HOME_CHOOSER_EXIT_DELAY_MS: '30'
   }, extraEnv));
-  const readLuna = () => (fs.existsSync(lunaFile) ? fs.readFileSync(lunaFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const readLuna = () => jsonLines(lunaFile);
   return {
     d, appsDir, framesRoot, s, readLuna,
     calls: (uri) => readLuna().filter((c) => c.uri === uri),

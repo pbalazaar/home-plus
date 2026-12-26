@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService, sleep, until } = require('./helpers');
+const { startService, sleep, until, jsonLines } = require('./helpers');
 
 const ID = 'org.webosbrew.homechooser';
 const HP = 'com.github.pbalazaar.homeplus';
@@ -56,7 +56,7 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
     HOMEPLUS_RECENTS_FILE: path.join(dir, 'recents.json'),
     HOMEPLUS_PREVIEW_LUNA_LOG: lunaLog, HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify(subs)
   }, config ? { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1' } : {}, env));
-  const calls = () => (fs.existsSync(lunaLog) ? fs.readFileSync(lunaLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const calls = () => jsonLines(lunaLog);
   return {
     dir, appsDir, svc, calls,
     said: () => (fs.existsSync(path.join(dir, 'service.log')) ? fs.readFileSync(path.join(dir, 'service.log'), 'utf8') : ''),
@@ -182,7 +182,7 @@ test('home chooser: No Flash an earlier run left mounted is unmounted, and no on
           bind(36, '/lib/homeplus/home-redirect.html', page)].concat(other ? [bind(40, other, page)] : []).join('\n') + '\n');
       } });
     const page = path.join(t.dir, 'lg-home', 'index.html'), callsFile = path.join(t.dir, 'mount-calls');
-    const mounts = () => (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+    const mounts = () => jsonLines(callsFile);
     const closes = () => t.calls().filter((c) => c.uri.endsWith('/closeByAppId') && c.params && c.params.id === 'com.webos.app.home');
     try {
       if (other) await until(() => t.said().includes('Home Chooser is installed'), 5000, 'Home Chooser seen');

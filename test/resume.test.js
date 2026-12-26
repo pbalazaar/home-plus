@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { mockServer, startService, sleep, until } = require('./helpers');
+const { mockServer, startService, sleep, until, jsonLines } = require('./helpers');
 
 const MIN = 600000000;
 const JF = 'org.jellyfin.webos';
@@ -51,7 +51,7 @@ async function start(env = {}) {
   cfg.jellyfin = { url: server.base, name: 'Home', userId: 'u1', user: 'Ann', token: 'tok' };
   cfg.jellyfinDevice = 'dev1';
   fs.writeFileSync(file, JSON.stringify(cfg));
-  const lines = () => (fs.existsSync(luna) ? fs.readFileSync(luna, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const lines = () => jsonLines(luna);
   return {
     state,
     resume: (body) => svc.call('POST', '/api/resume', { body: Object.assign({ app: JF, source: 'jellyfin' }, body) }),

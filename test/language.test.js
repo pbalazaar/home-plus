@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService, until } = require('./helpers');
+const { startService, until, jsonLines } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const windows = process.platform === 'win32' && 'the TV\'s: links to the panel\'s files'; /* a reason to skip */
@@ -51,7 +51,7 @@ async function start(language, t, env) {
     title: async (id) => (await svc.call('GET', '/api/control')).json.catalog.find((c) => c.id === id).title,
     async panel() { /* the parameters the panel is launched with */
       assert.deepEqual((await svc.call('POST', '/api/key', { body: { key: 'settings' } })).json, { opened: 'overlay' });
-      const launches = fs.readFileSync(path.join(home, 'luna.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.uri === LAUNCH);
+      const launches = jsonLines(path.join(home, 'luna.log')).filter((c) => c.uri === LAUNCH);
       await svc.call('POST', '/api/overlay', { body: { event: 'closed' } });
       return launches[launches.length - 1].params.params;
     }

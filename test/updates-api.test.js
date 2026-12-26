@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService, until } = require('./helpers');
+const { startService, until, jsonLines } = require('./helpers');
 
 test('authenticated updates route performs a manual check and persists suppression', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-update-notice-'));
@@ -31,7 +31,7 @@ test('authenticated updates route performs a manual check and persists suppressi
     assert.strictEqual(state.notes, undefined);
     await service.call('POST', '/api/updates', { body: { action: 'keep', version: state.upstreamVersion } });
     assert.strictEqual((await service.call('GET', '/api/updates')).json.ignoredVersion, '99.0.0');
-    const actions = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+    const actions = jsonLines(log);
     assert.deepStrictEqual(actions.map(action => action.action), ['install', 'check', 'keep']);
   } finally {
     if (service) await service.stop();

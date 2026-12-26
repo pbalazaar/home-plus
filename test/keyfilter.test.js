@@ -11,7 +11,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
-const { startService, until, sleep } = require('./helpers');
+const { startService, until, sleep, jsonLines } = require('./helpers');
 
 const KEY_FILTERS = 'com.webos.surfacemanager.keyFilters';
 const KF = '/usr/lib/qt5/qml/KeyFilters/';
@@ -53,7 +53,7 @@ async function onTV(env = {}) {
   await until(async () => (await home()).noFlashAvailable, 8000, 'the key filter');
   return {
     dir, svc, home,
-    sets: () => fs.readFileSync(lunaLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.uri.endsWith('/setConfigs')),
+    sets: () => jsonLines(lunaLog).filter((c) => c.uri.endsWith('/setConfigs')),
     config: () => JSON.parse(fs.readFileSync(path.join(dir, 'config', 'config.json'), 'utf8')),
     async clean() {
       await svc.stop();

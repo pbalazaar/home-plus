@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { mockServer, startService, sleep, until } = require('./helpers');
+const { mockServer, startService, sleep, until, jsonLines } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 let svc, dir;
@@ -158,7 +158,7 @@ test('api: the launcher opens a player behind an AV receiver by the id the Contr
   try {
     const player = (await s.call('GET', '/api/control')).json.inputs.find((i) => i.label === 'Blu-ray');
     assert.equal((await s.call('POST', '/api/launch', { body: { id: player.appId } })).json.returnValue, true);
-    const launches = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    const launches = jsonLines(log)
       .filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params);
     assert.deepEqual(launches, [{ id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } }]);
   } finally {
@@ -172,7 +172,7 @@ test('api: recommendation launches open the title without a search hint, or fall
   fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
   const log = path.join(d, 'luna.log');
   const s = await startService(d, { HOMEPLUS_PREVIEW_RECOMMENDATIONS: '1', HOMEPLUS_PREVIEW_LUNA_LOG: log });
-  const lines = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const lines = () => jsonLines(log);
   const launches = () => lines().filter((l) => l.uri === 'luna://com.webos.applicationManager/launch');
   const toasts = () => lines().filter((l) => l.uri.endsWith('/createToast'));
   try {
@@ -275,7 +275,7 @@ test('api: on webOS 4.0 the Control Center has no Sleep Timer, and an older serv
     const there = (id) => st.catalog.find((c) => c.id === id).available;
     assert.deepEqual([there('sleepTimer'), there('screenOff'), there('brightness')], [false, true, true]);
     assert.equal((await s.call('POST', '/api/control', { body: { action: 'screenOff' } })).status, 200);
-    const asked = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.uri.endsWith('/turnOffScreen'));
+    const asked = jsonLines(log).filter((c) => c.uri.endsWith('/turnOffScreen'));
     assert.deepEqual(asked.map((c) => [c.uri, c.params]), [
       ['luna://com.webos.service.tvpower/power/turnOffScreen', { standbyMode: 'active' }],
       ['luna://com.webos.service.tv.power/turnOffScreen', { standbyMode: 'active' }]
