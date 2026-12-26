@@ -95,6 +95,7 @@ struct Stremio {
     int64_t cache_at;
     cJSON *cache_items; /* last Stremio datastoreGet result (already normalized) */
     cJSON *continued;   /* last merged Continue Watching array (raw unproxied items) */
+    int failures;       /* how often a list couldn't be had */
 
     StremioJob *jobs;
     MergeOp *merges;
@@ -946,6 +947,7 @@ static void on_datastore_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         job_free(j);
         if (st->cache_items) {
             log_msg("stremio: refresh failed, keeping the last list: %s", err);
+            st->failures++;
             st->cache_at = clock_now_ms();
             if (cb) cb(st->cache_items, NULL, uctx);
         } else {
@@ -1070,6 +1072,7 @@ static void merge_on_stremio(const cJSON *items, const char *err, void *ctx)
     MergeOp *op = ctx;
     if (err && err[0]) {
         if (!op->aborted) log_msg("continue source failed %s", err);
+        if (op->st) op->st->failures++;
     } else if (items) {
         op->stremio_items = cJSON_Duplicate(items, 1);
     }
@@ -1082,6 +1085,7 @@ static void merge_on_trakt(const cJSON *items, const char *err, void *ctx)
     MergeOp *op = ctx;
     if (err && err[0]) {
         if (!op->aborted) log_msg("continue source failed %s", err);
+        if (op->st) op->st->failures++;
     } else if (items) {
         op->trakt_items = cJSON_Duplicate(items, 1);
     }
@@ -1122,6 +1126,8 @@ void stremio_continue_watching(Stremio *st, Trakt *trakt, StremioItemsCb cb, voi
     if (has_stremio) stremio_library_continue(st, merge_on_stremio, op);
     if (has_trakt) trakt_playback(trakt, merge_on_trakt, op);
 }
+
+int stremio_failures(const Stremio *st) { return st ? st->failures : 0; }
 
 const cJSON *stremio_known_get(const Stremio *st, const char *id)
 {

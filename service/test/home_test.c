@@ -1072,10 +1072,15 @@ static void test_foreground_quit_return_and_standby_wake(void)
     home_on_foreground(f->h, HOME_NATIVE_ID);
 
     /* 4. Another app coming during 50ms grace cancels quit-return */
+    pump_ms(f->loop, 25);
+    CHECK(home_front_ms(f->h) >= 25, "how long Home+ has been in front, %d ms", (int)home_front_ms(f->h));
+    left = monotonic_ms();
     home_on_foreground(f->h, "netflix");
+    CHECK(home_front_ms(f->h) <= monotonic_ms() - left, "another app counts from its own start");
     before_l = f->launches;
     home_on_app_life_event(f->h, "netflix", "stop");
     home_on_no_foreground(f->h);
+    CHECK(home_front_ms(f->h) == 0, "and none at all, not");
     home_on_app_life_event(f->h, "youtube", "launch");
     pump_ms(f->loop, 90);
     CHECK(f->launches == before_l, "coming youtube cancels quit-return");
@@ -1497,14 +1502,15 @@ static void test_binds_and_scripts_to_the_byte(void)
     };
     char then[3][900];
     snprintf(then[0], sizeof then[0],
+             "%s/homeplus-key home 2>/dev/null && exit\n"
              "[ -f %s/appinfo.json ] && exec luna-send -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"com.github.pbalazaar.homeplus\"}'\n"
-             "exec luna-send -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"com.webos.app.home\"}'\n", f->app_dir);
+             "exec luna-send -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"com.webos.app.home\"}'\n", f->svc_dir, f->app_dir);
     snprintf(then[1], sizeof then[1],
-             "[ -f %s/settings-key.sh ] && exec sh %s/settings-key.sh\n"
-             "exec luna-send -n 1 luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quicksettings\"}'\n", f->svc_dir, f->svc_dir);
+             "%s/homeplus-key settings 2>/dev/null && exit\n"
+             "exec luna-send -n 1 luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quicksettings\"}'\n", f->svc_dir);
     snprintf(then[2], sizeof then[2],
-             "[ -f %s/input-key.sh ] && exec sh %s/input-key.sh\n"
-             "exec luna-send -n 1 luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quickinputpicker\"}'\n", f->svc_dir, f->svc_dir);
+             "%s/homeplus-key input 2>/dev/null && exit\n"
+             "exec luna-send -n 1 luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quickinputpicker\"}'\n", f->svc_dir);
     for (int i = 0; i < 3; i++) {
         snprintf(file, sizeof file, "%s/%s", hook, scripts[i].name);
         snprintf(want, sizeof want, "#!/bin/sh\n# Home+'s %s\n%s", scripts[i].line, then[i]);

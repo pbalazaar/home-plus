@@ -518,6 +518,7 @@ struct Recommendations {
     RecArtworkCancelFn artwork_cancel;
     void *hook_ctx;
 
+    int failures;
     SupportedEntry *supported;
     int64_t cached_rows_at;
     cJSON *cached_rows_all;
@@ -599,6 +600,8 @@ static void rec_luna_call(Recommendations *rec, const char *uri, const cJSON *pa
     }
 }
 
+int recommendations_failures(const Recommendations *rec) { return rec ? rec->failures : 0; }
+
 /* ------------------------------------------------------------------ rows() */
 
 static void on_rows_luna(const cJSON *payload, void *ctx)
@@ -628,7 +631,8 @@ static void on_rows_luna(const cJSON *payload, void *ctx)
 
     if (rec->cached_rows_all) cJSON_Delete(rec->cached_rows_all);
     rec->cached_rows_all = all ? cJSON_Duplicate(all, 1) : cJSON_CreateArray();
-    rec->cached_rows_at = clock_now_ms();
+    rec->cached_rows_at = payload ? clock_now_ms() : 0;
+    if (!payload) rec->failures++;
 
     cJSON *snapshot = cJSON_Duplicate(rec->cached_rows_all, 1);
     RowsWaiter *waiters = rb->waiters;
@@ -745,7 +749,8 @@ static void on_get_app_info(const cJSON *payload, void *ctx)
             cJSON_Delete(dp);
         }
     }
-    supported_set(co->rec, co->app_id, value);
+    if (payload) supported_set(co->rec, co->app_id, value);
+    else co->rec->failures++;
     void (*cb)(int, void *) = co->cb;
     void *uctx = co->ctx;
     int destroyed = co->rec->destroyed;

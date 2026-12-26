@@ -362,6 +362,17 @@ static void test_images_proxy_and_cache(void)
         CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 200 && r.content_length == 9 &&
               strcmp(r.body, "a picture") == 0, "cached JPEG served");
         http_client_resp_free(&r);
+
+        /* ...and is dated to today, by a write only when it wasn't: the oldest go first */
+        const time_t now = time(NULL), dates[] = { now - 3600, now - 2 * 86400, now + 7 * 86400 };
+        for (int i = 0; i < 3; i++) {
+            struct timeval tv[2] = { { dates[i], 0 }, { dates[i], 0 } };
+            struct stat st = { 0 };
+            CHECK(utimes(kept, tv) == 0 && http_fetch(&req, NULL, &r) == 0 && r.status == 200, "shown again");
+            http_client_resp_free(&r);
+            CHECK(stat(kept, &st) == 0 && (i == 0 ? st.st_mtime == dates[0] : st.st_mtime >= now && st.st_mtime < now + 60),
+                  "a picture dated %ld s from now: %ld", (long)(dates[i] - now), (long)(st.st_mtime - now));
+        }
     }
 
     /* 2. Cached PNG gets image/png via 0x89 magic byte */

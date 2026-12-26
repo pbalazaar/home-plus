@@ -251,14 +251,22 @@ static void on_control_done(cJSON *result, const char *err, void *ctx)
     char *text = cJSON_IsString(value) ? strdup(value->valuestring) : value ? cJSON_PrintUnformatted(value) : NULL;
     log_msg("control: %s %s", js_str(l->body, "action"), text ? text : "");
     free(text);
+    cJSON *now = cJSON_IsTrue(js_get(l->body, "quick")) ? control_last(S.control) : NULL;
+    if (now) { /* the change, at once */
+        cJSON_AddTrueToObject(now, "quick");
+        on_control_state(now, NULL, l);
+        return;
+    }
     control_state(S.control, on_control_state, l);
 }
 
-/* The Control Center: GET its state, POST {action, value} */
+/* The Control Center: GET its state (POST {action: "state"} the same), POST {action, value}, answered with the state
+ * after it; with quick: true, with the last one known and what the action changed ("quick": true in it: what else
+ * changed with it, the caller asks for next) */
 static void control(HttpReq *req, const cJSON *body)
 {
     Later *l = later(req);
-    if (!body) {
+    if (!body || !strcmp(js_str(body, "action"), "state")) {
         control_state(S.control, on_control_state, l);
         return;
     }
@@ -376,6 +384,12 @@ static void later_opened(Later *l, const char *what)
     later_json(l, 200, o);
 }
 
+static void on_home_opened(const cJSON *payload, void *ctx)
+{
+    if (js_yes(js_get(payload, "returnValue"))) later_opened(ctx, "home");
+    else later_fail(ctx, NULL);
+}
+
 static void on_quick_settings(const cJSON *payload, void *ctx)
 {
     later_opened(ctx, "quickSettings");
@@ -408,6 +422,10 @@ static void remote_key(HttpReq *req, const cJSON *body)
 {
     const char *key = js_str(body, "key");
     int input = !strcmp(key, "input");
+    if (!strcmp(key, "home")) { /* (LG Input Hook's bind: the key filter opens Home+ itself) */
+        home_open(S.home, on_home_opened, later(req));
+        return;
+    }
     if (!input && strcmp(key, "settings")) {
         char why[256];
         snprintf(why, sizeof why, "not a key Home+ handles: %s", key);
@@ -581,6 +599,7 @@ static int account(HttpReq *req, const char *who, const char *what, const cJSON 
     } else {
         return 0;
     }
+    if (out) shelf_forget();
     return 1;
 }
 
@@ -598,6 +617,7 @@ static void trakt_out(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
     reply_or_fail(req, trakt_disconnect(S.trakt, &why), &why);
+    shelf_forget();
 }
 
 static void youtube_now(HttpReq *req, const cJSON *body)
@@ -614,6 +634,7 @@ static void youtube_out(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
     reply_or_fail(req, youtube_disconnect(S.youtube, &why), &why);
+    shelf_forget();
 }
 
 /* ------------------------------------------------------------------ opening things */

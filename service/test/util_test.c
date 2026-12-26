@@ -415,6 +415,23 @@ static void test_fs_tmp_log_config(void)
     CHECK(lstat(fifo, &st) == 0 && S_ISREG(st.st_mode), "fifo replaced by reg file");
     CHECK(unlink(fifo) == 0 && mkfifo(fifo, 0600) == 0, "mkfifo again");
     CHECK(!read_file_all(fifo, 0, NULL) && errno == EINVAL, "a pipe isn't read (nor waited for)");
+
+    /* a file at its limit, past it, empty, and one bigger than a read */
+    size_t len = 99;
+    char *all = NULL, big[100001];
+    memset(big, 'b', sizeof big - 1);
+    big[0] = 'a', big[sizeof big - 2] = 'z', big[sizeof big - 1] = '\0';
+    CHECK(write_file_atomic(vfile, "12345678", 8, 0600) == 0 && (all = read_file_all(vfile, 8, &len)) && len == 8 && !strcmp(all, "12345678"), "as long as it may be");
+    free(all);
+    CHECK(!read_file_all(vfile, 7, &len) && errno == EFBIG && len == 0, "a byte longer");
+    CHECK(write_file_atomic(vfile, "", 0, 0600) == 0 && (all = read_file_all(vfile, 8, &len)) && len == 0 && !*all, "empty");
+    free(all);
+    CHECK(write_file_atomic(vfile, big, sizeof big - 1, 0600) == 0 && (all = read_file_all(vfile, 0, &len)) && len == sizeof big - 1 && !strcmp(all, big), "a big one");
+    free(all);
+#ifdef __linux__
+    CHECK((all = read_file_all("/proc/self/smaps", 0, &len)) && len > 8192 && strlen(all) == len, "one whose size says 0: %zu", len);
+    free(all);
+#endif
     CHECK(!read_file_all(dir, 0, NULL) && errno == EISDIR, "nor a folder");
 
     /* tmp_claim */

@@ -58,6 +58,8 @@ char *lang_shown_str(const char *msg);
  * sorted by accent-folded lowercase name then tag). Caller frees *out_list. */
 int lang_read_meta(const char *path, LangInfo *out);
 int lang_list(const char *locales_dir, LangInfo **out_list, int *out_count);
+/* Those lang_choose() may answer with for this pick and this TV, and English: no other file is read. */
+int lang_list_for(const char *locales_dir, const char *picked, const char *tv, LangInfo **out_list, int *out_count);
 void lang_reset_list_cache(void);
 
 /* TV menu language matching & draft offering. */

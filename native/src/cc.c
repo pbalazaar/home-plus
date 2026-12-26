@@ -60,14 +60,21 @@ static int cc_icon(const char *name)
 }
 
 /* the Control Center's state, from the service (also its answer to every action): the
- * controls on show, the catalogue, the picture modes and the inputs. asked: S.cc.edits as the request
- * was made (its answer's generation). The list on show has changed here since, if that's another: the
- * service's is older than it, so it isn't taken (the save that followed the change answers with the new one). */
-void parse_control(const char *json, int asked)
+ * controls on show, the catalogue, the picture modes and the inputs. asked: the request's number (its
+ * answer's generation). One older than the newest answered changes nothing; one from before the list on show
+ * was last saved has an older list than that, which isn't taken (the save answers with the new one).
+ * 1: it's on show, and the TV's own, not the state known so far with a change in it ("quick"). */
+int parse_control(const char *json, int asked)
 {
     cJSON *o = cJSON_Parse(json), *v;
-    if (!o) return;
-    if (S.cc.picked < 0 && asked == S.cc.edits) { /* (while one is being moved, the list on screen is the one that counts) */
+    if (!o) return 0;
+    int quick = cJSON_IsTrue(cJSON_GetObjectItem(o, "quick"));
+    if (asked <= S.cc.shown) { /* (one asked for later has been answered already) */
+        cJSON_Delete(o);
+        return 0;
+    }
+    S.cc.shown = asked;
+    if (S.cc.picked < 0 && asked > S.cc.edited) { /* (while one is being moved, the list on screen is the one that counts) */
         static CCItem old[MAX_CC];
         int nold = S.cc.n;
         memcpy(old, S.cc.it, sizeof old);
@@ -150,6 +157,7 @@ void parse_control(const char *json, int asked)
     }
     if (S.cc.list == 1 || S.cc.list == 2) cc_list_texts(); /* the tick follows the picture mode; the inputs come in */
     cJSON_Delete(o);
+    return !quick;
 }
 
 void parse_system(const char *json)
@@ -301,16 +309,36 @@ void cc_problem(const char *text)
     if (text) S.cc.problem = text_fit(S.f_medium, HINT_BIG, HINT_PX, text, 4 * CC_U + 3 * CC_G, &S.cc.prw, &S.cc.prh);
 }
 
-/* asks the service to do something (the overlay's run()): what went wrong before is let go. Its answer
- * comes back with the edits made here so far (parse_control) */
+/* asks the service to do something (the overlay's run()): what went wrong before is let go. body: a JSON object, to
+ * which "quick" is added: the answer is then the last state known with the change in it, as soon as the TV has done it,
+ * and what else changed with it is asked for after that (cc_answered) */
 void cc_post(const char *body)
 {
+    static const char QUICK[] = "{\"quick\":true,";
+    size_t n = strlen(body);
+    char *b = malloc(sizeof QUICK + n);
+    if (!b) return;
+    memcpy(b, QUICK, sizeof QUICK - 1);
+    memcpy(b + sizeof QUICK - 1, body + 1, n); /* (its { is QUICK's, and its end comes along) */
     cc_problem(NULL);
-    net_post_for("/api/control", body, TAG_CONTROL, 0, S.cc.edits);
+    S.cc.posted = ++S.cc.asked;
+    net_post_for("/api/control", b, TAG_CONTROL, CC_DO, S.cc.posted);
+    free(b);
 }
 
-/* ...and for its state as it is. quiet: nothing on screen asked for it, so a failure isn't said */
-void cc_ask(int quiet) { net_get_json("/api/control", TAG_CONTROL, quiet, S.cc.edits); }
+/* ...and for its state as it is: CC_LOOK or CC_QUIET */
+void cc_ask(int why) { net_get_json("/api/control", TAG_CONTROL, why, ++S.cc.asked); }
+
+/* What the TV was asked to do (that request's number) is answered, but not with the TV's own state: with the one known
+ * so far, a refusal, or too late to be shown. So that's asked for: once the last thing asked is answered, and again if
+ * one before it is answered after that. A state asked for already may be from before the change: it isn't taken. */
+void cc_answered(int number)
+{
+    if (number > S.cc.shown) S.cc.shown = number;
+    if (S.cc.shown < S.cc.posted) return;
+    S.cc.shown = S.cc.asked;
+    cc_ask(CC_QUIET);
+}
 
 void cc_open(void)
 {
@@ -322,7 +350,7 @@ void cc_open(void)
     S.cc.index = net >= 0 ? net : 0;
     S.cc.to_network = net < 0; /* the first time, the list is on its way */
     S.cc.focus_at = SDL_GetTicks();
-    cc_ask(0);
+    cc_ask(CC_LOOK);
 }
 
 void cc_close(void)
@@ -338,9 +366,11 @@ void cc_close(void)
     }
 }
 
-/* saves the list as it is on screen (the service answers with the whole state) */
+/* saves the list as it is on screen (the service answers with the whole state; what's been asked for already has the
+ * list from before) */
 void cc_save(void)
 {
+    S.cc.edited = S.cc.asked;
     cJSON *o = cJSON_CreateObject(), *arr;
     cJSON_AddStringToObject(o, "action", "layout");
     arr = cJSON_AddArrayToObject(o, "controls");
@@ -382,7 +412,6 @@ static void cc_move_picked(int dx, int dy)
     else memmove(&S.cc.it[to + 1], &S.cc.it[to], (size_t)(i - to) * sizeof t);
     S.cc.it[to] = t;
     S.cc.picked = S.cc.index = to;
-    S.cc.edits++;
     cc_pack();
 }
 
@@ -427,8 +456,7 @@ static void cc_edit_ok(void)
         S.cc.picked = -1;
         cc_save();
     } else if (S.cc.index < S.cc.n) {
-        S.cc.picked = S.cc.index;
-        S.cc.edits++; /* (the list is in the owner's hands from here) */
+        S.cc.picked = S.cc.index; /* (the list is in the owner's hands from here: parse_control) */
     } else if (S.cc.index == S.cc.n) {
         if (S.cc.plus_row >= 0) cc_list_open(3);
     } else {
@@ -500,7 +528,6 @@ void cc_add(int cat)
     }
     cc_texts(c, S.cc.cat[cat].title, ""); /* its value comes with the service's answer */
     S.cc.index = S.cc.n - 1;
-    S.cc.edits++;
     cc_save();
 }
 
@@ -518,7 +545,6 @@ void cc_resize(int units)
     text_fmt(title, sizeof title, "%s", c->title_s);
     c->title_s[0] = 0; /* Large has a bigger name */
     cc_texts(c, title, "");
-    S.cc.edits++;
     cc_save();
 }
 
@@ -533,7 +559,6 @@ void cc_remove(void)
     S.cc.n--;
     cc_pack();
     if (S.cc.index >= S.cc.n) S.cc.index = S.cc.n ? S.cc.n - 1 : 0;
-    S.cc.edits++;
     cc_save();
 }
 
@@ -580,6 +605,7 @@ void cc_activate(void)
         snprintf(body, sizeof body, "{\"action\":\"run\",\"value\":\"%s\"}", c->id);
         cc_post(body);
         S.cc.ran = S.cc.index;
+        S.cc.ran_by = S.cc.asked;
         if (c->units == 1 && !strcmp(c->kind, "stepper")) c->flash = SDL_GetTicks(); /* its new value shows under it */
     }
 }
@@ -599,11 +625,16 @@ Tex *cc_glyph(int icon, int big)
     return *t;
 }
 
-/* Makes the glyphs of the controls on show while nothing moves: made as they were first drawn, they held
- * up the Control Center's first frames (74 ms on the C3, four refreshes; request_data() loads the list). */
-void cc_warm(void)
+/* Makes a glyph of the controls on show (1; 0: they all are) while nothing moves: made as they were first drawn, they
+ * held up the Control Center's first frames (74 ms on the C3, four refreshes; request_data() loads the list). */
+int cc_warm(void)
 {
-    for (int i = 0; i < S.cc.n; i++) cc_glyph(S.cc.it[i].icon, S.cc.it[i].units == 4);
+    for (int i = 0; i < S.cc.n; i++) {
+        int icon = S.cc.it[i].icon, big = S.cc.it[i].units == 4;
+        if (icon < 0 || icon >= ICON_COUNT) icon = ICON_CONTROLS;
+        if (!(big ? S.cc.glyph_big : S.cc.glyph)[icon]) return cc_glyph(icon, big) != NULL;
+    }
+    return 0;
 }
 
 void draw_control_center(void)

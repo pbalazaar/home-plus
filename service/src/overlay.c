@@ -32,6 +32,9 @@
 #define FRAME_POLL_TIMEOUT_MS 2000
 #define FRAMES_MAX_MS         (5 * 60 * 1000)
 #define PRELOAD_DELAY_MS      20000
+#define PRELOAD_AGAIN_MS      5000
+#define PRELOAD_LOOKS         12
+#define REOPEN_MS             150   /* a window that had no panel left goes first */
 #define MAX_RETRY_STEPS       16
 
 static const char *const DEFAULT_HOME_TARGETS[] = {
@@ -101,6 +104,7 @@ struct FramesSession {
     int paused_at;
     int n;
     int64_t wait_ms;
+    int same;            /* frames in a row the same as the one on show */
     int none;
     int slow;
     FsState state;
@@ -152,11 +156,24 @@ struct Overlay {
     uint64_t overlay_failed_gen;
     int overlay_busy;
     int64_t overlay_asked_ms;
+    int64_t overlay_launch_ms; /* when the compositor was asked for it */
+
+    /* The TV's own state, for a panel that opened with the last one known: the answer to its "opened" */
+    uint64_t fresh_gen;        /* the opening it's on its way for; 0: none is */
+    cJSON *fresh;              /* in before the panel asked */
+    OverlayJsonCb fresh_cb;    /* the panel asked before it was in */
+    void *fresh_ctx;
+
+    /* A key pressed again, asked of the panel on show: opened anew should it have gone */
+    int64_t again_ms;
+    char again_list[32];
+    LoopTimerId reopen_timer;
     char **overlay_inputs;
     int overlay_inputs_count;
     char overlay_list[32];
     char overlay_frames[1024];
     LoopTimerId preload_timer;
+    int preload_delay_ms, preload_again_ms, preload_looks;
 
     /* Frame change notifications & long-poll waiters */
     uint64_t frame_n;
@@ -208,6 +225,15 @@ static void free_str_array(char **arr, int n)
     if (!arr) return;
     for (int i = 0; i < n; i++) free(arr[i]);
     free(arr);
+}
+
+static int str_in_list(char *const *list, int n, const char *s)
+{
+    if (!list || !s) return 0;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(list[i], s) == 0) return 1;
+    }
+    return 0;
 }
 
 static void ov_unref(Overlay *ov)
@@ -855,6 +881,12 @@ static int fs_grab_live(void *ctx)
     return session_live(s);
 }
 
+/* A picture that stays as it is (a paused video, a menu) is looked at less and less often, till it changes */
+static int64_t still_wait(int same)
+{
+    return same < 4 ? 0 : same < 8 ? 250 : same < 12 ? 500 : 1000;
+}
+
 static void on_fs_grab_done(const char *got, void *ctx)
 {
     FramesSession *s = ctx;
@@ -871,7 +903,8 @@ static void on_fs_grab_done(const char *got, void *ctx)
     }
     if (got && (strcmp(got, "picture") == 0 || strcmp(got, "same") == 0)) {
         s->video = 1;
-        s->wait_ms = 0;
+        s->same = strcmp(got, "same") == 0 ? s->same + 1 : 0;
+        s->wait_ms = still_wait(s->same);
         s->none = 0;
         s->slow = 0;
         s->n++;
@@ -887,6 +920,7 @@ static void on_fs_grab_done(const char *got, void *ctx)
         frame_changed(ov, 0);
         s->video = 0;
     }
+    s->same = 0;
     s->none++;
     if ((got && strcmp(got, "dark") == 0 && s->none <= 3) || (s->paused && s->n - s->paused_at < 10)) {
         s->wait_ms = 150;
@@ -1001,6 +1035,12 @@ static void fs_wakeup(Overlay *ov)
 
 /* ------------------------------------------------------------------ open() */
 
+static void clear_reopen_timer(Overlay *ov)
+{
+    if (ov->reopen_timer) loop_timer_cancel(ov->opts.loop, ov->reopen_timer);
+    ov->reopen_timer = 0;
+}
+
 typedef struct {
     Overlay *ov;
     uint64_t gen;
@@ -1074,6 +1114,34 @@ static void trigger_fallback(Overlay *ov)
     }
 }
 
+/* The panel's "opened" is answered: with the TV's own state, if it's in */
+static void fresh_answer(Overlay *ov)
+{
+    OverlayJsonCb cb = ov->fresh_cb;
+    void *ctx = ov->fresh_ctx;
+    cJSON *state = ov->fresh;
+    ov->fresh_cb = NULL;
+    ov->fresh_ctx = NULL;
+    ov->fresh = NULL;
+    if (!cb) {
+        cJSON_Delete(state);
+        return;
+    }
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddTrueToObject(r, "returnValue");
+    if (state) cJSON_AddItemToObject(r, "state", state);
+    cb(r, NULL, ctx);
+}
+
+/* That panel has gone, or another is opening: a state on its way is of no use */
+static void fresh_drop(Overlay *ov)
+{
+    ov->fresh_gen = 0;
+    cJSON_Delete(ov->fresh);
+    ov->fresh = NULL;
+    fresh_answer(ov);
+}
+
 static void on_opened_timeout(Loop *loop, void *ctx)
 {
     (void)loop;
@@ -1091,10 +1159,53 @@ static void on_opened_timeout(Loop *loop, void *ctx)
     ov->overlay_frames[0] = '\0';
     ov->overlay_fallback_sent = 1;
     frame_changed(ov, 0);
+    fresh_drop(ov);
     ov->overlay_gen++;
     fs_wakeup(ov);
     call_close_sysui();
     trigger_fallback(ov);
+}
+
+/* The inputs a panel may ask for: those of the state it opened with, and of the one it had since */
+static void offer_inputs(Overlay *ov, const cJSON *state, int more)
+{
+    if (!more) {
+        free_str_array(ov->overlay_inputs, ov->overlay_inputs_count);
+        ov->overlay_inputs = NULL;
+        ov->overlay_inputs_count = 0;
+    }
+    const cJSON *inps = cJSON_GetObjectItemCaseSensitive(state, "inputs"), *in = NULL;
+    int n = cJSON_IsArray(inps) ? cJSON_GetArraySize(inps) : 0;
+    if (!n) return;
+    char **all = realloc(ov->overlay_inputs, (size_t)(ov->overlay_inputs_count + n) * sizeof *all);
+    if (!all) return;
+    ov->overlay_inputs = all;
+    cJSON_ArrayForEach(in, inps) {
+        const char *aid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(in, "appId"));
+        if (aid && aid[0] && !str_in_list(all, ov->overlay_inputs_count, aid)) all[ov->overlay_inputs_count++] = strdup(aid);
+    }
+}
+
+typedef struct {
+    Overlay *ov;
+    uint64_t gen;
+} FreshJob;
+
+static void on_fresh_state(cJSON *state, const char *err, void *ctx)
+{
+    (void)err;
+    FreshJob job = *(FreshJob *)ctx;
+    Overlay *ov = job.ov;
+    free(ctx);
+    if (ov->fresh_gen != job.gen) {
+        cJSON_Delete(state);
+    } else {
+        ov->fresh_gen = 0;
+        if (state) offer_inputs(ov, state, 1);
+        ov->fresh = state;
+        if (ov->fresh_cb) fresh_answer(ov);
+    }
+    ov_unref(ov);
 }
 
 static void open_finish_cleanup(OpenJob *j)
@@ -1177,22 +1288,7 @@ static void on_open_control_state(cJSON *state, const char *err, void *ctx)
         return;
     }
 
-    /* Record inputs offered by this panel opening. */
-    free_str_array(ov->overlay_inputs, ov->overlay_inputs_count);
-    ov->overlay_inputs = NULL;
-    ov->overlay_inputs_count = 0;
-    const cJSON *inps = cJSON_GetObjectItemCaseSensitive(state, "inputs");
-    if (cJSON_IsArray(inps)) {
-        int n = cJSON_GetArraySize(inps);
-        if (n > 0) {
-            ov->overlay_inputs = calloc((size_t)n, sizeof *ov->overlay_inputs);
-            for (int i = 0; i < n && ov->overlay_inputs; i++) {
-                const char *aid = cJSON_GetStringValue(
-                    cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(inps, i), "appId"));
-                if (aid && aid[0]) ov->overlay_inputs[ov->overlay_inputs_count++] = strdup(aid);
-            }
-        }
-    }
+    offer_inputs(ov, state, 0);
 
     /* Merge prefs fields into state. */
     cJSON *pf = build_state_for_prefs(ov, j->prefs);
@@ -1239,7 +1335,64 @@ static void on_open_control_state(cJSON *state, const char *err, void *ctx)
     if (words) cJSON_AddItemToObject(params, "words", words);
     cJSON_AddItemToObject(launch, "params", params);
 
+    ov->overlay_launch_ms = monotonic_ms();
     luna_ask(LUNA_SYSUI "/launch", launch, on_open_launch_reply, j);
+    cJSON_Delete(launch);
+}
+
+/* A key pressed again: the panel on show does what it means (ControlCenter.qml: open()), for which it needs no state,
+ * and its frames go on. {again: "settings"} closes it, {again: "input"} turns it to its inputs or closes it. */
+typedef struct {
+    OverlayDoneCb done; /* either */
+    OverlayBoolCb opened;
+    void *ctx;
+} AgainCtx;
+
+static void again_done(AgainCtx c, const char *err)
+{
+    if (c.done) c.done(err, c.ctx);
+    if (c.opened) c.opened(!err, err, c.ctx);
+}
+
+static void on_again_reply(const cJSON *r, void *ctx)
+{
+    (void)r;
+    AgainCtx c = *(AgainCtx *)ctx;
+    free(ctx);
+    again_done(c, NULL);
+}
+
+static void ask_again(Overlay *ov, const char *key, const char *list, AgainCtx c)
+{
+    char main_url[1300];
+    char merr[160] = { 0 };
+    if (!ov || !ov->alive) {
+        again_done(c, "overlay closed");
+        return;
+    }
+    if (overlay_main_url(ov, main_url, sizeof main_url, merr, sizeof merr) < 0) {
+        again_done(c, merr[0] ? merr : "overlay main failed");
+        return;
+    }
+    AgainCtx *keep = malloc(sizeof *keep);
+    if (!keep) {
+        again_done(c, "out of memory");
+        return;
+    }
+    *keep = c;
+    ov->again_ms = monotonic_ms();
+    snprintf(ov->again_list, sizeof ov->again_list, "%s", list);
+    cJSON *launch = cJSON_CreateObject();
+    cJSON_AddStringToObject(launch, "appId", OVERLAY_ID);
+    cJSON_AddStringToObject(launch, "main", main_url);
+    cJSON_AddStringToObject(launch, "windowType", "_WEBOS_SYSTEM_UI_TYPE_OVERLAY");
+    cJSON_AddStringToObject(launch, "defaultWindowType", "overlay");
+    cJSON *params = cJSON_CreateObject();
+    cJSON_AddStringToObject(params, "again", key);
+    cJSON_AddNumberToObject(params, "port", ov->opts.port);
+    cJSON_AddStringToObject(params, "token", ov->token);
+    cJSON_AddItemToObject(launch, "params", params);
+    luna_ask(LUNA_SYSUI "/launch", launch, on_again_reply, keep);
     cJSON_Delete(launch);
 }
 
@@ -1256,7 +1409,13 @@ void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx)
 
     int closing = ov->overlay_open && ov->overlay_shown;
     clear_opened_timer(ov);
+    clear_reopen_timer(ov);
     cancel_pending_home_chooser(ov);
+    if (closing && !(list && list[0])) {
+        ask_again(ov, "settings", "", (AgainCtx){ .opened = cb, .ctx = ctx });
+        return;
+    }
+    fresh_drop(ov);
 
     uint64_t gen = ++ov->overlay_gen;
     fs_wakeup(ov);
@@ -1304,6 +1463,18 @@ void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx)
         }
     }
 
+    /* At once, with the last state known: what the TV says now is the answer to the panel's "opened" */
+    cJSON *known = ov->opts.control ? control_last(ov->opts.control) : NULL;
+    FreshJob *fresh = known ? malloc(sizeof *fresh) : NULL;
+    if (fresh) {
+        ov_ref(ov);
+        *fresh = (FreshJob){ ov, gen };
+        ov->fresh_gen = gen;
+        on_open_control_state(known, NULL, j);
+        control_state(ov->opts.control, on_fresh_state, fresh);
+        return;
+    }
+    cJSON_Delete(known);
     if (ov->opts.control) {
         control_state(ov->opts.control, on_open_control_state, j);
     } else {
@@ -1316,54 +1487,13 @@ void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx)
 
 /* ------------------------------------------------------------------ againInput & preload */
 
-typedef struct {
-    OverlayDoneCb cb;
-    void *ctx;
-} SimpleDoneCtx;
-
-static void on_simple_luna_done(const cJSON *r, void *ctx)
-{
-    (void)r;
-    SimpleDoneCtx *c = ctx;
-    OverlayDoneCb cb = c->cb;
-    void *cb_ctx = c->ctx;
-    free(c);
-    if (cb) cb(NULL, cb_ctx);
-}
+/* The first opening is quicker once LG's compositor has read the panel's files. It makes the windows of the apps too, on
+ * one thread: not while one is on its way to the screen, as Home+ is some 20 s after the service's start where Home
+ * Chooser opens it (for a minute at most: then all the same). */
 
 void overlay_again_input(Overlay *ov, OverlayDoneCb cb, void *ctx)
 {
-    if (!ov || !ov->alive) {
-        if (cb) cb("overlay closed", ctx);
-        return;
-    }
-    char main_url[1300];
-    char merr[160] = { 0 };
-    if (overlay_main_url(ov, main_url, sizeof main_url, merr, sizeof merr) < 0) {
-        if (cb) cb(merr[0] ? merr : "overlay main failed", ctx);
-        return;
-    }
-    cJSON *launch = cJSON_CreateObject();
-    cJSON_AddStringToObject(launch, "appId", OVERLAY_ID);
-    cJSON_AddStringToObject(launch, "main", main_url);
-    cJSON_AddStringToObject(launch, "windowType", "_WEBOS_SYSTEM_UI_TYPE_OVERLAY");
-    cJSON_AddStringToObject(launch, "defaultWindowType", "overlay");
-    cJSON *params = cJSON_CreateObject();
-    cJSON_AddStringToObject(params, "again", "input");
-    cJSON_AddNumberToObject(params, "port", ov->opts.port);
-    cJSON_AddStringToObject(params, "token", ov->token);
-    cJSON_AddItemToObject(launch, "params", params);
-
-    SimpleDoneCtx *c = calloc(1, sizeof *c);
-    if (!c) {
-        cJSON_Delete(launch);
-        if (cb) cb("out of memory", ctx);
-        return;
-    }
-    c->cb = cb;
-    c->ctx = ctx;
-    luna_ask(LUNA_SYSUI "/launch", launch, on_simple_luna_done, c);
-    cJSON_Delete(launch);
+    ask_again(ov, "input", "inputs", (AgainCtx){ .done = cb, .ctx = ctx });
 }
 
 static void on_preload_reply(const cJSON *r, void *ctx)
@@ -1380,6 +1510,10 @@ static void on_preload_timer(Loop *loop, void *ctx)
     Overlay *ov = ctx;
     ov->preload_timer = 0;
     if (!ov->alive || is_uninstalling_now(ov)) return;
+    if (ov->opts.settled && !ov->opts.settled(ov->opts.ctx) && ov->preload_looks++ < PRELOAD_LOOKS) {
+        ov->preload_timer = loop_timer_add(ov->opts.loop, ov->preload_again_ms, 0, on_preload_timer, ov);
+        return;
+    }
     if (access(ov->overlay_qml, F_OK) != 0) return;
     if (!(ov->opts.preload_keys_on && ov->opts.preload_keys_on(ov->opts.ctx))) return;
     if (!is_root()) return;
@@ -1404,7 +1538,7 @@ void overlay_start_preload(Overlay *ov)
     if (!ov || !ov->alive) return;
     if (env_str("HOMEPLUS_PREVIEW", "")[0] != '\0') return;
     if (ov->preload_timer) return;
-    ov->preload_timer = loop_timer_add(ov->opts.loop, PRELOAD_DELAY_MS, 0, on_preload_timer, ov);
+    ov->preload_timer = loop_timer_add(ov->opts.loop, ov->preload_delay_ms, 0, on_preload_timer, ov);
 }
 
 /* ------------------------------------------------------------------ close / stop / frames sync */
@@ -1413,6 +1547,8 @@ void overlay_close(Overlay *ov)
 {
     if (!ov) return;
     clear_opened_timer(ov);
+    clear_reopen_timer(ov);
+    fresh_drop(ov);
     ov->overlay_launch_gen = 0;
     ov->overlay_gen++;
     fs_wakeup(ov);
@@ -1428,6 +1564,8 @@ void overlay_stop(Overlay *ov)
     if (!ov) return;
     if (ov->preload_timer) { loop_timer_cancel(ov->opts.loop, ov->preload_timer); ov->preload_timer = 0; }
     clear_opened_timer(ov);
+    clear_reopen_timer(ov);
+    fresh_drop(ov);
     cancel_pending_home_chooser(ov);
     ov->overlay_launch_gen = 0;
     ov->overlay_gen++;
@@ -1624,13 +1762,24 @@ static void on_offers_running(cJSON *running, const char *err, void *ctx)
     ov_unref(ov);
 }
 
-static int str_in_list(char *const *list, int n, const char *s)
+static void on_reopened(int open, const char *err, void *ctx)
 {
-    if (!list || !s) return 0;
-    for (int i = 0; i < n; i++) {
-        if (strcmp(list[i], s) == 0) return 1;
+    Overlay *ov = ctx;
+    if (!open && err && ov->alive) {
+        log_msg("control center overlay: %s", err);
+        trigger_fallback(ov);
     }
-    return 0;
+    ov_unref(ov);
+}
+
+static void on_reopen_timer(Loop *loop, void *ctx)
+{
+    (void)loop;
+    Overlay *ov = ctx;
+    ov->reopen_timer = 0;
+    if (!ov->alive || ov->overlay_open || ov->overlay_busy) return;
+    ov_ref(ov);
+    overlay_open(ov, ov->again_list, on_reopened, ov);
 }
 
 typedef struct {
@@ -1719,10 +1868,18 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
         }
         if (ov->overlay_open) ov->overlay_shown = 1;
         if (ov->overlay_asked_ms) {
-            log_msg("control center overlay: on screen %lld ms after the key",
-                    (long long)(monotonic_ms() - ov->overlay_asked_ms));
+            log_msg("control center overlay: on screen %lld ms after the key, asked for after %lld%s",
+                    (long long)(monotonic_ms() - ov->overlay_asked_ms), (long long)(ov->overlay_launch_ms - ov->overlay_asked_ms),
+                    ov->fresh || ov->fresh_gen ? " with the last state known" : "");
         }
         ov->overlay_asked_ms = 0;
+        if (ov->fresh_cb) fresh_answer(ov); /* (it asked before: it has its answer) */
+        if (ov->fresh || ov->fresh_gen) {
+            ov->fresh_cb = cb;
+            ov->fresh_ctx = ctx;
+            if (ov->fresh) fresh_answer(ov);
+            return 0;
+        }
         reply_ok_json(cb, ctx);
         return 0;
     }
@@ -1735,9 +1892,15 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
         ov->overlay_open = 0;
         ov->overlay_shown = 0;
         ov->overlay_frames[0] = '\0';
+        fresh_drop(ov);
         fs_wakeup(ov);
         flush_pending_home_chooser(ov);
         reply_ok_json(cb, ctx);
+        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "gone")) && ov->again_ms && monotonic_ms() - ov->again_ms < 3000) {
+            clear_reopen_timer(ov); /* the panel the key was for wasn't there: a new one, once this window has gone */
+            ov->reopen_timer = loop_timer_add(ov->opts.loop, REOPEN_MS, 0, on_reopen_timer, ov);
+        }
+        ov->again_ms = 0;
         return 0;
     }
 
@@ -1749,6 +1912,7 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
         ov->overlay_open = 0;
         ov->overlay_shown = 0;
         ov->overlay_frames[0] = '\0';
+        fresh_drop(ov);
         fs_wakeup(ov);
 
         const char *raw_err = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "error"));
@@ -1886,6 +2050,9 @@ Overlay *overlay_new(const OverlayOpts *opts)
                      : env_str("HOMEPLUS_FRAMES_DIR", "/tmp");
     snprintf(ov->frames_in, sizeof ov->frames_in, "%s", fr);
     strip_slashes(ov->frames_in);
+
+    ov->preload_delay_ms = opts->preload_delay_ms > 0 ? opts->preload_delay_ms : PRELOAD_DELAY_MS;
+    ov->preload_again_ms = opts->preload_again_ms > 0 ? opts->preload_again_ms : PRELOAD_AGAIN_MS;
 
     int ot = opts->opened_timeout_ms > 0 ? opts->opened_timeout_ms : env_int("HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS", 3000);
     ov->opened_timeout_ms = ot > 0 ? ot : 3000;

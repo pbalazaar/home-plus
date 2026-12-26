@@ -42,6 +42,10 @@ typedef struct {
 Recommendations *recommendations_new(const RecommendationsOpts *opts);
 void recommendations_free(Recommendations *rec);
 
+/* How many of its questions webOS has left without an answer so far (busy, as it starts): what came of one isn't what an app
+ * publishes. A refusal is an answer: it publishes none. */
+int recommendations_failures(const Recommendations *rec);
+
 /* Returns {"kind":"recommendations","provider":"","items":[...]} or NULL via cb.
  * details_enabled != 0 enriches with TMDB + keyless artwork fallback (3s deadline). */
 void recommendations_featured(Recommendations *rec, const char *app_id,

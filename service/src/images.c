@@ -628,7 +628,9 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
         size_t len = 0;
         char *buf = read_file_all(cache_file, im->max_image_bytes, &len);
         if (buf && len > 0) {
-            utimes(cache_file, NULL); /* recently shown */
+            struct stat st;
+            if (stat(cache_file, &st) != 0 || time(NULL) - st.st_mtime > 86400 || st.st_mtime > time(NULL))
+                utimes(cache_file, NULL); /* recently shown (to the day: not a write to the flash each time) */
             const char *ct = ((unsigned char)buf[0] == 0x89) ? "image/png" : "image/jpeg";
             if (req) http_reply(req, 200, ct, "Cache-Control: max-age=86400\r\n", buf, len);
             free(buf);

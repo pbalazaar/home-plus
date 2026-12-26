@@ -125,13 +125,13 @@ const built = (dir, name) => { // a program for the TV
   if (!fs.existsSync(p)) throw new Error(`${dir}/build/webos/${name} missing: run \`make -C ${dir} webos\` first`);
   return p;
 };
-const bin = built('native', 'homeplus'), svcBin = built('service', svc.executable);
+const bin = built('native', 'homeplus'), svcBins = [svc.executable, 'homeplus-key'].map((f) => built('service', f));
 const shipped = (src) => !path.basename(src).startsWith('.'); // (never hidden files: .DS_Store)
 const ipk = buildPackage({
   appinfo,
   services: [svc.id],
   executable: ['homeplus', ...fs.readdirSync(path.join(root, 'init.d')).map((f) => `init.d/${f}`)]
-    .map((f) => `usr/palm/applications/${appinfo.id}/${f}`).concat(`usr/palm/services/${svc.id}/${svc.executable}`),
+    .map((f) => `usr/palm/applications/${appinfo.id}/${f}`).concat(svcBins.map((f) => `usr/palm/services/${svc.id}/${path.basename(f)}`)),
   stage(appDir, data) {
     fs.copyFileSync(path.join(root, 'native/appinfo.json'), path.join(appDir, 'appinfo.json'));
     fs.copyFileSync(bin, path.join(appDir, 'homeplus'));
@@ -141,21 +141,22 @@ const ipk = buildPackage({
     // cJSON is compiled into the binary, so its notice ships with it (the font's is in assets/)
     fs.copyFileSync(path.join(root, 'LICENSE'), path.join(appDir, 'LICENSE'));
     fs.copyFileSync(path.join(root, 'native/third_party/LICENSE-cJSON'), path.join(appDir, 'LICENSE-cJSON'));
-    // stb and the vendored SDL/Khronos headers are compiled in as well
+    // stb and the vendored SDL/Khronos/libjpeg-turbo headers are compiled in as well
     fs.copyFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(appDir, 'THIRD_PARTY_NOTICES.md'));
     fs.copyFileSync(path.join(root, 'native/third_party/SDL2/LICENSE-SDL2.txt'), path.join(appDir, 'LICENSE-SDL2.txt'));
+    fs.copyFileSync(path.join(root, 'native/third_party/libjpeg/README.ijg'), path.join(appDir, 'LICENSE-libjpeg'));
     // ...and OpenSSL into the service
     fs.copyFileSync(path.join(root, 'service/LICENSE-OpenSSL'), path.join(appDir, 'LICENSE-OpenSSL'));
     // the Control Center over other apps: QML that LG's compositor runs, and its glyphs
     fs.cpSync(path.join(root, 'native/qml'), path.join(appDir, 'qml'), { recursive: true, filter: shipped });
     // the boot script travels with the app, so it can be installed on the TV with cp
     fs.cpSync(path.join(root, 'init.d'), path.join(appDir, 'init.d'), { recursive: true, filter: shipped });
-    // the service: its program, the certificates it trusts, and what LG Input Hook runs for its keys. Only these:
+    // the service: its program, the certificates it trusts, and what LG Input Hook runs for the remote's keys. Only these:
     // the folder also has its source, and may have a local config, with sign-ins (service/data)
     const svcDir = path.join(data, 'usr/palm/services', svc.id);
     fs.mkdirSync(svcDir, { recursive: true });
-    fs.copyFileSync(svcBin, path.join(svcDir, svc.executable));
-    for (const f of ['services.json', 'cacert.pem', 'settings-key.sh', 'input-key.sh']) {
+    for (const f of svcBins) fs.copyFileSync(f, path.join(svcDir, path.basename(f)));
+    for (const f of ['services.json', 'cacert.pem']) {
       fs.copyFileSync(path.join(root, 'service', f), path.join(svcDir, f));
     }
   }

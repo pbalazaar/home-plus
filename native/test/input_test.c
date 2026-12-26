@@ -4,7 +4,8 @@
 #include "home.h"
 
 State S;
-void request_data(void) {}
+static int asked_all;
+void request_data(void) { S.asked_all_at = SDL_GetTicks() | 1; asked_all++; }
 void setup_retry_now(void) {}
 void perf_check(void) {}
 void perf_back(void) {}
@@ -20,6 +21,7 @@ int pic_rail(int i) { (void)i; return 0; }
 static int wall_is_wanted, wall_kept = -1; /* what wallpaper.c would say, and what idle.c told it */
 int wall_wanted(void) { return wall_is_wanted; }
 void wall_release(int keep) { wall_kept = keep; }
+void text_forget(void) {}
 App *item_app(int item) { (void)item; return NULL; }
 void sw_key(SDL_Keycode k) { (void)k; }
 int origin_key(SDL_Keycode k, int digit) { (void)k; (void)digit; return 0; }
@@ -120,6 +122,17 @@ int main(void)
     check(!cursor_hidden(), "deliberate motion restores cursor visibility");
     come_back();
     check(S.ptr_mode, "duplicate foreground notifications do not reset an active pointer");
+    check(asked_all == 1, "nor ask for everything again");
+    S.offscreen = 1;
+    come_back();
+    check(asked_all == 2, "another return does");
+    S.asked_all_at = (SDL_GetTicks() - 1500) | 1;
+    come_back();
+    check(asked_all == 3, "and so does one webOS never said it had left for");
+    S.asked_all_at = SDL_GetTicks() + 1; /* (its last bit is set, so it can be a moment ahead) */
+    come_back();
+    check(asked_all == 3, "but not one of the same moment");
+    pointer_moved(1500, 900), pointer_moved(1700, 900);
     pointer_moved(200, 800);
     keys_take_over();
     cursor_set(0); S.cursor_up = 0; /* the arrow hid it; movement must show it again */

@@ -160,6 +160,8 @@ typedef struct {
     int cap_overlap_seen;
     HeldCall held_cap;
 
+    int settled, settled_asked; /* no app is on its way to the screen; how often that was asked */
+
     RecCall *calls;
     int ncalls;
     int cap_calls;
@@ -324,6 +326,12 @@ static void fx_pic_resume(void *ctx)
     f->pic_paused = 0;
 }
 static int fx_preload_keys(void *ctx) { (void)ctx; return 1; }
+static int fx_settled(void *ctx)
+{
+    OvFixture *f = ctx;
+    f->settled_asked++;
+    return f->settled;
+}
 static void fx_api_running(void *ctx, OverlayJsonCb cb, void *cb_ctx)
 {
     OvFixture *f = ctx;
@@ -401,6 +409,9 @@ static Overlay *fx_init(OvFixture *f, Loop *loop, const char *cfg_json, int open
         .pic_pause = fx_pic_pause,
         .pic_resume = fx_pic_resume,
         .preload_keys_on = fx_preload_keys,
+        .settled = fx_settled,
+        .preload_delay_ms = 30,
+        .preload_again_ms = 10,
         .api_running = fx_api_running,
         .image_file = fx_image_file,
         .emit = fx_emit,
@@ -741,6 +752,35 @@ static void test_08_capture_bright_same_dark_and_waiters(Loop *loop)
     fx_cleanup(&f, ov);
 }
 
+/* A picture that stays as it is is captured less often; one that changes, at the full rate again at once */
+static void test_08b_still_picture_captured_less(Loop *loop)
+{
+    OvFixture f;
+    Overlay *ov = fx_init(&f, loop, "{\"prefs\":{\"reduceTransparency\":false}}", 2000, 25);
+    f.cap_mode = 0; /* the same each time */
+    EvRes r = { 0 };
+    overlay_open(ov, "", on_open_res, &r);
+    CHECK(r.done && r.ok == 1, "t8b open");
+    EvRes ev = send_event_sync(ov, "{\"event\":\"opened\"}");
+    cJSON_Delete(ev.json);
+
+    pump_ms(loop, 1000); /* 25 of them, at the full rate */
+    CHECK(f.cap_count >= 5 && f.cap_count <= 10, "t8b a still picture: %d captures in a second", f.cap_count);
+
+    f.cap_mode = 2; /* another each time */
+    int was = f.cap_count;
+    for (int i = 0; i < 60 && f.cap_count < was + 2; i++) pump_ms(loop, 10);
+    CHECK(f.cap_count >= was + 2, "t8b the change is seen");
+    was = f.cap_count;
+    pump_ms(loop, 400);
+    CHECK(f.cap_count - was >= 6, "t8b and followed at the full rate: %d in 0.4 s", f.cap_count - was);
+
+    ev = send_event_sync(ov, "{\"event\":\"closed\"}");
+    cJSON_Delete(ev.json);
+    pump_ms(loop, 80);
+    fx_cleanup(&f, ov);
+}
+
 static void test_09_capture_timeout_serialization(Loop *loop)
 {
     OvFixture f;
@@ -943,6 +983,38 @@ static void test_13_behind_a_receiver(Loop *loop)
     fx_control = NULL;
 }
 
+/* LG's compositor reads the panel's files ahead, but not while an app is on its way to the screen: for a minute at most */
+static void test_14_preload_waits_for_the_screen(Loop *loop)
+{
+    setenv("HOMEPLUS_LUNA_MOCK", "127.0.0.1:1", 1); /* (only root preloads) */
+    setenv("HOMEPLUS_MOCK_UID", "0", 1);
+    OvFixture f;
+    Overlay *ov = fx_init(&f, loop, NULL, 0, 0);
+    overlay_start_preload(ov);
+    pump_until(loop, &f.settled_asked, 1000);
+    pump_ms(loop, 25);
+    CHECK(f.settled_asked > 1, "t14 looks again, %d", f.settled_asked);
+    CHECK(count_calls(&f, "systemUIManager/launch") == 0, "t14 not while an app is on its way");
+    f.settled = 1;
+    pump_until(loop, &f.launch_count, 1000);
+    const RecCall *lc = last_call(&f, "systemUIManager/launch");
+    const cJSON *params = lc ? cJSON_GetObjectItemCaseSensitive(lc->params, "params") : NULL;
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(params, "preload")), "t14 then it's preloaded");
+    int asked = f.settled_asked;
+    pump_ms(loop, 40);
+    CHECK(f.settled_asked == asked && f.launch_count == 1, "t14 once");
+    fx_cleanup(&f, ov);
+
+    /* a screen that never settles */
+    ov = fx_init(&f, loop, NULL, 0, 0);
+    overlay_start_preload(ov);
+    pump_until(loop, &f.launch_count, 3000);
+    CHECK(f.launch_count == 1 && f.settled_asked == 13, "t14 all the same after a minute, asked %d times", f.settled_asked);
+    fx_cleanup(&f, ov);
+    unsetenv("HOMEPLUS_LUNA_MOCK");
+    unsetenv("HOMEPLUS_MOCK_UID");
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-ov-log-XXXXXX";
@@ -964,11 +1036,13 @@ int main(void)
     test_06_qml_symlink_and_words(loop);
     test_07_opened_timeout_fallback(loop);
     test_08_capture_bright_same_dark_and_waiters(loop);
+    test_08b_still_picture_captured_less(loop);
     test_09_capture_timeout_serialization(loop);
     test_10_blur_over_video_piccap_pause(loop);
     test_11_deferred_home_chooser_and_safety_timer(loop);
     test_12_events_open_recents_again_and_cancel_wait(loop);
     test_13_behind_a_receiver(loop);
+    test_14_preload_waits_for_the_screen(loop);
 
     luna_set_test_hooks(NULL);
     luna_shutdown();
@@ -979,6 +1053,6 @@ int main(void)
         printf("overlay_test: %d failure(s)\n", failures);
         return 1;
     }
-    printf("overlay_test: ok (13 cases)\n");
+    printf("overlay_test: ok (14 cases)\n");
     return 0;
 }

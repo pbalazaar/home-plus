@@ -151,6 +151,7 @@ static void release_images(void)
         if (it->logo_tex) tex_free(&it->logo_tex), it->logo_state = 0;
     }
     wall_release(wall_wanted());
+    text_forget();
 }
 
 /* Back from an app opened from Home+, the home screen is as it was left, the focus on what opened the app (as
@@ -216,7 +217,9 @@ void come_back(void)
     S.idle_stage = 0;
     perf_check();
     perf_back();
-    if (S.setup == SETUP_DONE) request_data();
+    if (S.setup == SETUP_DONE) { /* once a return: two to four events say it, one after another */
+        if (was_offscreen || !S.asked_all_at || (Sint32)(SDL_GetTicks() - S.asked_all_at) > 1000) request_data();
+    }
     /* only a setup that stopped on an error starts over; one in progress carries on */
     else if (S.setup == SETUP_NO_HBC || S.setup == SETUP_DENIED || S.setup == SETUP_FAILED || S.setup == SETUP_OLD) setup_retry_now();
     if (was_offscreen) origin_back(); /* Stremio Origin showing its code: it's typed here */

@@ -85,6 +85,7 @@ typedef struct {
     const char *deeplink_params;
     int unsupported_contents;
     int silent_luna;
+    int silent_info; /* getAppInfo alone */
     Loop *loop;
     int later_ms; /* answers come that much later (needs loop) */
 
@@ -131,7 +132,7 @@ static LunaCallId mock_luna_call(const char *uri, const char *params_json, int t
         ml->calls[ml->ncalls].params = cJSON_Parse(params_json ? params_json : "{}");
         ml->ncalls++;
     }
-    if (ml->silent_luna) {
+    if (ml->silent_luna || (ml->silent_info && strstr(uri, "/getAppInfo"))) {
         /* Never invoke cb -> tests timeout guard! */
         return 1;
     }
@@ -526,6 +527,7 @@ int main(void)
         CHECK(featured_sync(loop, rec, "netflix", "Netflix", 1) == NULL, "unsupported netflix NULL");
         CHECK(featured_sync(loop, rec, "prime", "Prime Video", 1) == NULL, "unsupported prime NULL");
         CHECK(count_luna_suffix(&ml, "/getAllContents") == 1, "unsupported method not retried per tile");
+        CHECK(!recommendations_failures(rec), "a refusal is an answer");
         CHECK(launch_sync(loop, rec, "netflix", "rec:0000000000000000000000000000000000000000") == NULL, "launch NULL");
         recommendations_free(rec);
         mock_luna_reset(&ml);
@@ -544,6 +546,16 @@ int main(void)
         CHECK(featured_sync(loop, rec, "netflix", "Netflix", 1) == NULL, "silent luna returns NULL");
         int64_t elapsed = monotonic_ms() - started;
         CHECK(elapsed < 5000, "silent luna timed out promptly (%lld ms)", (long long)elapsed);
+        CHECK(recommendations_failures(rec) == 1, "which isn't to say that the app publishes none");
+        ml.rows = cJSON_Parse("[{\"launchPointId\":\"netflix_default\",\"contents\":[{\"type\":\"content\",\"titleText\":\"A title\","
+                              "\"onClick\":{\"targetAppId\":\"netflix\",\"contentId\":\"card-1\"}}]}]");
+        ml.silent_luna = 0;
+        ml.silent_info = 1;
+        CHECK(featured_sync(loop, rec, "netflix", "Netflix", 0) == NULL && recommendations_failures(rec) == 2, "nor is whether it opens titles known");
+        ml.silent_info = 0;
+        cJSON *shelf = featured_sync(loop, rec, "netflix", "Netflix", 0);
+        CHECK(shelf && recommendations_failures(rec) == 2, "asked again, it's there");
+        cJSON_Delete(shelf);
         recommendations_free(rec);
         mock_luna_reset(&ml);
     }

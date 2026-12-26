@@ -677,6 +677,80 @@ test('overlay: silent launch failure (never reports opened) resets state, cleans
   }
 });
 
+// The state takes as long as the slowest thing the TV is asked; the panel doesn't wait for it but the first time.
+test('overlay: it opens at once with the last state known, and has the TV\'s own as the answer to its "opened"', { skip: windows }, async () => {
+  const SLOW = 1200;
+  const t = await startIsolatedOverlay({ HOMEPLUS_PREVIEW_LUNA_SLOW: `connectionmanager/getStatus=${SLOW}`, HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS: '5000' });
+  const event = async (body) => (await t.s.call('POST', '/api/overlay', { body })).json;
+  const press = async (key) => {
+    const from = Date.now();
+    assert.deepEqual((await t.s.call('POST', '/api/key', { body: { key } })).json, { opened: 'overlay' });
+    return Date.now() - from;
+  };
+  try {
+    assert.ok(await press('settings') >= SLOW, 'the first time there\'s none known: it waits for the TV');
+    assert.deepEqual(await event({ event: 'opened' }), { returnValue: true }, 'and has nothing newer to be told');
+    const first = t.calls(LAUNCH).at(-1).params.params.state;
+    await event({ event: 'closed' });
+
+    assert.ok(await press('settings') < SLOW, 'then it opens before the TV has answered');
+    const second = t.calls(LAUNCH).at(-1).params.params.state;
+    assert.deepEqual(second.controls, first.controls, 'with the controls as they were');
+    const told = await event({ event: 'opened' });
+    assert.deepEqual(told.state.controls, first.controls, 'and the TV\'s own come as soon as they\'re in');
+    assert.ok(told.state.inputs.length && told.state.catalog.length, 'a whole state');
+
+    // a control's new value is the answer, before the rest of the state is asked for again
+    const from = Date.now();
+    const ran = (await t.s.call('POST', '/api/control', { body: { action: 'run', value: 'eyeComfort', quick: true } })).json;
+    assert.ok(Date.now() - from < SLOW, 'at once');
+    const eye = (state) => state.controls.find((c) => c.id === 'eyeComfort').value;
+    assert.equal(ran.quick, true, 'it says that the TV wasn\'t asked since');
+    assert.notEqual(eye(ran), eye(first), 'with the change');
+    assert.equal(eye((await t.s.call('POST', '/api/control', { body: { action: 'state' } })).json), eye(ran), 'which is what the TV says too');
+    assert.equal((await t.s.call('POST', '/api/control', { body: { action: 'run', value: 'eyeComfort' } })).json.quick, undefined, 'not asked to be quick, it waits');
+
+    // closed before the TV answered: its "opened" is answered all the same, with nothing
+    await event({ event: 'closed' });
+    await press('input');
+    const waiting = event({ event: 'opened' });
+    await sleep(100);
+    await event({ event: 'closed' });
+    assert.deepEqual(await waiting, { returnValue: true }, 'an answer it no longer needs doesn\'t keep it waiting');
+  } finally {
+    await t.stop();
+  }
+});
+
+test('overlay: the Settings key again only asks the panel on show to close; gone unnoticed, it\'s opened anew', { skip: windows }, async () => {
+  const t = await startIsolatedOverlay();
+  const press = async () => assert.deepEqual((await t.s.call('POST', '/api/key', { body: { key: 'settings' } })).json, { opened: 'overlay' });
+  const event = (body) => t.s.call('POST', '/api/overlay', { body });
+  const ours = () => t.calls(LAUNCH).filter((c) => c.params.appId === 'com.github.pbalazaar.homeplus.cc');
+  try {
+    await press();
+    await event({ event: 'opened' });
+    await until(() => t.calls('luna://com.webos.service.eim/getAllInputStatus').length, 2000, 'the state');
+    const folders = fs.readdirSync(t.framesRoot), status = t.calls('luna://com.webos.service.connectionmanager/getStatus').length;
+    await press();
+    assert.deepEqual(ours().at(-1).params.params, { again: 'settings', port: t.s.port, token: t.s.token }, 'no state, and no frames of its own');
+    assert.deepEqual(fs.readdirSync(t.framesRoot), folders, 'its frames go on until it has closed');
+    assert.equal(t.calls('luna://com.webos.service.connectionmanager/getStatus').length, status, 'the TV isn\'t asked');
+    await event({ event: 'closed' });
+    await sleep(250);
+    assert.equal(ours().length, 2, 'closed, and that\'s all');
+
+    await press();
+    await event({ event: 'opened' });
+    await press();
+    await event({ event: 'closed', gone: true }); /* the window had no panel: it went without a word */
+    await until(() => ours().length === 5, 2000, 'a new panel');
+    assert.ok(ours().at(-1).params.params.state.controls.length, 'with its state');
+  } finally {
+    await t.stop();
+  }
+});
+
 test('overlay: Home Chooser Home Button defers launch until overlay sends closed, with safety fallback timer', { skip: windows }, async () => {
   const HC = 'org.webosbrew.homechooser';
   const HP = 'com.github.pbalazaar.homeplus';

@@ -20,8 +20,12 @@ void emit(const char *event)
 
 static void on_emit(const char *event, void *ctx)
 {
+    if (!strcmp(event, "featured")) shelf_again();
+    if (!strcmp(event, "wake")) apps_look(S.apps);
     emit(event);
 }
+
+static void release_checked(void *ctx) { emit("release"); }
 
 LangProblem *config_save(const cJSON *c)
 {
@@ -55,6 +59,7 @@ static void on_foreground(const char *app_id, void *ctx)
     open_foreground(app_id);
     overlay_close(S.overlay);
     apps_note_foreground(S.apps, app_id);
+    if (!strcmp(app_id, NATIVE_ID)) apps_look(S.apps);
     if (home_on_screen(S.home)) immich_seen(S.immich);
 }
 
@@ -357,9 +362,19 @@ static void clear_wake(void *ctx)
     home_clear_wake(S.home);
 }
 
+static int has_live_tv(void *ctx)
+{
+    return apps_has(S.apps, CONTROL_LIVE_TV);
+}
+
 static const char *in_front(void *ctx)
 {
     return home_last_foreground(S.home);
+}
+
+static int screen_settled(void *ctx)
+{
+    return home_front_ms(S.home) >= 5000;
 }
 
 static void piccap_pause(void *ctx, ControlBoolCb cb, void *cb_ctx)
@@ -475,7 +490,7 @@ static void on_settings_apps(int err, const cJSON *result, const LangProblem *wh
 
 static void settings_apps(void *ctx, SettingsJsonCb cb, void *cb_ctx)
 {
-    apps_list(S.apps, on_settings_apps, asked(cb, NULL, cb_ctx));
+    apps_list_known(S.apps, on_settings_apps, asked(cb, NULL, cb_ctx));
 }
 
 static void settings_tv_apps(void *ctx, SettingsJsonCb cb, void *cb_ctx)
@@ -487,6 +502,7 @@ static void settings_updates_act(const cJSON *body, void *ctx, SettingsDoneCb cb
 {
     LangProblem *err = NULL;
     cJSON_Delete(updates_act(S.updates, body, &err));
+    emit("release"); /* (from the panel over another app: the launcher shows it too) */
     cb(err, cb_ctx);
     problem_free(err);
 }
@@ -532,18 +548,18 @@ void parts_new(void)
     });
     int extras = 0;
     const ControlExtra *extra = ambient_controls(S.ambient, &extras);
-    S.control = control_new(&(ControlOpts){ .extra = extra, .extra_count = extras }); /* the TV's controls, and ambient light (HyperHDR, PicCap) */
+    S.control = control_new(&(ControlOpts){ .live_tv = has_live_tv, .extra = extra, .extra_count = extras }); /* the TV's controls, and ambient light (HyperHDR, PicCap) */
     S.overlay = overlay_new(&(OverlayOpts){
         .loop = S.loop, .control = S.control, .app_dir = S.app_dir, .port = S.port, .token = S.token,
         .settings_apps = SETTINGS_APPS, .settings_apps_count = COUNT(SETTINGS_APPS),
         .home_targets = HOME_TARGETS, .home_targets_count = COUNT(HOME_TARGETS),
         .wants_frames = prefs_want_frames, .state_for_prefs = prefs_for_overlay,
         .hc_installed = chooser_installed, .hc_request = chooser_ask, .pic_pause = piccap_pause, .pic_resume = piccap_resume,
-        .preload_keys_on = preload_keys_on, .api_running = overlay_running, .image_file = overlay_image_file,
+        .preload_keys_on = preload_keys_on, .settled = screen_settled, .api_running = overlay_running, .image_file = overlay_image_file,
         .emit = on_emit, .clear_wake = clear_wake, .is_uninstalling = is_uninstalling, .get_last_foreground = in_front,
         .quick_settings = lg_quick_settings, .input_picker = lg_input_picker,
     });
-    S.updates = updates_new(&(UpdatesOpts){ .loop = S.loop, .work = S.work, .startup_delay_ms = -1 });
+    S.updates = updates_new(&(UpdatesOpts){ .loop = S.loop, .work = S.work, .startup_delay_ms = -1, .on_checked = release_checked });
     S.settings = settings_new(&(SettingsOpts){
         .read_config = settings_config, .set_prefs = settings_set_prefs, .accounts = settings_accounts, .elevated = settings_elevated,
         .language = settings_language, .updates_state = settings_updates, .wallpaper = settings_wallpaper,
@@ -554,6 +570,7 @@ void parts_new(void)
 
 void parts_start(void)
 {
+    apps_look(S.apps); /* (the launcher, which asks next, needn't wait for it) */
     home_start(S.home);
     inputs_start(S.inputs);
     language_watch();

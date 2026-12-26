@@ -18,11 +18,21 @@ static void qr_ink(unsigned char *px, int w, int h)
     for (size_t i = 0; i < n; i++) px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = 0;
 }
 
+/* The picture's texture, the caller's from now on: made already, a part at a time (main.c), or else here */
+Tex *result_tex(Result *r)
+{
+    Tex *t = r->tex;
+    r->tex = NULL;
+    return t ? t : r->rgba ? r_tex(r->rgba, r->w, r->h) : NULL;
+}
+
 int handle_result(Result *r)
 {
     switch (r->tag) {
     default:  /* (a post that wants no answer: the log) */
+        return 0;
     case TAG_WAKE:
+        if (r->status == 200) on_awake();
         return 0;
     case TAG_UPDATES:
     case TAG_UPDATE_ACTION:
@@ -31,9 +41,12 @@ int handle_result(Result *r)
     case TAG_LAYOUT:
         if (r->status == 200) parse_layout(r->body);
         break;
-    case TAG_STATUS:
+    case TAG_STATUS: {
+        int step = S.setup;
         on_status(r);
+        if (S.setup == step && S.setup_retry) return 0; /* (still looking for it: nothing to draw) */
         break;
+    }
     case TAG_LANGUAGE:
         on_language(r);
         break;
@@ -56,19 +69,20 @@ int handle_result(Result *r)
     case TAG_APPS:
         if (r->status == 200 && parse_apps(r->body, r->generation)) {
             S.service_ok = 1;
-            S.wake_tries = 0; /* (the next time it fails, it gets its tries again) */
+            S.none_since = 0; /* (the next time it fails, it has as long again) */
         } else {
             S.service_ok = 0;
             /* service not up yet (or no apps in its answer): start it, then retry */
-            if (S.wake_tries++ < 10) {
-                net_wake_service();
-                S.next_retry = (SDL_GetTicks() + 2000) | 1;
+            int first = !S.none_since, wait = waited(&S.none_since) < 20000;
+            if (wait) {
+                net_wake_service(TAG_WAKE);
+                S.next_retry = (SDL_GetTicks() + APPS_AGAIN_MS) | 1;
             }
-            if (S.wake_tries > 10 && !S.napps && S.setup == SETUP_DONE) { /* tried: not placeholders for good, but why and Try Again */
+            if (!wait && !S.napps && S.setup == SETUP_DONE) { /* tried: not placeholders for good, but why and Try Again */
                 S.toast_until = SDL_GetTicks();
                 setup_set(SETUP_FAILED);
-            } else {
-                toast(S.wake_tries < 10 ? T("Starting the Home+ service\xE2\x80\xA6") : T("The Home+ service isn\xE2\x80\x99t responding. Restart the TV, or reinstall Home+."), 600000);
+            } else if (!first) { /* (not for a moment: it may have started again) */
+                toast(wait ? T("Starting the Home+ service\xE2\x80\xA6") : T("The Home+ service isn\xE2\x80\x99t responding. Restart the TV, or reinstall Home+."), 600000);
             }
         }
         if (S.service_ok && (Sint32)(S.toast_until - SDL_GetTicks()) > 100000) S.toast_until = SDL_GetTicks();
@@ -77,18 +91,19 @@ int handle_result(Result *r)
         if (r->status == 200) parse_continue(r->body, r->index > SRC_NONE && r->index < SRC_COUNT ? r->index : SRC_STREMIO);
         else if (r->index == S.rail_req) S.rail_req = SRC_NONE;
         break;
-    case TAG_CONTROL:
-        if (r->status == 200) {
-            parse_control(r->body, r->generation);
-        } else if (S.cc.ran >= 0 && S.cc.ran < S.cc.n) { /* a control the TV refused shakes, says so, and shows how things are */
-            S.cc.it[S.cc.ran].shake = SDL_GetTicks();
+    case TAG_CONTROL: {
+        int ran = r->generation == S.cc.ran_by ? S.cc.ran : -1; /* the control this is the answer of */
+        if (r->generation == S.cc.ran_by) S.cc.ran = -1;
+        int own = r->status == 200 && parse_control(r->body, r->generation); /* the TV's own state is on show */
+        if (r->status != 200 && ran >= 0 && ran < S.cc.n) { /* a control the TV refused shakes, and says so */
+            S.cc.it[ran].shake = SDL_GetTicks();
             cc_problem(T("The TV didn\xE2\x80\x99t do that"));
-            cc_ask(0);
-        } else if (r->status && !r->index) { /* (not when nothing asked for it) */
+        } else if (r->status && r->status != 200 && r->index != CC_QUIET) {
             toast(T("The TV didn\xE2\x80\x99t do that"), 3000);
         }
-        S.cc.ran = -1;
+        if (r->index == CC_DO && !own) cc_answered(r->generation);
         break;
+    }
     case TAG_FEATURED:
         S.feat_req = -1;
         if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0;
@@ -131,8 +146,13 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"prefs\"")) net_get_json("/api/prefs", TAG_PREFS, 0, 0); /* TV Audio Guidance changed */
         if (r->body && strstr(r->body, "\"featured\"")) /* an app's Top Shelf changed (YouTube's subscriptions): asked again when on show */
             for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
+        if (r->body && strstr(r->body, "\"continue\"")) { /* what it gave at once was from before: there's another list */
+            rail_request(SRC_STREMIO);
+            if (want_source() > SRC_STREMIO) rail_request(want_source());
+        }
         if (r->body && strstr(r->body, "\"apps\"")) apps_ask(); /* an input plugged in or out: the inputs' row follows */
         if (r->body && strstr(r->body, "\"wallpaper\"")) wall_ask(); /* a picture sent from a phone, an album's next one, or none any more */
+        if (r->body && strstr(r->body, "\"release\"")) updates_changed();
         if (r->body) { /* asked for from the Control Center over another app, which brings Home+ to the front */
             int want = strstr(r->body, "\"settings\"") ? OPEN_SETTINGS : strstr(r->body, "\"recents\"") ? OPEN_RECENTS
                      : strstr(r->body, "\"accessibility\"") ? OPEN_ACCESSIBILITY : strstr(r->body, "\"general\"") ? OPEN_GENERAL
@@ -344,8 +364,8 @@ int handle_result(Result *r)
         {
             App *a = &S.apps[r->index];
             tex_free(&a->art_tex);
-            a->art_tex = r->rgba ? r_tex(r->rgba, r->w, r->h) : NULL;
-            a->art_state = r->rgba ? 2 : 3; /* on show already: it fades in over the glow */
+            a->art_tex = result_tex(r);
+            a->art_state = a->art_tex ? 2 : 3; /* on show already: it fades in over the glow */
         }
         break;
     case TAG_QR:
@@ -359,7 +379,7 @@ int handle_result(Result *r)
         if (r->generation != S.rail_generation || r->index < 0 || r->index >= S.nrail) return 0;
         {
             RailItem *it = &S.rail[r->index];
-            Tex *t = r->rgba ? r_tex(r->rgba, r->w, r->h) : NULL;
+            Tex *t = result_tex(r);
             if (r->tag == TAG_RAIL_LOGO) {
                 tex_free(&it->logo_tex);
                 it->logo_tex = t, it->logo_state = t ? 2 : 3, it->lw = r->w, it->lh = r->h;
@@ -371,7 +391,7 @@ int handle_result(Result *r)
         break;
     case TAG_RESUME: /* the launch's answer */
         if (r->status != 200) { /* the title's not known (it has left the list since the card came): OK as on any card */
-            launch(S.resume_app, S.resume_hint);
+            if (!S.offscreen) launch(S.resume_app, S.resume_hint); /* (not over what you've opened meanwhile) */
             break;
         }
         /* fall through */

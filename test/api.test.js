@@ -307,7 +307,7 @@ test('api: the Settings key binds through LG Input Hook, and only Home+\'s bind 
   assert.equal(binds()[139].action, 'exec');
   const script = path.join(dir, 'lginputhook', 'homeplus-settings.sh'); /* a plain command: LG Input Hook runs it without a shell */
   assert.equal(binds()[139].command, `sh ${script}`);
-  assert.match(fs.readFileSync(script, 'utf8'), /settings-key\.sh\n.*com\.webos\.app\.quicksettings/, 'LG\'s Quick Settings once Home+ is gone');
+  assert.match(fs.readFileSync(script, 'utf8'), /homeplus-key settings .*\n.*com\.webos\.app\.quicksettings/, 'LG\'s Quick Settings once Home+ is gone');
   assert.deepEqual(binds()[773], home, 'the Home key\'s bind stays');
   await call('POST', '/api/home', { body: { settingsKey: false } });
   assert.equal(binds()[139], undefined);
@@ -323,7 +323,7 @@ test('api: the Input key binds through LG Input Hook too, beside the Settings ke
   assert.deepEqual(on.json.inputKey, { available: true, on: true });
   const script = path.join(dir, 'lginputhook', 'homeplus-input.sh'); /* a plain command: LG Input Hook runs it without a shell */
   assert.deepEqual(binds()[241], { action: 'exec', command: `sh ${script}` });
-  assert.match(fs.readFileSync(script, 'utf8'), /input-key\.sh\n.*com\.webos\.app\.quickinputpicker/, 'LG\'s Input picker once Home+ is gone');
+  assert.match(fs.readFileSync(script, 'utf8'), /homeplus-key input .*\n.*com\.webos\.app\.quickinputpicker/, 'LG\'s Input picker once Home+ is gone');
   assert.equal(binds()[139].command, `sh ${path.join(dir, 'lginputhook', 'homeplus-settings.sh')}`, 'the Settings key\'s stays');
   await call('POST', '/api/home', { body: { inputKey: false } });
   assert.equal(binds()[241], undefined);

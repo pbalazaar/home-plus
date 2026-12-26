@@ -47,7 +47,7 @@ typedef struct {
     int port;       /* 0 -> HOMEPLUS_PORT or 47823 */
     const char *version;          /* NULL -> HOMEPLUS_VERSION */
     const char *app_dir;          /* NULL -> HOMEPLUS_APP_DIR or the launcher's folder beside the service's */
-    const char *service_dir;      /* NULL -> HOMEPLUS_SERVICE_DIR or exe_dir(): where settings-key.sh and input-key.sh are */
+    const char *service_dir;      /* NULL -> HOMEPLUS_SERVICE_DIR or exe_dir(): where homeplus-key is */
     const char *initd_dir;        /* NULL -> HOMEPLUS_INITD_DIR or /var/lib/webosbrew/init.d */
     const char *inputhook_binds;  /* NULL -> HOMEPLUS_INPUTHOOK_BINDS or /home/root/.config/lginputhook/keybinds.json */
     const char *inputhook_service; /* NULL -> HOMEPLUS_INPUTHOOK_SERVICE or its service's folder beside Home+'s */
@@ -105,6 +105,7 @@ int home_onboarded(const cJSON *cfg);
 int home_boot_script_exists(const Home *h);
 const char *home_key_token(Home *h);
 const char *home_last_foreground(const Home *h); /* the app in front, "" for none: good until another is */
+int64_t home_front_ms(const Home *h);            /* how long it has been there; 0 with none */
 int home_on_screen(const Home *h);               /* Home+ is what the TV shows: in front, and the TV isn't in standby */
 int home_is_uninstalling(const Home *h);
 void home_clear_wake(Home *h); /* the owner has done something: the TV isn't just waking any more */
@@ -112,7 +113,8 @@ HomeKeyState home_key_state(Home *h, const char *key);
 HomeKeyState home_settings_key_state(Home *h);
 int home_install_boot_script(Home *h);
 
-/* LG's own panels. cb's answer is NULL when the bus couldn't be asked. */
+/* Home+ itself, for the Home button; then LG's own panels. cb's answer is NULL when the bus couldn't be asked. */
+void home_open(Home *h, LunaCallCb cb, void *ctx);
 void home_quick_settings(Home *h, LunaCallCb cb, void *ctx);
 void home_input_picker(Home *h, LunaCallCb cb, void *ctx);
 void home_reload_guard_asked(Home *h, const char *app_id);

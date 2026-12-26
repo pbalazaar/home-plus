@@ -64,9 +64,10 @@ static struct {
     int len[SND_COUNT];
     Sint16 *q; /* what the device plays, as stereo frames: qlen of them, qat taken so far */
     int qlen, qat;
-    int ready, on;
+    int tried, ready, on;
+    float opening; /* ms the device took to open, till snd_open_ms() has said it */
     Uint32 last;
-} A;
+} A = { .on = 1 };
 
 /* One hit on one layer, added into out */
 static void strike(double *out, int n, const Layer *L, double f, double ring, const Hit *h)
@@ -150,15 +151,20 @@ static float softer(Uint32 dt)
     return (float)pow(10, -7 * fmin(1, (350 - dt) / 260.0) / 20);
 }
 
-void snd_init(void)
+/* webOS 4's SDL, 2.0.5, picks LG's own driver by itself, which crashed on a UM7400PLB as the first sound opened
+ * the device (in LG's libkadaptor: issue 136). PulseAudio plays on that model; where it can't be reached, there are
+ * no sounds. webOS 5 has 2.0.10. */
+void snd_driver(void)
 {
-    /* webOS 4's SDL, 2.0.5, picks LG's own driver by itself, which crashed on a UM7400PLB as the first sound opened
-     * the device (in LG's libkadaptor: issue 136). PulseAudio plays on that model; where it can't be reached, there are
-     * no sounds. webOS 5 has 2.0.10. */
     SDL_version sdl;
     SDL_GetVersion(&sdl);
     if (SDL_VERSIONNUM(sdl.major, sdl.minor, sdl.patch) < SDL_VERSIONNUM(2, 0, 10))
         SDL_setenv("SDL_AUDIODRIVER", "pulseaudio", 0);
+}
+
+void snd_init(void)
+{
+    A.tried = 1;
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return;
     int most = 0;
     for (int i = 0; i < SND_COUNT; i++) {
@@ -169,7 +175,21 @@ void snd_init(void)
     }
     A.q = malloc((size_t)most * 2 * sizeof *A.q);
     if (!A.q) return;
-    A.ready = A.on = 1;
+    A.ready = 1;
+}
+
+int snd_warm(void)
+{
+    if (A.tried || !A.on) return 0;
+    snd_init();
+    return 1;
+}
+
+float snd_open_ms(void)
+{
+    float ms = A.opening;
+    A.opening = 0;
+    return ms;
 }
 
 void snd_enable(int on) { A.on = on; }
@@ -190,6 +210,7 @@ static void SDLCALL feed(void *user, Uint8 *out, int len)
 
 void snd_play(int which, float x)
 {
+    if (!A.tried && A.on) snd_init(); /* (there has been no quiet moment yet) */
     if (!A.ready || !A.on || which < 0 || which >= SND_COUNT || !A.len[which]) return;
     Uint32 now = SDL_GetTicks();
     float g = 1;
@@ -208,7 +229,9 @@ void snd_play(int which, float x)
         want.channels = 2;
         want.samples = 512;
         want.callback = feed;
+        Uint64 t0 = SDL_GetPerformanceCounter();
         A.dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+        A.opening = (float)((SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency());
         if (!A.dev) return;
         SDL_PauseAudioDevice(A.dev, 0);
     }

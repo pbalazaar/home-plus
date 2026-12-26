@@ -31,6 +31,7 @@ struct WorkPool {
     pthread_cond_t gone; /* a thread has ended */
     int nthreads, nidle;
     int stopping, refusing;
+    void (*quiet)(void);
     WorkId next_id;
 
     WorkTask *q_head, *q_tail;
@@ -73,7 +74,13 @@ static void *worker_main(void *arg)
     for (;;) {
         WorkTask *t = pool->q_head;
         if (!t) {
-            if (pool->stopping || !wait_for_job(pool)) break;
+            if (pool->stopping) break;
+            if (wait_for_job(pool)) continue;
+            if (pool->nthreads > 1 || !pool->quiet) break;
+            pthread_mutex_unlock(&pool->mu);
+            pool->quiet();
+            pthread_mutex_lock(&pool->mu);
+            if (!pool->q_head) break; /* (else one came meanwhile, for this thread if there can be no other) */
             continue;
         }
         pool->q_head = t->next;
@@ -209,6 +216,13 @@ void work_set_fd(WorkTask *task, int fd)
     int c = task->cancelled;
     pthread_mutex_unlock(&task->pool->mu);
     if (c && fd >= 0) shutdown(fd, SHUT_RDWR);
+}
+
+void work_pool_on_quiet(WorkPool *pool, void (*fn)(void))
+{
+    pthread_mutex_lock(&pool->mu);
+    pool->quiet = fn;
+    pthread_mutex_unlock(&pool->mu);
 }
 
 void work_pool_set_idle_ms(WorkPool *pool, int ms)

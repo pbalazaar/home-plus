@@ -55,6 +55,7 @@ typedef struct {
 
     /* Key state / lifecycle / recents hooks. */
     int (*preload_keys_on)(void *ctx);                     /* settingsKey.on || inputKey.on */
+    int (*settled)(void *ctx);                             /* no app is on its way to the screen; NULL: never is */
     void (*api_running)(void *ctx, OverlayJsonCb cb, void *cb_ctx);
     void (*image_file)(const char *kind, const char *id, void *ctx, OverlayStrCb cb, void *cb_ctx);
     void (*emit)(const char *event_name, void *ctx);
@@ -65,6 +66,7 @@ typedef struct {
     void (*input_picker)(void *ctx, OverlayDoneCb cb, void *cb_ctx);
 
     /* Optional test / tuning overrides (0 or NULL => env var or default). */
+    int preload_delay_ms, preload_again_ms;
     int opened_timeout_ms;
     int home_chooser_close_ms;
     int home_chooser_exit_delay_ms;
@@ -85,7 +87,8 @@ void overlay_frame_file(const Overlay *ov, char *out, size_t cap);
 
 void overlay_set_frame_blur(Overlay *ov, int on);
 
-/* Opens the overlay (list="" for full Control Center, "inputs" for Input key).
+/* Opens the overlay (list="" for full Control Center, "inputs" for Input key), at once, with the last state the
+ * Control Center had: the TV is asked at the same time, and event:"opened" is answered with what it says.
  * Calls cb(1, NULL, ctx) if opened, cb(0, NULL, ctx) if superseded/cancelled,
  * or cb(0, err, ctx) on error. */
 void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx);
@@ -110,6 +113,8 @@ void overlay_start_preload(Overlay *ov);
 /* Handles POST /api/overlay payloads ("frame", "recents", "opened", "closed", "failed", "open").
  * For event:"frame" long-poll waits, returns a non-zero wait handle cancellable via
  * overlay_cancel_wait() (e.g. from http_req_hold close callback); otherwise returns 0.
+ * event:"opened" is answered with {state} once the TV has been asked, when the panel opened with the state known from
+ * before; one that opened with the TV's own answer, or has closed meanwhile, without.
  * Always invokes cb exactly once unless cancelled via overlay_cancel_wait(). */
 uint64_t overlay_event(Overlay *ov, const cJSON *payload, OverlayJsonCb cb, void *ctx);
 void overlay_cancel_wait(Overlay *ov, uint64_t wait_id);
