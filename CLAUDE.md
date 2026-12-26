@@ -51,7 +51,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   script's ctime is after the start-up began). That the script ran in this start-up is told by the folder it makes
   in /tmp (`homeplus-boot-script`), not by the boot id in the lines: the C3 starts from a saved image (`snapshot`
   and `resume=` on its kernel's command line), so its `boot_id` was the same in all 33 start-ups from 2026-12-11
-  to 12-22, and up to 0.31.1 a skipped one couldn't be told there.
+  to 12-22, and up to 0.31.1 a skipped one couldn't be told there. "Home+ in front" is the first time it is within two
+  minutes of the boot script's `startup`, whoever opened it (`starting()`, `home.c`): a start-up's time, with no stopwatch.
 - `native/qml/` — the Control Center over other apps: QML that LG's compositor (surface-manager) runs as a
   system UI, as it runs LG's Quick Settings, opened by the service on the Settings key when Home+ isn't in
   front (`systemUIManager/launch` with our own `main` and `windowType: _WEBOS_SYSTEM_UI_TYPE_OVERLAY`; the
@@ -448,7 +449,8 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   Homebrew Channel's init.d and LG Input Hook's binds (`startService` in `test/helpers.js` starts it);
   `HOMEPLUS_INPUTHOOK_SERVICE` and `HOMEPLUS_INPUTHOOK_MARK` for the folder of that hook's service and the mark it
   leaves once loaded, which the harness makes: it's loaded, unless `HOMEPLUS_PREVIEW_HOOK` is `stopped` or `broken`;
-  `HOMEPLUS_INPUTHOOK_TRIES` and `HOMEPLUS_BOOT_SCRIPT_MARK` for what Home+ itself keeps in /tmp about a start-up.
+  `HOMEPLUS_INPUTHOOK_TRIES` and `HOMEPLUS_BOOT_SCRIPT_MARK` for what Home+ itself keeps in /tmp about a start-up;
+  `HOMEPLUS_HOME_CHOOSER_DIR` for the folder Home Chooser keeps its choice in.
   `HOMEPLUS_SERVICE_BIN` runs the tests on another build of it (a sanitized one, an older one).
   `service/build/<system>/settings-pages` prints Settings' pages for the tests that compare the two panels' words.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
@@ -517,12 +519,19 @@ appears in your own SSH command line** — it kills the session. Use:
   "Use Home+ as Your Home Screen?" once (`homeAsked` in config.json). Settings has the switch.
 - Home Chooser (`org.webosbrew.homechooser`, webosbrew/apps-repo#330; `home_chooser.c`): while its
   appinfo.json is beside Home+'s folder, `homeMode` is "chooser" and the Home button is Home Chooser's. No watch
-  takeover, no return when an app quits, none after standby, no `startup` launch, no No Flash, no Default Home
+  takeover, no return when an app quits, none after standby, no No Flash, no Default Home
   (refused; on when it came: turned off), and Home+'s LG Input Hook Home bind (773) is dropped (a "Launch App: Home+"
   made there meanwhile isn't upgraded by `upgradeBinds`: it stays as it was made). A No Flash redirect an earlier run
   left (an update stops the service without unmounting) is unmounted too: `leftRedirect()` takes the top bind at LG
   Home's page in `/proc/self/mountinfo` for Home+'s only if its root is Home+'s `home-redirect.html`, so no one else's
-  goes (in tests the harness reads `<dir>/mountinfo` for that table). Home+ is one of its
+  goes (in tests the harness reads `<dir>/mountinfo` for that table). As the TV starts Home+ opens itself only where Home
+  Chooser is about to open it (`starting()`, `home.c`; `home_chooser_opens_at_start()`): on webOS 6 to 9, where it has a
+  gate over LG Home, with Home+ as its choice (`/var/lib/webosbrew/homechooser/home`) and its redirect on (`homekey` beside it:
+  the two files the gate goes by, which Home Chooser calls internal; as they were in 0.3.0, or Home+ waits for it as before).
+  It's the first time LG Home is in front within two minutes of the boot script's `startup`, and once, whether it works or not, but
+  not while SAM says that another app is on its way (`on_its_way()`: it's looked at again once that one should be there, 10 s at most);
+  the gate, 36 s later on the C3, then finds Home+ in front and launches nothing (2026-12-26: Home+ was in front 26 s after
+  power-on, where it took 54 on 0.33.0). Design: `docs/plans/2026-12-26-start-with-home-chooser-design.md`. Home+ is one of its
   launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened
   first). `POST /api/home {"chooser":true}` launches Home Chooser with `params.request` = Home+'s id, and it asks
   the owner. Its window opens under the Control Center: Home Button there `closes` the panel once the service has

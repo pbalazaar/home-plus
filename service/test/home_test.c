@@ -86,6 +86,7 @@ struct HomeFix {
     char dh_dir[300];
     char runtime_dir[300];
     char release_file[300];
+    char chooser_dir[300]; /* what Home Chooser keeps: only there once with_choice() has made it */
     char script_mark[300]; /* the boot script's: only there once a test has made it */
     char hook_tries[300];
     char boot_id_file[300];
@@ -96,6 +97,7 @@ struct HomeFix {
     int kf_enable;
     int no_lg_home; /* webOS 4.0: LG's home is no app */
     int remove_refused; /* appInstallService won't remove Home+ */
+    int launch_refused; /* SAM won't open an app */
     int hook_fails; /* LG Input Hook's start is refused (1), or says it has started and loads nothing (2) */
     int fail_write; /* config.json can't be written */
     int power_reason_ok;
@@ -297,7 +299,8 @@ static void deliver_call(Loop *loop, void *arg)
             f->launches++;
             snprintf(f->last_launch, sizeof f->last_launch, "%s", id);
         }
-        cJSON_AddTrueToObject(r, "returnValue");
+        cJSON_AddBoolToObject(r, "returnValue", !f->launch_refused);
+        if (f->launch_refused) cJSON_AddStringToObject(r, "errorText", "not now");
     } else if (strstr(ac->uri, "/closeByAppId")) {
         if (*id) {
             f->closes++;
@@ -446,6 +449,7 @@ static HomeFix *hf_new(int lg_web, int trial_ms, int kf_enable)
     snprintf(f->dh_dir, sizeof f->dh_dir, "%s/default-home", f->dir);
     snprintf(f->runtime_dir, sizeof f->runtime_dir, "%s/runtime", f->dir);
     snprintf(f->release_file, sizeof f->release_file, "%s/starfish-release", f->dir);
+    snprintf(f->chooser_dir, sizeof f->chooser_dir, "%s/homechooser", f->dir);
     snprintf(f->script_mark, sizeof f->script_mark, "%s/homeplus-boot-script", f->dir);
     snprintf(f->hook_tries, sizeof f->hook_tries, "%s/homeplus-inputhook-tries", f->dir);
     snprintf(f->boot_id_file, sizeof f->boot_id_file, "%s/boot_id", f->dir);
@@ -506,6 +510,7 @@ static HomeFix *hf_new(int lg_web, int trial_ms, int kf_enable)
         .boot_id_file = f->boot_id_file,
         .uptime_file = f->uptime_file,
         .release_file = f->release_file,
+        .home_chooser_dir = f->chooser_dir,
         .home_chooser_check_ms = 50,
         .binds_retry_ms = 150,
         .trial_ms = trial_ms > 0 ? trial_ms : 60000,
@@ -2307,6 +2312,198 @@ static void test_chooser_comes_during_a_trial(void)
     hf_free(f);
 }
 
+/* ------------------------------------------------------------------ The TV starts, with Home Chooser */
+
+#define WEBOS_9  "Rockhopper release 9.2.1-2608 (x)"
+#define IN_FRONT " boot 3f2a9c1e up 54s: Home+ in front\n"
+
+/* Home Chooser is there, and opens choice in LG Home's place (NULL: nothing is chosen), while its redirect is on */
+static HomeFix *with_choice(const char *release, const char *choice, int redirect)
+{
+    HomeFix *f = hf_new(0, 0, 0);
+    char file[340];
+    put(f->release_file, release);
+    put_chooser(f, 1);
+    mkdir_p(f->chooser_dir, 0755);
+    snprintf(file, sizeof file, "%s/home", f->chooser_dir);
+    if (choice) put(file, choice);
+    snprintf(file, sizeof file, "%s/homekey", f->chooser_dir);
+    if (redirect) put(file, "");
+    return f;
+}
+
+/* The boot script says that the TV is starting. 1: Home+ is being opened at once */
+static int starts(HomeFix *f)
+{
+    OpRes r = { 0 };
+    home_startup(f->h, on_json_cb, &r);
+    UNTIL(f, r.done, 5000);
+    CHECK(r.ok && cJSON_IsTrue(js_get(r.json, "returnValue")), "startup: %s", r.err);
+    int launched = cJSON_IsTrue(js_get(r.json, "launched"));
+    cJSON_Delete(r.json);
+    pump_ms(f->loop, 5);
+    return launched;
+}
+
+static void in_front(HomeFix *f, const char *app)
+{
+    home_on_foreground(f->h, app);
+    pump_ms(f->loop, 5);
+}
+
+/* Home+ is the one chosen: it opens over LG Home the first time that's in front, and doesn't wait for Home Chooser to */
+static void test_start_over_lg_home(void)
+{
+    for (int late = 0; late <= 1; late++) { /* LG Home is there before the boot script has its say, or after */
+        HomeFix *f = with_choice(WEBOS_9, HOME_NATIVE_ID "\n", 1);
+        if (!late) in_front(f, HOME_LG_ID);
+        CHECK(!f->launches, "not before the TV is said to be starting");
+        CHECK(starts(f) == !late, "LG Home is %s", late ? "still to come" : "there");
+        if (late) {
+            CHECK(!f->launches, "so it's waited for");
+            in_front(f, HOME_LG_ID);
+        }
+        CHECK(f->launches == 1 && !strcmp(f->last_launch, HOME_NATIVE_ID), "%d opened, %s", f->launches, f->last_launch);
+        CHECK(has(f->log, " home takeover (start-up) -> " HOME_NATIVE_ID " ok\n"), "said in the log");
+        CHECK(!has(f->boots_log, "in front"), "it isn't on screen yet");
+        in_front(f, HOME_NATIVE_ID);
+        CHECK(has(f->boots_log, IN_FRONT), "once it is, the history says when");
+        for (int i = 0; i < 2; i++) { /* the Home button, before Home Chooser has it */
+            in_front(f, HOME_LG_ID);
+            in_front(f, HOME_NATIVE_ID);
+        }
+        CHECK(f->launches == 1 && count_of(f->boots_log, "in front") == 1, "once only: %d", f->launches);
+        hf_free(f);
+    }
+
+    /* an input the TV started on stays; LG Home after it is the Home button, which is to open Home+ */
+    HomeFix *f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+    in_front(f, "com.webos.app.hdmi2");
+    CHECK(!starts(f) && !f->launches, "an input stays");
+    in_front(f, HOME_LG_ID);
+    CHECK(f->launches == 1, "LG Home doesn't: %d", f->launches);
+    hf_free(f);
+
+    /* a while later the TV isn't starting any more */
+    f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+    f->opts.start_ms = 30;
+    hf_restart(f);
+    starts(f);
+    pump_ms(f->loop, 40);
+    in_front(f, HOME_LG_ID);
+    in_front(f, HOME_NATIVE_ID);
+    CHECK(!f->launches && !has(f->boots_log, "in front"), "neither opened (%d) nor noted", f->launches);
+    hf_free(f);
+}
+
+/* A TV's clock till its network has told it the time: 2023 */
+static int64_t clock_not_set(void) { return INT64_C(1672531200000) + monotonic_ms(); }
+
+/* An app is on its way to the front (picked in LG Home before Home+ could open): Home+ doesn't go over it */
+static void test_start_not_over_an_app(void)
+{
+    static const char WAITS[] = " start-up: netflix is on its way to the front, so Home+ isn't opened now\n";
+    for (int late = 0; late <= 1; late++) { /* said before the boot script has its say, or after */
+        HomeFix *f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+        in_front(f, late ? "" : HOME_LG_ID);
+        if (late) starts(f);
+        util_set_clock_fn(clock_not_set);
+        home_on_app_life_event(f->h, "netflix", late ? "splash" : "launch");
+        util_set_clock_fn(NULL); /* (it's set meanwhile, three years on) */
+        if (late) in_front(f, HOME_LG_ID);
+        else CHECK(!starts(f), "not opened at once");
+        CHECK(!f->launches && has(f->log, WAITS), "it's waited for: %d opened", f->launches);
+        in_front(f, "netflix");
+        CHECK(!f->launches, "and stays");
+        home_on_app_life_event(f->h, "netflix", "foreground");
+        in_front(f, HOME_LG_ID);
+        CHECK(f->launches == 1 && count_of(f->log, WAITS) == 1, "LG Home after it is the Home button: %d", f->launches);
+        hf_free(f);
+    }
+
+    /* one that never comes doesn't keep Home+ away, and nor does LG Home's own start */
+    HomeFix *f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+    f->opts.coming_ms = 80;
+    hf_restart(f);
+    starts(f);
+    home_on_app_life_event(f->h, "netflix", "launch");
+    in_front(f, HOME_LG_ID);
+    CHECK(!f->launches, "waited for");
+    UNTIL(f, f->launches, 3000);
+    pump_ms(f->loop, 100);
+    CHECK(f->launches == 1, "for a while: %d", f->launches);
+    hf_free(f);
+
+    f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+    starts(f);
+    home_on_app_life_event(f->h, HOME_LG_ID, "launch");
+    in_front(f, HOME_LG_ID);
+    CHECK(f->launches == 1, "LG Home is what's there: %d", f->launches);
+    hf_free(f);
+
+    /* Home+ is on its way already, opened by someone else: not once more */
+    f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+    starts(f);
+    home_on_app_life_event(f->h, HOME_NATIVE_ID, "launch");
+    in_front(f, HOME_LG_ID);
+    in_front(f, HOME_NATIVE_ID);
+    CHECK(!f->launches && has(f->boots_log, IN_FRONT), "%d opened", f->launches);
+    hf_free(f);
+}
+
+/* Home+ can't be opened: that isn't tried again, as Home Chooser will */
+static void test_start_tried_once(void)
+{
+    HomeFix *f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+    f->launch_refused = 1;
+    starts(f);
+    in_front(f, HOME_LG_ID);
+    CHECK(f->launches == 1 && has(f->log, " home takeover (start-up) -> " HOME_NATIVE_ID " not now\n"), "refused, and said so");
+    f->launch_refused = 0;
+    pump_ms(f->loop, 3100); /* (any takeover waits 3 s after one that didn't work) */
+    in_front(f, "netflix");
+    in_front(f, HOME_LG_ID);
+    CHECK(f->launches == 1, "left at that: %d", f->launches);
+    in_front(f, HOME_NATIVE_ID);
+    CHECK(has(f->boots_log, IN_FRONT), "Home Chooser has opened it");
+    hf_free(f);
+}
+
+/* Whoever has chosen otherwise notices nothing */
+static void test_start_left_to_chooser(void)
+{
+    static const struct {
+        const char *what, *release, *choice;
+        int redirect;
+    } CASES[] = {
+        { "another launcher",       WEBOS_9, "org.example.launcher", 1 },
+        { "LG Home",                WEBOS_9, HOME_LG_ID, 1 },
+        { "nothing",                WEBOS_9, NULL, 1 },
+        { "Home+, its redirect off", WEBOS_9, HOME_NATIVE_ID, 0 },
+        { "Home+, on webOS 10",     "Rockhopper release 10.1.0-1 (x)", HOME_NATIVE_ID, 1 },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        HomeFix *f = with_choice(CASES[i].release, CASES[i].choice, CASES[i].redirect);
+        in_front(f, HOME_LG_ID);
+        CHECK(!starts(f), "%s", CASES[i].what);
+        in_front(f, "netflix");
+        in_front(f, HOME_LG_ID);
+        CHECK(!f->launches, "%s: LG Home stays (%d opened)", CASES[i].what, f->launches);
+        in_front(f, HOME_NATIVE_ID);
+        CHECK(has(f->boots_log, IN_FRONT), "%s: someone opened Home+, and the history says when", CASES[i].what);
+        hf_free(f);
+    }
+
+    /* and without Home Chooser Home+ opens itself, as ever: here before the boot script has its say */
+    HomeFix *f = hf_new(0, 0, 0);
+    put(f->cfg_file, "{\"homeMode\":\"watch\",\"homeAsked\":true}");
+    in_front(f, HOME_LG_ID);
+    in_front(f, HOME_NATIVE_ID);
+    CHECK(f->launches == 1 && !has(f->boots_log, "in front"), "%d opened", f->launches);
+    CHECK(!starts(f) && f->launches == 1 && has(f->boots_log, IN_FRONT), "it's there already: noted");
+    hf_free(f);
+}
+
 /* ------------------------------------------------------------------ An app that quits */
 
 /* 50 ms from the first word of it, however many come after that (SAM says "close", then "stop") */
@@ -2618,6 +2815,8 @@ static void test_slow_ones(void)
 {
     test_watches_start_again();
     test_start();
+    test_start_tried_once();
+    test_start_not_over_an_app();
     test_restore_is_tried_again(0);
     test_restore_is_tried_again(1);
 }
@@ -2673,6 +2872,8 @@ int main(void)
     test_trial_and_a_restart();
     test_no_trial_over_anothers();
     test_chooser_comes_during_a_trial();
+    test_start_over_lg_home();
+    test_start_left_to_chooser();
     test_quit_waits_once();
     test_uninstall_in_order();
     test_uninstall_with_things_in_the_way();

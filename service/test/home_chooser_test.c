@@ -278,9 +278,60 @@ static void test_watch(void)
     rm_rf(dir);
 }
 
+/* Whether it's about to open Home+ in LG Home's place as the TV starts: by the two files its own gate goes by */
+static void test_opens_at_start(void)
+{
+#define HP "com.github.pbalazaar.homeplus"
+    static const struct {
+        const char *what, *release, *choice; /* choice NULL: no such file */
+        int redirect, installed, opens;
+    } CASES[] = {
+        { "chosen",                             "release 9.2.1-2608 (x)",  HP,                    1, 1, 1 },
+        { "with a line break",                  "release 6.3.1-1 (x)",     " " HP "\r\n",         1, 1, 1 },
+        { "another launcher",                   "release 9.2.1-2608 (x)",  "org.example.launcher", 1, 1, 0 },
+        { "one whose id begins like Home+'s",   "release 9.2.1-2608 (x)",  HP ".beta",            1, 1, 0 },
+        { "two of them",                        "release 9.2.1-2608 (x)",  HP "\n" HP,            1, 1, 0 },
+        { "LG Home",                            "release 9.2.1-2608 (x)",  "com.webos.app.home",  1, 1, 0 },
+        { "an empty file",                      "release 9.2.1-2608 (x)",  "",                    1, 1, 0 },
+        { "nothing chosen",                     "release 9.2.1-2608 (x)",  NULL,                  1, 1, 0 },
+        { "its redirect turned off",            "release 9.2.1-2608 (x)",  HP,                    0, 1, 0 },
+        { "Home Chooser was removed",           "release 9.2.1-2608 (x)",  HP,                    1, 0, 0 },
+        { "webOS 4: no gate",                   "release 4.4.2-1 (x)",     HP,                    1, 1, 0 },
+        { "webOS 5: nor there",                 "release 5.5.0-1 (x)",     HP,                    1, 1, 0 },
+        { "webOS 10: the TV does it",           "release 10.1.0-1 (x)",    HP,                    1, 1, 0 },
+        { "a release that can't be read",       "webOS",                   HP,                    1, 1, 0 },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        char dir[] = "/tmp/homeplus-hc-start-XXXXXX", release[64], state[64], home[80], flag[80];
+        CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+        snprintf(release, sizeof release, "%s/release", dir);
+        snprintf(state, sizeof state, "%s/homechooser", dir);
+        snprintf(home, sizeof home, "%s/home", state);
+        snprintf(flag, sizeof flag, "%s/homekey", state);
+        mkdir_p(state, 0755);
+        write_file_atomic(release, CASES[i].release, strlen(CASES[i].release), 0644);
+        if (CASES[i].choice) write_file_atomic(home, CASES[i].choice, strlen(CASES[i].choice), 0644);
+        if (CASES[i].redirect) write_file_atomic(flag, "", 0, 0644);
+        if (CASES[i].installed) install_hc(dir);
+        HomeChooser *hc = home_chooser_new(&(HomeChooserOpts){ .apps_dir = dir, .release_file = release, .state_dir = state });
+        CHECK(home_chooser_opens_at_start(hc, HP) == CASES[i].opens, "%s", CASES[i].what);
+        if (!i) { /* read anew each time: it may be changed as the service runs */
+            write_file_atomic(home, "org.example.launcher", 20, 0644);
+            CHECK(!home_chooser_opens_at_start(hc, HP) && home_chooser_opens_at_start(hc, "org.example.launcher"), "another is chosen");
+            unlink(home);
+            CHECK(mkdir(home, 0755) == 0 && !home_chooser_opens_at_start(hc, HP), "a folder in its place");
+        }
+        home_chooser_free(hc);
+        rm_rf(dir);
+    }
+    CHECK(!home_chooser_opens_at_start(NULL, HP), "without one");
+#undef HP
+}
+
 int main(void)
 {
     test_release_major_and_owns();
+    test_opens_at_start();
     test_request();
     test_watch();
     if (failures) {
