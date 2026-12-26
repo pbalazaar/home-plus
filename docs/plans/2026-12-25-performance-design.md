@@ -1,7 +1,8 @@
 # Performance: what the latest Home+ spends, and where it can spend less
 
 Asked for by the owner on 2026-12-25: audit the latest version and make it much faster, snappier and lighter.
-Audited: main at 8a204b8 (0.32.0 with pull requests 134, 137 and 145). Brought onto 0.33.0 on 2026-12-26.
+Audited: main at 8a204b8 (0.32.0 with pull requests 134, 137 and 145). Brought onto 0.33.0 on 2026-12-26, and tried on the C3
+that day ([what came of it there](#on-the-c3)).
 
 ## What "100 times faster" can mean
 
@@ -53,8 +54,8 @@ measured before and after with the same program; nothing depends on something on
    Settings' glyphs are made at rest, as the Control Center's are.
 5. **The first frame sooner.** The service is asked while the window opens; a shader program is made when it's first
    needed or at rest, one at a time, as are the glyphs and the sounds; the rim's goes. The start's own timings go to the
-   log, so the next step can be chosen from a TV's numbers. (Opening the sound device stays on the main thread until
-   one says how long it takes: "perf: sound".)
+   log, so the next step can be chosen from a TV's numbers. (Opening the sound device stays on the main thread: 6 to 10 ms on
+   the C3, "perf: sound" in the log, at the first quiet moment.)
 6. **Pictures.** The TV's own libjpeg (libjpeg-turbo, `libjpeg.so.62`, in every firmware from webOS 4.0 on that
    webOSbrew has data for) decodes them where it's there, straight to about the size they're shown at, a row at a time
    into the shrinking: a large one is never whole in memory, and two can be decoded side by side. stb_image, now with
@@ -112,12 +113,17 @@ before its service is up and the one or two before its first frame:
   elevated, so that comes last now, but where webOS's own file for the service still has the jail in it. It's what counts
   without Home Chooser, where the service opens Home+ itself the moment it's up.
 - **The panel's preload** (LG's compositor reads its files 20 s after the service's start) fell in the very second Home+ came up
-  in one of three of these, and the compositor makes Home+'s window on the same thread. It waits now until an app has been in
-  front for five seconds, for a minute at most.
+  in one of three of these, and the compositor makes Home+'s window on the same thread. Waiting until an app had been in front for
+  five seconds, as this work did first, wasn't enough: on the C3 Home+ stood still for 0.4 s in the middle of a move. That's
+  nothing new, only easier to meet the sooner Home+ is there: where Home Chooser isn't installed it has always come some 19 s after Home+.
+  Now it's done while nobody's at the remote. Home+ is asked and says so, 5 s after the last press, with nothing moving and the Top
+  Shelf not about to turn; another app can't be asked, and is most likely being watched once it has been in front for five minutes. Who opens
+  the panel before either waits those 0.4 s then, once.
 - **The launcher** asks the service before it has a window, and makes a shader program as it's first drawn with. That doesn't
   bring the apps up sooner on the Mac: 160 ms after the start where it was 166 with a graphics driver that draws nothing, 796
   where it was 769 with one that draws in software (medians of ten, the two versions in turn). Nearly all of the first is the
-  window; most of the second is that driver's own work on the shader programs. What a TV's takes is in its log now.
+  window; most of the second is that driver's own work on the shader programs. On the C3 Home+ is in front 0.5 s after it's
+  opened, where it was 0.7: the apps are drawn 330 to 450 ms after its start, 180 to 240 of them for seven or eight shader programs.
 - **The Top Shelf** is what's there sooner: last time's lists are given at once, where each took as long as its server did, and
   before the TV's network is up there was none.
 - **Before the network is up and the clock is set** (in one start-up in the C3's logs Home+ was on screen for nine seconds by then)
@@ -134,7 +140,7 @@ Chooser, and as Home Chooser does 20 s later. By these logs it would be on scree
 
 ## What came of it
 
-On an Apple Silicon Mac, before and after with the same program. **None of it has been on a TV yet.**
+On an Apple Silicon Mac, before and after with the same program:
 
 | | Before | Now | |
 |---|---|---|---|
@@ -161,6 +167,37 @@ On an Apple Silicon Mac, before and after with the same program. **None of it ha
 The rest is waiting that's gone, which a table of milliseconds doesn't show: the Top Shelf, the Control Center and its
 panel are there with what was last known, and put right when the answer comes.
 
+### On the C3
+
+On 2026-12-26, by the same scripts (arrows, Back, and the Settings key's own bind), first on 0.33.0 and then on this work, with a
+change of its own on top that only a power-on meets (Home+ opens itself where Home Chooser would later). The wallpaper was a picture
+from an Immich album.
+
+| | 0.33.0 | Now |
+|---|---|---|
+| Home+ opened while closed: in front after | 682, 712, 781 ms | 535, 504, 506 ms |
+| ...its CPU in the first 4 s | 1220, 1210, 1280 ms | 1130, 970, 960 ms |
+| The panel over YouTube: on screen after the key | 656, 460, 438 ms | 205, 338, 333 ms |
+| ...CPU for those three, the service's and LG's compositor's | 130, 1840 ms | 60, 1580 ms |
+| The Settings key's script (medians of six) | 20 ms | 9 and 12 ms |
+| Along the first row and back: CPU, the launcher's and the service's | 2170, 410 ms | 1580, 210 ms |
+| Three rows down and up: the launcher's CPU | 870 ms | 600 ms |
+| Settings' sections, down and up | 410 ms | 280 ms |
+| The wallpaper's picture, decoded | 434 ms, 21 MB held | 137 ms, 9 MB |
+| `/api/apps`, `/api/control` (medians) | 28, 42 ms | 6, 23 ms |
+| Woken in 30 s at rest, the launcher and the service | 71, 13 times | 17, 1 |
+
+- **The same as before**: 59 to 60 frames a second, and some 30 ms at worst from one to the next; a return from an app, drawn within 11 ms;
+  memory (the launcher 74 and now 81 MB on the home screen, 55 and 53 hidden; the service 9 and 8).
+- **Worse**: Home+'s own Control Center, opened and closed three times, took the launcher 950 and 980 ms of CPU where it took 860.
+  Why isn't known: on the Mac both draw the same frames for it, with the same work for each.
+- **The compositor held up** by the panel's preload for 411 ms, found here ([Starting up](#starting-up)). Under the rule it has now,
+  tried there the same day, 48 presses along the first row from 14 to 33 s after the service's start put it off until 5.0 s after the
+  last of them. The longest gap between two frames of those moves was 103 ms, once (17 is usual); what that was isn't known.
+
+These are single runs, minutes apart, on a TV that does other things too. A minute after the next install the panel took 540, 305 and
+415 ms to open; a minute later, 218.
+
 ## Measured, and not done
 
 - config.json kept in memory: reading and parsing it is 8 µs a request.
@@ -170,13 +207,14 @@ panel are there with what was last known, and put right when the answer comes.
   frame came late either way, and on a TV that's busy, as one just turned on is, the icons would come later.
 - Letting go of OpenSSL's certificates while idle: 0.7 MB, for 14 ms (about 100 on the C3) at the next request.
 
-## For the TV to say
+## What only a TV could say
 
-The snapshot behind the panel over an app that plays no video (`DISPLAY`) may have the panel itself in it, as it opens sooner now:
-look for its ghost in the glass. How long the sound device takes to open, at the first quiet moment. A cold start, and a
-return with perf logging on. Whether the TV's libjpeg can be opened from Home+'s jail, and how long it takes a picture:
-`perf: pictures:` says both. A save's line in the log, if there is one. The boot script's new order: when the service was up
-and when Home+ came on screen (`homeplus-boots.log`), and that the service was elevated by then.
+- The snapshot behind the panel over an app that plays no video (`DISPLAY`) could have had the panel itself in it, as it opens
+  sooner now: there was no ghost of it in the glass, over YouTube's own screen.
+- The TV's libjpeg can be opened from Home+'s jail: it read 17 of the 25 pictures of one run along the first row.
+- With the boot script's new order the service was up, as root, in the second the script began, 25 s after power-on.
+
+Still to say: how long the TV takes to save config.json (nothing was changed in these runs). 50 ms or more, and it's in the log.
 
 ## Left alone, and why
 
@@ -184,8 +222,8 @@ and when Home+ came on screen (`homeplus-boots.log`), and that the service was e
 - Compressed or 16-bit pictures: a quarter to an eighth of the memory, but blocks and bands an OLED shows.
 - Springs and fades: shorter ones would feel quicker, but how Home+ moves is the owner's design.
 - Keeping the shader programs' compiled form on disk: it needs the service to store it (nothing known here says that the
-  launcher has a folder of its own that outlives a restart), so it waits for the C3's start-up timings (step 5). From a launch to `native up`, with all nine
-  made on the way, took 0.36 to 0.48 s there in October, so it can't save more than a part of that.
+  launcher has a folder of its own that outlives a restart). The C3's driver can hand it out, and its 180 to 240 ms are the largest part of
+  the launcher's own start by now, so it's the next step for that. Home+ would be in front 0.3 s after it's opened, at best.
 - The panel over other apps: a long name that scrolls redraws the panel at 60 a second (`Marquee.qml`), and it slides in
   over 450 ms, where 320 would feel quicker. Both are how it looks, so the owner's to say.
 - The guard of Default Home looks every 2 s: it costs next to nothing, and it's what brings LG's home back.
