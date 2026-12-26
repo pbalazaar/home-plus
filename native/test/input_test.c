@@ -36,8 +36,8 @@ int settings_pointer(int mx, int my, int apply) { (void)mx; (void)my; (void)appl
 int sheet_rows(int nfoot) { (void)nfoot; return 0; }
 float sheet_head(void) { return 0; }
 int sheet_footer(void) { return 0; }
-int cc_list_pointer(int mx, int my, int apply) { (void)mx; (void)my; (void)apply; return 0; }
-float cc_shift(int i) { (void)i; return 0; }
+int cc_list_pointer(float mx, float my, int apply) { (void)mx; (void)my; (void)apply; return 0; }
+void cc_pointer_coords(float *x, float *y) { (void)x; (void)y; }
 void cc_problem(const char *text) { (void)text; }
 int keypad_at(float mx) { (void)mx; return -1; }
 int settings_keydown(SDL_Keycode k) { (void)k; return 0; }

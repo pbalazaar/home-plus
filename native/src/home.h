@@ -777,12 +777,11 @@ void parse_control(const char *json, int asked);
 void parse_system(const char *json);
 float cc_grid_x(void);
 float cc_grid_y(void);
-float cc_slide(float in, float left);
 void cc_pack(void);
 int cc_placed(void);
 int cc_fit(int i, const char *sizes, int need);
 int cc_rect(int i, float *x, float *y, float *w, float *h);
-float cc_shift(int i);
+void cc_pointer_coords(float *x, float *y);
 int cc_find(const char *id);
 void cc_problem(const char *text);
 void cc_post(const char *body);
@@ -818,9 +817,9 @@ void cc_list_texts(void);
 void cc_list_open(int which);
 void cc_list_key(SDL_Keycode k);
 void cc_list_ok(void);
-int cc_list_pointer(int mx, int my, int apply);
-void draw_cc_list(float a, float in);
-void draw_cc_gallery(float a, float in);
+int cc_list_pointer(float mx, float my, int apply);
+void draw_cc_list(float a);
+void draw_cc_gallery(float a);
 
 /* shelf.c */
 void pic_hold(Pic *p, Tex **tex);

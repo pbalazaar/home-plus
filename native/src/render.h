@@ -30,6 +30,7 @@ void r_present(void);
 void r_set_offset(float dx, float dy);
 /* Moves what's drawn next by (dx, dy) logical pixels, on any target; (0, 0) resets it. */
 void r_translate(float dx, float dy);
+void r_transform(float scale, float dx, float dy); /* scale logical coordinates, then translate */
 
 /* RGBA8, straight alpha. */
 Tex *r_tex(const unsigned char *rgba, int w, int h);

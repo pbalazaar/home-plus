@@ -163,12 +163,11 @@ void cc_list_ok(void)
 }
 
 /* Pointer hit-test over the Control Center's list or gallery (1: over an actionable item). */
-int cc_list_pointer(int mx, int my, int apply)
+int cc_list_pointer(float mx, float my, int apply)
 {
-    float in = fminf(fmaxf(S.cc.t, 0), 1);
+    cc_pointer_coords(&mx, &my);
     if (S.cc.list == 3) {
         float x = RIGHT - GAL_W, y = cc_grid_y(), cw = (GAL_W - 2 * GAL_PAD) / 4.0f;
-        x += cc_slide(in, x);
         for (int k = 0; k < S.cc.gal_n; k++) {
             float cx = x + S.cc.gal_x[k] + GAL_BTN / 2.0f, by = y + S.cc.gal_y[k];
             if (mx >= cx - cw / 2 && mx < cx + cw / 2 && my >= by - 8 && my < by + GAL_ROW - 12) {
@@ -179,7 +178,6 @@ int cc_list_pointer(int mx, int my, int apply)
         return 0;
     }
     float x = cc_grid_x(), y = cc_grid_y(), w = 4 * CC_U + 3 * CC_G;
-    x += cc_slide(in, x);
     int rows = S.cc.list_n < CC_LIST_ROWS ? S.cc.list_n : CC_LIST_ROWS;
     float step = CC_LIST_ROW_H + CC_LIST_GAP;
     if (mx < x + 14 || mx >= x + w - 14 || my < y + CC_LIST_HEAD) return 0;
@@ -191,15 +189,13 @@ int cc_list_pointer(int mx, int my, int apply)
 }
 
 /* A list control's list, in the Control Center's place: its name, then the choices (the one on
- * ticked; inputs with nothing behind them say so). in: how far in the panel is (cc_slide) */
-void draw_cc_list(float a, float in)
+ * ticked; inputs with nothing behind them say so). */
+void draw_cc_list(float a)
 {
     float x = cc_grid_x(), y = cc_grid_y(), w = 4 * CC_U + 3 * CC_G;
-    x += cc_slide(in, x);
     int rows = S.cc.list_n < CC_LIST_ROWS ? S.cc.list_n : CC_LIST_ROWS;
     const float rh = CC_LIST_ROW_H, gap = CC_LIST_GAP, head = CC_LIST_HEAD;
     float h = head + (rows ? rows * (rh + gap) - gap : 40) + 14;
-    if (!S.reduce_motion) y -= 12 * (1 - a); /* it settles in */
     r_shadow(x, y, w, h, 34, 30, 12, 0.35f * a);
     panel(0, x, y, w, h, 34, 1, 0, a);
     Uint8 al = (Uint8)(255 * a);
@@ -220,11 +216,9 @@ void draw_cc_list(float a, float in)
 
 /* The gallery, in the Control Center's place: its name, each group's name, and the controls on offer
  * as round buttons with their names under them; the focused one white, like the controls themselves */
-void draw_cc_gallery(float a, float in)
+void draw_cc_gallery(float a)
 {
     float x = RIGHT - GAL_W, y = cc_grid_y(), w = GAL_W, h = S.cc.gal_h;
-    x += cc_slide(in, x);
-    if (!S.reduce_motion) y -= 12 * (1 - a); /* it settles in */
     r_shadow(x, y, w, h, 34, 30, 12, 0.35f * a);
     panel(0, x, y, w, h, 34, 1, 0, a);
     Uint8 al = (Uint8)(255 * a);

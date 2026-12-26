@@ -268,7 +268,10 @@ static void draw_clock(Uint8 alpha, int backdrop)
     if (S.strong_focus && S.zone == ZONE_TOP && !S.cc.open && !backdrop)
         r_shape(x - 9, y - 9, pw + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
     Uint8 tc = (Uint8)(255 - 227 * g); /* the time stays its own size, so it stays sharp */
-    r_image(S.clock_tex, x + 24 * sc, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
+    float time_x = x + 24 * sc;
+    float progress = S.reduce_motion ? (float)S.cc.open : fminf(fmaxf(S.cc.t, 0), 1);
+    time_x += (cc_grid_x() - time_x) * progress;
+    r_image(S.clock_tex, time_x, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
             S.high_contrast ? alpha : (Uint8)(alpha * (TEXT_STATIC + (255 - TEXT_STATIC) * g) / 255), 0);
     float dc = x + pw - 5 * sc - TOP_DOT * sc / 2; /* the circle's centre: it grows around it */
     float d = (TOP_DOT + (BAR + 2 - TOP_DOT) * o) * sc, ox = dc - d / 2, oy = cy - d / 2;

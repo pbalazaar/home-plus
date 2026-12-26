@@ -558,11 +558,12 @@ int pointer_at(int mx, int my, int apply)
     if (S.cc.open) {
         if (S.cc.list) return cc_list_pointer(mx, my, apply);
         if (S.cc.picked >= 0) return 1; /* OK anywhere puts the moved control down */
+        float px = mx, py = my;
+        cc_pointer_coords(&px, &py);
         for (int i = 0; i < S.cc.n + (S.cc.editing ? 2 : 0); i++) {
             float x, y, w, h;
             if (!cc_rect(i, &x, &y, &w, &h)) continue;
-            x += cc_shift(i); /* (opening, it's still on its way: where it's drawn) */
-            if (mx >= x && mx < x + w && my >= y && my < y + h) {
+            if (px >= x && px < x + w && py >= y && py < y + h) {
                 if (apply && S.cc.index != i) S.cc.index = i, cc_problem(NULL);
                 return 1;
             }

@@ -87,6 +87,7 @@ static Uint32 fake_ticks = 5000;
 Uint32 SDL_GetTicks(void) { return fake_ticks; }
 
 void r_set_offset(float dx, float dy) { if (dx == 0 && dy == 0) offset_resets++; }
+void r_transform(float scale, float dx, float dy) { (void)scale; (void)dx; (void)dy; }
 Tex *gfx_icon(int kind, int size) { (void)kind; return r_tex(NULL, size, size); }
 void r_image(const Tex *t, float x, float y, float w, float h, Uint8 r, Uint8 g, Uint8 b, Uint8 a, float radius)
 { (void)t; (void)x; (void)y; (void)w; (void)h; (void)r; (void)g; (void)b; (void)a; (void)radius; }
@@ -660,6 +661,12 @@ static void test_cc_input_key_gallery_and_pointer(void)
     check(cc_list_pointer((int)lx, (int)ly1, 1) == 1 && S.cc.list_index == 1, "cc_list_pointer selects second input row");
     check(cc_list_pointer((int)lx, (int)ly0, 1) == 1 && S.cc.list_index == 0, "cc_list_pointer selects first input row");
     check(cc_list_pointer(50, 50, 1) == 0, "cc_list_pointer misses outside Inputs list");
+    S.cc.t = 0.5f;
+    float scale = 0.88f, anchor_y = TOP_Y + BAR / 2.0f;
+    check(cc_list_pointer(RIGHT + (lx - RIGHT) * scale, anchor_y + (ly1 - anchor_y) * scale - 9, 1) &&
+          S.cc.list_index == 1, "the pointer follows a list row while the panel scales in");
+    S.reduce_motion = 1;
+    check(cc_list_pointer(lx, ly0, 1) && S.cc.list_index == 0, "Reduce Motion fades the panel without transforming its hit areas");
     reset();
 }
 

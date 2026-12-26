@@ -4,8 +4,7 @@ import QtGraphicalEffects 1.0
 // The Control Center over other apps (opened by ControlCenter.qml): the controls the owner placed,
 // on Home+'s four-unit grid under its clock, drawn as Home+ draws them (cc.c: draw_control_center;
 // draw.c: draw_clock; the same sizes), with tvOS 26's states: what's on has a cyan glyph, a switch that's
-// off sits on a pale disc. The glass is the video behind it, blurred (Glass.qml). It slides in from the
-// screen's right edge, and back out.
+// off sits on a pale disc. The glass is the video behind it, blurred (Glass.qml). It scales from the clock.
 // Editing works as Home+'s: hold OK for Edit Controls; then OK picks one up and puts it down,
 // holding OK gives its sizes and Remove, the + slot adds one, Reset starts over.
 // Settings and Recents open here too, over what's playing, in panels of their own (SettingsPanel.qml,
@@ -95,20 +94,16 @@ FocusScope {
     property bool opening: true    // its first second: controls are put in place, not moved there; ones placed later pop in
     property string problem: ""    // a control that didn't work, or one with no room, says why under the grid
 
-    // Opening, the panel comes in from past the screen's right edge, each row a moment after the one above;
-    // closing, it goes back out there, the bottom row first; with Reduce Motion it fades in and out where it
-    // is (cc.c: cc_in, cc_slide, cc_fade). shown: how far in it is; rowIn(r): row r (the clock is the top
-    // one's, the hints and Reset under the grid the one after the last), which sets off a little after the
-    // one above and gets there with it
+    // Same anchor, scale and fade as cc_transform and cc_fade in the launcher.
     property real shown: 0
-    function rowIn(r) {
-        var lag = 0.03 * Math.max(0, r);
-        return Math.max(0, Math.min(1, (shown - lag) / (1 - lag)));
-    }
-    function slideX(p, left) { return still ? 0 : (1 - p) * (width + 40 - left); } // right of its place
-    function fadeIn(p) { // coming in from off the screen, it's all there by half way
-        if (still) return p;
-        var t = Math.max(0, Math.min(1, p * 2));
+    readonly property real clockY: large ? 68 : 80
+    readonly property real closedAmount: still ? 0 : 1 - shown
+    readonly property real panelScale: 1 - 0.24 * closedAmount
+    function panelX(x) { return rightEdge + (x - rightEdge) * panelScale; }
+    function panelY(y) { return clockY + (y - clockY) * panelScale - 18 * closedAmount; }
+    readonly property real panelOpacity: {
+        if (still) return shown;
+        var t = Math.max(0, Math.min(1, (shown - 0.04) / 0.88));
         return t * t * (3 - 2 * t);
     }
     NumberAnimation { id: showIn; target: view; property: "shown"; to: 1; duration: view.still ? view.standard : view.settle; easing.type: Easing.OutCubic }
@@ -942,13 +937,13 @@ FocusScope {
     Item {
         id: clock
         x: 0; y: 0; width: view.width; height: 160
-        opacity: view.fadeIn(view.shown)
-        transform: Translate { x: view.slideX(view.shown, view.gridX) } // with the panel, as its top row
+        opacity: view.panelOpacity
 
         Text {
             id: time
-            x: view.rightEdge - 65 - width
-            y: 80 - height / 2
+            readonly property real startX: view.rightEdge - width - (view.large ? 120 : 65)
+            x: view.still ? view.gridX : startX + (view.gridX - startX) * view.shown
+            y: view.clockY - height / 2
             visible: false // drawn by its shadow, below
             color: "white"
             font.family: semi.name
@@ -968,25 +963,38 @@ FocusScope {
             cached: true
         }
         RectangularGlow {
-            x: view.rightEdge - 28 - 29; y: 80 - 29 + 2
-            width: 58; height: 58
-            glowRadius: 12; spread: 0.1; cornerRadius: 29 + glowRadius
+            x: badge.x; y: badge.y + 2
+            width: badge.width; height: badge.height
+            glowRadius: 12; spread: 0.1; cornerRadius: badge.radius + glowRadius
             color: "black"
             opacity: 0.4
         }
         Rectangle {
-            x: view.rightEdge - 28 - 29; y: 80 - 29
-            width: 58; height: 58; radius: 29
+            id: badge
+            width: (view.large ? 58 : 46) + 12 * (1 - view.closedAmount)
+            height: width; radius: width / 2
+            x: view.rightEdge - (view.large ? 34 : 28) - radius
+            y: view.clockY - radius
             color: view.white
-            Image { id: ccGlyph; anchors.centerIn: parent; width: 34; height: 34; source: "glyphs/controls.png"; smooth: true; mipmap: true; visible: false }
+            Image { id: ccGlyph; anchors.centerIn: parent; width: view.large ? 46 : 36; height: width; source: "glyphs/controls.png"; smooth: true; mipmap: true; visible: false }
             Tint { anchors.fill: ccGlyph; src: ccGlyph; color: view.ink }
         }
     }
 
     // ---- the controls
 
+    Item {
+        id: controlPanel
+        width: view.width; height: view.height
+        x: view.panelX(0); y: view.panelY(0)
+        transformOrigin: Item.TopLeft
+        scale: view.panelScale
+        opacity: view.panelOpacity
+    }
+
     Repeater {
         id: grid
+        parent: controlPanel
         model: tiles
         delegate: Item {
             id: tile
@@ -997,8 +1005,6 @@ FocusScope {
             property real lit: focused ? 1 : 0 // focused: white
             property real lift: focused ? 1 : 0
             property real pop: 1                              // one placed once it's open pops in (popIn)
-            property real p: view.rowIn(model.row)            // how far in, opening and closing, with its row
-            property real slide: view.slideX(p, view.gridX)   // ...so this far right of its place
             property real shakeX: 0
             property real rad: large ? 40 : height / 2
             property real ink: model.available ? 1 : 0.45    // Not Available: its glyph and words dim
@@ -1011,7 +1017,7 @@ FocusScope {
             width: model.w * view.unit + (model.w - 1) * view.gap
             height: model.h * view.unit + (model.h - 1) * view.gap
             z: isPicked ? 3 : focused ? 2 : 1
-            opacity: Math.min(1, pop * 2.5) * view.fadeIn(p) * (view.listKind ? 0 : 1)
+            opacity: Math.min(1, pop * 2.5) * (view.listKind ? 0 : 1)
             Behavior on opacity { enabled: view.shown >= 1 && tile.pop >= 1; NumberAnimation { duration: view.standard } } // (a list)
             Behavior on lit { NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
             Behavior on lift { NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
@@ -1022,8 +1028,8 @@ FocusScope {
                     xScale: (view.still ? 1 : 0.94 + 0.06 * Math.min(1, tile.pop)) * (1 + 0.06 * tile.lift) * (tile.isPicked ? 1.08 : 1)
                     yScale: xScale
                 },
-                Translate { // in and out with the panel, a shake, and while editing a wobble (none with Reduce Motion)
-                    x: tile.slide + tile.shakeX + (view.editing && !view.still && !tile.isPicked ? Math.sin(view.wobble * 7 + index * 1.7) * 1.4 : 0)
+                Translate { // a shake, and while editing a wobble (none with Reduce Motion)
+                    x: tile.shakeX + (view.editing && !view.still && !tile.isPicked ? Math.sin(view.wobble * 7 + index * 1.7) * 1.4 : 0)
                     y: view.editing && !view.still && !tile.isPicked ? Math.cos(view.wobble * 9.1 + index * 1.7) * 1.1 : 0
                 }
             ]
@@ -1053,8 +1059,9 @@ FocusScope {
                 sourceA: glassA; sourceB: glassB; fade: view.fade
                 live: view.hasFrame
                 solid: view.solid; dim: view.editDim
-                screenX: tile.x + tile.slide // (the picture where it is, coming in too)
-                screenY: tile.y
+                screenX: view.panelX(tile.x)
+                screenY: view.panelY(tile.y)
+                screenScale: view.panelScale
                 visible: tile.lit < 0.99 // under white, nothing to see
             }
             FocusRing { visible: view.strong && tile.focused; corner: tile.rad }
@@ -1201,14 +1208,13 @@ FocusScope {
 
     Item {
         id: plus
+        parent: controlPanel
         property bool focused: view.focusIndex === tiles.count && !view.sheet && !view.listKind
         visible: view.editing && view.plusRow >= 0 && !view.listKind
         x: view.gridX + Math.max(0, view.plusCol) * (view.unit + view.gap)
         y: view.gridY + Math.max(0, view.plusRow) * (view.unit + view.gap)
         Behavior on x { enabled: view.editing && !view.opening && !view.still; NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
         Behavior on y { enabled: view.editing && !view.opening && !view.still; NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
-        opacity: view.fadeIn(view.rowIn(view.plusRow))
-        transform: Translate { x: view.slideX(view.rowIn(view.plusRow), view.gridX) } // in and out with its row
         width: view.unit; height: view.unit
         Rectangle {
             anchors.fill: parent
@@ -1227,18 +1233,18 @@ FocusScope {
             onClicked: { if (view.picked < 0) view.focusIndex = tiles.count; view.ok(); }
         }
     }
-    // under the grid, the row after the last (rowIn): what OK does, Reset, and what went wrong
-    readonly property real underIn: rowIn(rows)
+    // Editing hints and Reset
     Text {
+        parent: controlPanel
         visible: !view.cc.hideHints && view.editing && !view.listKind && view.problem === ""
-        x: view.rightEdge - width + view.slideX(view.underIn, view.gridX)
+        x: view.rightEdge - width
         y: view.gridY + view.rows * (view.unit + view.gap) + 4
         width: Math.min(implicitWidth, view.rightEdge - view.width / 2)
         elide: Text.ElideRight
         text: view.tr(view.picked >= 0 ? "Arrows move it  ·  OK puts it down"
             : view.plusRow < 0 ? "No room  ·  Hold OK on one for options" : "OK picks it up  ·  Hold for options")
         color: "white"
-        opacity: (view.contrast ? 1 : view.textSecondary / 255) * view.fadeIn(view.underIn)
+        opacity: (view.contrast ? 1 : view.textSecondary / 255)
         font.family: medium.name
         font.weight: Font.Medium
         font.pixelSize: view.hintPx + 3 * view.large
@@ -1247,18 +1253,20 @@ FocusScope {
     }
     Item { // Reset: red, like sheets' buttons that can't be undone
         id: reset
+        parent: controlPanel
         property bool focused: view.focusIndex === tiles.count + 1 && !view.sheet && !view.listKind
         visible: view.editing && !view.listKind
-        x: view.gridX + view.slideX(view.underIn, view.gridX)
+        x: view.gridX
         y: view.gridY + view.rows * (view.unit + view.gap) + 44
-        opacity: view.fadeIn(view.underIn)
         width: view.gridW; height: 64
         Glass {
             anchors.fill: parent
             sourceA: glassA; sourceB: glassB; fade: view.fade
             live: view.hasFrame
             solid: view.solid; dim: view.editDim
-            screenX: reset.x; screenY: reset.y
+            screenX: view.panelX(reset.x)
+            screenY: view.panelY(reset.y)
+            screenScale: view.panelScale
             visible: !reset.focused
         }
         FocusRing { visible: view.strong && reset.focused; corner: parent.height / 2 }
@@ -1284,15 +1292,15 @@ FocusScope {
 
     // what went wrong, in the hint's place under the grid, as Home+ says it
     Text {
-        property real p: view.rowIn(Math.max(view.rows, 1))
-        x: view.gridX + view.slideX(p, view.gridX)
+        parent: controlPanel
+        x: view.gridX
         width: view.gridW
         y: view.gridY + Math.max(view.rows, 1) * (view.unit + view.gap) + 4
         horizontalAlignment: Text.AlignRight
         visible: view.problem !== "" && !view.listKind
         text: view.problem
         color: "white"
-        opacity: (view.contrast ? 1 : view.textStatic / 255) * view.fadeIn(p)
+        opacity: (view.contrast ? 1 : view.textStatic / 255)
         font.family: medium.name
         font.weight: Font.Medium
         font.pixelSize: view.hintPx + 3 * view.large
@@ -1305,6 +1313,7 @@ FocusScope {
 
     Item {
         id: list
+        parent: controlPanel
         property real t: view.listKind === 1 || view.listKind === 2 ? 1 : 0 // (closing, it goes with the panel)
         Behavior on t { NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
         readonly property int rowH: view.listRowH
@@ -1312,11 +1321,11 @@ FocusScope {
         readonly property int head: view.listHead
         readonly property int shown: Math.min(view.listItems.length, 8)
         readonly property int first: Math.max(0, Math.min(view.listIndex - 4, view.listItems.length - shown))
-        x: view.gridX + view.slideX(view.shown, view.gridX)
+        x: view.gridX
         y: view.gridY - (view.still ? 0 : 12 * (1 - t))
         width: view.gridW
         height: head + (shown ? shown * (rowH + rowGap) - rowGap : 40) + 14
-        opacity: t * view.fadeIn(view.shown)
+        opacity: t
         visible: t > 0.01
 
         Glass {
@@ -1325,8 +1334,9 @@ FocusScope {
             sourceA: glassA; sourceB: glassB; fade: view.fade
             live: view.hasFrame
             solid: view.solid; dim: view.editDim
-            screenX: list.x
-            screenY: view.gridY
+            screenX: view.panelX(list.x)
+            screenY: view.panelY(list.y)
+            screenScale: view.panelScale
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -1392,13 +1402,14 @@ FocusScope {
 
     Item {
         id: gal
+        parent: controlPanel
         property real t: view.listKind === 3 ? 1 : 0 // (closing, it goes with the panel)
         Behavior on t { NumberAnimation { duration: view.standard; easing.type: Easing.OutCubic } }
-        x: view.rightEdge - view.galW + view.slideX(view.shown, view.rightEdge - view.galW)
+        x: view.rightEdge - view.galW
         y: view.gridY - (view.still ? 0 : 12 * (1 - t))
         width: view.galW
         height: view.galleryH
-        opacity: t * view.fadeIn(view.shown)
+        opacity: t
         visible: t > 0.01
 
         Glass {
@@ -1407,8 +1418,9 @@ FocusScope {
             sourceA: glassA; sourceB: glassB; fade: view.fade
             live: view.hasFrame
             solid: view.solid; dim: view.editDim
-            screenX: gal.x
-            screenY: view.gridY
+            screenX: view.panelX(gal.x)
+            screenY: view.panelY(gal.y)
+            screenScale: view.panelScale
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
