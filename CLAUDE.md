@@ -377,9 +377,12 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   only if a TV's log says so, and never by renaming before the data is on the disk, as sign-ins are in it.
 - **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N)"; with
   perf logging on, "perf: on" says what the driver could do for a quicker one, and "perf: sound" how long opening the sound device took.
-  The boot script starts the service first and has its elevation checked after, but where webOS's file for it still has the jail; the
-  panel's preload (`overlay.c`) waits until an app has been in front for 5 s, as LG's compositor makes that app's window too. Where a
+  The boot script starts the service first and has its elevation checked after, but where webOS's file for it still has the jail. Where a
   power-on's time goes, with Home Chooser: "Starting up" in the plan above.
+- **The panel's files** are read ahead by LG's compositor, once a start of the service, and nothing on screen moves while it does (0.4 s
+  on the C3): `overlay.c` has it done only while nobody's at the remote. From 20 s after the service's start Home+ in front is asked,
+  by the event `rest`, and says so 5 s after the last press, with nothing moving and the Top Shelf not about to turn (`rest_tell()`,
+  `idle.c`); another app can't be asked, so it's once it has been in front for 5 minutes. A panel opened before that reads them itself.
 
 ## The service's C
 - One thread owns every module's state: `loop.c`, a `poll()` loop with timers. What blocks (a request, a tree of files,
@@ -450,7 +453,8 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   `service/build/<system>/settings-pages` prints Settings' pages for the tests that compare the two panels' words.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
   through a link: `util.c`'s `tmp_open()`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
-  the image proxy's and luna calls' 15 s, `HOMEPLUS_LISTS_WRITE_MS` the wait before the Top Shelf's lists are saved. The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
+  the image proxy's and luna calls' 15 s, `HOMEPLUS_LISTS_WRITE_MS` the wait before the Top Shelf's lists are saved, `HOMEPLUS_PRELOAD_MS`
+  the 20 s before the panel's files are read ahead (in the preview they are only with it). The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
   one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer
   (`HOMEPLUS_PREVIEW_LUNA_REFUSED` refuse, `HOMEPLUS_PREVIEW_LUNA_SLOW`, `<regular expression>=<ms>`, answer late),

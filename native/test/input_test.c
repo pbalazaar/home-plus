@@ -73,6 +73,14 @@ static int has_titles;
 int rail_active(void) { return has_titles; }
 void rail_focus(int i) { (void)i; }
 void log_remote(const char *fmt, ...) { (void)fmt; }
+static int told; /* how often the service was told that nobody's at the remote, and with what */
+static char told_with[96];
+void net_post(const char *path, const char *body, int tag)
+{
+    (void)tag;
+    snprintf(told_with, sizeof told_with, "%s %s", path, body);
+    told++;
+}
 /* the inputs' row (inputs.c): capsules 200 px wide from the dock's left, as many as S.ninputs */
 int input_rect(int i, float *x, float *y, float *w, float *h)
 {
@@ -399,6 +407,39 @@ int main(void)
     S.offscreen = 1;
     S.pics_again = SDL_GetTicks() | 1;
     check(next_wake_ms() == 100, "neither while hidden: only the pump, as ever");
+
+    /* nobody at the remote: the service is told once it has asked, 5 s after the last press */
+    memset(&S, 0, sizeof S);
+    clock_at = 1798000000;
+    S.orbit_off = 1;
+    S.last_input = SDL_GetTicks() - 60000;
+    rest_tell();
+    check(!told, "it's told nothing unasked");
+    S.rest_asked = 1;
+    S.last_input = SDL_GetTicks() - 4000;
+    rest_tell();
+    int w_rest = next_wake_ms();
+    check(!told && w_rest > 800 && w_rest <= 1001, "4 s after a press it isn't yet, and the launcher wakes for it");
+    S.last_input = SDL_GetTicks() - 5000;
+    check(next_wake_ms() == 20005, "from then on nothing is to be waited for");
+    S.offscreen = 1;
+    rest_tell();
+    S.offscreen = 0;
+    S.launching = 1;
+    rest_tell();
+    S.launching = 0;
+    S.rail_next = SDL_GetTicks() + 1000;
+    rest_tell();
+    check(!told && S.rest_asked, "nor while hidden, with an app on its way, or right before the Top Shelf turns");
+    S.rail_next = SDL_GetTicks() + 9000;
+    rest_tell();
+    check(told == 1 && !strcmp(told_with, "/api/overlay {\"event\":\"rest\"}"), "between two turns it is");
+    rest_tell();
+    check(told == 1, "once");
+    S.rest_asked = 1;
+    S.rail_next = SDL_GetTicks() - 3000;
+    rest_tell();
+    check(told == 2, "a turn that waits for its picture doesn't hold it up");
 
     SDL_Quit();
     printf(failures ? "input: %d failed\n" : "input: all passed\n", failures);

@@ -153,6 +153,7 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"apps\"")) apps_ask(); /* an input plugged in or out: the inputs' row follows */
         if (r->body && strstr(r->body, "\"wallpaper\"")) wall_ask(); /* a picture sent from a phone, an album's next one, or none any more */
         if (r->body && strstr(r->body, "\"release\"")) updates_changed();
+        if (r->body && strstr(r->body, "\"rest\"")) S.rest_asked = 1;
         if (r->body) { /* asked for from the Control Center over another app, which brings Home+ to the front */
             int want = strstr(r->body, "\"settings\"") ? OPEN_SETTINGS : strstr(r->body, "\"recents\"") ? OPEN_RECENTS
                      : strstr(r->body, "\"accessibility\"") ? OPEN_ACCESSIBILITY : strstr(r->body, "\"general\"") ? OPEN_GENERAL

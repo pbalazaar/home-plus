@@ -115,6 +115,7 @@ int next_wake_ms(void)
                       S.offscreen || S.idle_stage >= 2 ? 0 : idle_due(dim_ms, off_ms),
                       snd_active() ? (now + 1000) | 1 : 0,
                       visible && !S.orbit_off ? (now + (60000 - now % 60000)) | 1 : 0, page,
+                      visible && S.rest_asked && now - S.last_input < REST_MS ? (S.last_input + REST_MS) | 1 : 0,
                       S.launching ? (S.launch_at + 10000) | 1 : 0,
                       S.recents.open && S.recents.empty_at ? (S.recents.empty_at + 500) | 1 : 0,
                       S.recents.zooming ? (S.recents.zoom_at + 10000) | 1 : 0 };
@@ -131,6 +132,18 @@ int next_wake_ms(void)
     }
     if (S.offscreen && (wait < 0 || wait > HIDDEN_PUMP_MS)) wait = HIDDEN_PUMP_MS;
     return wait;
+}
+
+/* LG's compositor reads the Control Center's files ahead, for the panel over other apps, and nothing on screen moves while it
+ * does: 0.4 s on the C3. So the service asks first (its event "rest"), and it's told here, with nothing moving, once nothing
+ * has been pressed for REST_MS, no app is on its way and the Top Shelf isn't about to turn. */
+void rest_tell(void)
+{
+    Uint32 now = SDL_GetTicks();
+    Sint32 turn = S.rail_next ? (Sint32)(S.rail_next - now) : 0; /* (past: it waits for a picture, however long that takes) */
+    if (!S.rest_asked || S.offscreen || S.launching || now - S.last_input < REST_MS || (turn > 0 && turn < 1500)) return;
+    S.rest_asked = 0;
+    net_post("/api/overlay", "{\"event\":\"rest\"}", 0);
 }
 
 /* Another app is in front: free the big pictures except the one on show (they

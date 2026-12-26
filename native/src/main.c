@@ -633,6 +633,7 @@ int main(int argc, char **argv)
         } else if (chores && !answers && !S.offscreen) {
             chores = chore();
         }
+        if (!animating && !chores && !answers) rest_tell();
         last = now;
     }
     perf_rest();

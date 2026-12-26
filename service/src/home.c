@@ -153,7 +153,6 @@ struct Home {
 
     /* the app in front ("" for none), and the takeover of LG's home screen */
     char *last_foreground;
-    int64_t foreground_since; /* (monotonic: a TV that's just been turned on may set its clock meanwhile) */
     int64_t last_takeover;
     int takeover_landed; /* did the launcher reach the front after the last one? */
 
@@ -1101,11 +1100,6 @@ const char *home_last_foreground(const Home *h)
     return h ? text(h->last_foreground) : "";
 }
 
-int64_t home_front_ms(const Home *h)
-{
-    return h && h->last_foreground ? monotonic_ms() - h->foreground_since : 0;
-}
-
 HomeChooser *home_get_chooser(Home *h)
 {
     return h ? h->chooser : NULL;
@@ -1754,7 +1748,6 @@ void home_on_foreground(Home *h, const char *app_id)
     if (!strcmp(app_id, text(h->last_foreground))) return;
     log_msg("foreground %s -> %s", h->last_foreground ? h->last_foreground : "-", app_id);
     set_text(&h->last_foreground, app_id);
-    h->foreground_since = monotonic_ms();
     if (h->on_foreground_changed) h->on_foreground_changed(app_id, h->ctx);
 
     cJSON *cfg = read_cfg(h);

@@ -55,7 +55,6 @@ typedef struct {
 
     /* Key state / lifecycle / recents hooks. */
     int (*preload_keys_on)(void *ctx);                     /* settingsKey.on || inputKey.on */
-    int (*settled)(void *ctx);                             /* no app is on its way to the screen; NULL: never is */
     void (*api_running)(void *ctx, OverlayJsonCb cb, void *cb_ctx);
     void (*image_file)(const char *kind, const char *id, void *ctx, OverlayStrCb cb, void *cb_ctx);
     void (*emit)(const char *event_name, void *ctx);
@@ -66,7 +65,7 @@ typedef struct {
     void (*input_picker)(void *ctx, OverlayDoneCb cb, void *cb_ctx);
 
     /* Optional test / tuning overrides (0 or NULL => env var or default). */
-    int preload_delay_ms, preload_again_ms;
+    int preload_delay_ms, preload_app_ms;
     int opened_timeout_ms;
     int home_chooser_close_ms;
     int home_chooser_exit_delay_ms;
@@ -107,10 +106,12 @@ void overlay_sync_frames(Overlay *ov, const cJSON *prefs);
  * Returns 0 on success, -1 if Home Chooser is not installed (writes localized key into err). */
 int overlay_defer_home_chooser(Overlay *ov, char *err, size_t err_cap);
 
-/* Schedules 20s QML compositor preload timer (skipped when HOMEPLUS_PREVIEW is set). */
+/* Has LG's compositor read the panel's files ahead, from 20 s on (HOMEPLUS_PRELOAD_MS; in the preview only with that), at the
+ * first moment when nobody's at the remote. overlay_in_front(): the app that has come to the front. */
 void overlay_start_preload(Overlay *ov);
+void overlay_in_front(Overlay *ov, const char *app_id);
 
-/* Handles POST /api/overlay payloads ("frame", "recents", "opened", "closed", "failed", "open").
+/* Handles POST /api/overlay payloads ("frame", "recents", "opened", "closed", "failed", "open"; the launcher's "rest").
  * For event:"frame" long-poll waits, returns a non-zero wait handle cancellable via
  * overlay_cancel_wait() (e.g. from http_req_hold close callback); otherwise returns 0.
  * event:"opened" is answered with {state} once the TV has been asked, when the panel opened with the state known from

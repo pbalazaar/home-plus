@@ -105,7 +105,6 @@ int home_onboarded(const cJSON *cfg);
 int home_boot_script_exists(const Home *h);
 const char *home_key_token(Home *h);
 const char *home_last_foreground(const Home *h); /* the app in front, "" for none: good until another is */
-int64_t home_front_ms(const Home *h);            /* how long it has been there; 0 with none */
 int home_on_screen(const Home *h);               /* Home+ is what the TV shows: in front, and the TV isn't in standby */
 int home_is_uninstalling(const Home *h);
 void home_clear_wake(Home *h); /* the owner has done something: the TV isn't just waking any more */

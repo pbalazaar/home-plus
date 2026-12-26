@@ -285,6 +285,7 @@ enum { WELCOME_HELLO, WELCOME_LANGUAGE, WELCOME_HOME, WELCOME_TILES, WELCOME_COU
 #define IDLE_DIM_MS (2 * 60 * 1000)  /* defaults; /api/prefs dimMinutes / offMinutes override */
 #define IDLE_OFF_MS (10 * 60 * 1000)
 #define IDLE_NEVER 0xFFFFFFFFu /* Settings: never dim / never turn off */
+#define REST_MS 5000 /* nothing pressed for so long: nobody's at the remote (rest_tell) */
 
 typedef struct {
     Action act;
@@ -522,6 +523,7 @@ typedef struct {
     int logged_keys;
     /* OLED protection: idle stages, fades, pixel orbit */
     Uint32 last_input;
+    int rest_asked;                   /* the service waits to be told that nobody's at the remote (rest_tell) */
     Uint32 drawn_at;                  /* when the last frame was drawn */
     int idle_stage, swallow_up, offscreen, orbit_k; /* offscreen: another app is in front */
     Uint32 hidden_at;       /* when it went offscreen */
@@ -1005,6 +1007,7 @@ void to_logical(int *x, int *y);
 void start_idle_wait(void);
 int wait_event(SDL_Event *e, int timeout_ms, int drew);
 int next_wake_ms(void);
+void rest_tell(void);
 void ready_home(void);
 void go_offscreen(void);
 void come_back(void);

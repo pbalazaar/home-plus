@@ -784,3 +784,34 @@ test('overlay: Home Chooser Home Button defers launch until overlay sends closed
     await t.stop();
   }
 });
+
+test('overlay: its files are read ahead once Home+ says that nobody\'s at the remote', { skip: windows }, async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-ahead-')), hook = path.join(d, 'lginputhook'), log = path.join(d, 'luna.log');
+  const HOME = 'com.github.pbalazaar.homeplus';
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  fs.mkdirSync(path.join(d, 'app', 'qml'), { recursive: true });
+  for (const f of ['ControlCenter.qml', 'ControlCenterView.qml']) fs.copyFileSync(path.join(ROOT, 'native/qml', f), path.join(d, 'app', 'qml', f));
+  fs.mkdirSync(hook); /* the Settings key is Home+'s */
+  fs.writeFileSync(path.join(hook, 'keybinds.json'), JSON.stringify({ 139: { action: 'exec', command: `sh ${path.join(hook, 'homeplus-settings.sh')}` } }));
+  const t = await startService(d, { HOMEPLUS_APP_DIR: path.join(d, 'app'), HOMEPLUS_INPUTHOOK_BINDS: path.join(hook, 'keybinds.json'),
+    HOMEPLUS_PREVIEW_LUNA_LOG: log, HOMEPLUS_PRELOAD_MS: '1500',
+    HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify({ getForegroundAppInfo: [[0, { appId: 'netflix' }], [2500, { appId: HOME }]] }) });
+  const read = () => jsonLines(log).filter((c) => c.uri === LAUNCH && c.params.params.preload);
+  const event = async (name) => { /* the launcher's own poll, until it hears that */
+    for (let i = 0; i < 20; i++) if ((await t.call('GET', '/api/events?wait=1')).json.events.includes(name)) return true;
+    return false;
+  };
+  try {
+    assert.ok(await event('rest'), 'asked as Home+ comes to the front');
+    assert.ok(jsonLines(log).some((c) => c.said && c.said.appId === HOME), 'not while another app is');
+    assert.equal(read().length, 0, 'and waited for');
+    assert.deepEqual((await t.call('POST', '/api/overlay', { body: { event: 'rest' } })).json, { returnValue: true });
+    await until(() => read().length, 3000, 'the files to be read');
+    await t.call('POST', '/api/overlay', { body: { event: 'rest' } });
+    await sleep(200);
+    assert.equal(read().length, 1, 'once');
+  } finally {
+    await t.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

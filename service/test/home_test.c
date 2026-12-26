@@ -1072,15 +1072,10 @@ static void test_foreground_quit_return_and_standby_wake(void)
     home_on_foreground(f->h, HOME_NATIVE_ID);
 
     /* 4. Another app coming during 50ms grace cancels quit-return */
-    pump_ms(f->loop, 25);
-    CHECK(home_front_ms(f->h) >= 25, "how long Home+ has been in front, %d ms", (int)home_front_ms(f->h));
-    left = monotonic_ms();
     home_on_foreground(f->h, "netflix");
-    CHECK(home_front_ms(f->h) <= monotonic_ms() - left, "another app counts from its own start");
     before_l = f->launches;
     home_on_app_life_event(f->h, "netflix", "stop");
     home_on_no_foreground(f->h);
-    CHECK(home_front_ms(f->h) == 0, "and none at all, not");
     home_on_app_life_event(f->h, "youtube", "launch");
     pump_ms(f->loop, 90);
     CHECK(f->launches == before_l, "coming youtube cancels quit-return");

@@ -32,8 +32,7 @@
 #define FRAME_POLL_TIMEOUT_MS 2000
 #define FRAMES_MAX_MS         (5 * 60 * 1000)
 #define PRELOAD_DELAY_MS      20000
-#define PRELOAD_AGAIN_MS      5000
-#define PRELOAD_LOOKS         12
+#define PRELOAD_APP_MS        (5 * 60 * 1000)
 #define REOPEN_MS             150   /* a window that had no panel left goes first */
 #define MAX_RETRY_STEPS       16
 
@@ -173,7 +172,7 @@ struct Overlay {
     char overlay_list[32];
     char overlay_frames[1024];
     LoopTimerId preload_timer;
-    int preload_delay_ms, preload_again_ms, preload_looks;
+    int preload_delay_ms, preload_app_ms, preload_due;
 
     /* Frame change notifications & long-poll waiters */
     uint64_t frame_n;
@@ -1487,13 +1486,32 @@ void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx)
 
 /* ------------------------------------------------------------------ againInput & preload */
 
-/* The first opening is quicker once LG's compositor has read the panel's files. It makes the windows of the apps too, on
- * one thread: not while one is on its way to the screen, as Home+ is some 20 s after the service's start where Home
- * Chooser opens it (for a minute at most: then all the same). */
-
 void overlay_again_input(Overlay *ov, OverlayDoneCb cb, void *ctx)
 {
     ask_again(ov, "input", "inputs", (AgainCtx){ .done = cb, .ctx = ctx });
+}
+
+/* The first opening is quicker once LG's compositor has read the panel's files. That takes it 0.4 s on the C3, and nothing on
+ * screen moves meanwhile, so from 20 s after the service's start on it's done as soon as nobody's at the remote. Home+ in
+ * front is asked (the event "rest"), and answers once nothing has been pressed for some seconds. Another app can't be: one
+ * that has been in front for five minutes is being watched, most likely. A panel opened before has them read as it opens. */
+
+static int can_preload(const Overlay *ov)
+{
+    return ov->preload_due && !is_uninstalling_now(ov) && is_root() && access(ov->overlay_qml, F_OK) == 0 &&
+           ov->opts.preload_keys_on && ov->opts.preload_keys_on(ov->opts.ctx);
+}
+
+static void clear_preload_timer(Overlay *ov)
+{
+    if (ov->preload_timer) loop_timer_cancel(ov->opts.loop, ov->preload_timer);
+    ov->preload_timer = 0;
+}
+
+static void preload_done(Overlay *ov) /* they've been read (they're kept until the TV restarts), or needn't be any more */
+{
+    clear_preload_timer(ov);
+    ov->preload_due = 0;
 }
 
 static void on_preload_reply(const cJSON *r, void *ctx)
@@ -1504,23 +1522,12 @@ static void on_preload_reply(const cJSON *r, void *ctx)
     log_msg("control center overlay: preloaded%s%s", et[0] ? " " : "", et);
 }
 
-static void on_preload_timer(Loop *loop, void *ctx)
+static void preload(Overlay *ov)
 {
-    (void)loop;
-    Overlay *ov = ctx;
-    ov->preload_timer = 0;
-    if (!ov->alive || is_uninstalling_now(ov)) return;
-    if (ov->opts.settled && !ov->opts.settled(ov->opts.ctx) && ov->preload_looks++ < PRELOAD_LOOKS) {
-        ov->preload_timer = loop_timer_add(ov->opts.loop, ov->preload_again_ms, 0, on_preload_timer, ov);
-        return;
-    }
-    if (access(ov->overlay_qml, F_OK) != 0) return;
-    if (!(ov->opts.preload_keys_on && ov->opts.preload_keys_on(ov->opts.ctx))) return;
-    if (!is_root()) return;
-    if (ov->overlay_open || ov->overlay_busy) return;
-
     char main_url[1300];
+    if (!can_preload(ov) || ov->overlay_open || ov->overlay_busy) return;
     if (overlay_main_url(ov, main_url, sizeof main_url, NULL, 0) < 0) return;
+    preload_done(ov);
     cJSON *launch = cJSON_CreateObject();
     cJSON_AddStringToObject(launch, "appId", OVERLAY_ID);
     cJSON_AddStringToObject(launch, "main", main_url);
@@ -1533,12 +1540,37 @@ static void on_preload_timer(Loop *loop, void *ctx)
     cJSON_Delete(launch);
 }
 
+static void on_preload_app(Loop *loop, void *ctx) /* the app in front has been there for five minutes */
+{
+    (void)loop;
+    Overlay *ov = ctx;
+    ov->preload_timer = 0;
+    preload(ov);
+}
+
+void overlay_in_front(Overlay *ov, const char *app_id)
+{
+    if (!ov || !ov->preload_due) return;
+    clear_preload_timer(ov);
+    if (!can_preload(ov)) return;
+    if (strcmp(app_id, ov->native_id)) ov->preload_timer = loop_timer_add(ov->opts.loop, ov->preload_app_ms, 0, on_preload_app, ov);
+    else if (ov->opts.emit) ov->opts.emit("rest", ov->opts.ctx);
+}
+
+static void on_preload_due(Loop *loop, void *ctx)
+{
+    (void)loop;
+    Overlay *ov = ctx;
+    const char *app = ov->opts.get_last_foreground ? ov->opts.get_last_foreground(ov->opts.ctx) : NULL;
+    ov->preload_timer = 0;
+    ov->preload_due = 1;
+    overlay_in_front(ov, app ? app : "");
+}
+
 void overlay_start_preload(Overlay *ov)
 {
-    if (!ov || !ov->alive) return;
-    if (env_str("HOMEPLUS_PREVIEW", "")[0] != '\0') return;
-    if (ov->preload_timer) return;
-    ov->preload_timer = loop_timer_add(ov->opts.loop, ov->preload_delay_ms, 0, on_preload_timer, ov);
+    if (!ov || !ov->alive || ov->preload_timer || ov->preload_delay_ms <= 0) return;
+    ov->preload_timer = loop_timer_add(ov->opts.loop, ov->preload_delay_ms, 0, on_preload_due, ov);
 }
 
 /* ------------------------------------------------------------------ close / stop / frames sync */
@@ -1562,7 +1594,7 @@ void overlay_close(Overlay *ov)
 void overlay_stop(Overlay *ov)
 {
     if (!ov) return;
-    if (ov->preload_timer) { loop_timer_cancel(ov->opts.loop, ov->preload_timer); ov->preload_timer = 0; }
+    preload_done(ov);
     clear_opened_timer(ov);
     clear_reopen_timer(ov);
     fresh_drop(ov);
@@ -1861,8 +1893,15 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
         return 0;
     }
 
+    if (strcmp(ev, "rest") == 0) { /* from Home+, which was asked: nobody's at the remote */
+        preload(ov);
+        reply_ok_json(cb, ctx);
+        return 0;
+    }
+
     if (strcmp(ev, "opened") == 0) {
         clear_opened_timer(ov);
+        preload_done(ov);
         if (ov->overlay_launch_gen && ov->overlay_launch_gen == ov->overlay_gen) {
             ov->overlay_opened_gen = ov->overlay_gen;
         }
@@ -2051,8 +2090,9 @@ Overlay *overlay_new(const OverlayOpts *opts)
     snprintf(ov->frames_in, sizeof ov->frames_in, "%s", fr);
     strip_slashes(ov->frames_in);
 
-    ov->preload_delay_ms = opts->preload_delay_ms > 0 ? opts->preload_delay_ms : PRELOAD_DELAY_MS;
-    ov->preload_again_ms = opts->preload_again_ms > 0 ? opts->preload_again_ms : PRELOAD_AGAIN_MS;
+    ov->preload_delay_ms = opts->preload_delay_ms > 0 ? opts->preload_delay_ms /* (in the preview only when it's asked for) */
+                         : env_int("HOMEPLUS_PRELOAD_MS", env_str("HOMEPLUS_PREVIEW", "")[0] ? 0 : PRELOAD_DELAY_MS);
+    ov->preload_app_ms = opts->preload_app_ms > 0 ? opts->preload_app_ms : PRELOAD_APP_MS;
 
     int ot = opts->opened_timeout_ms > 0 ? opts->opened_timeout_ms : env_int("HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS", 3000);
     ov->opened_timeout_ms = ot > 0 ? ot : 3000;

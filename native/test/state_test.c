@@ -1172,6 +1172,8 @@ static void test_another_list(void)
 {
     reset();
     memset(&asked, 0, sizeof asked);
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"rest\"]}");
+    check(S.rest_asked, "the service waits to be told that nobody's at the remote");
     answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"prefs\"]}");
     check(strcmp(asked.path, "/api/continue?source=stremio") != 0, "not for anything else");
     answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"continue\"]}");

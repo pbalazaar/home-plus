@@ -58,6 +58,7 @@ static void on_foreground(const char *app_id, void *ctx)
 {
     open_foreground(app_id);
     overlay_close(S.overlay);
+    overlay_in_front(S.overlay, app_id);
     apps_note_foreground(S.apps, app_id);
     if (!strcmp(app_id, NATIVE_ID)) apps_look(S.apps);
     if (home_on_screen(S.home)) immich_seen(S.immich);
@@ -372,11 +373,6 @@ static const char *in_front(void *ctx)
     return home_last_foreground(S.home);
 }
 
-static int screen_settled(void *ctx)
-{
-    return home_front_ms(S.home) >= 5000;
-}
-
 static void piccap_pause(void *ctx, ControlBoolCb cb, void *cb_ctx)
 {
     ambient_pause_capture(S.ambient, cb, cb_ctx);
@@ -555,7 +551,7 @@ void parts_new(void)
         .home_targets = HOME_TARGETS, .home_targets_count = COUNT(HOME_TARGETS),
         .wants_frames = prefs_want_frames, .state_for_prefs = prefs_for_overlay,
         .hc_installed = chooser_installed, .hc_request = chooser_ask, .pic_pause = piccap_pause, .pic_resume = piccap_resume,
-        .preload_keys_on = preload_keys_on, .settled = screen_settled, .api_running = overlay_running, .image_file = overlay_image_file,
+        .preload_keys_on = preload_keys_on, .api_running = overlay_running, .image_file = overlay_image_file,
         .emit = on_emit, .clear_wake = clear_wake, .is_uninstalling = is_uninstalling, .get_last_foreground = in_front,
         .quick_settings = lg_quick_settings, .input_picker = lg_input_picker,
     });
