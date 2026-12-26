@@ -65,6 +65,7 @@ typedef struct {
     const char *boot_id_file;     /* NULL -> HOMEPLUS_BOOT_ID_FILE */
     const char *uptime_file;      /* NULL -> HOMEPLUS_UPTIME_FILE */
     const char *release_file;     /* NULL -> HOMEPLUS_STARFISH_RELEASE or /etc/starfish-release */
+    const char *home_chooser_dir; /* NULL -> as home_chooser.h says */
 
     int home_chooser_check_ms; /* 0 -> HOMEPLUS_HOME_CHOOSER_CHECK_MS or 60000 */
     int binds_retry_ms;        /* 0 -> HOMEPLUS_BINDS_RETRY_MS or 60000 */
@@ -72,6 +73,8 @@ typedef struct {
     int uninstall_delay_ms;    /* 0 -> HOMEPLUS_UNINSTALL_DELAY_MS or 800; less -> none */
     int uninstall_wait_ms;     /* 0 -> HOMEPLUS_UNINSTALL_WAIT_MS or 15000 */
     int uninstall_poll_ms;     /* 0 -> HOMEPLUS_UNINSTALL_POLL_MS or 250 */
+    int start_ms;              /* 0 -> 120000: how long the TV is starting for, after home_startup() */
+    int coming_ms;             /* 0 -> 10000: an app that webOS opens is in front by then, or isn't coming */
     int skip_startup_timers;   /* tests: nothing by itself 0, 1.5 and 2 s after home_start() */
 
     /* What the rest of the service does with what's seen here; all may be NULL */

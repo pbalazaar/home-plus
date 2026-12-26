@@ -134,9 +134,9 @@ before its service is up and the one or two before its first frame:
   until it's set. (Having the service say when a list can be had again, tried first, left out too much: an app's own titles, which
   webOS lists with no network; a picture that failed after that; the titles of an app the focus had left.)
 
-**The owner's to decide:** Home+ could open itself at power-on when Home Chooser has it as the home app, as it does without Home
-Chooser, and as Home Chooser does 20 s later. By these logs it would be on screen about 30 s after power-on instead of about
-50. Since 0.26.0 Home+ leaves the start to Home Chooser on purpose, so this isn't done here.
+**Those 20 seconds** were left to the owner to decide, as Home+ leaves the start to Home Chooser on purpose since 0.26.0. They
+decided on 2026-12-26: Home+ opens itself at power-on where Home Chooser is about to open it. That's a change of its own, on
+top of this one: [A quicker start with Home Chooser](2026-12-26-start-with-home-chooser-design.md).
 
 ## What came of it
 

@@ -72,10 +72,10 @@ typedef struct Apply {
     struct Apply *next;
 } Apply;
 
-/* An app, and when something was last heard of it */
+/* An app, and when something was last heard of it: by the clock, and since the TV came on (which its clock being set doesn't move) */
 typedef struct Stamp {
     char *app;
-    int64_t at;
+    int64_t at, up;
     struct Stamp *next;
 } Stamp;
 
@@ -122,6 +122,8 @@ struct Home {
     int uninstall_delay_ms;
     int uninstall_wait_ms;
     int uninstall_poll_ms;
+    int start_ms;
+    int coming_ms;
     int skip_startup_timers;
 
     void (*on_emit)(const char *event, void *ctx);
@@ -155,6 +157,9 @@ struct Home {
     char *last_foreground;
     int64_t last_takeover;
     int takeover_landed; /* did the launcher reach the front after the last one? */
+
+    int64_t start_until; /* the TV is starting until then (monotonic), and Home+ hasn't been in front; 0: that's over */
+    int start_opened;    /* Home+ was opened for it, over LG's home screen */
 
     Stamp *coming;     /* apps SAM is starting or bringing back to the front */
     Stamp *quit;       /* apps that closed */
@@ -1583,6 +1588,49 @@ static void takeover(Home *h, const char *target, const char *why)
     ask(h, APPMGR "/launch", "id", target, on_taken_over, lang_fmt_dup("%s -> %s", why, target));
 }
 
+/* An app that webOS is opening and that isn't in front yet (LG Home aside), and how long it may still take; NULL: none */
+static const char *on_its_way(const Home *h, int64_t *ms)
+{
+    const char *app = NULL;
+    *ms = 0;
+    for (const Stamp *s = h->coming; s; s = s->next) {
+        int64_t left = s->up + h->coming_ms - monotonic_ms();
+        if (left > *ms && !is_lg_home(s->app)) app = s->app, *ms = left;
+    }
+    return app;
+}
+
+static void start_look(void *arg);
+
+/* The TV starts: it opens LG Home, and on webOS 6 to 9 Home Chooser puts the launcher that was chosen in its place, once it
+ * has everything ready (20 to 27 s later on a C3). Where that's Home+, it opens over LG Home right away, the first time
+ * that's in front, but not while an app is on its way there (picked in LG Home already, say). It's one try: should it fail,
+ * Home Chooser opens Home+ when it's ready, as it would have. Nor while the TV isn't on: home_on_power_state() looks again.
+ * When Home+ is first in front, whoever opened it, goes into the start-ups' history. */
+static void starting(Home *h)
+{
+    if (!h->start_until || !h->tv_on) return;
+    const char *front = text(h->last_foreground);
+    if (monotonic_ms() >= h->start_until) {
+        h->start_until = 0;
+    } else if (!strcmp(front, HOME_NATIVE_ID)) {
+        h->start_until = 0;
+        boot_history_note(h->boot_history, "Home+ in front");
+    } else if (!h->start_opened && is_lg_home(front) && home_chooser_opens_at_start(h->chooser, HOME_NATIVE_ID)) {
+        int64_t ms;
+        const char *app = on_its_way(h, &ms);
+        if (!app) {
+            h->start_opened = 1;
+            takeover(h, HOME_NATIVE_ID, " (start-up)");
+        } else { /* (it's looked at again once that one should be there: it may not come) */
+            log_msg("start-up: %s is on its way to the front, so Home+ isn't opened now", app);
+            later(h, (int)ms, start_look, h);
+        }
+    }
+}
+
+static void start_look(void *arg) { starting(arg); }
+
 static int is_hdmi(const char *app)
 {
     static const char HDMI[] = "com.webos.app.hdmi";
@@ -1695,6 +1743,7 @@ static void stamp(Stamp **list, const char *app)
         *list = s;
     }
     s->at = clock_now_ms();
+    s->up = monotonic_ms();
 }
 
 static void unstamp(Stamp **list, const char *app)
@@ -1723,7 +1772,7 @@ static void home_after_quit(void *arg)
         h->emptied_app = NULL;
         int take = !h->uninstalling && !home && !is_home_app(cfg, left) && !left_alone(h, cfg) && !h->redirect_target && h->tv_on;
         for (const Stamp *s = h->coming; s; s = s->next) {
-            if (strcmp(s->app, target) && now - s->at < 10000) take = 0; /* (it'll be in front) */
+            if (strcmp(s->app, target) && now - s->at < h->coming_ms) take = 0; /* (it'll be in front) */
         }
         if (take) takeover(h, target, text(why));
         free(why);
@@ -1757,6 +1806,7 @@ void home_on_foreground(Home *h, const char *app_id)
     if (!js_yes(js_get(cfg, "defaultHomeEnabled")) && !left_alone(h, cfg) && is_home_app(cfg, app_id) && !h->redirect_target)
         takeover(h, target, "");
     cJSON_Delete(cfg);
+    starting(h);
 }
 
 void home_on_no_foreground(Home *h)
@@ -1861,11 +1911,13 @@ void home_on_power_state(Home *h, const char *state, int processing)
             (!h->last_foreground && !strcmp(text(h->emptied_app), target) && clock_now_ms() - h->emptied_at < 2000);
         cJSON_Delete(cfg);
         home_clear_wake(h);
+        if (h->power_state) h->start_until = 0; /* turned off again: it isn't starting any more */
     }
     int woke = was_standby && h->tv_on && !h->uninstalling;
     if (woke) log_msg("power wake %s -> Active", h->power_state);
     if (strcmp(state, "Active") || !processing) set_text(&h->power_state, state);
     if (woke) tv_woke(h);
+    if (!was_on && h->tv_on) starting(h);
 }
 
 /* ------------------------------------------------------------------ the boot script, and Homebrew Channel's elevation */
@@ -2616,7 +2668,8 @@ static void on_startup(int ok, int launched, const LangProblem *err, void *arg)
     a.cb(ok, answer, err, a.ctx);
 }
 
-/* The boot script's, once a start-up. With Home Chooser, the TV opens what it would, and Home Chooser what the owner chose. */
+/* The boot script's, once a start-up. "launched" in the answer: webOS has been asked to open Home+. With Home Chooser that may
+ * still come (starting()): the TV opens what it would, and Home+ goes over LG Home only where Home Chooser would have it there. */
 void home_startup(Home *h, HomeJsonCb cb, void *ctx)
 {
     StartupAsk *a = malloc(sizeof *a);
@@ -2625,7 +2678,12 @@ void home_startup(Home *h, HomeJsonCb cb, void *ctx)
         return;
     }
     *a = (StartupAsk){ cb, ctx };
-    if (home_chooser_installed(h->chooser)) on_startup(1, 0, NULL, a);
+    if (as_root(h)) {
+        h->start_until = monotonic_ms() + h->start_ms;
+        h->start_opened = 0;
+        starting(h); /* (what's in front may be known already) */
+    }
+    if (home_chooser_installed(h->chooser)) on_startup(1, h->start_opened, NULL, a);
     else default_home_startup(h->default_home, on_startup, a);
 }
 
@@ -3075,7 +3133,8 @@ static int make_parts(Home *h, const HomeOpts *o)
             .rebuilt_fn = on_filters_rebuilt, .ctx = h,
         });
         h->chooser = home_chooser_new(&(HomeChooserOpts){
-            .loop = h->loop, .apps_dir = apps, .release_file = o->release_file, .check_ms = o->home_chooser_check_ms, .on_change = on_chooser_change, .ctx = h,
+            .loop = h->loop, .apps_dir = apps, .release_file = o->release_file, .state_dir = o->home_chooser_dir,
+            .check_ms = o->home_chooser_check_ms, .on_change = on_chooser_change, .ctx = h,
         });
         h->default_home = default_home_new(&(DefaultHomeOpts){
             .loop = h->loop, .app_dir = h->at.app, .init_dir = h->at.initd, .state_dir = o->default_home_dir, .runtime_dir = o->runtime_dir,
@@ -3101,6 +3160,8 @@ Home *home_new(const HomeOpts *o)
     h->uninstall_delay_ms = uninstall_delay(o->uninstall_delay_ms);
     h->uninstall_wait_ms = ms_of(o->uninstall_wait_ms, "HOMEPLUS_UNINSTALL_WAIT_MS", 15000);
     h->uninstall_poll_ms = ms_of(o->uninstall_poll_ms, "HOMEPLUS_UNINSTALL_POLL_MS", 250);
+    h->start_ms = o->start_ms > 0 ? o->start_ms : 120000;
+    h->coming_ms = o->coming_ms > 0 ? o->coming_ms : 10000;
     h->skip_startup_timers = o->skip_startup_timers;
     h->on_emit = o->on_emit;
     h->on_foreground_changed = o->on_foreground_changed;
