@@ -688,12 +688,14 @@ int keep_in_view(int first, int i, int visible, int n, int margin);
 enum { COVER_W = 160, COVER_H = 90 };
 typedef struct {
     float ink_ref, ink_span, logo_w, logo_h, logo_r;
+    float logo_lum; /* the logo's own luminance, 0 to 1 */
     int ink_tint, fullbleed, has_cover, cw, ch;
     Uint8 col[3];
     unsigned char *crop; /* the logo, cut out: cw x ch RGBA */
     float *cover;        /* the cover, blurred, before icon_cover shades it: COVER_W x COVER_H x 3 */
 } IconPrep;
 IconPrep *icon_prepare(const unsigned char *px, int w, int h);
+int icon_keeps_color(const IconPrep *ip, const Uint8 col[3]);
 void icon_cover(const IconPrep *ip, int vivid, unsigned char *out);
 void cover_blur(float *f, float *scratch);
 

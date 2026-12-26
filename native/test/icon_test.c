@@ -91,7 +91,8 @@ static unsigned char *icon(const unsigned char bg[4], const unsigned char ink[3]
 static void tiles(void)
 {
     puts("icons with a solid background, a bare logo and a picture make their tiles");
-    const unsigned char red[4] = { 200, 30, 40, 255 }, clear[4] = { 0, 0, 0, 0 }, white[3] = { 250, 250, 250 }, dark[3] = { 20, 20, 30 };
+    const unsigned char red[4] = { 200, 30, 40, 255 }, clear[4] = { 0, 0, 0, 0 }, white[3] = { 250, 250, 250 }, dark[3] = { 20, 20, 30 },
+                        black[3] = { 0, 0, 0 };
     unsigned char *px = icon(red, white, 0);
     IconPrep *p = icon_prepare(px, 256, 256);
     CHECK(p, "no tile for a red icon");
@@ -100,6 +101,7 @@ static void tiles(void)
               p->fullbleed, p->col[0], p->col[1], p->col[2]);
         CHECK(p->cw >= 100 && p->cw <= 110 && p->ch >= 100 && p->ch <= 110, "red icon: its logo cut to %d x %d, not the disc's 100 + 4", p->cw, p->ch);
         CHECK(p->crop[3] == 0 && p->crop[((p->ch / 2) * p->cw + p->cw / 2) * 4 + 3] == 255, "red icon: its background isn't keyed out");
+        CHECK(!icon_keeps_color(p, black), "red icon: its app's colour is used over its own background");
         CHECK(p->has_cover && p->logo_w > 0 && p->logo_r == 0, "red icon: cover %d, logo %.0f wide", p->has_cover, p->logo_w);
         unsigned char calm[COVER_W * COVER_H * 4], vivid[COVER_W * COVER_H * 4];
         icon_cover(p, 0, calm);
@@ -112,12 +114,22 @@ static void tiles(void)
     px = icon(clear, dark, 0);
     p = icon_prepare(px, 256, 256);
     CHECK(p && !p->fullbleed && p->col[0] == 236 && p->col[2] == 240, "a dark logo alone isn't on a light tile");
+    CHECK(p && icon_keeps_color(p, red), "a dark logo alone doesn't keep its app's red");
+    CHECK(p && !icon_keeps_color(p, black), "a dark logo alone is left on its app's black, where it can't be seen");
+    free(p);
+    free(px);
+    px = icon(clear, white, 0);
+    p = icon_prepare(px, 256, 256);
+    CHECK(p && !p->fullbleed && p->col[0] == 40, "a white logo alone isn't on a graphite tile");
+    CHECK(p && icon_keeps_color(p, red), "a white logo alone doesn't keep its app's red");
+    CHECK(p && !icon_keeps_color(p, white), "a white logo alone is left on its app's white, where it can't be seen");
     free(p);
     free(px);
     px = icon(red, white, 1);
     p = icon_prepare(px, 256, 256);
     CHECK(p && !p->fullbleed && p->cw == 256 && fabsf(p->logo_w - TILE_H * 0.66f) < 0.01f && p->logo_r > 0,
           "a picture isn't kept whole, rounded, at one size");
+    CHECK(p && !icon_keeps_color(p, black), "a picture's tile takes its app's colour");
     free(p);
     free(px);
 }
