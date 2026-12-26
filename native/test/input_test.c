@@ -277,6 +277,13 @@ int main(void)
     has_titles = 0;
     move_focus(0, -1);
     check(S.zone == ZONE_TOP, "without titles, one Up reaches the clock");
+    move_focus(1, 0);
+    check(S.top_index == TOP_ACCOUNTS, "Right from the clock reaches Accounts");
+    move_focus(-1, 0);
+    check(S.top_index == TOP_SETTINGS, "Left from Accounts returns to the clock");
+    check(pointer_at(top_x() + top_w() + account_width() / 2, TOP_Y + BAR / 2, 1) &&
+          S.top_index == TOP_ACCOUNTS, "the account circle has its own pointer target");
+    check(pointer_at(top_x() + 24, TOP_Y + BAR / 2, 1) && S.top_index == TOP_SETTINGS, "the clock opens Control Center");
     /* the inputs' row (Settings -> Display & OLED -> Inputs Row): between the dock and the carousel */
     move_focus(0, 1);
     S.zone = ZONE_GRID;
