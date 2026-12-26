@@ -17,6 +17,7 @@
 
 #define MAX_LOCAL_IMAGE_BYTES (16 * 1024 * 1024)
 #define MAX_RECENTS_BYTES     (256 * 1024)
+#define LISTED_MS             10000 /* how long webOS's list of apps is good for */
 #define ICON_CANDIDATES       5
 
 typedef struct {
@@ -33,6 +34,12 @@ typedef struct {
     int64_t at;
 } RecentEntry;
 
+typedef struct Want {
+    struct Want *next;
+    void (*cb)(const char *why, void *ctx); /* why: NULL, or why there's no list */
+    void *ctx;
+} Want;
+
 struct Apps {
     Loop *loop;
     Inputs *inputs;
@@ -41,6 +48,12 @@ struct Apps {
 
     AppEntry *entries;
     size_t nentries;
+
+    cJSON *listed;     /* those to show, as the launcher has them */
+    int64_t listed_at; /* when webOS said so, monotonic; 0: it's to be asked again */
+    int64_t asked_at;
+    LunaCallId asking;
+    Want *wants;       /* who waits for it */
 
     RecentEntry *recents;
     size_t nrecents;
@@ -51,6 +64,7 @@ static const char *const HIDDEN_APPS[] = {
     NATIVE_ID,
     OLD_ID,
     LG_HOME_ID,
+    "com.webos.app.fullhome", /* (LG's other home: webOS 4.5's and 5's) */
     "com.webos.app.homeconnect",
     "com.webos.app.voice"
 };
@@ -364,6 +378,14 @@ Apps *apps_new(Loop *loop, const char *recents_file, Inputs *inputs)
 void apps_free(Apps *apps)
 {
     if (!apps) return;
+    if (apps->asking) luna_cancel(apps->asking);
+    while (apps->wants) {
+        Want *w = apps->wants;
+        apps->wants = w->next;
+        w->cb("cancelled", w->ctx);
+        free(w);
+    }
+    cJSON_Delete(apps->listed);
     free_entries(apps->entries, apps->nentries);
     for (size_t i = 0; i < apps->nrecents; i++) free(apps->recents[i].id);
     free(apps->recents);
@@ -502,6 +524,11 @@ int apps_has_art(const Apps *apps, const char *id)
 int apps_is_known(const Apps *apps, const char *id)
 {
     return find_entry(apps, id) != NULL;
+}
+
+int apps_has(const Apps *apps, const char *id)
+{
+    return apps->nentries ? apps_is_known(apps, id) : -1;
 }
 
 /* ------------------------------------------------------------------ apps_list & system settings */
@@ -676,6 +703,94 @@ static cJSON *with_inputs(const Apps *apps, const cJSON *eim, cJSON *listed)
     return row;
 }
 
+/* webOS's apps are asked for once for all who want them within a few seconds: a return to Home+ brings two or three, and its
+ * answer is long (every app's whole description), to be written by SAM and read here. What's kept of it is the launcher's list. */
+static void on_apps_reply(const cJSON *payload, void *ctx)
+{
+    Apps *apps = ctx;
+    const cJSON *arr = js_get(payload, "apps");
+    char *why = NULL;
+    apps->asking = 0;
+    if (cJSON_IsArray(arr)) {
+        cJSON *listed = build_api_apps_array(apps, arr);
+        if (listed) {
+            cJSON_Delete(apps->listed);
+            apps->listed = listed;
+            apps->listed_at = arr->child ? monotonic_ms() : 0; /* (none at all: webOS isn't up yet) */
+        } else {
+            why = strdup("out of memory");
+        }
+    } else {
+        const char *said = js_str(payload, "errorText");
+        why = joined("the TV didn't list its apps: ", said[0] ? said : "no answer", "");
+    }
+    Want *w = apps->wants;
+    apps->wants = NULL;
+    while (w) {
+        Want *next = w->next;
+        w->cb(cJSON_IsArray(arr) && !why ? NULL : why ? why : "the TV didn't list its apps: no answer", w->ctx);
+        free(w);
+        w = next;
+    }
+    free(why);
+}
+
+static void ask_apps(Apps *apps)
+{
+    apps->asking = 1; /* (it may be answered before this returns) */
+    apps->asked_at = monotonic_ms();
+    LunaCallId id = luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_apps_reply, apps);
+    if (!id) on_apps_reply(NULL, apps);
+    else if (apps->asking) apps->asking = id;
+}
+
+static void want_apps(Apps *apps, void (*cb)(const char *why, void *ctx), void *ctx)
+{
+    if (!apps->asking && apps->listed_at && monotonic_ms() - apps->listed_at < LISTED_MS) {
+        cb(NULL, ctx);
+        return;
+    }
+    Want *w = calloc(1, sizeof *w), **end = &apps->wants;
+    if (!w) {
+        cb("out of memory", ctx);
+        return;
+    }
+    w->cb = cb;
+    w->ctx = ctx;
+    while (*end) end = &(*end)->next;
+    *end = w;
+    if (!apps->asking) ask_apps(apps);
+}
+
+static void nobody(const char *why, void *ctx) { (void)why, (void)ctx; }
+
+/* The same, from the last list however old it is, which is asked for again behind: for what a panel shows as it opens */
+static void want_known(Apps *apps, void (*cb)(const char *why, void *ctx), void *ctx)
+{
+    if (!apps->listed || !apps->listed->child) {
+        want_apps(apps, cb, ctx);
+        return;
+    }
+    want_apps(apps, nobody, NULL);
+    cb(NULL, ctx);
+}
+
+/* Home+ is in front, and asks next: what was installed or deleted elsewhere meanwhile is to show. (The launcher may have
+ * been quicker than webOS's word of it: then it's asked for already.) */
+void apps_look(Apps *apps)
+{
+    if (monotonic_ms() - apps->asked_at > 1000) apps_again(apps);
+    want_apps(apps, nobody, NULL);
+}
+
+void apps_again(Apps *apps)
+{
+    apps->listed_at = 0;
+    if (!apps->asking) return;
+    luna_cancel(apps->asking); /* (its answer may be from before the change) */
+    ask_apps(apps);
+}
+
 typedef struct {
     Apps *apps;
     AppsJsonCb cb;
@@ -700,29 +815,20 @@ static void fail(AppsJsonCb cb, void *ctx, const char *why)
     problem_free(p);
 }
 
-static void on_list_apps_reply(const cJSON *payload, void *ctx)
+static void on_listed(const char *why, void *ctx)
 {
     ListOp *op = ctx;
-    const cJSON *arr = js_get(payload, "apps");
-    if (!cJSON_IsArray(arr)) {
-        const char *why = js_str(payload, "errorText");
-        char *msg = joined("the TV didn't list its apps: ", why[0] ? why : "no answer", "");
-        fail(op->cb, op->ctx, msg ? msg : "the TV didn't list its apps: no answer");
-        free(msg);
-        free(op);
-        return;
-    }
-    op->listed = build_api_apps_array(op->apps, arr);
-    if (!op->listed) {
-        fail(op->cb, op->ctx, "out of memory");
+    if (!why && !(op->listed = cJSON_Duplicate(op->apps->listed, 1))) why = "out of memory";
+    if (why) {
+        fail(op->cb, op->ctx, why);
         free(op);
         return;
     }
     /* (no apps at all is no list yet: the launcher keeps asking, and inputs would have it stop) */
-    inputs_ask(arr->child ? op->inputs : NULL, on_list_inputs, op);
+    inputs_ask(op->apps->listed_at ? op->inputs : NULL, on_list_inputs, op);
 }
 
-static void list(Apps *apps, Inputs *inputs, AppsJsonCb cb, void *ctx)
+static void list(Apps *apps, Inputs *inputs, int known, AppsJsonCb cb, void *ctx)
 {
     ListOp *op = apps ? calloc(1, sizeof *op) : NULL;
     if (!op) {
@@ -730,22 +836,25 @@ static void list(Apps *apps, Inputs *inputs, AppsJsonCb cb, void *ctx)
         return;
     }
     *op = (ListOp){ .apps = apps, .cb = cb, .ctx = ctx, .inputs = inputs };
-    if (!luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_list_apps_reply, op)) {
-        on_list_apps_reply(NULL, op);
-    }
+    (known ? want_known : want_apps)(apps, on_listed, op);
 }
 
 void apps_list(Apps *apps, AppsJsonCb cb, void *ctx)
 {
-    list(apps, NULL, cb, ctx);
+    list(apps, NULL, 0, cb, ctx);
+}
+
+void apps_list_known(Apps *apps, AppsJsonCb cb, void *ctx)
+{
+    list(apps, NULL, 1, cb, ctx);
 }
 
 void apps_list_with_inputs(Apps *apps, AppsJsonCb cb, void *ctx)
 {
-    list(apps, apps ? apps->inputs : NULL, cb, ctx);
+    list(apps, apps ? apps->inputs : NULL, 0, cb, ctx);
 }
 
-static void on_system_list_reply(const cJSON *payload, void *ctx)
+static void on_system_listed(const char *why, void *ctx)
 {
     ListOp *op = ctx;
     Apps *apps = op->apps;
@@ -753,25 +862,11 @@ static void on_system_list_reply(const cJSON *payload, void *ctx)
     void *uctx = op->ctx;
     free(op);
 
-    const cJSON *arr = payload ? cJSON_GetObjectItemCaseSensitive(payload, "apps") : NULL;
-    if (cJSON_IsArray(arr)) apps_index_json(apps, arr);
-
     cJSON *root = cJSON_CreateObject();
     cJSON *settings = cJSON_AddArrayToObject(root, "settings");
     size_t nset = sizeof SETTINGS_APPS / sizeof SETTINGS_APPS[0];
     for (size_t i = 0; i < nset; i++) {
-        int found = 0;
-        if (cJSON_IsArray(arr)) {
-            const cJSON *a = NULL;
-            cJSON_ArrayForEach(a, arr) {
-                const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "id");
-                if (cJSON_IsString(jid) && strcmp(jid->valuestring, SETTINGS_APPS[i].id) == 0) {
-                    found = 1;
-                    break;
-                }
-            }
-        }
-        if (found) {
+        if (!why && find_entry(apps, SETTINGS_APPS[i].id)) {
             cJSON *o = cJSON_CreateObject();
             cJSON_AddStringToObject(o, "id", SETTINGS_APPS[i].id);
             cJSON_AddStringToObject(o, "label", tr(SETTINGS_APPS[i].label));
@@ -793,9 +888,7 @@ void apps_system_settings(Apps *apps, AppsJsonCb cb, void *ctx)
     op->apps = apps;
     op->cb = cb;
     op->ctx = ctx;
-    if (!luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_system_list_reply, op)) {
-        on_system_list_reply(NULL, op);
-    }
+    want_known(apps, on_system_listed, op);
 }
 
 /* ------------------------------------------------------------------ apps_running */
@@ -1093,6 +1186,7 @@ static void on_remove_done(const cJSON *payload, void *ctx)
     }
 
     log_msg("deleted %s %s", op->id, op->is_dev ? "(developer app)" : "");
+    apps_again(apps);
     apps_forget_recent(apps, op->id);
 
     cJSON *root = cJSON_CreateObject();
@@ -1210,12 +1304,10 @@ typedef struct {
     void *ctx;
 } ImgFileOp;
 
-static void on_img_list_apps(const cJSON *payload, void *ctx)
+static void on_img_listed(const char *why, void *ctx)
 {
     ImgFileOp *op = ctx;
-    const cJSON *arr = payload ? cJSON_GetObjectItemCaseSensitive(payload, "apps") : NULL;
-    if (cJSON_IsArray(arr)) apps_index_json(op->apps, arr);
-
+    (void)why; /* (then it's an app nobody knows) */
     char path[PATH_MAX];
     int ok = resolve_image_from_index(op->apps, op->kind, op->id, path, sizeof path);
     AppsFileCb cb = op->cb;
@@ -1248,9 +1340,12 @@ void apps_image_file(Apps *apps, AppsImgKind kind, const char *id, AppsFileCb cb
     op->id = strdup(id);
     op->cb = cb;
     op->ctx = ctx;
-    if (!op->id || !luna_call(LUNA_APPMGR "/listApps", "{}", 0, on_img_list_apps, op)) {
-        on_img_list_apps(NULL, op);
+    if (!op->id) {
+        free(op);
+        if (cb) cb(NULL, ctx);
+        return;
     }
+    want_apps(apps, on_img_listed, op);
 }
 
 typedef struct {

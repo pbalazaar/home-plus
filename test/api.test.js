@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { mockServer, startService, sleep, until } = require('./helpers');
+const { mockServer, startService, sleep, until, jsonLines } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 let svc, dir;
@@ -169,7 +169,7 @@ test('api: the launcher opens a player behind an AV receiver by the id the Contr
     assert.equal(tiles.find(a => a.title === 'Blu-ray')?.id, player.appId);
     assert.equal((await s.call('POST', '/api/launch', { body: { id: tiles.find(a => a.title === 'Live TV').id } })).json.returnValue, true);
     assert.equal((await s.call('POST', '/api/launch', { body: { id: player.appId } })).json.returnValue, true);
-    const launches = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    const launches = jsonLines(log)
       .filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params);
     assert.deepEqual(launches, [{ id: 'com.webos.app.livetv' }, { id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } }]);
   } finally {
@@ -183,7 +183,7 @@ test('api: recommendation launches open the title without a search hint, or fall
   fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
   const log = path.join(d, 'luna.log');
   const s = await startService(d, { HOMEPLUS_PREVIEW_RECOMMENDATIONS: '1', HOMEPLUS_PREVIEW_LUNA_LOG: log });
-  const lines = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const lines = () => jsonLines(log);
   const launches = () => lines().filter((l) => l.uri === 'luna://com.webos.applicationManager/launch');
   const toasts = () => lines().filter((l) => l.uri.endsWith('/createToast'));
   try {
@@ -277,6 +277,26 @@ test('api: the Control Center reads the TV and changes it', async () => {
   assert.equal((await call('GET', '/api/control')).json.sleepTimer, after.json.sleepTimer, 'and nothing changed');
 });
 
+test('api: on webOS 4.0 the Control Center has no Sleep Timer, and an older service turns the screen off', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-webos4-')), log = path.join(d, 'luna.log');
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  const s = await startService(d, { HOMEPLUS_PREVIEW_WEBOS4: '1', HOMEPLUS_PREVIEW_LUNA_LOG: log });
+  try {
+    const st = (await s.call('GET', '/api/control')).json;
+    const there = (id) => st.catalog.find((c) => c.id === id).available;
+    assert.deepEqual([there('sleepTimer'), there('screenOff'), there('brightness')], [false, true, true]);
+    assert.equal((await s.call('POST', '/api/control', { body: { action: 'screenOff' } })).status, 200);
+    const asked = jsonLines(log).filter((c) => c.uri.endsWith('/turnOffScreen'));
+    assert.deepEqual(asked.map((c) => [c.uri, c.params]), [
+      ['luna://com.webos.service.tvpower/power/turnOffScreen', { standbyMode: 'active' }],
+      ['luna://com.webos.service.tv.power/turnOffScreen', { standbyMode: 'active' }]
+    ]);
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('api: preferences are kept in the config file', async () => {
   await call('POST', '/api/prefs', { body: { clock24: true } });
   assert.equal((await call('GET', '/api/prefs')).json.clock24, true);
@@ -298,7 +318,7 @@ test('api: the Settings key binds through LG Input Hook, and only Home+\'s bind 
   assert.equal(binds()[139].action, 'exec');
   const script = path.join(dir, 'lginputhook', 'homeplus-settings.sh'); /* a plain command: LG Input Hook runs it without a shell */
   assert.equal(binds()[139].command, `sh ${script}`);
-  assert.match(fs.readFileSync(script, 'utf8'), /settings-key\.sh\n.*com\.webos\.app\.quicksettings/, 'LG\'s Quick Settings once Home+ is gone');
+  assert.match(fs.readFileSync(script, 'utf8'), /homeplus-key settings .*\n.*com\.webos\.app\.quicksettings/, 'LG\'s Quick Settings once Home+ is gone');
   assert.deepEqual(binds()[773], home, 'the Home key\'s bind stays');
   await call('POST', '/api/home', { body: { settingsKey: false } });
   assert.equal(binds()[139], undefined);
@@ -314,7 +334,7 @@ test('api: the Input key binds through LG Input Hook too, beside the Settings ke
   assert.deepEqual(on.json.inputKey, { available: true, on: true });
   const script = path.join(dir, 'lginputhook', 'homeplus-input.sh'); /* a plain command: LG Input Hook runs it without a shell */
   assert.deepEqual(binds()[241], { action: 'exec', command: `sh ${script}` });
-  assert.match(fs.readFileSync(script, 'utf8'), /input-key\.sh\n.*com\.webos\.app\.quickinputpicker/, 'LG\'s Input picker once Home+ is gone');
+  assert.match(fs.readFileSync(script, 'utf8'), /homeplus-key input .*\n.*com\.webos\.app\.quickinputpicker/, 'LG\'s Input picker once Home+ is gone');
   assert.equal(binds()[139].command, `sh ${path.join(dir, 'lginputhook', 'homeplus-settings.sh')}`, 'the Settings key\'s stays');
   await call('POST', '/api/home', { body: { inputKey: false } });
   assert.equal(binds()[241], undefined);

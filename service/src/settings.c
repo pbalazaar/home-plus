@@ -8,6 +8,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "immich.h"
 #include "inputs.h"
 #include "js.h"
 #include "lang.h"
@@ -16,8 +17,10 @@
 
 static const int DIM[] = { 1, 2, 5, 10, -1 };
 static const int OFF[] = { 5, 10, 20, 30, 60, -1 };
+static const int NEW_PICTURE[] = { 15, 60, IMMICH_DAY };
 #define NDIM ((int)(sizeof DIM / sizeof DIM[0]))
 #define NOFF ((int)(sizeof OFF / sizeof OFF[0]))
+#define NNEW_PICTURE ((int)(sizeof NEW_PICTURE / sizeof NEW_PICTURE[0]))
 #define DIM_DEFAULT 2
 #define OFF_DEFAULT 10
 
@@ -177,6 +180,11 @@ static const char *json_str(const cJSON *obj, const char *key, const char *dflt)
     if (!obj) return dflt;
     const char *s = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, key));
     return s ? s : dflt;
+}
+
+static int has_album(const Settings *st)
+{
+    return st->opts.wallpaper_album && st->opts.wallpaper_album(st->opts.ctx);
 }
 
 /* ------------------------------------------------------------------ row / page builders */
@@ -396,11 +404,17 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
                                                  tr(DETAILS[det_idx].label),
                                                  tr("Off: open hint. Compact: genre and rating. Full: synopsis."), NULL));
 
-        /* Its picture comes from a phone, by a QR code on Home+'s own screen. With one, and a TMDB key, apps that
-         * have no artwork show it or what's trending. */
+        /* Its picture comes from a phone, by a QR code on Home+'s own screen, or one after another from an album. With
+         * one, and a TMDB key, apps that have no artwork show it or what's trending. */
         int wall = st->opts.wallpaper && st->opts.wallpaper(st->opts.ctx);
         cJSON_AddItemToArray(rows, make_row_home("wallpaper", tr("Wallpaper"), wall ? tr("On") : tr("Off"),
                                                  tr("Your own picture, behind your apps."), "display", NULL, 0));
+        if (has_album(st)) {
+            int every = immich_minutes(p);
+            cJSON_AddItemToArray(rows, make_row_step("wallpaperEvery", tr("New Picture"),
+                                                     every == 15 ? tr("Every 15 Minutes") : every == 60 ? tr("Every Hour") : tr("Every Day"),
+                                                     tr("Another photo from your Immich album."), NULL));
+        }
         if (wall && tmdb_configured(a)) {
             int trending = strcmp(json_str(p, "appsWithoutArtwork", ""), "trending") == 0;
             cJSON_AddItemToArray(rows, make_row_step("appsWithoutArtwork", tr("Apps Without Artwork"),
@@ -849,6 +863,13 @@ static void run_act_on_snapshot(FetchJob *j)
         apply_pref_and_done(j, patch);
         return;
     }
+    if (strcmp(id, "wallpaperEvery") == 0 && has_album(st)) {
+        cJSON *patch = cJSON_CreateObject();
+        cJSON_AddNumberToObject(patch, "wallpaperMinutes", along_int(NEW_PICTURE, NNEW_PICTURE, immich_minutes(p), dir));
+        cJSON_Delete(cfg);
+        apply_pref_and_done(j, patch);
+        return;
+    }
     if (strcmp(id, "appsWithoutArtwork") == 0 && st->opts.wallpaper && st->opts.wallpaper(st->opts.ctx)) {
         cJSON *a = st->opts.accounts ? st->opts.accounts(st->opts.ctx) : NULL;
         int tmdb = tmdb_configured(a);
@@ -1075,7 +1096,8 @@ static void start_fetch(Settings *st, FetchJob *j)
 {
     const char *cur_lang = lang_tag();
     int64_t now = clock_now_ms();
-    j->need_apps = !st->cache_valid || strcmp(st->cache_lang, cur_lang) != 0 || (now - st->cache_at) > APPS_MS;
+    /* (what a press changes doesn't hang on which apps there are) */
+    j->need_apps = !j->is_act && (!st->cache_valid || strcmp(st->cache_lang, cur_lang) != 0 || (now - st->cache_at) > APPS_MS);
     snprintf(j->req_lang, sizeof j->req_lang, "%s", cur_lang);
 
     j->pending = 1; /* guard */

@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService } = require('./helpers');
+const { startService, jsonLines } = require('./helpers');
 
 const APP = 'youtube.leanback.v4';
 
@@ -17,7 +17,7 @@ test('youtube api: its Top Shelf through the service, a video opened in YouTube,
   fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix,youtube.leanback.v4|YouTube');
   const log = path.join(d, 'luna.log');
   const s = await startService(d, { HOMEPLUS_PREVIEW_YOUTUBE: '1', HOMEPLUS_PREVIEW_LUNA_LOG: log });
-  const launches = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const launches = () => jsonLines(log)
     .filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params);
   try {
     const shelf = (await s.call('GET', `/api/featured?app=${APP}`)).json;
@@ -50,7 +50,7 @@ test('youtube api: YouTube AdFree without deeplinkingParams opens a video via co
   fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix,youtube.leanback.v4|YouTube');
   const log = path.join(d, 'luna.log');
   const s = await startService(d, { HOMEPLUS_PREVIEW_YOUTUBE: 'adfree', HOMEPLUS_PREVIEW_LUNA_LOG: log });
-  const events = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const events = () => jsonLines(log);
   try {
     const shelf = (await s.call('GET', `/api/featured?app=${APP}`)).json;
     assert.equal(shelf.kind, 'subscriptions');

@@ -58,6 +58,10 @@ FocusScope {
     readonly property int detailPx: 18
     readonly property int sheetW: 720
     readonly property int sheetPad: 40
+    readonly property color sheetVeil: Qt.rgba(16 / 255, 16 / 255, 20 / 255, 0.35) // sheets are darker
+    // a button's or a row's place on the glass, out of focus: dark (12, 12, 16 at 95 / 255), so its label reads over
+    // anything bright, under white at 18 / 255: the two as one colour
+    readonly property color plate: Qt.rgba(0.2084, 0.2084, 0.2215, 0.4168)
     readonly property int sheetBtn: 80
     readonly property int sheetGap: 16
     readonly property int sheetTitlePx: 30
@@ -362,7 +366,6 @@ FocusScope {
     }
 
     Component.onCompleted: {
-        soundsOn(cc.sounds !== false);
         load(cc);
         var net = find("network"); // nearest the clock, and harmless (unlike Power Off)
         if (net >= 0 && rectOf(net)) focusIndex = net;
@@ -373,6 +376,7 @@ FocusScope {
         askFrame();
     }
     Timer { id: settled; interval: 1200; onTriggered: view.opening = false }
+    Timer { interval: 60; running: true; onTriggered: if (!view.closing) view.soundsOn(view.cc.sounds !== false) } // (after its first frames)
 
     function find(id) {
         for (var i = 0; i < tiles.count; i++) if (tiles.get(i).cid === id) return i;
@@ -382,25 +386,54 @@ FocusScope {
 
     // ---- what OK does (cc.c: cc_activate)
 
+    property int runs: 0      // how many were asked of the TV
+    property int answered: 0  // the newest of them answered
+    property int looks: 0     // how many times its state was asked for after one
+
+    // A new state, with what only the opening said; asked: `edits` as it was asked for (moved on since, it isn't shown)
+    function take(state, asked) {
+        if (!state.controls || asked !== edits || picked >= 0) return;
+        state.frame = cc.frame;
+        state.debugFps = cc.debugFps;
+        copyPrefs(state, cc);
+        cc = state;
+        load(state);
+        if (listKind === 1 || listKind === 2) relist();
+    }
+
+    // The TV's own state, a moment after it opened with the last one known: not once something was done
+    function fresh(state) {
+        if (!closing && !edits && !runs) take(state, 0);
+    }
+
+    // The change shows as soon as the TV has taken it (`quick`); what else changed with it comes in the state asked for
+    // next (look()). Pressed again meanwhile, an older answer doesn't undo a newer one.
     function run(body, then) {
         problem = "";
-        var asked = edits;
+        var asked = edits, turn = ++runs;
+        body.quick = true;
         host.call("control", body, function (r) {
             if (closing) return;
-            if (r.returnValue === false) {
+            var refused = r.returnValue === false, late = turn < answered;
+            if (refused) {
                 problem = tr("The TV didn’t do that"); // as Home+ says it (the service's log has why)
                 var t = grid.itemAt(focusIndex);
                 if (t) t.shake();
-                return;
+            } else if (!late) {
+                take(r, asked);
             }
-            if (r.controls && asked === edits && picked < 0) { // the new state (unless moved on since), with what only the opening said
-                r.frame = cc.frame;
-                r.debugFps = cc.debugFps;
-                copyPrefs(r, cc);
-                cc = r;
-                load(r);
-            }
-            if (then) then(r);
+            if (!late) answered = turn;
+            if (then && !refused) then(r);
+            if ((refused || late || r.quick) && answered === runs) look();
+        });
+    }
+
+    // The TV's own state, once the last run is answered, and again if one before it is answered after that: a state read
+    // in between may be from before its change, so of two asked for the later one counts (cc.c: cc_answered)
+    function look() {
+        var asked = edits, turn = runs, n = ++looks;
+        host.call("control", { action: "state" }, function (s) {
+            if (!closing && turn === runs && n === looks && s.returnValue !== false) take(s, asked);
         });
     }
 
@@ -617,7 +650,7 @@ FocusScope {
                 items.push({ id: inputs[i].appId, label: inputs[i].device ? inputs[i].label + " · " + inputs[i].device : inputs[i].label,
                              detail: inputs[i].plugged ? "" : tr("Nothing Connected"), ticked: false });
         }
-        listItems = items;
+        if (JSON.stringify(items) !== JSON.stringify(listItems)) listItems = items; // (its rows are made anew)
         if (keepIndex) {
             listIndex = items.length ? Math.max(0, Math.min(listIndex, items.length - 1)) : 0;
         } else {
@@ -628,11 +661,18 @@ FocusScope {
         listKind = kind;
     }
 
+    // the list on show as a new state has it, the focus on the same one
+    function relist() {
+        var was = (listItems[listIndex] || {}).id;
+        openList(listKind, true);
+        for (var i = 0; i < listItems.length; i++) if (listItems[i].id === was) listIndex = i;
+    }
+
     function listOk() {
         var it = listItems[listIndex];
         if (!it) return;
         if (listKind === 1) {
-            run({ action: "pictureMode", value: it.id }, function () { if (listKind === 1 && !closing) openList(1, true); });
+            run({ action: "pictureMode", value: it.id }); // (its tick moves with the answer: take())
         } else {
             overlay({ event: "open", app: it.id });
             close();
@@ -790,10 +830,21 @@ FocusScope {
         sheet = null;
         if (picked >= 0) { picked = -1; save(); } // one being moved stays where it is now
         showIn.stop();
+        if (shown < 0.02) return leave(); // (closed before any of it was in sight)
         showOut.start(); // (a list on show goes with it, the controls still behind it)
         bye.start();
     }
-    Timer { id: bye; interval: showOut.duration + 40; onTriggered: view.closed() } // once it's out
+    // Gone once it's out of sight, which is well before the animation's end (it eases out): the window has the
+    // remote until then
+    property bool gone: false
+    function leave() {
+        if (gone) return;
+        gone = true;
+        bye.stop();
+        closed();
+    }
+    onShownChanged: if (closing && shown < 0.02) leave()
+    Timer { id: bye; interval: showOut.duration + 40; onTriggered: view.leave() } // (should no frame be drawn meanwhile)
     Timer { id: idle; interval: 60000; onTriggered: view.close() } // left open, untouched
 
     function back() {
@@ -899,6 +950,9 @@ FocusScope {
         x: view.rightEdge - 80 - 760; y: 0; width: view.width - x; height: 80 + 560
         visible: view.live > 0
         opacity: clock.opacity * view.live
+        layer.enabled: true // worked out for each 8 x 8 pixels, as smooth as it is, and drawn over them
+        layer.smooth: true
+        layer.textureSize: Qt.size(Math.ceil(width / 8), Math.ceil(height / 8))
         property variant srcA: frameA // the frames themselves (not blurred: a logo would melt away)
         property variant srcB: frameB
         property real fade: view.fade
@@ -1531,10 +1585,10 @@ FocusScope {
             sourceA: glassA; sourceB: glassB; fade: view.fade
             live: view.hasFrame
             solid: view.solid; dim: view.editDim
+            veil: view.sheetVeil
             screenX: sheetBox.x
             screenY: sheetBox.y
         }
-        Rectangle { anchors.fill: parent; radius: sheetBox.rad; color: Qt.rgba(16 / 255, 16 / 255, 20 / 255, 0.35) } // sheets are darker
         Text {
             id: sheetTitle
             y: view.sheetPad
@@ -1592,13 +1646,7 @@ FocusScope {
                 }
                 FocusRing { visible: view.strong && parent.f; corner: parent.height / 2; spread: 5 }
                 Rectangle { anchors.fill: parent; radius: height / 2; color: view.white; visible: parent.f }
-                Rectangle { // not focused: dark under the glass, so its label reads over anything bright
-                    anchors.fill: parent
-                    radius: height / 2
-                    color: Qt.rgba(12 / 255, 12 / 255, 16 / 255, 95 / 255)
-                    visible: !parent.f
-                    Rectangle { anchors.fill: parent; radius: height / 2; color: Qt.rgba(1, 1, 1, 18 / 255) }
-                }
+                Rectangle { anchors.fill: parent; radius: height / 2; color: view.plate; visible: !parent.f }
                 Text {
                     anchors.centerIn: parent
                     // 600 at most, as Home+'s; in a list of choices, clear of the tick on both sides (sheet.c: sheet_add_choice)

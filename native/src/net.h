@@ -4,8 +4,8 @@
  * Jobs are queued from the main thread; worker threads do the HTTP request
  * (and image decoding and shrinking) and post results back, which the main
  * thread drains once per frame. A request fails after 20 s with nothing from the service, or
- * when it takes longer than its deadline (30 s; a picture 40). Pictures are decoded one at a time
- * within a memory allowance, and the decoded ones waiting to be taken are kept within another. */
+ * when it takes longer than its deadline (30 s; a picture 40). Pictures are decoded within a memory
+ * allowance, and the decoded ones waiting to be taken are kept within another. */
 #ifndef HOMEPLUS_NET_H
 #define HOMEPLUS_NET_H
 
@@ -36,7 +36,11 @@ typedef struct {
     unsigned char rgb[3];
     size_t held; /* (net.c: what it counts against the decoded pictures waiting) */
     void *prep;  /* JOB_IMAGE: what its tag's net_prepare made of it, or NULL */
+    void *tex;   /* its texture, where the main thread has made that already (result_tex; never set here) */
 } Result;
+
+/* A picture that takes the GPU's driver longer than there's time for between two frames */
+#define NET_BIG(r) ((r)->rgba && (size_t)(r)->w * (r)->h > 512 * 1024)
 
 /* How soon a picture is wanted: the ones on show (or about to be) first, then the ones next to
  * them, then the rest; in the order they were asked for within each. */
@@ -66,8 +70,9 @@ void net_bump(int tag, int index, int generation);
  * thread needn't: prepare(r) may set r->prep, one malloc'd block (net_result_free frees it). It must
  * touch neither the GPU nor the launcher's state. Call before asking for those pictures. */
 void net_prepare(int tag, void (*prepare)(Result *r));
-/* Starts the service via luna-send (the HTTP server only runs while it's alive). */
-void net_wake_service(void);
+/* Pings the service on the bus, which starts it (its HTTP server only runs while it's alive) and has the ping wait until
+ * it's up: the answer comes with this tag. */
+void net_wake_service(int tag);
 /* One luna-send call; the result's body is luna-send's output and status is 200
  * when it reported returnValue true. uri and payload must not contain single quotes. */
 void net_luna(const char *uri, const char *payload, int tag);
@@ -75,16 +80,17 @@ void net_luna(const char *uri, const char *payload, int tag);
 /* Listens for the service's events from now on: each arrives as a JSON result with this tag. */
 void net_events(int tag);
 
-/* Pops one finished result; returns 0 when none are waiting. */
-int net_poll(Result *out);
+/* Pops one finished result; returns 0 when none are waiting. Unless big, big pictures are passed over. */
+int net_poll(Result *out, int big);
 void net_result_free(Result *r);
 
 /* What the pictures cost since the last call (which starts them again), for perf.c. */
 typedef struct {
     int pictures, cancelled, refused, late; /* decoded; dropped on their way; too big to decode; past their deadline */
+    int by_rows;                            /* of those decoded, the JPEGs the TV's own library read (jpeg.h) */
     int decoding;                           /* the most decoded at once */
     float decode_ms, picture_wait_ms, action_wait_ms; /* the longest decode; the longest wait in the queue */
-    size_t decode_peak, waiting_peak;       /* the most one decode held; the most decoded pictures waiting */
+    size_t decode_peak, waiting_peak;       /* the most the pictures being decoded held; the most decoded pictures waiting */
 } NetStats;
 void net_stats(NetStats *out);
 

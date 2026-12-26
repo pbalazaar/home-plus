@@ -1,6 +1,6 @@
 /* Home+ native service: /api/events long-poll JSON event queue.
- * Holds GET /api/events requests open for up to 15 s, or replies immediately when an
- * event fires or arrived within the last 3 s while no request was open. */
+ * Holds GET /api/events requests open for up to 15 s (?wait=<seconds>: that long, 55 at most), or replies
+ * immediately when an event fires or arrived within the last 3 s while no request was open. */
 #ifndef HOMEPLUS_SVC_EVENTS_H
 #define HOMEPLUS_SVC_EVENTS_H
 
@@ -12,6 +12,7 @@
 #define EVENTS_UNHEARD_MAX    64
 #define EVENTS_UNHEARD_TTL_MS 3000
 #define EVENTS_POLL_MS        15000
+#define EVENTS_WAIT_MAX       55 /* s */
 
 typedef struct Events Events;
 
@@ -25,8 +26,8 @@ void events_free(Events *ev);
 void events_emit(Events *ev, const char *name);
 
 /* Handles GET /api/events: replies immediately if unexpired unheard events exist,
- * otherwise holds req for up to 15 s (replying {"events":[]} on timeout) and cleans up
- * automatically on client disconnect or server stop. */
+ * otherwise holds req for up to 15 s, or its ?wait= (replying {"events":[]} on timeout), and
+ * cleans up automatically on client disconnect or server stop. */
 void events_handle_poll(Events *ev, HttpReq *req);
 
 /* Test seams & introspection. Passing <= 0 leaves a timeout unchanged. */

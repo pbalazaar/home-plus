@@ -34,11 +34,13 @@ void design_page(int page, int index)
         S.sheet.wide = 1;
         if (chooser()) sheet_body(T("Home Chooser manages this button."));
         if (!S.settings_key_available)
-            sheet_body(T("Install LG Input Hook from Homebrew Channel to change the Settings and Input buttons."));
+            sheet_body(S.no_overlay
+                ? T("This TV can\xE2\x80\x99t show the Control Center over other apps, so its Settings and Input buttons stay LG\xE2\x80\x99s.")
+                : T("Install LG Input Hook from Homebrew Channel to change the Settings and Input buttons."));
         if (!chooser()) {
             if (!S.default_home_available && S.default_home_reason[0]) sheet_body(S.default_home_reason);
             settings_row(T("Default Home App"), S.default_home_enabled ? "Home+" : T("LG Home"), ACT_DEFAULT_HOME, 0, 0, 0);
-            if (home_on() && S.noflash_available && !S.default_home_enabled)
+            if (home_on() && S.noflash_available && !S.no_lg_home_app && !S.default_home_enabled)
                 settings_row(T("No Flash"), S.noflash_active ? T("On") : T("Off"), ACT_HOME_MODE, 0, 0, 0);
         }
         if (!chooser()) sheet_add(T("Restore LG Defaults"), ACT_REMOTE_RESET, 0, 1);

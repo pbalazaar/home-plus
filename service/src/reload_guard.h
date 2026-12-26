@@ -17,6 +17,7 @@ typedef struct ReloadGuard ReloadGuard;
 
 typedef struct {
     Loop *loop;
+    void (*missing_fn)(void *ctx); /* reload_guard_missing() says something else now (NULL: nobody asks) */
     /* Optional test seams (NULL -> production defaults) */
     int64_t (*now_ms)(void *ctx);
     void (*log_fn)(const char *msg, void *ctx);
@@ -29,6 +30,9 @@ void reload_guard_free(ReloadGuard *rg);
 void reload_guard_start(ReloadGuard *rg);
 /* The compositor rebuilds its key filters now (what: for the log). */
 void reload_guard_rebuilt(ReloadGuard *rg, const char *what);
+/* This TV has no LG system UI manager (webOS 4), which is also what puts the Control Center over other apps. 0 until LG
+ * has said so. */
+int reload_guard_missing(const ReloadGuard *rg);
 /* The owner asked for this panel (its key, through Home+), or Home+ opens it itself. */
 void reload_guard_asked(ReloadGuard *rg, const char *app_id);
 

@@ -212,7 +212,10 @@ int parse_apps(const char *json, int asked)
         return 0;
     }
     /* the wallpaper, known with the list so the first page drawn has it (a service from before it says nothing: none) */
-    if (asked == S.wall_req) wall_set(jstr(o, "wallpaper"));
+    if (asked == S.wall_req) {
+        wall_set(jstr(o, "wallpaper"));
+        wall_album(cJSON_GetObjectItem(o, "wallpaperAlbum"));
+    }
 
     /* The apps webOS lists go first in S.apps, and the inputs it doesn't (Live TV, a player behind a receiver) after
      * them. While the first are the same, all of it changes in place and every app keeps its pictures: a device turned

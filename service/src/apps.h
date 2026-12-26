@@ -34,13 +34,18 @@ const char *apps_title(const Apps *apps, const char *id);
 const char *apps_folder(const Apps *apps, const char *id);
 int apps_has_art(const Apps *apps, const char *id);
 int apps_is_known(const Apps *apps, const char *id);
+int apps_has(const Apps *apps, const char *id); /* the same; -1 before webOS has listed its apps */
 
 /* Recents (lastUsed) tracking persisted safely via tmp_write/tmp_read. */
 void apps_note_foreground(Apps *apps, const char *app_id);
 void apps_forget_recent(Apps *apps, const char *app_id);
 
-/* Fetches listApps, indexes apps, and returns a cJSON array of visible home-screen apps. */
+/* The visible home-screen apps, as a cJSON array: webOS is asked (listApps), but for one it gave a moment ago. */
 void apps_list(Apps *apps, AppsJsonCb cb, void *ctx);
+/* The last list there is, at once; it's asked for again behind if that was a while ago. */
+void apps_list_known(Apps *apps, AppsJsonCb cb, void *ctx);
+void apps_look(Apps *apps);  /* Home+ is coming to the front: they're asked for ahead of the launcher */
+void apps_again(Apps *apps); /* they've changed, or their names have: webOS is asked anew next time */
 
 /* Inputs come first: Live TV and connected inputs for the row ("input"), the same plus unplugged
  * HDMI ports for the grid ("hdmiGrid"). An input also listed by webOS occurs once. Wait at most 2 s for eim (inputs.h). */

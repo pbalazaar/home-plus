@@ -203,24 +203,18 @@ void draw_skeleton(float x, float y, float w, float h, float radius, float alpha
     r_shape(x, y, w, h, radius, 255, 255, 255, (Uint8)(255 * alpha * (0.08f + 0.08f * wave)), 0, 1, 1);
 }
 
-/* darkens where text sits: the bottom (dock), the left (titles), the top (top bar) */
+/* High Contrast's scrims: the title and dock on near-black, fading into the artwork to the right. (Without it,
+ * the picture is drawn with its own, r_shelf: darker at the bottom, the left and the top.) */
 void draw_scrims(Uint8 alpha)
 {
-    if (S.high_contrast) {
-        /* Keep the title and dock on near-black, fading into the artwork to the right. */
-        static Tex *side, *bottom;
-        if (!side) side = gfx_gradient(0, 1, 0);
-        if (!bottom) bottom = gfx_gradient(1, 0, 1);
-        float edge = GRID_TOP - 6;
-        r_shape(0, 0, 710, H, 0, 3, 6, 9, alpha, 0, 1, 1);
-        r_image(side, 710, 0, 560, H, 255, 255, 255, alpha, 0);
-        r_image(bottom, 0, edge - 220, W, 220, 255, 255, 255, alpha, 0);
-        r_shape(0, edge, W, H - edge, 0, 3, 6, 9, alpha, 0, 1, 1);
-        return;
-    }
-    r_image(S.scrim_v, 0, H * 0.55f, W, H * 0.45f, 255, 255, 255, alpha, 0);
-    r_image(S.scrim_h, 0, 0, 1150, H, 255, 255, 255, alpha, 0);
-    r_image(S.scrim_top, 0, 0, W, 280, 255, 255, 255, alpha, 0);
+    static Tex *side, *bottom;
+    if (!side) side = gfx_gradient(0, 1, 0);
+    if (!bottom) bottom = gfx_gradient(1, 0, 1);
+    float edge = GRID_TOP - 6;
+    r_shape(0, 0, 710, H, 0, 3, 6, 9, alpha, 0, 1, 1);
+    r_image(side, 710, 0, 560, H, 255, 255, 255, alpha, 0);
+    r_image(bottom, 0, edge - 220, W, 220, 255, 255, 255, alpha, 0);
+    r_shape(0, edge, W, H - edge, 0, 3, 6, 9, alpha, 0, 1, 1);
 }
 
 /* An app's tile drawn large: the Top Shelf's big tile and the App Switcher's
@@ -564,7 +558,10 @@ int render(float dt, const char *shot)
         perf_probe(PROBE_BACKDROP);
     }
 
-    r_frame_begin(8, 8, 11);
+    /* The Top Shelf's picture is the first layer, on black; as it goes, below the first row, what's behind it shows.
+     * (It's drawn opaque, that colour worked in: draw_shelf_art.) */
+    float bare = S.recents.t < 1 && !S.high_contrast ? S.scrolled : 1;
+    r_frame_begin((Uint8)(8 * bare), (Uint8)(8 * bare), (Uint8)(11 * bare));
     perf_probe(PROBE_SCREEN);
     r_use_backdrop(0);
     if (S.recents.t < 1) draw_scene(0); /* (open, Recents covers it) */

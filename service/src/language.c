@@ -45,7 +45,8 @@ static int is_already(const char *file, const char *text)
 }
 
 /* A file the launcher reads, in its folder (stand_in: where the preview and the tests have it instead). Written beside
- * it, then renamed over it: a link put in its place is replaced, never followed. */
+ * it, then renamed over it: a link put in its place is replaced, never followed. It's made again at each start, so it
+ * needn't outlast a power cut. */
 int launcher_file(const char *name, const char *stand_in, const char *text)
 {
     char installed[1200];
@@ -92,7 +93,7 @@ static int use_due(void)
     char *pick = picked(cfg);
     LangInfo *list = NULL;
     int n = 0;
-    lang_list(locales_dir(), &list, &n);
+    lang_list_for(locales_dir(), pick, tv, &list, &n); /* (reading every language's file holds the start up) */
     snprintf(wanted, sizeof wanted, "%s", lang_choose(pick, tv, list, n));
     free(list);
     if (strcmp(pick, "auto") && strcmp(pick, wanted) && strcmp(pick, said)) {
@@ -182,6 +183,21 @@ static void on_again(Loop *loop, void *ctx)
     language_watch();
 }
 
+/* Whether language_state() has an offer now */
+static int offer_due(void)
+{
+    cJSON *cfg = config_read();
+    char *pick = picked(cfg);
+    LangInfo *list = NULL;
+    int n = 0;
+    lang_list_for(locales_dir(), pick, tv, &list, &n);
+    int due = lang_offer(listed(list, n, pick) ? pick : "auto", tv, list, n, js_yes(js_get(cfg, "languageOffered"))) != NULL;
+    free(list);
+    free(pick);
+    cJSON_Delete(cfg);
+    return due;
+}
+
 /* A TV that doesn't say leaves Automatic at English */
 static void on_locale(const cJSON *p, void *ctx)
 {
@@ -198,13 +214,12 @@ static void on_locale(const cJSON *p, void *ctx)
     if (!strcmp(ui, tv) || strlen(ui) >= sizeof tv) return;
     snprintf(tv, sizeof tv, "%s", ui);
     log_msg("the TV is in %s", ui);
+    apps_again(S.apps); /* (webOS gives its apps' names in its language) */
     if (use_due()) {
         changed();
         return;
     }
-    cJSON *state = language_state();
-    if (js_get(state, "offer")) emit("language");
-    cJSON_Delete(state);
+    if (offer_due()) emit("language");
 }
 
 static void on_locale_ended(void *ctx)

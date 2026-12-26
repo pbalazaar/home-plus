@@ -5,14 +5,29 @@
 #include "gfx.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int render_calls;
-Tex *r_tex(const unsigned char *rgba, int w, int h) /* (the text is laid out, and drawn nowhere) */
+Tex *r_tex_alpha(const unsigned char *alpha, int w, int h) /* (the text is laid out, and drawn nowhere) */
 {
-    (void)rgba, (void)w, (void)h;
+    (void)alpha;
+    Tex *t = calloc(1, sizeof *t);
+    if (t) t->w = w, t->h = h;
     render_calls++;
-    return NULL;
+    return t;
+}
+Tex *r_tex(const unsigned char *rgba, int w, int h) { return r_tex_alpha(rgba, w, h); }
+Tex *r_tex_share(Tex *t)
+{
+    if (t) t->shared++;
+    return t;
+}
+void r_tex_free(Tex **t)
+{
+    if (*t && (*t)->shared) (*t)->shared--;
+    else free(*t);
+    *t = NULL;
 }
 
 static int failures;
@@ -90,17 +105,22 @@ int main(int argc, char **argv)
     /* text_render width matches text_width for LTR, RTL, mixed, and truncated strings */
     int rw = 0, rh = 0;
     int tw = text_width(f, px, "Hello World");
+    Tex *t;
     render_calls = 0;
-    text_render(f, px, "Hello World", 0, &rw, &rh);
+    t = text_render(f, px, "Hello World", 0, &rw, &rh);
+    r_tex_free(&t);
     expect(render_calls == 1 && rw == tw && rh > 0, "LTR text_render width matches text_width");
     rw = rh = 0;
-    text_render(f, px, "Hello World", tw + 10, &rw, &rh);
+    t = text_render(f, px, "Hello World", tw + 10, &rw, &rh);
+    r_tex_free(&t);
     expect(rw == tw && rh > 0, "LTR text_render with max_w skips redundant layout identically");
     rw = rh = 0;
-    text_render(f, px, "Hello World", tw / 2, &rw, &rh);
+    t = text_render(f, px, "Hello World", tw / 2, &rw, &rh);
+    r_tex_free(&t);
     expect(rw > 0 && rw <= tw / 2 + 4 && rh > 0, "truncated text_render respects max_w");
     rw = rh = 0;
-    text_render(f, px, "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D 123", 400, &rw, &rh); /* שלום 123 */
+    t = text_render(f, px, "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D 123", 400, &rw, &rh); /* שלום 123 */
+    r_tex_free(&t);
     expect(rw > 0 && rh > 0, "RTL + digits text_render lays out cleanly");
 
     font_free(f);

@@ -9,15 +9,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
+const net = require('net');
 const path = require('path');
-const { spawnSync } = require('child_process');
-const { startService, until, sleep } = require('./helpers');
+const { spawn, spawnSync } = require('child_process');
+const { startService, until, sleep, jsonLines } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
-const SCRIPT = path.join(ROOT, 'service', 'settings-key.sh'); /* where the service is, its script is */
-const INPUT_KEY_SCRIPT = path.join(ROOT, 'service', 'input-key.sh');
+const OLD_SCRIPT = path.join(ROOT, 'service', 'settings-key.sh'); /* (0.11's) */
+const KEY = path.join(ROOT, 'service', 'homeplus-key'); /* where the service is, on the TV */
 const windows = process.platform === 'win32' && 'needs symlinks and sh'; /* a reason to skip */
-let svc, dir, app, initd, bindsFile;
+let svc, dir, app, initd, bindsFile, lunaLog;
 const binds = () => JSON.parse(fs.readFileSync(bindsFile, 'utf8'));
 /* a Home bind's action, or null while the file is being written (the service writes it in place, as LG Input Hook reads it) */
 const homeAction = (file = bindsFile) => { try { return JSON.parse(fs.readFileSync(file, 'utf8'))[773].action; } catch (e) { return null; } };
@@ -45,14 +46,15 @@ test.before(async () => {
   fs.mkdirSync(path.join(dir, 'boot-script-ran'));
   fs.writeFileSync(path.join(dir, 'boot_id'), '3f2a9c1e-77d0-4c1b-9a51-0d6c2b8e4f10\n');
   fs.writeFileSync(path.join(dir, 'uptime'), '54.12 100.00\n');
+  lunaLog = path.join(dir, 'luna.log');
   bindsFile = path.join(dir, 'lginputhook', 'keybinds.json');
   fs.mkdirSync(path.dirname(bindsFile));
   fs.writeFileSync(bindsFile, JSON.stringify(Object.assign({
     773: { action: 'launch', id: 'com.github.pmiraka.homeplus' }, /* made in LG Input Hook's app, as the README said, for Home+ under its old id */
-    139: { action: 'exec', command: `sh ${SCRIPT}` } /* made by Home+ 0.11 */
+    139: { action: 'exec', command: `sh ${OLD_SCRIPT}` } /* made by Home+ 0.11 */
   }, theirs)));
   svc = await startService(dir, {
-    HOMEPLUS_APP_DIR: app, HOMEPLUS_INITD_DIR: initd, HOMEPLUS_INPUTHOOK_BINDS: bindsFile,
+    HOMEPLUS_APP_DIR: app, HOMEPLUS_INITD_DIR: initd, HOMEPLUS_INPUTHOOK_BINDS: bindsFile, HOMEPLUS_PREVIEW_LUNA_LOG: lunaLog,
     HOMEPLUS_BOOT_SCRIPT_MARK: path.join(dir, 'boot-script-ran'),
     HOMEPLUS_BOOT_ID_FILE: path.join(dir, 'boot_id'), HOMEPLUS_UPTIME_FILE: path.join(dir, 'uptime')
   });
@@ -78,7 +80,7 @@ test('setup: Home+\'s binds from before turn into ones that check for Home+, and
   assert.deepEqual(b[773], { action: 'exec', command: `sh ${path.join(dirOf, 'homeplus-home.sh')}` });
   assert.deepEqual(b[139], { action: 'exec', command: `sh ${path.join(dirOf, 'homeplus-settings.sh')}` });
   assert.match(fs.readFileSync(path.join(dirOf, 'homeplus-home.sh'), 'utf8'), /com\.github\.pbalazaar\.homeplus.+\n.*com\.webos\.app\.home"/s);
-  assert.match(fs.readFileSync(path.join(dirOf, 'homeplus-settings.sh'), 'utf8'), /settings-key\.sh.+\n.*com\.webos\.app\.quicksettings"/s);
+  assert.match(fs.readFileSync(path.join(dirOf, 'homeplus-settings.sh'), 'utf8'), /homeplus-key settings .+\n.*com\.webos\.app\.quicksettings"/s);
   assert.deepEqual(others(b), theirs);
   assert.deepEqual((await svc.call('GET', '/api/home')).json.settingsKey, { available: true, on: true });
 });
@@ -106,33 +108,53 @@ test('setup: the keys do what they do without Home+ once it\'s gone', { skip: wi
     fs.renameSync(away, appinfo);
   }
 
-  /* the Settings script, pointing at a stand-in for settings-key.sh that notes it ran, then at one that's gone */
-  const script = path.join(path.dirname(bindsFile), 'homeplus-settings.sh'), text = fs.readFileSync(script, 'utf8');
-  const stand = path.join(dir, 'settings-key.sh');
-  fs.writeFileSync(stand, 'echo "settings-key.sh ran" >>"$CALLS"\n');
-  try {
-    fs.writeFileSync(script, text.split(SCRIPT).join(stand));
-    assert.equal(press(settings.command), 'settings-key.sh ran');
-    fs.writeFileSync(script, text.split(SCRIPT).join(path.join(dir, 'removed', 'settings-key.sh')));
-    assert.equal(press(settings.command),
-      'luna-send -n 1 luna://com.webos.service.systemUIManager/launch {"appId":"com.webos.app.quicksettings"}', 'LG\'s Quick Settings');
-  } finally {
-    fs.writeFileSync(script, text);
+  /* each key's script, pointing at a stand-in for the service's program that notes it ran, then at one that fails (the
+   * service isn't answering), then at one that's gone. The Input script is written with the others; its bind is made in
+   * Settings. */
+  const stand = path.join(dir, 'homeplus-key'), fails = path.join(dir, 'homeplus-key-fails');
+  fs.writeFileSync(stand, '#!/bin/sh\necho "homeplus-key $*" >>"$CALLS"\n', { mode: 0o755 });
+  fs.writeFileSync(fails, '#!/bin/sh\necho nothing >&2\nexit 1\n', { mode: 0o755 });
+  for (const [key, lg] of [
+    ['home', 'com.webos.applicationManager/launch {"id":"com.github.pbalazaar.homeplus"}'], /* (Home+ is installed: opened all the same) */
+    ['settings', 'com.webos.service.systemUIManager/launch {"appId":"com.webos.app.quicksettings"}'],
+    ['input', 'com.webos.service.systemUIManager/launch {"appId":"com.webos.app.quickinputpicker"}']]) {
+    const script = path.join(path.dirname(bindsFile), `homeplus-${key}.sh`), text = fs.readFileSync(script, 'utf8');
+    try {
+      fs.writeFileSync(script, text.split(KEY).join(stand));
+      assert.equal(press(`sh ${script}`), `homeplus-key ${key}`);
+      for (const other of [fails, path.join(dir, 'removed', 'homeplus-key')]) {
+        fs.writeFileSync(script, text.split(KEY).join(other));
+        assert.equal(press(`sh ${script}`), `luna-send -n 1 luna://${lg}`);
+      }
+    } finally {
+      fs.writeFileSync(script, text);
+    }
   }
+  assert.equal(settings.command, `sh ${path.join(path.dirname(bindsFile), 'homeplus-settings.sh')}`);
+});
 
-  /* the Input script (written with the others; its bind is made in Settings), the same way */
-  const input = path.join(path.dirname(bindsFile), 'homeplus-input.sh'), itext = fs.readFileSync(input, 'utf8');
-  const istand = path.join(dir, 'input-key.sh');
-  fs.writeFileSync(istand, 'echo "input-key.sh ran" >>"$CALLS"\n');
-  try {
-    fs.writeFileSync(input, itext.split(INPUT_KEY_SCRIPT).join(istand));
-    assert.equal(press(`sh ${input}`), 'input-key.sh ran');
-    fs.writeFileSync(input, itext.split(INPUT_KEY_SCRIPT).join(path.join(dir, 'removed', 'input-key.sh')));
-    assert.equal(press(`sh ${input}`),
-      'luna-send -n 1 luna://com.webos.service.systemUIManager/launch {"appId":"com.webos.app.quickinputpicker"}', 'LG\'s Input picker');
-  } finally {
-    fs.writeFileSync(input, itext);
-  }
+test('setup: the program the keys run hands them to the service', { skip: windows }, async () => {
+  const program = path.join(ROOT, 'service', 'build', process.platform, 'homeplus-key');
+  const press = (key, env) => new Promise((resolve) => {
+    const t0 = Date.now(), p = spawn(program, [key], { env: Object.assign({}, process.env,
+      { HOMEPLUS_PORT: String(svc.port), HOMEPLUS_TOKEN_FILE: path.join(dir, 'api-token') }, env) });
+    p.on('exit', (code, signal) => resolve({ took: code === 0, code, signal, ms: Date.now() - t0 }));
+  });
+  const launched = () => fs.readFileSync(lunaLog, 'utf8').split('\n').filter((l) => l.includes('/launch')).join('\n');
+  assert.equal((await press('home')).code, 0);
+  assert.match(launched(), /com\.webos\.applicationManager\/launch.*"id":"com\.github\.pbalazaar\.homeplus"/, 'Home opens Home+');
+  assert.equal((await press('settings')).code, 0, 'Settings, the Control Center or LG\'s');
+  assert.equal((await press('input')).code, 0);
+  assert.equal((await press('volume')).code, 2, 'no other key');
+  assert.equal((await press('settings', { HOMEPLUS_TOKEN_FILE: path.join(dir, 'none') })).code, 1, 'no token');
+  fs.writeFileSync(path.join(dir, 'old-token'), 'f'.repeat(48));
+  assert.equal((await press('settings', { HOMEPLUS_TOKEN_FILE: path.join(dir, 'old-token') })).code, 1, 'another\'s token: turned away');
+  assert.equal((await press('settings', { HOMEPLUS_PORT: '1' })).code, 1, 'no service');
+  const silent = net.createServer(() => {});
+  await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
+  const waited = await press('settings', { HOMEPLUS_PORT: String(silent.address().port) });
+  silent.close();
+  assert.ok(!waited.took && waited.ms >= 1000 && waited.ms < 4000, `one that doesn't answer is waited for two seconds: ${waited.ms} ms`);
 });
 
 test('setup: a Home bind made later in LG Input Hook\'s app gets the same check at once', async () => {
@@ -312,7 +334,7 @@ test('setup: Remove Home+ keeps its own elevation files until dev/remove runs, t
   const otherRole = path.join(roles, 'org.webosbrew.hbchannel.service.json');
   for (const f of [ownRole, oldRole, otherRole]) fs.writeFileSync(f, '{}');
   const lunaLog = path.join(d, 'luna.log');
-  const lines = () => (fs.existsSync(lunaLog) ? fs.readFileSync(lunaLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const lines = () => jsonLines(lunaLog);
   const s = await startService(d, {
     HOMEPLUS_APP_DIR: appDir,
     HOMEPLUS_INITD_DIR: path.join(d, 'init.d'),

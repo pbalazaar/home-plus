@@ -251,6 +251,20 @@ static void on_cancel_timer(Loop *loop, void *ctx)
     work_cancel(p->pool, p->id);
 }
 
+/* What the last thread does before it goes */
+static int quiets; /* (read once that thread has gone) */
+static void on_quiet(void) { quiets++; }
+
+static WorkPool *quiet_pool;
+static JobCtx quiet_job;
+static int quiet_left;
+static void on_quiet_with_a_job(void)
+{
+    if (quiet_job.remaining) return;
+    quiet_job = (JobCtx){ .val = 5, .remaining = &quiet_left };
+    work_submit(quiet_pool, job_compute, job_done, &quiet_job);
+}
+
 static void test_work_pool(void)
 {
     Loop *loop = loop_new();
@@ -381,7 +395,21 @@ static void test_work_threads(void)
         while ((!j.done_called || work_pool_threads(pool)) && monotonic_ms() < until) loop_step(loop, 10);
         CHECK(j.done_called && j.val == 8, "round %d done", round);
         CHECK(work_pool_threads(pool) == 0, "its thread has gone");
+        CHECK(quiets == round, "with nothing more to do before that than it was told: %d", quiets);
+        work_pool_on_quiet(pool, on_quiet);
     }
+    work_pool_free(pool);
+
+    /* with room for one thread only, a job that comes while it does its last thing is still done */
+    quiet_pool = pool = work_pool_new(loop, 1);
+    work_pool_set_idle_ms(pool, 20);
+    work_pool_on_quiet(pool, on_quiet_with_a_job);
+    JobCtx first = { .val = 1, .remaining = &quiet_left };
+    quiet_left = 2;
+    work_submit(pool, job_compute, job_done, &first);
+    until = monotonic_ms() + 2000;
+    while ((quiet_left || work_pool_threads(pool)) && monotonic_ms() < until) loop_step(loop, 10);
+    CHECK(quiet_job.done_called && quiet_job.val == 10 && !work_pool_threads(pool), "it's done, and the thread goes after it");
     work_pool_free(pool);
     for (int i = 0; i < 4; i++) close(sv[i / 2][i % 2]);
     loop_free(loop);

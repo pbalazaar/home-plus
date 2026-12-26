@@ -106,7 +106,7 @@ int http_request_json(const char *method, const char *url,
 void http_json_resp_free(HttpJsonResp *resp);
 
 /* Async wrappers running on WorkPool and invoking cb on the event-loop thread.
- * All input strings/headers/body are deep-copied before returning.
+ * All input strings/headers/body are deep-copied before returning. A reply's JSON is read on the worker.
  * Returns WorkId (>0) cancellable via work_cancel(pool, id), or 0 on OOM/stopping. */
 WorkId http_fetch_async(WorkPool *pool, Loop *loop, const HttpClientReq *req,
                         HttpClientCb cb, void *ctx);
@@ -115,6 +115,12 @@ WorkId http_request_json_async(WorkPool *pool, Loop *loop,
                                const HttpClientHeader *headers, size_t nheaders,
                                const void *body, size_t body_len,
                                int timeout_ms, HttpJsonCb cb, void *ctx);
+
+/* An https connection stays open for some seconds after a reply, for the next GET to that server. This closes them:
+ * for when there's been nothing to ask for a while (work_pool_on_quiet()). From any thread. */
+void http_client_quiet(void);
+/* For the tests: how long one is kept (-1: as ever) */
+void http_client_keep_ms(int ms);
 
 /* Releases cached global OpenSSL SSL_CTX (optional, for clean test/shutdown teardown). */
 void http_client_global_cleanup(void);

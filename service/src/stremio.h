@@ -48,6 +48,9 @@ void stremio_library_continue(Stremio *st, StremioItemsCb cb, void *ctx);
  * (top 16), updates the known-items table for /api/resume, and passes the merged array to cb. */
 void stremio_continue_watching(Stremio *st, Trakt *trakt, StremioItemsCb cb, void *ctx);
 
+/* How many times one of the two couldn't be asked: if there are more since, the list isn't whole. */
+int stremio_failures(const Stremio *st);
+
 /* Looks up a raw (unproxied) Continue Watching item by id from the last merged list.
  * Returns NULL if not present or if id starts with "trakt-". Borrowed pointer. */
 const cJSON *stremio_known_get(const Stremio *st, const char *id);

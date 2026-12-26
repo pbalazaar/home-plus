@@ -38,6 +38,7 @@ typedef struct {
     LunaSubCancelCb on_cancel;
     void *sub_ctx;
     int subscribed;          /* so often */
+    int told;                /* so often: whether LG's system UI manager is there has changed */
     StrBuf closed, log;      /* a line each */
 } Tv;
 
@@ -87,6 +88,7 @@ static void tv_cancel(uint64_t id, void *hook)
 
 static int64_t tv_now(void *ctx) { return ((Tv *)ctx)->t; }
 static void tv_log(const char *msg, void *ctx) { sb_printf(&((Tv *)ctx)->log, "%s\n", msg); }
+static void tv_told(void *ctx) { ((Tv *)ctx)->told++; }
 static const char *text(const StrBuf *sb) { return sb->data ? sb->data : ""; }
 
 static void tv_start(Tv *tv, int64_t t)
@@ -97,7 +99,7 @@ static void tv_start(Tv *tv, int64_t t)
     sb_init(&tv->log);
     LunaTestHooks hooks = { .call = tv_call, .subscribe = tv_subscribe, .cancel = tv_cancel, .hook_ctx = tv };
     luna_set_test_hooks(&hooks);
-    ReloadGuardOpts opts = { .loop = tv->loop, .now_ms = tv_now, .log_fn = tv_log, .ctx = tv };
+    ReloadGuardOpts opts = { .loop = tv->loop, .missing_fn = tv_told, .now_ms = tv_now, .log_fn = tv_log, .ctx = tv };
     tv->g = reload_guard_new(&opts);
     reload_guard_start(tv->g);
 }
@@ -223,6 +225,36 @@ static void test_refused(void)
     tv_end(&tv);
 }
 
+/* webOS 4 has no system UI manager: luna doesn't know the service. One that isn't up yet, or without the method, is there. */
+static void test_missing(void)
+{
+    static const char *const THERE[] = { "com.webos.service.systemUIManager is not running.",
+                                         "Unknown method \"getForegroundAppInfo\" for category \"/\"" };
+    for (size_t i = 0; i < sizeof THERE / sizeof *THERE; i++) {
+        Tv tv = { .cannot_say = THERE[i] };
+        tv_start(&tv, 0);
+        CHECK(!reload_guard_missing(tv.g) && !tv.told, "there: %s", THERE[i]);
+        tv_end(&tv);
+    }
+
+    Tv tv = { 0 };
+    tv_start(&tv, 0);
+    CHECK(!reload_guard_missing(tv.g), "not known yet");
+    LunaSubMsgCb said = tv.on_msg;
+    cJSON *no = cJSON_Parse("{\"returnValue\":false,\"errorCode\":-1,\"errorText\":\"Service does not exist: com.webos.service.systemUIManager.\"}");
+    said(no, tv.sub_ctx);
+    CHECK(reload_guard_missing(tv.g) && tv.told == 1, "missing, and said so (%d)", tv.told);
+    CHECK(!tv.on_msg, "no longer subscribed");
+    said(no, tv.sub_ctx); /* (asked again a minute later) */
+    CHECK(reload_guard_missing(tv.g) && tv.told == 1, "said once (%d)", tv.told);
+    cJSON_Delete(no);
+    cJSON *yes = cJSON_Parse("{\"returnValue\":true,\"foregroundAppInfo\":[]}");
+    said(yes, tv.sub_ctx);
+    CHECK(!reload_guard_missing(tv.g) && tv.told == 2, "there after all, and said so (%d)", tv.told);
+    cJSON_Delete(yes);
+    tv_end(&tv);
+}
+
 /* The service ends while LG closes one */
 static void test_freed_under_way(void)
 {
@@ -259,6 +291,7 @@ int main(void)
     test_closed();
     test_left_open();
     test_refused();
+    test_missing();
     test_freed_under_way();
     test_watched_again();
     if (failures) {

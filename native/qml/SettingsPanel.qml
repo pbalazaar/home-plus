@@ -41,6 +41,8 @@ Item {
     readonly property var page: pages[cat] || ({ id: "", name: "", about: "", body: "", rows: [] })
     readonly property var rows: page.rows || []
     readonly property var row: rows[index] || ({})
+    property int made: 0 // rows drawn so far: a page with fewer hides the rest, as making them anew at each step is slow
+    onRowsChanged: made = Math.max(made, rows.length)
     readonly property string focusedText: problem || (side ? page.name : (row.label || "")
         + (row.value ? ". " + row.value : "") + (row.desc ? ". " + row.desc : ""))
     readonly property string hint: side ? view.tr("OK or → opens  ·  Back closes Settings")
@@ -252,18 +254,21 @@ Item {
 
         Glass {
             anchors.fill: parent
+            visible: !panel.view.contrast
             radius: panel.rad
             sourceA: panel.view.pictureA; sourceB: panel.view.pictureB; fade: panel.view.fade
             live: panel.view.hasFrame
             solid: panel.view.solid; dim: panel.view.editDim
+            veil: panel.view.sheetVeil
             screenX: box.x
             screenY: box.y
         }
         Rectangle {
             anchors.fill: parent
+            visible: panel.view.contrast
             radius: panel.rad
-            color: panel.view.contrast ? "#07090e" : Qt.rgba(16 / 255, 16 / 255, 20 / 255, 0.35)
-            border.width: panel.view.contrast ? 2 : 0
+            color: "#07090e"
+            border.width: 2
             border.color: "#deefff"
         }
 
@@ -413,7 +418,7 @@ Item {
 
             Repeater {
                 id: rowRepeater
-                model: panel.rows.length
+                model: panel.made
                 delegate: Item {
                     id: rowItem
                     property var r: panel.rows[index] || ({})
@@ -441,7 +446,7 @@ Item {
                     width: pane.width
                     height: panel.compact && !index ? (panel.remote ? 96 : 92) : panel.rowH
                     opacity: k
-                    visible: k > 0
+                    visible: k > 0 && index < panel.rows.length
                     Rectangle {
                         visible: panel.divider(index) > 0
                         x: 12; width: parent.width - 24
@@ -459,13 +464,7 @@ Item {
                     }
                     FocusRing { visible: panel.view.strong && rowItem.f }
                     Rectangle { anchors.fill: parent; radius: 28; color: panel.view.white; visible: rowItem.f }
-                    Rectangle { // not focused: dark under the glass, so its label reads over anything bright
-                        anchors.fill: parent
-                        radius: 28
-                        color: panel.view.contrast ? "#222937" : Qt.rgba(12 / 255, 12 / 255, 16 / 255, 95 / 255)
-                        visible: !rowItem.f
-                        Rectangle { anchors.fill: parent; visible: !panel.view.contrast; radius: 28; color: Qt.rgba(1, 1, 1, 18 / 255) }
-                    }
+                    Rectangle { anchors.fill: parent; radius: 28; color: panel.view.contrast ? "#222937" : panel.view.plate; visible: !rowItem.f }
                     Image {
                         id: rowGlyph
                         x: 32

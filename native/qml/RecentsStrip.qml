@@ -286,13 +286,7 @@ Item {
         height: strip.view.sheetBtn
         FocusRing { visible: strip.view.strong && strip.closeAll; corner: parent.height / 2 }
         Rectangle { anchors.fill: parent; radius: height / 2; color: strip.view.white; visible: strip.closeAll }
-        Rectangle { // not focused: dark, so its label reads over anything bright
-            anchors.fill: parent
-            radius: height / 2
-            color: Qt.rgba(12 / 255, 12 / 255, 16 / 255, 95 / 255)
-            visible: !strip.closeAll
-            Rectangle { anchors.fill: parent; radius: height / 2; color: Qt.rgba(1, 1, 1, 18 / 255) }
-        }
+        Rectangle { anchors.fill: parent; radius: height / 2; color: strip.view.plate; visible: !strip.closeAll }
         Text {
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width - 72)

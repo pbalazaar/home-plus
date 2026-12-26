@@ -2,8 +2,9 @@
 // POST /api/control answers with the state, a layout as it was sent but slowly (like a busy TV, so
 // the check can edit again before the answer comes); POST /api/overlay is recorded, but for asks for
 // a frame, answered with frame 1 (the panel's frame file), then none newer, and for Recents; POST
-// /api/settings answers with sample pages (a row changes them); POST /api/close says yes. GET /log is
-// everything it got, with the token each request carried.
+// /api/settings answers with sample pages (a row changes them); POST /api/close says yes. POST /api/test
+// {opened, openedMs, control} is the check's own: the state "opened" is answered with, once (after openedMs), and the
+// next answers of /api/control, each after its ms. GET /log is everything it got, with the token each request carried.
 'use strict';
 const http = require('http');
 const path = require('path');
@@ -11,6 +12,7 @@ const { settingsPages } = require('../../test/settings-pages');
 
 const got = [];
 let controls = null;
+let opened = null, openedMs = 0, prepared = [];
 const CATALOG = [ /* as check.qml's sample */
   { id: 'power', title: 'Power Off', kind: 'action', icon: 'power', group: 'TV', sizes: ['large', 'small'], available: true, placed: true },
   { id: 'soundMode', title: 'Sound Mode', kind: 'stepper', icon: 'soundMode', group: 'Picture & Sound', sizes: ['wide', 'small'], available: true, placed: false },
@@ -77,7 +79,22 @@ http.createServer((req, res) => {
       const after = Number(b.after) || 0;
       return setTimeout(() => res.end(JSON.stringify({ returnValue: true, n: Math.max(after, 1), picture: true })), after ? 2000 : 50);
     }
+    if (req.url === '/api/test') {
+      opened = b.opened || null;
+      openedMs = b.openedMs || 0;
+      prepared = b.control || [];
+      return res.end('{"returnValue":true}');
+    }
     got.push({ url: req.url, body: b, token: req.headers['x-homeplus-token'] || '' });
+    if (req.url === '/api/overlay' && b.event === 'opened' && opened) {
+      const reply = JSON.stringify({ returnValue: true, state: opened });
+      opened = null;
+      return setTimeout(() => res.end(reply), openedMs);
+    }
+    if (req.url === '/api/control' && prepared.length) {
+      const next = prepared.shift();
+      return setTimeout(() => res.end(JSON.stringify(Object.assign({ returnValue: true }, next.state))), next.ms);
+    }
     if (req.url === '/api/overlay' && b.event === 'recents') return res.end(JSON.stringify(RECENTS));
     if (req.url === '/api/settings') {
       if (b.current) return res.end(current);

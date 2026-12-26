@@ -57,6 +57,20 @@ for i, (base, height, colour) in enumerate([(650, 60, (118, 72, 112)), (740, 80,
              for x in range(0, WW + 8, 8)]
     d.polygon([(0, WH)] + ridge + [(WW, WH)], fill=colour)
 wall.save(f"{out}/wallpaper.jpg", quality=90)
+# Two photos of an Immich album, as its server makes them for a viewer (harness.js: HOMEPLUS_PREVIEW_IMMICH): 1440 on
+# the short side, one 16:9 and one 4:3, which the launcher cuts to the screen
+for name, (w, h), top, foot, land in (
+        ("lake", (2560, 1440), (112, 168, 214), (232, 238, 226), [(104, 146, 160), (52, 104, 104), (18, 52, 56)]),
+        ("coast", (1920, 1440), (236, 150, 128), (252, 226, 182), [(196, 128, 116), (48, 112, 136), (16, 56, 84)])):
+    im = Image.new("RGB", (w, h))
+    d = ImageDraw.Draw(im)
+    for y in range(h):
+        k = min(1, y / (0.6 * h))
+        d.line([(0, y), (w, y)], fill=tuple(int(top[c] + (foot[c] - top[c]) * k) for c in range(3)))
+    for i, colour in enumerate(land):
+        ridge = [(x, h * (0.56 + 0.13 * i) + 60 * math.sin(x / (310 - 60 * i) + i * 2.1) + 18 * math.sin(x / 71 + i)) for x in range(0, w + 8, 8)]
+        d.polygon([(0, h)] + ridge + [(w, h)], fill=colour)
+    im.save(f"{out}/album-{name}.jpg", quality=90)
 # A QR-code-like picture for the sign-in sheets (not a real code)
 import random
 random.seed(7)

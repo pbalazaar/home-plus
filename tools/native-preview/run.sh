@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|remote-hook|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -53,6 +53,9 @@ no_hook() { # the harness service, with LG Input Hook installed and not starting
   echo "{\"139\":{\"action\":\"exec\",\"command\":\"sh $HOOK/homeplus-settings.sh\"},\"241\":{\"action\":\"exec\",\"command\":\"sh $HOOK/homeplus-input.sh\"}}" > "$HOOK/keybinds.json"
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_HOOK=broken HOMEPLUS_INPUTHOOK_BINDS="$HOOK/keybinds.json"
 }
+webos_4() { # the harness service on a webOS 4.0 TV, whose compositor has a list of key filters as any other's
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_WEBOS4=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS='{"getConfigs":[[0,{"returnValue":true,"subscribed":true,"configs":{"com.webos.surfacemanager.keyFilters":[{"handler":"handleSystemKeys","file":"/usr/lib/qt5/qml/KeyFilters/systemUi.js"}]}}]]}'
+}
 trap 'kill ${PHONE:-} ${ASKS:-} 2>/dev/null || true; kill $SVC 2>/dev/null; rm -rf "$HOMEPLUS_CONFIG_DIR" "${TMPDIR:-/tmp}/homeplus-preview-apps" "${TMPDIR:-/tmp}/homeplus-preview-locales" "${TMPDIR:-/tmp}/homeplus-preview-draft"' EXIT
 service HOMEPLUS_PREVIEW=1
 # Prefer a real GLES2 renderer (Mesa under Xvfb) so the glass effects show, like on the TV.
@@ -94,8 +97,9 @@ const apps = rows.filter((l) => l.uri === 'luna://com.webos.applicationManager/l
 assert.deepStrictEqual(apps, [process.argv[3]], 'the real launcher must open the intended app');
 JS
 }
-phone() { # a phone, for the shot that follows: once the page for a picture is open, it sends the picture $1 there,
-          # as the page's script does (wallpaper.c); "wait $PHONE" says whether the page took it
+phone() { # a phone, for the shot that follows: once the page for a wallpaper is open, it sends the picture $1 there, as
+          # the page's script does (wallpaper.c), or the album's share link $1, as a form is; "wait $PHONE" says whether
+          # the page took it
   node - "$1" <<'JS' &
 const fs = require('fs'), http = require('http'), { URL } = require('url');
 const token = () => { try { return fs.readFileSync(process.env.HOMEPLUS_TOKEN_FILE, 'utf8').trim(); } catch (e) { return ''; } };
@@ -110,14 +114,16 @@ const page = () => new Promise((resolve) => {
   for (let i = 0; i < 300; i++) { /* (30 s: a shot is over by then) */
     const s = await page();
     if (s.open && s.url) {
-      const picture = fs.readFileSync(process.argv[2]), at = new URL(s.url);
+      const what = process.argv[2], link = /^http/.test(what), at = new URL(s.url);
+      const body = link ? Buffer.from(new URLSearchParams({ immichLink: what }).toString()) : fs.readFileSync(what);
       const req = http.request({ host: '127.0.0.1', port: at.port, path: at.pathname, method: 'POST',
-        headers: { 'Content-Type': 'image/jpeg', 'Content-Length': picture.length } }, (res) => {
-        res.resume();
-        res.on('end', () => process.exit(res.statusCode === 200 ? 0 : 1));
+        headers: { 'Content-Type': link ? 'application/x-www-form-urlencoded' : 'image/jpeg', 'Content-Length': body.length } }, (res) => {
+        let said = '';
+        res.on('data', (c) => { said += c; });
+        res.on('end', () => process.exit(res.statusCode === 200 && (!link || said.includes('<p class="ok">')) ? 0 : 1));
       });
       req.on('error', () => process.exit(1));
-      return req.end(picture);
+      return req.end(body);
     }
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -162,6 +168,27 @@ inputs_row() { # the inputs' row above the dock: at rest, an input in focus (Up 
   shot inputs-popular "" 3500
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_INPUTS=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"showNames":true,"strongFocus":true,"columns":5}'
   shot inputs-large "UR" 3000
+}
+album_wallpaper() { # the wallpaper from an Immich album: a phone sends its share link while the QR code is on show; then
+                    # New Picture's row, stepped with Right; its sheet, and Next Picture there; the home screen with that
+                    # photo; Next Picture with the album's server gone; and the sheet in Extra Large, whose words need
+                    # the most room
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_IMMICH=1 HOMEPLUS_KEYS_HOST=192.168.1.23
+  phone "http://127.0.0.1:47906/share/preview"
+  shot wallpaper-album-saved "UODDDDRODODDDDDDO" 6400
+  wait $PHONE || { echo "wallpaper-album-saved: the page didn't take the album's link" >&2; exit 1; }
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_IMMICH=1 HOMEPLUS_PREVIEW_WALLPAPER=1
+  shot wallpaper-album-every "UODDDDRODODDDDDDDR" 6400
+  node -e 'const p = require(process.argv[1]).prefs; if (p.wallpaperMinutes !== 15) process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
+  shot wallpaper-album-sheet "UODDDDRODODDDDDDO" 6400
+  shot wallpaper-album-next "UODDDDRODODDDDDDOO" 7000
+  cmp "$ASSETS/album-coast.jpg" "$HOMEPLUS_CONFIG_DIR/wallpaper.jpg"
+  shot wallpaper-album "" 3000
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_IMMICH=away HOMEPLUS_PREVIEW_WALLPAPER=1
+  shot wallpaper-album-away "UODDDDRODODDDDDDOO" 7000
+  cmp "$ASSETS/wallpaper.jpg" "$HOMEPLUS_CONFIG_DIR/wallpaper.jpg"
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_IMMICH=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
+  shot wallpaper-album-xl "UODDDDRODODDDDDDO" 6400
 }
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
   inputs) inputs_row; exit 0 ;;
@@ -231,6 +258,12 @@ JS
     shot remote-hook-restored "UODDDDROODDDDDODOUO" 7200
     if grep homeplus- "$HOOK/keybinds.json"; then echo "remote-hook-restored: Home+'s binds are still there" >&2; exit 1; fi
     exit 0 ;;
+  webos-4) # what a TV on webOS 4.0 can't do (as in the full run, below)
+    webos_4
+    shot webos-4-remote "UODDDDRO" 4600
+    shot webos-4-advanced "UODDDDROODDO" 4800
+    shot webos-4-control-center "UO" 3600
+    exit 0 ;;
   about) # Settings -> About: into it, down to the last row on show and to its last row, and its sheets (as in the full run, below)
     shot settings-about "UODDDDRODDDDDDD" 5200
     shot about-edge "UODDDDRODDDDDDDODDD" 6000
@@ -257,8 +290,8 @@ JS
     shot recents-no-tips "B" 3800
     exit 0 ;;
   wallpaper) # a picture of your own behind apps with no artwork: its row, the phone's page, one sent, the home
-             # screen with it, its sheet, removing it, Apps Without Artwork, and the wallpaper behind the apps
-             # below the first row (as in the full run, below)
+             # screen with it, its sheet, removing it, Apps Without Artwork, the wallpaper behind the apps below the
+             # first row, and an Immich album's (as in the full run, below)
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_KEYS_HOST=192.168.1.23
     shot wallpaper-row "UODDDDRODODDDDDD" 5800
     shot wallpaper-phone "UODDDDRODODDDDDDO" 6400
@@ -284,6 +317,7 @@ JS
     shot wallpaper-grid "......D" 5200
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false,"iconLook":"clear"}'
     shot wallpaper-grid-clear "......DR" 5200
+    album_wallpaper
     exit 0 ;;
   settings-key) # the remote's Settings key with the focus below the first row: the Control Center over the rows,
                 # and closed, the tile it was pressed on in focus again, as before the key; the Input key and its
@@ -468,6 +502,7 @@ service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 
 shot wallpaper-grid "......D" 5200
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false,"iconLook":"clear"}'
 shot wallpaper-grid-clear "......DR" 5200
+album_wallpaper
 # (the service the scenes below had before the wallpaper's came in between)
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_PREFS='{"topShelfDetails":"compact"}'
 # back from an app opened from Stremio's tile (the Home button, a moment later): as it was left, Stremio's tile
@@ -536,6 +571,12 @@ shot remote-hook "UODDDDROODDO" 4800
 grep -q homeplus-settings "$HOOK/keybinds.json"
 shot remote-hook-restored "UODDDDROODDDDDODOUO" 7200
 if grep homeplus- "$HOOK/keybinds.json"; then echo "remote-hook-restored: Home+'s binds are still there" >&2; exit 1; fi
+# A TV on webOS 4.0: the Settings and Input keys are LG's, and OK on one says why, with no word of LG Input Hook; no
+# Default Home App, and no choice of No Flash; no Sleep Timer in the Control Center
+webos_4
+shot webos-4-remote "UODDDDRO" 4600
+shot webos-4-advanced "UODDDDROODDO" 4800
+shot webos-4-control-center "UO" 3600
 # Home Chooser installed beside Home+: it sets what the Home button opens, so the Remote page and the welcome's
 # Home question ask it for Home+ (and with no LG Input Hook here, the page says what would take the Settings and Input keys)
 chooser HOMEPLUS_PREVIEW=1

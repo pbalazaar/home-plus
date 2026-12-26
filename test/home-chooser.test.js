@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService, sleep, until } = require('./helpers');
+const { startService, sleep, until, jsonLines } = require('./helpers');
 
 const ID = 'org.webosbrew.homechooser';
 const HP = 'com.github.pbalazaar.homeplus';
@@ -52,11 +52,12 @@ async function service(name, { chooser = true, release = 'Rockhopper release 9.2
     HOMEPLUS_APP_DIR: path.join(appsDir, HP), HOMEPLUS_INITD_DIR: path.join(dir, 'init.d'),
     HOMEPLUS_INPUTHOOK_BINDS: path.join(hook, 'keybinds.json'),
     HOMEPLUS_STARFISH_RELEASE: path.join(dir, 'starfish-release'), HOMEPLUS_HOME_CHOOSER_CHECK_MS: '300',
+    HOMEPLUS_HOME_CHOOSER_DIR: path.join(dir, 'homechooser'),
     HOMEPLUS_UPTIME_FILE: path.join(dir, 'uptime'),
     HOMEPLUS_RECENTS_FILE: path.join(dir, 'recents.json'),
     HOMEPLUS_PREVIEW_LUNA_LOG: lunaLog, HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify(subs)
   }, config ? { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1' } : {}, env));
-  const calls = () => (fs.existsSync(lunaLog) ? fs.readFileSync(lunaLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const calls = () => jsonLines(lunaLog);
   return {
     dir, appsDir, svc, calls,
     said: () => (fs.existsSync(path.join(dir, 'service.log')) ? fs.readFileSync(path.join(dir, 'service.log'), 'utf8') : ''),
@@ -108,6 +109,37 @@ test('home chooser: with it installed, Home+ leaves the Home button to it, and a
     const system = await t.svc.call('POST', '/api/home', { body: { defaultHome: true } });
     assert.equal(system.status, 500);
     assert.match(system.json.errorText, /Home Chooser/);
+  } finally {
+    await t.stop();
+    fs.rmSync(request + '.response', { force: true });
+  }
+});
+
+/* As the TV starts, Home Chooser puts the launcher that was chosen in LG Home's place, some 20 s later: where that's Home+, it
+ * opens by itself, once */
+test('home chooser: with Home+ chosen in it, Home+ opens over LG Home as the TV starts, once', async () => {
+  const request = path.join(os.tmpdir(), `homeplus-hc-chosen-${process.pid}`);
+  const history = (t) => fs.readFileSync(path.join(t.dir, 'homeplus-boots.log'), 'utf8');
+  const t = await service('hc-chosen', {
+    config: { homeAsked: true },
+    subs: { getForegroundAppInfo: [[1500, { appId: 'com.webos.app.home' }], [2300, { appId: HP }], [2600, { appId: 'com.webos.app.home' }], [2900, { appId: HP }]] },
+    before(dir) {
+      fs.mkdirSync(path.join(dir, 'homechooser'));
+      fs.writeFileSync(path.join(dir, 'homechooser', 'home'), HP);
+      fs.writeFileSync(path.join(dir, 'homechooser', 'homekey'), '');
+    },
+    env: { HOMEPLUS_PREVIEW_LUNA_METHOD: 'startup', HOMEPLUS_PREVIEW_LUNA_REQUEST: request }
+  });
+  try {
+    fs.writeFileSync(request, '{}');
+    await until(() => fs.existsSync(request + '.response'), 3000, 'startup to answer');
+    await until(() => t.launches(HP).length, 5000, 'Home+ to be opened');
+    assert.match(t.said(), /home takeover \(start-up\) -> com\.github\.pbalazaar\.homeplus ok/);
+    await until(() => /up 100s: Home\+ in front\n/.test(history(t)), 5000, 'the start-ups\' history to say when it was there');
+    await until(() => t.calls().filter((c) => c.said && c.said.appId === HP).length === 2, 5000, 'LG Home and Home+ in front again');
+    await sleep(300);
+    assert.equal(t.launches(HP).length, 1, 'opened once');
+    assert.equal(history(t).match(/in front/g).length, 1);
   } finally {
     await t.stop();
     fs.rmSync(request + '.response', { force: true });
@@ -182,7 +214,7 @@ test('home chooser: No Flash an earlier run left mounted is unmounted, and no on
           bind(36, '/lib/homeplus/home-redirect.html', page)].concat(other ? [bind(40, other, page)] : []).join('\n') + '\n');
       } });
     const page = path.join(t.dir, 'lg-home', 'index.html'), callsFile = path.join(t.dir, 'mount-calls');
-    const mounts = () => (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+    const mounts = () => jsonLines(callsFile);
     const closes = () => t.calls().filter((c) => c.uri.endsWith('/closeByAppId') && c.params && c.params.id === 'com.webos.app.home');
     try {
       if (other) await until(() => t.said().includes('Home Chooser is installed'), 5000, 'Home Chooser seen');

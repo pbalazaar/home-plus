@@ -127,12 +127,12 @@ if (!problems.length) {
 
   // everything the TV needs
   const wanted = [
-    ...['appinfo.json', 'homeplus', 'icon.png', 'largeIcon.png', 'LICENSE', 'LICENSE-cJSON', 'LICENSE-SDL2.txt', 'LICENSE-OpenSSL', 'THIRD_PARTY_NOTICES.md'],
+    ...['appinfo.json', 'homeplus', 'icon.png', 'largeIcon.png', 'LICENSE', 'LICENSE-cJSON', 'LICENSE-SDL2.txt', 'LICENSE-libjpeg', 'LICENSE-OpenSSL', 'THIRD_PARTY_NOTICES.md'],
     ...walk('native/assets').map((f) => `assets/${f}`),
     ...walk('native/qml').map((f) => `qml/${f}`),
     ...walk('init.d').map((f) => `init.d/${f}`)
   ].map((f) => `${APP}/${f}`);
-  const service = [svc.executable, 'services.json', 'cacert.pem', 'settings-key.sh', 'input-key.sh'].map((f) => `${SVC}/${f}`);
+  const programs = [svc.executable, 'homeplus-key'], service = [...programs, 'services.json', 'cacert.pem'].map((f) => `${SVC}/${f}`);
   wanted.push(...service);
   for (const f of wanted) check(file(f), `missing: ${f}`);
 
@@ -145,11 +145,11 @@ if (!problems.length) {
 
   // modes: programs 0755, nothing writable by anyone but root (the service runs as root)
   for (const [p, e] of data) check(!(e.mode & 0o022), `${p} is writable by others (mode ${e.mode.toString(8)})`);
-  for (const f of [`${APP}/homeplus`, `${SVC}/${svc.executable}`, ...walk('init.d').map((f) => `${APP}/init.d/${f}`)]) {
+  for (const f of [`${APP}/homeplus`, ...programs.map((f) => `${SVC}/${f}`), ...walk('init.d').map((f) => `${APP}/init.d/${f}`)]) {
     if (file(f)) check(file(f).mode === 0o755, `${f} should be executable (mode 755, not ${file(f).mode.toString(8)})`);
   }
 
-  // both programs: 32-bit little-endian ARM
+  // every program: 32-bit little-endian ARM
   const program = (p, name, dir) => {
     const elf = file(p) && file(p).data;
     return elf && check(elf.readUInt32BE(0) === 0x7f454c46, `${name} isn't a Linux program (ELF)`) &&
@@ -158,7 +158,7 @@ if (!problems.length) {
   };
 
   // the launcher: linked only against SDL 2.0.14's functions (LG's extras, like SDL_webOSCursorVisibility, are looked
-  // up at run time with dlsym)
+  // up at run time with dlsym). Older TVs' SDL has fewer (webOS 4's is 2.0.5): CI's compatibility job checks those
   const bin = program(`${APP}/homeplus`, 'homeplus', 'native');
   if (bin) {
     const sdl = new Set();
@@ -173,17 +173,18 @@ if (!problems.length) {
     }
   }
 
-  // the service: LG's luna library and GLib, zlib and the C library, none newer than webOS 5's. OpenSSL is linked in,
-  // as its version on the TVs differs from webOS to webOS
-  const svcBin = program(`${SVC}/${svc.executable}`, svc.executable, 'service');
-  if (svcBin) {
-    const TV = ['libluna-service2.so.3', 'libglib-2.0.so.0', 'libz.so.1', 'libc.so.6', 'libm.so.6', 'libpthread.so.0',
-      'libdl.so.2', 'librt.so.1', 'libgcc_s.so.1', 'ld-linux.so.3'];
-    const { needed, versions } = libraries(svcBin), other = needed.filter((l) => !TV.includes(l));
-    check(needed.length && !other.length, `${svc.executable} needs libraries the TVs may not have: ${other.join(', ') || 'none listed'}`);
-    const newer = versions.map((v) => /^GLIBC_2\.(\d+)/.exec(v)).filter((m) => m && Number(m[1]) > 28).map((m) => m[0]);
-    check(!newer.length, `${svc.executable} needs a newer C library than webOS 5's (2.28): ${newer.join(', ')}`);
-    check(svcBin.includes(version), `${svc.executable} isn't version ${version}: build it again (make -C service webos)`);
+  // the service: LG's luna library and GLib, zlib and the C library, none newer than webOS 4's. OpenSSL is linked in,
+  // as its version on the TVs differs from webOS to webOS. What the keys run needs the C library alone: it's to be quick
+  const C = ['libc.so.6', 'libgcc_s.so.1', 'ld-linux.so.3'];
+  const TV = [...C, 'libluna-service2.so.3', 'libglib-2.0.so.0', 'libz.so.1', 'libm.so.6', 'libpthread.so.0', 'libdl.so.2', 'librt.so.1'];
+  for (const name of programs) {
+    const elf = program(`${SVC}/${name}`, name, 'service');
+    if (!elf) continue;
+    const { needed, versions } = libraries(elf), other = needed.filter((l) => !(name === svc.executable ? TV : C).includes(l));
+    check(needed.length && !other.length, `${name} needs libraries the TVs may not have: ${other.join(', ') || 'none listed'}`);
+    const newer = versions.map((v) => /^GLIBC_2\.(\d+)/.exec(v)).filter((m) => m && Number(m[1]) > 24).map((m) => m[0]);
+    check(!newer.length, `${name} needs a newer C library than webOS 4's (2.24): ${newer.join(', ')}`);
+    if (name === svc.executable) check(elf.includes(version), `${name} isn't version ${version}: build it again (make -C service webos)`);
   }
   if (!problems.length) console.log(`${path.basename(ipk)}: ${data.size} entries, ${(fs.statSync(ipk).size / 1e6).toFixed(1)} MB, version ${version}: ok`);
 }

@@ -31,6 +31,7 @@ typedef struct {
     int (*write_config)(const cJSON *cfg, void *ctx); /* 0 ok, -1 err */
     int64_t (*now_ms)(void *ctx);
     void (*fetch_release)(UpdatesFetchDoneCb done, void *done_ctx, void *ctx);
+    void (*on_checked)(void *ctx); /* a check has ended: what updates_state_json() says may be new */
     void *ctx;
 } UpdatesOpts;
 

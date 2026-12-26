@@ -62,6 +62,9 @@ TmdbReqId tmdb_set_key(Tmdb *t, const char *key, TmdbSetKeyCb cb, void *ctx);
 TmdbReqId tmdb_featured(Tmdb *t, const char *app_title, int has_art,
                         TmdbJsonCb cb, void *ctx);
 
+/* How many times TMDB couldn't be asked for one: if there are more since, an empty shelf isn't what it has. */
+int tmdb_failures(const Tmdb *t);
+
 /* IMDb metadata lookup for Continue Watching: {"genre","year","rating","overview"} or NULL.
  * type must be "movie" or "series". */
 TmdbReqId tmdb_details_by_imdb(Tmdb *t, const char *imdb_id, const char *type,

@@ -1,5 +1,5 @@
 /* Home+ native: state/lifecycle regression tests (results.c, apps.c, shelf.c, cc.c, cc_list.c, sheet.c, settings.c,
- * accounts.c, wallpaper.c).
+ * accounts.c, wallpaper.c, updates.c).
  * Exercises texture lifecycle, bounds guards, apps_sig hashing past 4 KB, sheet_close zeroing,
  * input_key() cleanup, cc_gallery_build() zero-throwaway measurement, cc_list_pointer(), Large Text in the
  * Control Center, and answers that come after what they're about has changed (the Control Center's list, a sign-in,
@@ -95,6 +95,7 @@ void r_shape(float x, float y, float w, float h, float radius, Uint8 r, Uint8 g,
 void r_shadow(float x, float y, float w, float h, float radius, float blur, float dy, float alpha)
 { (void)x; (void)y; (void)w; (void)h; (void)radius; (void)blur; (void)dy; (void)alpha; }
 void r_fill(Uint8 r, Uint8 g, Uint8 b, Uint8 a) { (void)r; (void)g; (void)b; (void)a; }
+void r_shelf(const Tex *t, Uint8 r, Uint8 g, Uint8 b, Uint8 a, int first, float scrims) { (void)t; (void)r; (void)g; (void)b; (void)a; (void)first; (void)scrims; }
 void glass(const Glass *g) { (void)g; }
 void glass_shadow(float x, float y, float w, float h, float radius, float blur, float dy, float alpha)
 { (void)x; (void)y; (void)w; (void)h; (void)radius; (void)blur; (void)dy; (void)alpha; }
@@ -106,17 +107,23 @@ void draw_marquee(Tex *t, int tw, int th, float x, float y, float room, Uint8 c,
 void sway(float *dx, float *dy) { *dx = *dy = 0; }
 int app_shown(int i) { (void)i; return 1; }
 
+static void tv_asked(int tag, int index, int generation, const char *body); /* (test_cc_random_answers) */
 static void note_asked(const char *path, int tag, int index, int generation)
 {
     snprintf(asked.path, sizeof asked.path, "%s", path);
     asked.tag = tag, asked.index = index, asked.generation = generation;
 }
-void net_get_json(const char *path, int tag, int index, int generation) { note_asked(path, tag, index, generation); }
+void net_get_json(const char *path, int tag, int index, int generation)
+{
+    note_asked(path, tag, index, generation);
+    tv_asked(tag, index, generation, NULL);
+}
 void net_post_for(const char *path, const char *body, int tag, int index, int generation)
 {
     note_asked(path, tag, index, generation);
     snprintf(posted, sizeof posted, "%s", body);
     posts_sent++;
+    tv_asked(tag, index, generation, body);
 }
 void net_post(const char *path, const char *body, int tag) { net_post_for(path, body, tag, 0, 0); }
 void net_get_image(const char *path, int tag, int index, int generation, int sample, int fit_w, int fit_h, int prio)
@@ -127,7 +134,12 @@ void net_get_image(const char *path, int tag, int index, int generation, int sam
     pictured.n++;
 }
 int net_drop(int tag, int index, int generation) { (void)tag; (void)index; (void)generation; return drops; }
-void net_wake_service(void) {}
+static int pings, elevations, asked_all;
+void net_wake_service(int tag) { (void)tag; pings++; }
+void net_luna(const char *uri, const char *payload, int tag) { (void)uri; (void)payload; (void)tag; elevations++; }
+void request_data(void) { asked_all++; }
+void language_use(const char *tag) { (void)tag; }
+void language_offer_fill(void) {}
 void snd_enable(int on) { (void)on; }
 void snd_play(int which, float x) { (void)which; (void)x; }
 int focus_tick(void) { return 0; }
@@ -162,14 +174,8 @@ void net_bump(int tag, int index, int generation) { (void)tag; (void)index; (voi
 void sw_open(void) {}
 void sw_reset(void) { S.recents.open = 0; }
 void sw_fill(const char *json) { (void)json; }
-void updates_result(Result *r) { (void)r; }
-void on_status(Result *r) { (void)r; }
 void on_language(Result *r) { (void)r; }
-void on_elevate(Result *r) { (void)r; }
 void on_origin(Result *r) { (void)r; }
-void setup_set(int state) { S.setup = state; }
-void welcome_page(int index) { (void)index; }
-void welcome_next(void) {}
 void design_clear(void) {}
 void design_speech(char *line, size_t cap, int entering) { (void)line; (void)cap; (void)entering; }
 int design_draw(void) { return 0; }
@@ -257,6 +263,17 @@ static void test_art_leak_and_bounds(void)
 
     check(handle_result(&r) == 1 && S.apps[0].art_tex && live_tex == 1, "first TAG_ART creates texture");
     check(handle_result(&r) == 1 && S.apps[0].art_tex && live_tex == 1, "second TAG_ART frees previous texture without leaking");
+
+    /* its texture may be made already, a part at a time */
+    int made = tex_created;
+    Tex *whole = r_tex(NULL, 2, 2);
+    r.tex = whole;
+    check(handle_result(&r) == 1 && S.apps[0].art_tex == whole && !r.tex && live_tex == 1 && tex_created == made + 1, "a texture that's there is taken");
+    r.generation = 4;
+    r.tex = whole = r_tex(NULL, 2, 2);
+    check(handle_result(&r) == 0 && r.tex == whole, "one for an old list stays whose it was");
+    r_tex_free(&whole);
+    r.tex = NULL;
 
     /* stale generation returns 0 (no wasted redraw) */
     r.generation = 4;
@@ -676,7 +693,7 @@ static void test_cc_input_key_gallery_and_pointer(void)
         "],"
         "\"inputs\":[{\"appId\":\"com.webos.app.hdmi1\",\"label\":\"HDMI 1\",\"plugged\":true},"
         "{\"appId\":\"com.webos.app.hdmi2\",\"label\":\"HDMI 2\",\"plugged\":false}]}";
-    parse_control(ctrl, S.cc.edits);
+    parse_control(ctrl, ++S.cc.asked);
 
     /* gallery build must not create throwaway textures to measure widths */
     tex_created = tex_freed = 0;
@@ -718,6 +735,21 @@ static void answer(int tag, int index, int generation, int status, const char *b
     handle_result(&r);
 }
 
+/* OK on a card whose title the service doesn't know: its app opens, as from any card. The answer can take long. */
+static void test_resume_unknown(void)
+{
+    reset();
+    copy_id(S.resume_app, "org.jellyfin.webos");
+    int before = posts_sent;
+    S.offscreen = 1;
+    answer(TAG_RESUME, 0, 0, 404, "{}");
+    check(posts_sent == before, "nothing opens over what was opened meanwhile");
+    S.offscreen = 0;
+    answer(TAG_RESUME, 0, 0, 404, "{}");
+    check(posts_sent == before + 1 && !strcmp(asked.path, "/api/launch") && strstr(posted, "org.jellyfin.webos"), "a title that isn't known: its app opens");
+    reset();
+}
+
 /* a Control Center as the service says it: Sleep Timer at a size, Mute on or off, Dynamic Tone Mapping placed or
  * not, and one input or two */
 static const char *control_state(const char *size, int mute_on, int hdr, int inputs)
@@ -743,11 +775,11 @@ static const char *control_state(const char *size, int mute_on, int hdr, int inp
 static void test_cc_older_answers(void)
 {
     reset();
-    cc_ask(1);
-    check(!strcmp(asked.path, "/api/control") && asked.tag == TAG_CONTROL && asked.index == 1, "the controls are asked for quietly as Home+ starts");
+    cc_ask(CC_QUIET);
+    check(!strcmp(asked.path, "/api/control") && asked.tag == TAG_CONTROL && asked.index == CC_QUIET, "the controls are asked for quietly as Home+ starts");
     cc_open();
-    check(!strcmp(asked.path, "/api/control") && asked.tag == TAG_CONTROL && !asked.index, "opening the Control Center asks for them");
-    answer(TAG_CONTROL, 0, asked.generation, 200, control_state("small", 0, 0, 1));
+    check(!strcmp(asked.path, "/api/control") && asked.tag == TAG_CONTROL && asked.index == CC_LOOK, "opening the Control Center asks for them");
+    answer(TAG_CONTROL, CC_LOOK, asked.generation, 200, control_state("small", 0, 0, 1));
     check(S.cc.n == 2 && S.cc.it[0].units == 1 && !S.cc.it[1].on && S.cc.ninputs == 1, "the opening's answer is the list on show");
 
     /* Mute is switched, and its answer is still on its way when Sleep Timer is made Wide */
@@ -760,14 +792,14 @@ static void test_cc_older_answers(void)
     int saved = asked.generation;
     check(S.cc.it[0].units == 2 && strstr(posted, "\"layout\"") && strstr(posted, "\"wide\"") && saved != ran,
           "a new size is saved, in a request that says the list has changed");
-    answer(TAG_CONTROL, 0, ran, 200, control_state("small", 1, 0, 2));
+    answer(TAG_CONTROL, CC_DO, ran, 200, control_state("small", 1, 0, 2));
     check(S.cc.n == 2 && S.cc.it[0].units == 2, "an answer from before a new size doesn't put the old one back");
     check(S.cc.ninputs == 2, "...but what isn't the list is taken from it: the inputs");
-    answer(TAG_CONTROL, 0, saved, 200, control_state("wide", 1, 0, 2));
+    answer(TAG_CONTROL, CC_DO, saved, 200, control_state("wide", 1, 0, 2));
     check(S.cc.it[0].units == 2 && S.cc.it[1].on, "the save's own answer is the list from then on");
 
     /* one is moved (picked up, a place right, put down), with an answer from before on its way */
-    cc_ask(0);
+    cc_ask(CC_LOOK);
     int old = asked.generation;
     S.cc.editing = 1;
     S.cc.index = 0;
@@ -776,31 +808,31 @@ static void test_cc_older_answers(void)
     cc_activate();
     saved = asked.generation;
     check(S.cc.picked < 0 && !strcmp(S.cc.it[0].id, "mute") && !strcmp(S.cc.it[1].id, "sleep") && saved != old, "a control is moved, and the list saved");
-    answer(TAG_CONTROL, 0, old, 200, control_state("wide", 1, 0, 2));
+    answer(TAG_CONTROL, CC_LOOK, old, 200, control_state("wide", 1, 0, 2));
     check(!strcmp(S.cc.it[0].id, "mute") && !strcmp(S.cc.it[1].id, "sleep"), "an answer from before a move doesn't undo it");
 
     /* one is added from the gallery */
-    cc_ask(0);
+    cc_ask(CC_LOOK);
     old = asked.generation;
     cc_add(2);
     saved = asked.generation;
     check(S.cc.n == 3 && !strcmp(S.cc.it[2].id, "hdr") && saved != old, "a control is added, and the list saved");
-    answer(TAG_CONTROL, 0, old, 200, control_state("wide", 1, 0, 2));
+    answer(TAG_CONTROL, CC_LOOK, old, 200, control_state("wide", 1, 0, 2));
     check(S.cc.n == 3 && !strcmp(S.cc.it[2].id, "hdr"), "an answer from before one was added doesn't take it off");
 
     /* ...and removed again */
-    cc_ask(0);
+    cc_ask(CC_LOOK);
     old = asked.generation;
     S.cc.index = 2;
     cc_remove();
     saved = asked.generation;
     check(S.cc.n == 2 && saved != old, "a control is removed, and the list saved");
-    answer(TAG_CONTROL, 0, old, 200, control_state("wide", 1, 1, 2));
+    answer(TAG_CONTROL, CC_LOOK, old, 200, control_state("wide", 1, 1, 2));
     check(S.cc.n == 2, "an answer from before one was removed doesn't bring it back");
 
     /* What there's no room for changes nothing, so an answer on its way is still the list. The grid is full: the
      * three in its first row (Sleep Timer and Mute small, Dynamic Tone Mapping wide), six Large ones in the six under it. */
-    answer(TAG_CONTROL, 0, asked.generation, 200, control_state("small", 0, 1, 1));
+    answer(TAG_CONTROL, asked.index, asked.generation, 200, control_state("small", 0, 1, 1));
     for (int i = 0; i < 6; i++) {
         CCItem *c = &S.cc.it[S.cc.n++];
         memset(c, 0, sizeof *c);
@@ -810,19 +842,460 @@ static void test_cc_older_answers(void)
     }
     cc_pack();
     check(S.cc.n == 9 && cc_placed() == 9 && S.cc.plus_row < 0, "the grid is full, every control on it");
-    cc_ask(0);
+    cc_ask(CC_LOOK);
     old = asked.generation;
-    int edits = S.cc.edits, posts = posts_sent;
+    int edited = S.cc.edited, posts = posts_sent;
     S.cc.index = 0;
     cc_resize(3);
-    check(S.cc.edits == edits && posts_sent == posts, "a size that isn't one changes nothing");
+    check(S.cc.edited == edited && posts_sent == posts, "a size that isn't one changes nothing");
     cc_resize(2);
-    check(S.cc.it[0].units == 1 && cc_placed() == 9 && S.cc.edits == edits && posts_sent == posts && S.cc.problem != NULL,
+    check(S.cc.it[0].units == 1 && cc_placed() == 9 && S.cc.edited == edited && posts_sent == posts && S.cc.problem != NULL,
           "a size there's no room for is said, and changes nothing");
     cc_add(2);
-    check(S.cc.n == 9 && cc_placed() == 9 && S.cc.edits == edits && posts_sent == posts, "nor does a control there's no room for");
-    answer(TAG_CONTROL, 0, old, 200, control_state("small", 1, 1, 1));
+    check(S.cc.n == 9 && cc_placed() == 9 && S.cc.edited == edited && posts_sent == posts, "nor does a control there's no room for");
+    answer(TAG_CONTROL, CC_LOOK, old, 200, control_state("small", 1, 1, 1));
     check(S.cc.n == 3 && S.cc.it[1].on, "with nothing changed here, the answer that was on its way is the list");
+    reset();
+}
+
+/* a stepper as the service says it: quick, with only the change in what it knew */
+static const char *stepper_state(const char *value, int quick)
+{
+    static char json[500];
+    snprintf(json, sizeof json, "{\"controls\":[{\"id\":\"brightness\",\"kind\":\"stepper\",\"title\":\"OLED Brightness\",\"value\":\"%s\","
+             "\"icon\":\"brightness\",\"size\":\"wide\",\"available\":true}],\"catalog\":[],\"inputs\":[],"
+             "\"picture\":{\"mode\":\"%s\",\"modes\":[{\"id\":\"cinema\",\"label\":\"Cinema\"},{\"id\":\"vivid\",\"label\":\"Vivid\"}]}%s}",
+             value, quick ? "vivid" : "cinema", quick ? ",\"quick\":true" : "");
+    return json;
+}
+
+/* A control's new value shows as soon as the TV has taken it, before the rest of its state is read again. Several
+ * requests are then on their way at once, and may be answered in any order: what's on show never goes back. */
+static void test_cc_quick_answers(void)
+{
+    reset();
+    cc_open();
+    int opening = asked.generation;
+    answer(TAG_CONTROL, CC_LOOK, opening, 200, stepper_state("10", 0));
+    S.cc.index = 0;
+    cc_ask(CC_LOOK); /* one more on its way, from before the press */
+    int before = asked.generation;
+    cc_activate();
+    int first = asked.generation;
+    cJSON *sent = cJSON_Parse(posted);
+    check(sent && cJSON_IsTrue(cJSON_GetObjectItem(sent, "quick")) && !strcmp(jstr(sent, "action"), "run") && !strcmp(jstr(sent, "value"), "brightness"),
+          "OK on a stepper asks for its new value without waiting for the rest");
+    cJSON_Delete(sent);
+    answer(TAG_CONTROL, CC_DO, first, 200, stepper_state("20", 1));
+    check(!strcmp(S.cc.it[0].value_s, "20") && S.cc.mode == 1, "it shows");
+    int state = asked.generation;
+    check(state > first && asked.index == CC_QUIET && !strcmp(asked.path, "/api/control"), "and the TV's own state is asked for, quietly");
+    answer(TAG_CONTROL, CC_LOOK, before, 200, stepper_state("10", 0));
+    check(!strcmp(S.cc.it[0].value_s, "20") && S.cc.mode == 1, "an answer from before the press doesn't take it back");
+
+    /* pressed again before that state is in, then again; the answers come in another order */
+    cc_activate();
+    int second = asked.generation;
+    cc_activate();
+    int third = asked.generation;
+    answer(TAG_CONTROL, CC_QUIET, state, 200, stepper_state("20", 0));
+    check(!strcmp(S.cc.it[0].value_s, "20") && asked.generation == third, "the state after the first press; nothing more to ask");
+    answer(TAG_CONTROL, CC_DO, third, 200, stepper_state("40", 1));
+    int last = asked.generation;
+    check(!strcmp(S.cc.it[0].value_s, "40") && last > third, "the third press's value, and the state after it is asked for");
+    answer(TAG_CONTROL, CC_DO, second, 200, stepper_state("30", 1));
+    check(!strcmp(S.cc.it[0].value_s, "40") && asked.generation > last, "the second's comes too late to show, but that state may be from before its change: asked for again");
+    int after = asked.generation;
+    answer(TAG_CONTROL, CC_QUIET, last, 200, stepper_state("30", 0));
+    check(!strcmp(S.cc.it[0].value_s, "40"), "...and the one before isn't taken");
+    answer(TAG_CONTROL, CC_QUIET, after, 200, stepper_state("40", 0));
+    check(!strcmp(S.cc.it[0].value_s, "40") && S.cc.mode == 0 && asked.generation == after, "the state after them all, with what else had changed");
+
+    /* refused: the control shakes, though another answer came first */
+    cc_ask(CC_QUIET);
+    int quiet = asked.generation;
+    cc_activate();
+    int refused = asked.generation;
+    answer(TAG_CONTROL, CC_QUIET, quiet, 200, stepper_state("40", 0));
+    check(!S.cc.it[0].shake && S.cc.ran == 0, "an answer to something else isn't the control's");
+    answer(TAG_CONTROL, CC_DO, refused, 500, "");
+    check(S.cc.it[0].shake && S.cc.problem && S.cc.ran < 0 && asked.generation > refused, "the TV refused it: it shakes, says so, and how things are is asked for");
+    cc_problem(NULL);
+    reset();
+}
+
+/* A control the TV takes long over, with others used meanwhile: how the TV is, is asked for once more when it's done,
+ * whatever was answered before. (It stayed at its old value until the next press.) */
+static void test_cc_slow_control(void)
+{
+    static const char *const capture[] = { "Off", "On" }; /* (the stepper's value, for one of two) */
+    reset();
+    cc_open();
+    answer(TAG_CONTROL, asked.index, asked.generation, 200, stepper_state(capture[0], 0));
+    S.cc.index = 0;
+    cc_activate();
+    int slow = asked.generation;
+    cc_post("{\"action\":\"pictureMode\",\"value\":\"vivid\"}");
+    int quick = asked.generation;
+    answer(TAG_CONTROL, CC_DO, quick, 200, stepper_state(capture[0], 1));
+    int state = asked.generation;
+    check(state > quick, "something quicker is answered: the TV's state is asked for");
+    answer(TAG_CONTROL, CC_QUIET, state, 200, stepper_state(capture[0], 0));
+    answer(TAG_CONTROL, CC_DO, slow, 200, stepper_state(capture[1], 1));
+    check(asked.generation > state && asked.index == CC_QUIET, "the slow one is done: asked for again");
+    answer(TAG_CONTROL, asked.index, asked.generation, 200, stepper_state(capture[1], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]), "and it's on show");
+
+    /* closed and opened again meanwhile: the state asked for then is from before it was done, and answered after */
+    cc_activate();
+    slow = asked.generation;
+    cc_close();
+    cc_open();
+    int opening = asked.generation;
+    answer(TAG_CONTROL, CC_DO, slow, 200, stepper_state(capture[0], 1));
+    check(!strcmp(S.cc.it[0].value_s, capture[0]) && asked.generation > opening, "opened again, it's done: on show, and the TV's state asked for");
+    state = asked.generation;
+    answer(TAG_CONTROL, CC_LOOK, opening, 200, stepper_state(capture[1], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[0]), "the opening's state, from before, doesn't undo it");
+    answer(TAG_CONTROL, CC_QUIET, state, 200, stepper_state(capture[0], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[0]) && asked.generation == state, "nor does anything after");
+
+    /* an answer in full (the service had no state to put the change in): the TV's own, so that's all; unless it's late */
+    cc_activate();
+    int full = asked.generation;
+    answer(TAG_CONTROL, CC_DO, full, 200, stepper_state(capture[1], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]) && asked.generation == full, "an answer in full: nothing more to ask");
+    cc_activate();
+    slow = asked.generation;
+    cc_ask(CC_LOOK);
+    answer(TAG_CONTROL, CC_LOOK, asked.generation, 200, stepper_state(capture[1], 0));
+    state = asked.generation;
+    answer(TAG_CONTROL, CC_DO, slow, 200, stepper_state(capture[0], 0));
+    check(asked.generation > state, "one in full that's late isn't shown, so it's asked for");
+    answer(TAG_CONTROL, asked.index, asked.generation, 200, stepper_state(capture[0], 0));
+
+    /* the last thing asked is refused, whatever it was: what's before it still counts */
+    cc_activate();
+    slow = asked.generation;
+    cc_post("{\"action\":\"pictureMode\",\"value\":\"vivid\"}");
+    int refused = asked.generation;
+    said[0] = 0;
+    answer(TAG_CONTROL, CC_DO, slow, 200, stepper_state(capture[1], 1));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]) && asked.generation == refused, "one more on its way: the state isn't asked for yet");
+    answer(TAG_CONTROL, CC_DO, refused, 500, "");
+    check(said[0] && asked.generation > refused && asked.index == CC_QUIET, "that's refused: said, and then it is");
+    state = asked.generation;
+    said[0] = 0;
+    answer(TAG_CONTROL, CC_QUIET, state, 500, "");
+    check(!said[0] && asked.generation == state, "and if that fails, it's not said nor asked for again");
+    reset();
+}
+
+/* A control pressed, then held and moved before the TV has done it: the state asked for as the answer comes is from
+ * before the list is saved, and doesn't undo the move. (It did, until the save was answered.) */
+static void test_cc_moved_meanwhile(void)
+{
+    reset();
+    cc_open();
+    answer(TAG_CONTROL, asked.index, asked.generation, 200, control_state("small", 0, 0, 1));
+    S.cc.index = 1;
+    cc_activate();
+    int press = asked.generation;
+    S.cc.editing = 1;
+    S.cc.index = 0;
+    cc_activate();
+    cc_move(1, 0);
+    char quick[1700];
+    snprintf(quick, sizeof quick, "{\"quick\":true,%s", control_state("small", 1, 0, 1) + 1);
+    answer(TAG_CONTROL, CC_DO, press, 200, quick);
+    int state = asked.generation;
+    check(state > press && S.cc.picked == 1 && !strcmp(S.cc.it[0].id, "mute"), "the press is answered while a control is held: it stays where it is");
+    cc_activate(); /* put down */
+    int saved = asked.generation;
+    check(saved > state && asked.index == CC_DO && strstr(posted, "\"layout\""), "put down, the list is saved");
+    answer(TAG_CONTROL, CC_QUIET, state, 200, control_state("small", 1, 0, 2));
+    check(!strcmp(S.cc.it[0].id, "mute") && !strcmp(S.cc.it[1].id, "sleep") && S.cc.ninputs == 2, "a state from before the save has the old list: it isn't taken");
+    answer(TAG_CONTROL, CC_DO, saved, 500, "");
+    check(asked.generation > saved, "the save is refused: the list there is is asked for");
+    answer(TAG_CONTROL, asked.index, asked.generation, 200, control_state("small", 1, 0, 2));
+    check(!strcmp(S.cc.it[0].id, "sleep"), "and shown");
+    reset();
+}
+
+/* A TV with three controls: the first takes long, and the second changes the third. They're pressed, moved and looked
+ * at again at random, and it answers in any order, now and then with a refusal, or in full. Once everything is
+ * answered, what's on show is how the TV is. */
+enum { TVC = 3 };
+static struct {
+    int on;
+    double now;
+    int value[TVC], known[TVC], order[TVC], changes; /* known: as the service has it, for a quick answer */
+    struct { int used, index, number, run, saves, full, refused, read, was; double at; int value[TVC], order[TVC]; } req[64];
+} tv;
+
+static double between(double a, double b) { return a + (b - a) * (rand() / (RAND_MAX + 1.0)); }
+
+static void tv_asked(int tag, int index, int generation, const char *body)
+{
+    if (!tv.on || tag != TAG_CONTROL) return;
+    int i = 0;
+    while (i < 63 && tv.req[i].used) i++;
+    __typeof__(tv.req[0]) *r = &tv.req[i];
+    memset(r, 0, sizeof *r);
+    r->used = 1, r->index = index, r->number = generation, r->run = -1;
+    r->at = tv.now + between(5, 300);
+    r->was = tv.changes;
+    if (!body) return;
+    char id[24];
+    for (int c = 0; c < TVC; c++) {
+        snprintf(id, sizeof id, "\"value\":\"c%d\"", c);
+        if (strstr(body, id)) r->run = c;
+    }
+    r->saves = r->run < 0;
+    for (int c = 0; r->saves && c < TVC; c++) { /* (where each is among them) */
+        const char *at[TVC];
+        for (int k = 0; k < TVC; k++) snprintf(id, sizeof id, "\"id\":\"c%d\"", k), at[k] = strstr(body, id);
+        int place = 0;
+        for (int k = 0; k < TVC; k++) place += at[k] < at[c];
+        r->order[place] = c;
+    }
+    r->full = r->saves || rand() % 4 == 0;
+    r->refused = rand() % 12 == 0;
+    r->at = tv.now + (r->run == 0 ? between(200, 2000) : between(5, 120));
+}
+
+/* What happens next, before `until` (0: nothing does) */
+static int tv_next(double until)
+{
+    int i = -1;
+    for (int k = 0; k < 64; k++)
+        if (tv.req[k].used && tv.req[k].at < until) until = tv.req[k].at, i = k;
+    if (i < 0) return 0;
+    __typeof__(tv.req[0]) *r = &tv.req[i];
+    tv.now = r->at;
+    r->at = tv.now + between(1, 20);
+    if (!r->refused && (r->run >= 0 || r->saves)) { /* the TV does it; the answer comes after, or once it's read how it is */
+        if (r->run >= 0) tv.known[r->run] = ++tv.value[r->run];
+        else memcpy(tv.order, r->order, sizeof tv.order);
+        if (r->run == 1) tv.value[2] += 10;
+        r->run = -1, r->saves = 0, r->was = ++tv.changes;
+        if (r->full) r->at = tv.now + between(5, 300);
+        else r->read = 1;
+        return 1;
+    }
+    if (!r->refused && !r->read) { /* how it is now */
+        memcpy(r->value, tv.value, sizeof r->value), memcpy(r->order, tv.order, sizeof r->order);
+        r->read = r->full = 1;
+        return 1;
+    }
+    char json[700] = "{", part[160];
+    int *v = r->full ? r->value : tv.known, *o = r->full ? r->order : tv.order;
+    if (!r->full) append(json, sizeof json, "\"quick\":true,");
+    append(json, sizeof json, "\"controls\":[");
+    for (int c = 0; c < TVC; c++) {
+        snprintf(part, sizeof part, "%s{\"id\":\"c%d\",\"kind\":\"stepper\",\"title\":\"C\",\"value\":\"%d\",\"icon\":\"timer\",\"size\":\"small\",\"available\":true}",
+                 c ? "," : "", o[c], v[o[c]]);
+        append(json, sizeof json, part);
+    }
+    append(json, sizeof json, "],\"catalog\":[],\"inputs\":[]}");
+    if (!r->refused && r->full && r->was == tv.changes) memcpy(tv.known, r->value, sizeof tv.known);
+    r->used = 0;
+    answer(TAG_CONTROL, r->index, r->number, r->refused ? 500 : 200, r->refused ? "{}" : json);
+    return 1;
+}
+
+static void test_cc_random_answers(void)
+{
+    int values = 0, orders = 0, pressed = 0, moved = 0;
+    for (int run = 1; run <= 3000; run++) {
+        srand((unsigned)run);
+        reset();
+        memset(&tv, 0, sizeof tv);
+        for (int c = 0; c < TVC; c++) tv.order[c] = c;
+        tv.on = 1;
+        cc_open();
+        while (tv_next(1e9)) {}
+        for (int k = 0; k < 14; k++) {
+            double then = tv.now + between(20, rand() % 3 ? 300 : 1500);
+            while (tv_next(then)) {}
+            tv.now = then;
+            fake_ticks = 5000 + (Uint32)tv.now;
+            int what = rand() % 8;
+            if (S.cc.picked >= 0) { /* one is held: moved, or put down */
+                if (what < 5) cc_move(what % 2 ? 1 : -1, 0), moved++;
+                else cc_activate(), S.cc.editing = 0;
+            } else if (!what) {
+                cc_close();
+                cc_open();
+            } else {
+                S.cc.editing = what == 1;
+                S.cc.index = rand() % TVC;
+                cc_activate();
+                pressed++;
+            }
+        }
+        if (S.cc.picked >= 0) cc_activate();
+        while (tv_next(1e9)) {}
+        int value = S.cc.n != TVC, order = 0;
+        for (int i = 0; i < S.cc.n; i++) {
+            int c = S.cc.it[i].id[1] - '0';
+            value |= atoi(S.cc.it[i].value_s) != tv.value[c], order |= c != tv.order[i];
+        }
+        values += value, orders += order;
+    }
+    tv.on = 0;
+    char what[160];
+    snprintf(what, sizeof what, "%d presses and %d moves at random: in the end %d values aren't the TV's, and %d lists", pressed, moved, values, orders);
+    check(!values && !orders && pressed > 10000 && moved > 3000, what);
+    reset();
+}
+
+/* The service isn't up yet: it's looked for often, and at once when the bus has heard from it */
+static void test_waiting_for_the_service(void)
+{
+#define ROOT_SAYS(yes) "{\"id\":\"" SERVICE_ID "\",\"version\":\"1\",\"elevated\":" yes ",\"homeMode\":\"watch\",\"homeAsked\":true,\"onboarded\":true}"
+    reset();
+    S.setup = SETUP_CHECK;
+    S.setup_since = 0;
+    S.elevate_tries = 0;
+    S.setup_retry = 0;
+    pings = elevations = asked_all = 0;
+    answer(TAG_STATUS, 0, 0, 0, NULL);
+    check(pings == 1 && S.setup_retry && S.setup_retry - fake_ticks <= 250, "nothing answers: it's started, and looked for again soon");
+    check(S.setup == SETUP_CHECK && !S.sheet.open, "with no screen about it for a moment's wait");
+    memset(&asked, 0, sizeof asked);
+    answer(TAG_WAKE, 0, 0, 0, NULL);
+    check(!asked.path[0] && S.setup_retry, "a ping that failed says nothing");
+    answer(TAG_WAKE, 0, 0, 200, NULL);
+    check(!strcmp(asked.path, "/api/status") && !S.setup_retry, "one that's answered: it's asked at once");
+    memset(&asked, 0, sizeof asked);
+    answer(TAG_WAKE, 0, 0, 200, NULL);
+    check(!asked.path[0], "once");
+
+    for (int slow = 0; slow <= 2000; slow += 2000) { /* (each look takes no time, then 2 s) */
+        setup_retry_now();
+        Uint32 since = fake_ticks;
+        while (S.setup != SETUP_FAILED && fake_ticks - since < 60000) {
+            if (fake_ticks - since >= 1500 && fake_ticks - since < 20000) check(S.setup == SETUP_STARTING && S.sheet.open && S.sheet.locked, "after a second it says what it waits for");
+            fake_ticks += slow;
+            answer(TAG_STATUS, 0, 0, 0, NULL);
+            fake_ticks += LOOK_MS;
+        }
+        check(fake_ticks - since >= 20000 && fake_ticks - since <= 30000, "it isn't given up before 20 seconds, nor waited for much longer");
+        check(S.sheet.open && S.sheet.n == 1, "then there's Try Again");
+    }
+
+    setup_retry_now();
+    answer(TAG_STATUS, 0, 0, 200, ROOT_SAYS("false"));
+    check(S.setup == SETUP_ELEVATING && elevations == 1 && !asked_all, "up, but not root: permission is asked for");
+    answer(TAG_ELEVATE, 0, 0, 200, "{\"returnValue\":true}");
+    check(S.setup == SETUP_RESTARTING && S.setup_retry - fake_ticks <= 250, "given: it starts again, and is looked for");
+    for (int i = 0; i < 5000 / LOOK_MS; i++) answer(TAG_STATUS, 0, 0, 200, ROOT_SAYS("false")), fake_ticks += LOOK_MS;
+    check(S.setup == SETUP_RESTARTING && elevations == 1, "the one from before may answer for some seconds yet");
+    answer(TAG_STATUS, 0, 0, 200, ROOT_SAYS("true"));
+    check(S.setup == SETUP_DONE && asked_all == 1 && !(S.sheet.open && S.sheet.locked), "root: the home screen");
+    reset();
+
+    /* up, but with no apps to give yet */
+    S.setup = SETUP_DONE;
+    S.none_since = 0;
+    S.toast_until = 0;
+    Uint32 since = fake_ticks;
+    answer(TAG_APPS, 0, 0, 0, NULL);
+    check(!S.toast_until && S.next_retry && S.next_retry - fake_ticks <= APPS_AGAIN_MS + 1, "no apps: asked for again soon, and nothing said for a moment's wait");
+    while (S.setup != SETUP_FAILED && fake_ticks - since < 60000) {
+        fake_ticks += APPS_AGAIN_MS + 700;
+        S.next_retry = 0;
+        answer(TAG_APPS, 0, 0, 0, NULL);
+        if (S.setup != SETUP_FAILED) check((Sint32)(S.toast_until - fake_ticks) > 100000 && S.next_retry, "then it says so, and goes on asking");
+    }
+    check(fake_ticks - since >= 20000 && fake_ticks - since <= 22000 && !S.next_retry, "for 20 seconds, however slow the answers");
+    reset();
+}
+
+/* The service gives the list it had at once, and says so when there's another: it's asked for again */
+static void test_another_list(void)
+{
+    reset();
+    memset(&asked, 0, sizeof asked);
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"rest\"]}");
+    check(S.rest_asked, "the service waits to be told that nobody's at the remote");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"prefs\"]}");
+    check(strcmp(asked.path, "/api/continue?source=stremio") != 0, "not for anything else");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"continue\"]}");
+    check(!strcmp(asked.path, "/api/continue?source=stremio") && asked.tag == TAG_STREMIO, "Continue Watching is another list: asked for again");
+
+    /* with popular titles on show, which come from no source of Continue Watching's (its name was read past the end) */
+    S.napps = S.nitems = 1;
+    copy_id(S.apps[0].id, "netflix");
+    S.apps[0].feat = 2;
+    check(want_source() == SRC_FEATURED, "an app's popular titles are on show");
+    memset(&asked, 0, sizeof asked);
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"continue\"]}");
+    check(!strcmp(asked.path, "/api/continue?source=stremio") && S.rail_req == SRC_STREMIO, "Stremio's list alone is asked for");
+    reset();
+}
+
+/* What's known of a release is asked for as Home+ starts, and then when the service says there's news of one: the
+ * answer that was on its way by then may be from before it, whichever comes first */
+static void test_release_news(void)
+{
+    static const char idle[] = "{\"returnValue\":true,\"phase\":\"idle\",\"currentVersion\":\"0.32.0\",\"automatic\":true}";
+    static const char ready[] = "{\"returnValue\":true,\"phase\":\"ready\",\"currentVersion\":\"0.32.0\",\"upstreamVersion\":\"0.33.0\",\"automatic\":true}";
+    reset();
+    S.setup = SETUP_DONE;
+    S.onboarded = 1;
+#define ASKED() (!strcmp(asked.path, "/api/updates") && asked.tag == TAG_UPDATES)
+    updates_tick();
+    check(ASKED(), "asked for as it starts");
+    answer(TAG_UPDATES, 0, asked.generation, 200, idle);
+    memset(&asked, 0, sizeof asked);
+    fake_ticks += 5 * 60 * 1000;
+    updates_tick();
+    check(!ASKED(), "not every minute");
+
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"release\"]}");
+    updates_tick();
+    check(ASKED(), "there's news: asked for at once");
+    int older = asked.generation;
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"release\"]}"); /* (a check has ended, before that was answered) */
+    answer(TAG_UPDATES, 0, older, 200, idle);
+    memset(&asked, 0, sizeof asked);
+    updates_tick();
+    check(ASKED() && asked.generation != older, "asked for again, whatever the first answer says");
+    answer(TAG_UPDATES, 0, asked.generation, 200, ready);
+    memset(&asked, 0, sizeof asked);
+    updates_tick();
+    check(!ASKED() && S.updates_automatic, "and that's all");
+
+    fake_ticks += 16 * 60 * 1000;
+    updates_tick();
+    check(ASKED(), "now and then all the same");
+    answer(TAG_UPDATES, 0, asked.generation, 0, NULL);
+    memset(&asked, 0, sizeof asked);
+    fake_ticks += 61 * 1000;
+    updates_tick();
+    check(ASKED(), "nobody answered (the service was starting again): asked after a minute, not a quarter of an hour");
+
+    updates_open(1); /* Check for Updates: its answer says it's checking, and the news of its end can come first */
+    check(!strcmp(asked.path, "/api/updates") && asked.tag == TAG_UPDATE_ACTION, "a check, asked for");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"release\"]}");
+    answer(TAG_UPDATE_ACTION, 0, 0, 200, idle);
+    memset(&asked, 0, sizeof asked);
+    updates_tick();
+    check(ASKED(), "so what came of it is asked for");
+    answer(TAG_UPDATES, 0, asked.generation, 200, idle);
+
+    S.offscreen = 1;
+    memset(&asked, 0, sizeof asked);
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"release\"]}");
+    updates_tick();
+    check(!ASKED(), "hidden, nothing's asked");
+    S.offscreen = 0;
+    updates_tick();
+    check(ASKED(), "till it's back");
+#undef ASKED
+    answer(TAG_UPDATES, 0, asked.generation, 200, idle);
     reset();
 }
 
@@ -858,14 +1331,14 @@ static void test_keys_below_the_first_row(void)
 
     /* Up out of it */
     settings_key();
-    answer(TAG_CONTROL, 0, asked.generation, 200, control_state("small", 0, 0, 1));
+    answer(TAG_CONTROL, CC_LOOK, asked.generation, 200, control_state("small", 0, 0, 1));
     S.cc.index = 0;
     cc_move(0, -1);
     check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "Up out of it: the same");
 
     /* a control that closes it for something else (Recents), which then opens over that tile */
     settings_key();
-    answer(TAG_CONTROL, 0, asked.generation, 200, recents);
+    answer(TAG_CONTROL, CC_LOOK, asked.generation, 200, recents);
     S.cc.index = 0;
     cc_activate();
     check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "a control that closes it: the same");
@@ -1055,7 +1528,7 @@ static void test_large_text_control_center(void)
                   "{\"id\":\"sleep\",\"kind\":\"stepper\",\"title\":\"Sleep Timer\",\"value\":\"Off\",\"icon\":\"sleep\",\"size\":\"wide\",\"available\":true},"
                   "{\"id\":\"pictureMode\",\"kind\":\"list\",\"title\":\"Picture Mode\",\"value\":\"\",\"icon\":\"picture\",\"size\":\"large\",\"available\":true}],"
                   "\"inputs\":[{\"appId\":\"com.webos.app.hdmi1\",\"label\":\"HDMI 1\",\"plugged\":true},"
-                  "{\"appId\":\"com.webos.app.hdmi2\",\"label\":\"HDMI 2\",\"plugged\":false}]}", S.cc.edits);
+                  "{\"appId\":\"com.webos.app.hdmi2\",\"label\":\"HDMI 2\",\"plugged\":false}]}", ++S.cc.asked);
     cc_list_open(2);
     for (int step = 0; step < 4; step++) {
         int size = step == 3 ? 0 : step; /* Standard, Large, Extra Large, and Standard again */
@@ -1144,6 +1617,111 @@ static int picture(int tag, int index, int generation, int ok)
     r.kind = JOB_IMAGE, r.tag = tag, r.index = index, r.generation = generation, r.status = ok ? 200 : 404;
     if (ok) r.rgba = px, r.w = r.h = 2;
     return handle_result(&r);
+}
+
+/* 404: there's none; 503: not now; 0: the service itself didn't answer */
+static void no_picture(int tag, int index, int generation, int status)
+{
+    Result r = { 0 };
+    r.kind = JOB_IMAGE, r.tag = tag, r.index = index, r.generation = generation, r.status = status;
+    handle_result(&r);
+}
+
+/* With a wallpaper, whether it would stand in for the picture of the page on show */
+static int wallpaper_stands_in(void)
+{
+    snprintf(S.wall_path, sizeof S.wall_path, "/wallpaper/1");
+    int yes = shelf_wants_wall();
+    S.wall_path[0] = 0;
+    return yes;
+}
+
+/* A title's picture that couldn't be had (as the TV starts, before its network is up) is asked for again by itself, after a while
+ * that grows; what stands in for it stays until it's in, and one there isn't is never asked for again. */
+static void test_picture_had_later(void)
+{
+    static const char LIST[] = "{\"connected\":true,\"items\":[{\"id\":\"a\",\"name\":\"A\",\"background\":\"/img/a\",\"logo\":\"/img/la\"},"
+                               "{\"id\":\"b\",\"name\":\"B\",\"background\":\"/img/b\",\"logo\":\"/img/lb\"}]}";
+    reset();
+    S.napps = S.nitems = 2;
+    S.items[1] = 1;
+    S.service_ok = 1;
+    copy_id(S.apps[0].id, "org.jellyfin.webos");
+    copy_id(S.apps[1].id, "com.example.other");
+    S.apps[1].feat = 1; /* (it has no titles) */
+    parse_continue(LIST, SRC_JELLYFIN);
+    frame();
+    int gen = S.rail_generation;
+    check(S.nrail == 2 && pictured.n == 4, "two titles' pictures and logos are asked for");
+    no_picture(TAG_RAIL_BG, 0, gen, 503), no_picture(TAG_RAIL_LOGO, 0, gen, 404); /* (as service/src/images.c answers) */
+    picture(TAG_RAIL_BG, 1, gen, 1), no_picture(TAG_RAIL_LOGO, 1, gen, 0);
+    frames(60);
+    check(S.page_rail == 0 && rail_ready(0) && pictured.n == 4, "the first is on show without them, and they aren't asked for over and over");
+    check(wallpaper_stands_in(), "(with a wallpaper, on that)");
+    check(S.pics_again == ((fake_ticks + 2000) | 1), "they're to be asked for again in 2 s");
+    fake_ticks += 1900;
+    frame();
+    check(pictured.n == 4, "not before");
+    fake_ticks += 200;
+    frames(5);
+    check(pictured.n == 6 && !S.pics_again, "then the picture and the logo that couldn't be had are, once; not the logo there isn't, nor what's in");
+    check(S.page_rail == 0 && rail_ready(0) && rail_ready(1) && wallpaper_stands_in(), "and meanwhile their pages are as they were, not still to come");
+    parse_continue(LIST, SRC_JELLYFIN);
+    fake_ticks += 5000;
+    frames(5);
+    check(S.rail_generation == gen && pictured.n == 6, "nor are they asked for twice while they're on their way, though the list is given again");
+    picture(TAG_RAIL_BG, 0, gen, 1), no_picture(TAG_RAIL_LOGO, 1, gen, 503);
+    frames(60);
+    check(S.rail[0].bg_state == 2 && S.pic_top.kind == PIC_RAIL && S.pic_top.i == 0 && pictured.n == 6, "it's in now, and on show");
+
+    /* one that still can't: after 2 s (another has come), 4, 8... and never more than 64 */
+    static const Uint32 waits[] = { 2000, 4000, 8000, 16000, 32000, 64000, 64000 };
+    for (int i = 0; i < 7; i++) {
+        char what[96];
+        fake_ticks += waits[i] - 100;
+        frame();
+        int early = pictured.n;
+        fake_ticks += 200;
+        frame();
+        snprintf(what, sizeof what, "what still can't be had is asked for again after %d s", (int)(waits[i] / 1000));
+        check(early == 6 + i && pictured.n == 7 + i && pictured.tag == TAG_RAIL_LOGO && pictured.index == 1, what);
+        no_picture(TAG_RAIL_LOGO, 1, gen, 503);
+    }
+
+    /* meanwhile the focus was on another app: it's asked for as soon as it's wanted */
+    S.focus = 1;
+    fake_ticks += 70000;
+    frames(60);
+    check(pictured.n == 13 && !S.pics_again, "on another app it isn't asked for, and nothing waits for it any more");
+    S.focus = 0;
+    frame();
+    check(pictured.n == 14 && pictured.tag == TAG_RAIL_LOGO, "back on its app, it is");
+    picture(TAG_RAIL_LOGO, 1, gen, 1);
+    fake_ticks += 200000;
+    frames(5);
+    check(pictured.n == 14 && !S.pics_again && !S.pics_tries && S.rail[0].logo_state == 3, "all are in, but for the one there isn't");
+
+    /* asked for again, and then its title is far from the one on show: it's let go with its request, for when it's near */
+    parse_continue("{\"connected\":true,\"items\":[{\"id\":\"1\",\"background\":\"/img/1\"},{\"id\":\"2\",\"background\":\"/img/2\"},"
+                   "{\"id\":\"3\",\"background\":\"/img/3\"},{\"id\":\"4\",\"background\":\"/img/4\"},{\"id\":\"5\",\"background\":\"/img/5\"},"
+                   "{\"id\":\"6\",\"background\":\"/img/6\"}]}", SRC_JELLYFIN);
+    gen = S.rail_generation, pictured.n = 0;
+    frame();
+    no_picture(TAG_RAIL_BG, 0, gen, 503), no_picture(TAG_RAIL_BG, 1, gen, 503), no_picture(TAG_RAIL_BG, 5, gen, 503);
+    fake_ticks += 2100;
+    frame();
+    check(pictured.n == 6 && S.rail[1].bg_state == 5 && S.rail[5].bg_state == 5, "six titles: the first and those beside it, asked for again");
+    drops = 1;
+    rail_focus(3);
+    frame();
+    picture(TAG_RAIL_BG, 3, gen, 1);
+    frames(120);
+    check(S.page_rail == 3 && !S.rail[1].bg_state && !S.rail[5].bg_state, "far from the one on show, they're let go");
+    drops = 0, pictured.n = 0;
+    rail_focus(0);
+    frame();
+    check(pictured.n >= 2 && S.rail[1].bg_state == 1 && S.rail[5].bg_state == 1, "near again, they're asked for");
+    reset();
 }
 
 /* The wallpaper: where it is comes with the app list and after the "wallpaper" event; its picture is loaded when a
@@ -1535,6 +2113,207 @@ static void test_wallpaper_behind_the_grid(void)
     check(live_tex == 0, "nothing of it is left");
 }
 
+/* the sheet on show says so much, on one line (this test's text is ten pixels to a byte) */
+static int sheet_says(const char *words)
+{
+    return S.sheet.nbody == 1 && S.sheet.bw[0] == (int)strlen(words) * 10 + 4;
+}
+
+/* The wallpaper from an Immich album: the app list and the service's answers say so and name it; its row in Settings
+ * and its sheet; Next Picture, whose answer comes beside the picture's own; and the pictures that come by themselves,
+ * which ask nothing of the apps and are in when Home+ is back. */
+static void test_wallpaper_album(void)
+{
+    static const char second[] = "/wallpaper/fedcba9876543210";
+    static const char list[] = "{\"apps\":[{\"id\":\"com.example.plain\",\"title\":\"Plain\"}],"
+                               "\"wallpaper\":\"/wallpaper/0123456789abcdef\",\"wallpaperAlbum\":\"Alps 2026\"}";
+    static const char event[] = "{\"events\":[\"wallpaper\"]}", none[] = "{\"set\":false,\"path\":\"\"}";
+    static const char mine[] = "{\"set\":true,\"path\":\"/wallpaper/0123456789abcdef\"}";
+    static const char is_first[] = "{\"set\":true,\"path\":\"/wallpaper/0123456789abcdef\",\"album\":\"Alps 2026\"}";
+    static const char is_second[] = "{\"set\":true,\"path\":\"/wallpaper/fedcba9876543210\",\"album\":\"Alps 2026\"}";
+    static const char nameless[] = "{\"set\":true,\"path\":\"/wallpaper/fedcba9876543210\",\"album\":\"\"}";
+    reset();
+    S.page_rail = S.prev_rail = S.want_rail = -2, S.feat_req = -1; /* (as Home+ starts) */
+
+    /* where it's from comes with where it is */
+    apps_ask();
+    answer(TAG_APPS, 0, asked.generation, 200, list);
+    check(S.wall_from_album && !strcmp(S.wall_album, "Alps 2026"), "the app list names the wallpaper's album");
+    apps_ask();
+    int stale = asked.generation;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, mine);
+    check(S.wall_path[0] && !S.wall_from_album && !S.wall_album[0], "a picture from a phone is from no album");
+    answer(TAG_APPS, 0, stale, 200, list);
+    check(!S.wall_from_album, "an app list asked for before that says how it was");
+
+    /* Settings: New Picture, under Wallpaper, only with an album; on show, the rows follow */
+    settings_page(PAGE_DISPLAY, 6);
+    check(S.sheet.n == 8 && S.sheet.it[6].act == ACT_WALLPAPER, "with a picture from a phone, no New Picture");
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(S.wall_from_album && S.sheet.n == 9 && S.sheet.index == 6 && S.sheet.it[7].act == ACT_WALL_EVERY && settings_steps(ACT_WALL_EVERY),
+          "with an album, New Picture is under it, and Left and Right change it");
+    S.tmdb_configured = 1;
+    settings_page(PAGE_DISPLAY, 6);
+    check(S.sheet.n == 10 && S.sheet.it[7].act == ACT_WALL_EVERY && S.sheet.it[8].act == ACT_ARTLESS, "and Apps Without Artwork after it");
+    check(!strcmp(wall_every(), "Every Day"), "every day, unless it was chosen");
+    answer(TAG_PREFS, 0, 0, 200, "{\"wallpaperMinutes\":15}");
+    check(!strcmp(wall_every(), "Every 15 Minutes"), "every 15 minutes");
+    answer(TAG_PREFS, 0, 0, 200, "{\"wallpaperMinutes\":60}");
+    check(!strcmp(wall_every(), "Every Hour"), "every hour");
+    answer(TAG_PREFS, 0, 0, 200, "{\"wallpaperMinutes\":1440}");
+    check(!strcmp(wall_every(), "Every Day"), "every day again");
+
+    /* the row's sheet: the album's name, and Next Picture first */
+    S.at_page = PAGE_DISPLAY, S.at_index = 6;
+    wall_action(0);
+    check(S.sheet.page == PAGE_CONFIRM && S.sheet.parent == PAGE_DISPLAY && S.sheet.parent_index == 6 && S.sheet.n == 4 &&
+          S.sheet.it[0].act == ACT_WALLPAPER && S.sheet.it[0].arg == 3 && S.sheet.it[1].arg == 1 && S.sheet.it[2].arg == 2 && S.sheet.it[3].act == ACT_UP,
+          "with an album: Next Picture, Choose Another, Remove Wallpaper, Cancel");
+    check(sheet_says("From your Immich album \xE2\x80\x9C" "Alps 2026\xE2\x80\x9D."), "and which album it is");
+
+    /* Next Picture: one at a time, the sheet stays, and the picture comes with the event as any does */
+    S.at_page = PAGE_CONFIRM, S.at_index = 0, S.at_parent_index = 6;
+    int posts = posts_sent;
+    wall_action(3);
+    int one = asked.generation;
+    check(posts_sent == posts + 1 && !strcmp(asked.path, "/api/wallpaper") && asked.tag == TAG_WALL_NEXT && !strcmp(posted, "{\"next\":true}"),
+          "Next Picture asks the service for one");
+    check(S.sheet.page == PAGE_CONFIRM && toast_on() && !strcmp(said, "Getting the next picture\xE2\x80\xA6"), "and says so, the sheet still there");
+    wall_action(3);
+    check(posts_sent == posts + 1, "pressed again meanwhile, it's the same one");
+    S.apps[0].feat = 3, S.apps[0].feat_refresh = 0;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(!strcmp(S.wall_path, second) && S.sheet.page == PAGE_CONFIRM && S.sheet.n == 4, "the picture is another, under the same sheet");
+    check(!S.apps[0].feat_refresh, "one picture after another asks nothing of the apps");
+    answer(TAG_WALL_NEXT, 0, one, 200, is_second);
+    check(!strcmp(said, "Wallpaper changed") && S.sheet.page == PAGE_CONFIRM, "and it says so");
+    wall_action(3);
+    check(posts_sent == posts + 2 && asked.generation != one, "pressed again after that, it's the next one");
+    answer(TAG_WALL_NEXT, 0, one, 200, is_second);
+    check(!strcmp(said, "Getting the next picture\xE2\x80\xA6"), "whose answer isn't the one before's");
+    answer(TAG_WALL_NEXT, 0, asked.generation, 500, "{\"errorText\":\"Home+ couldn\xE2\x80\x99t reach that server\"}");
+    check(!strcmp(said, "Home+ couldn\xE2\x80\x99t reach that server") && !strcmp(S.wall_path, second), "none came: why, in the service's words");
+    wall_action(3);
+    answer(TAG_WALL_NEXT, 0, asked.generation, 0, NULL);
+    check(!strcmp(said, "Couldn\xE2\x80\x99t get the next picture"), "no answer at all: in Home+'s");
+
+    /* back to Settings and on the row again while one is on its way: how it went is still said */
+    wall_action(3);
+    one = asked.generation;
+    settings_page(PAGE_DISPLAY, 6);
+    S.at_page = PAGE_DISPLAY, S.at_index = 6;
+    wall_action(0);
+    check(S.sheet.page == PAGE_CONFIRM && toast_on() && !strcmp(said, "Getting the next picture\xE2\x80\xA6"), "the sheet again, and one's still on its way");
+    posts = posts_sent;
+    S.at_page = PAGE_CONFIRM, S.at_index = 0, S.at_parent_index = 6;
+    wall_action(3);
+    check(posts_sent == posts, "so pressed there, it's the same one");
+    answer(TAG_WALL_NEXT, 0, one, 200, is_second);
+    check(!strcmp(said, "Wallpaper changed"), "and what came of it is said");
+
+    /* Change Album or Picture while one is on its way: nothing more is said of that one */
+    wall_action(3);
+    one = asked.generation;
+    int ran = actions_run;
+    wall_action(1);
+    check(actions_run == ran + 1 && !toast_on(), "Change Album or Picture opens the phone's page");
+    S.keys_for = KEYS_WALLPAPER;
+    answer(TAG_KEYS, 0, 0, 200, "{\"open\":true}");
+    said[0] = 0;
+    answer(TAG_WALL_NEXT, 0, one, 500, "{\"errorText\":\"cancelled\"}");
+    check(!said[0] && !toast_on() && S.sheet.page == PAGE_KEYS, "and the picture given up for it isn't a failure");
+
+    /* an album from the phone: the page closes on the row with its first picture, whose name may be empty */
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, nameless);
+    check(S.sheet.page == PAGE_DISPLAY && S.sheet.index == 6 && S.sheet.n == 10 && !strcmp(said, "Wallpaper saved") && S.wall_from_album && !S.wall_album[0],
+          "an album's first picture closes the phone's page, back on its row");
+    wall_action(0);
+    check(S.sheet.n == 4 && sheet_says("From your Immich album."), "an album with no name is an album too");
+
+    /* only what it's from changes: the rows on show follow that as well */
+    settings_page(PAGE_DISPLAY, 6);
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, "{\"set\":true,\"path\":\"/wallpaper/fedcba9876543210\"}");
+    check(!strcmp(S.wall_path, second) && !S.wall_from_album && S.sheet.n == 9 && S.sheet.it[7].act == ACT_ARTLESS,
+          "the same picture and no album any more: New Picture goes");
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(S.sheet.n == 10, "and comes back with one");
+
+    /* Remove Wallpaper forgets the album, and the apps ask again (Trending Now may come instead); so with a first one */
+    S.at_page = PAGE_CONFIRM, S.at_index = 2, S.at_parent_index = 6;
+    S.apps[0].feat = 3, S.apps[0].feat_refresh = 0;
+    wall_action(2);
+    check(!S.wall_path[0] && !S.wall_from_album && !S.wall_album[0] && !strcmp(posted, "{\"remove\":true}") && S.sheet.n == 8,
+          "Remove Wallpaper: no picture, no album, neither row");
+    check(S.apps[0].feat_refresh, "with no wallpaper any more, the apps ask about their Top Shelf again");
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, none);
+    S.apps[0].feat_refresh = 0;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(S.apps[0].feat_refresh, "and so with the first one");
+
+    /* a picture that comes while another app is in front is loaded there and then, so it's in when Home+ is back;
+     * one nothing wants waits */
+    sheet_close();
+    S.apps[0].feat = 3, S.apps[0].feat_refresh = 0;
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.pic_top.kind == PIC_WALL && S.pic_a >= 1, "the wallpaper is on show");
+    int shown = live_tex, before = pictured.n;
+    S.offscreen = 1;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(pictured.n == before + 1 && !strcmp(pictured.path, second) && S.wall_state == 1, "hidden, the next picture is asked for at once");
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    check(live_tex == shown, "in: the one before goes at once, with nobody to see it change");
+    S.offscreen = 0;
+    frames(200);
+    check(S.pic_top.kind == PIC_WALL && S.pic_a >= 1 && live_tex == shown, "and it's the one on show when Home+ is back");
+    S.apps[0].art_state = 2;
+    snprintf(S.apps[0].art, sizeof S.apps[0].art, "/art/com.example.plain"); /* an app with artwork of its own */
+    S.apps[0].art_tex = r_tex(NULL, 2, 2);
+    frames(200);
+    wall_release(wall_wanted());
+    S.offscreen = 1;
+    before = pictured.n;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_first);
+    check(pictured.n == before && S.wall_state == 0 && !S.wall_tex, "hidden with nothing that wants it, it isn't");
+    S.offscreen = 0;
+    reset();
+
+    /* hidden below the first row: the new picture takes the place of the one before as it comes, unseen */
+    static const char rows[] = "{\"apps\":[{\"id\":\"a.one\",\"title\":\"One\"},{\"id\":\"a.two\",\"title\":\"Two\"},{\"id\":\"a.three\",\"title\":\"Three\"},"
+                               "{\"id\":\"a.four\",\"title\":\"Four\"},{\"id\":\"a.five\",\"title\":\"Five\"},{\"id\":\"a.six\",\"title\":\"Six\"},"
+                               "{\"id\":\"b.seven\",\"title\":\"Seven\"}],\"wallpaper\":\"/wallpaper/0123456789abcdef\",\"wallpaperAlbum\":\"Alps 2026\"}";
+    S.page_rail = S.prev_rail = S.want_rail = -2, S.feat_req = -1;
+    apps_ask();
+    answer(TAG_APPS, 0, asked.generation, 200, rows);
+    S.focus = 6;
+    frame();
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    frames(200);
+    check(S.grid_wall >= 1 && !S.grid_old, "behind the apps, the album's picture");
+    shown = live_tex;
+    S.offscreen = 1;
+    answer(TAG_EVENTS, 0, 0, 200, event);
+    answer(TAG_WALLPAPER, 0, asked.generation, 200, is_second);
+    check(S.grid_old && !S.wall_tex, "another while hidden: the one before is kept until it's in");
+    wall_release(wall_wanted());
+    check(S.grid_old && live_tex == shown, "with nothing yet to take its place, it stays");
+    picture(TAG_WALL, 0, S.wall_gen, 1);
+    check(!S.grid_old && S.grid_old_a == 0 && S.wall_tex && S.grid_wall >= 1 && live_tex == shown, "in: the one before goes, with nobody to see it change");
+    S.offscreen = 0;
+    reset();
+    check(live_tex == 0, "nothing of it is left");
+}
+
 int main(void)
 {
     test_art_leak_and_bounds();
@@ -1545,14 +2324,24 @@ int main(void)
     test_access_actions();
     test_cc_adjacent_controls();
     test_cc_input_key_gallery_and_pointer();
+    test_resume_unknown();
     test_cc_older_answers();
+    test_cc_quick_answers();
+    test_cc_slow_control();
+    test_cc_moved_meanwhile();
+    test_cc_random_answers();
+    test_another_list();
+    test_release_news();
+    test_waiting_for_the_service();
     test_keys_below_the_first_row();
     test_signin_older_answers();
     test_signin_code_expired();
     test_large_text_control_center();
     test_rail_switch_to_empty();
+    test_picture_had_later();
     test_wallpaper();
     test_wallpaper_behind_the_grid();
+    test_wallpaper_album();
     printf(failures ? "state: %d failed\n" : "state: all passed\n", failures);
     return failures != 0;
 }

@@ -716,10 +716,162 @@ Item {
                        "with Reduce Motion, Up closes the app it was on: " + JSON.stringify(closes.map(function (g) { return g.body; })));
             });
             break;
-        case 116:
+        case 116: // it opened with the last state the service knew; the TV's own is the answer to "opened"
+            v.close();
+            w.call("test", { opened: withValues({ network: "Another Wi-Fi", inputs: ["HDMI 1", "HDMI 2"] }) });
+            break;
+        case 117:
+            relaunch({});
+            expect(win.item.view.focusedText() === "Wi-Fi. Home Wi-Fi", "it opens with what it's given: " + win.item.view.focusedText());
+            break;
+        case 118:
+            expect(v.focusIndex === 1 && v.focusedText() === "Wi-Fi. Another Wi-Fi", "and has the TV's own a moment later, in place: " + v.focusedText());
+            expect(v.cc.frame === "" && v.cc.sounds === false, "with what only the opening said");
+            // OK on a control: its new value as soon as the TV has taken it, then what else changed with it
+            w.call("test", { control: [{ ms: 20, state: quick({ eyeComfort: "On" }) }, { ms: 300, state: withValues({ eyeComfort: "On", network: "A third Wi-Fi" }) }] });
+            v.focusIndex = v.find("eyeComfort");
+            break;
+        case 119:
+            v.ok();
+            break;
+        case 120:
+            expect(v.focusedText() === "Eye Comfort. On", "a control's new value at once: " + v.focusedText());
+            break;
+        case 121:
+        case 122:
+            break;
+        case 123:
+            v.focusIndex = v.find("network");
+            expect(v.focusedText() === "Wi-Fi. A third Wi-Fi", "then the state after it: " + v.focusedText());
+            log(function (got) {
+                var asked = got.filter(function (g) { return g.url === "/api/control"; }).slice(-2);
+                expect(asked.length === 2 && asked[0].body.quick === true && asked[0].body.value === "eyeComfort" && asked[1].body.action === "state",
+                       "asked for quick, then the state: " + JSON.stringify(asked.map(function (g) { return g.body; })));
+            });
+            // pressed twice, the first answered last: the second's value stays
+            w.call("test", { control: [{ ms: 500, state: quick({ sleepTimer: "10 min" }) }, { ms: 20, state: quick({ sleepTimer: "20 min" }) },
+                                       { ms: 20, state: withValues({ sleepTimer: "20 min" }) }, { ms: 20, state: withValues({ sleepTimer: "20 min" }) }] });
+            v.focusIndex = v.find("sleepTimer");
+            break;
+        case 124:
+            v.ok();
+            break;
+        case 125:
+            v.ok();
+            break;
+        case 126:
+        case 127:
+            break;
+        case 128:
+            expect(v.focusedText() === "Sleep Timer. 20 min", "an older answer doesn't undo a newer one: " + v.focusedText());
+            v.openList(2);
+            expect(v.listItems.length === 1, "its inputs: " + v.listItems.length);
+            v.take(withValues({ inputs: ["HDMI 4", "HDMI 1"] }), v.edits);
+            expect(v.listItems.length === 2 && v.listItems[v.listIndex].label === "HDMI 1 · PS5", "a new state changes the list on show, the focus on the same input: " + v.listIndex);
+            v.back();
+            // the Settings key again closes it, and it's gone once it's out of sight, before the animation's end
+            w.lifeCycleStatus.launch({ params: { again: "settings" } });
+            expect(v.closing && w.shown, "the Settings key again closes it");
+            v.shown = 0.5;
+            expect(w.shown, "on show while any of it can be seen");
+            v.shown = 0.01;
+            expect(!w.shown, "out of sight, the window goes");
+            break;
+        case 129:
+            expect(w.exited, "closed");
+            log(function (got) {
+                var last = got.filter(function (g) { return g.body.event === "closed"; });
+                expect(!last[last.length - 1].body.gone, "and says so");
+            });
+            relaunch();
+            win.item.lifeCycleStatus.launch({ params: { again: "settings", token: "t0ken", port: 47999 } });
+            break;
+        case 130:
+            log(function (got) {
+                var last = got.filter(function (g) { return g.body.event === "closed"; });
+                expect(last[last.length - 1].body.gone === true, "a key again with no panel there: the service is told, and opens one");
+            });
+            // a control the TV takes long over, and another used meanwhile: the state read before the slow one was done
+            // isn't the last word (the panel stayed on it until the next press)
+            w.call("test", { control: [{ ms: 900, state: quick({ sound: "TV Speaker" }) }, { ms: 20, state: quick({ sleepTimer: "10 min" }) },
+                                       { ms: 20, state: withValues({ sleepTimer: "10 min" }) },
+                                       { ms: 20, state: withValues({ sleepTimer: "10 min", sound: "TV Speaker", network: "A fourth Wi-Fi" }) }] });
+            break;
+        case 131:
+            relaunch({});
+            break;
+        case 132:
+            v.focusIndex = v.find("sound");
+            v.ok();
+            break;
+        case 133:
+            v.focusIndex = v.find("sleepTimer");
+            v.ok();
+            break;
+        case 134:
+            expect(v.focusedText() === "Sleep Timer. 10 min" && says(v, "sound") === "HDMI eARC", "the quick one shows while the slow one is on its way: " + v.focusedText());
+            break;
+        case 135:
+        case 136:
+        case 137:
+            break;
+        case 138:
+            expect(says(v, "sound") === "TV Speaker" && says(v, "network") === "A fourth Wi-Fi", "the slow one done, the TV's state is asked for again: " + says(v, "sound"));
+            // the same with its answer in full, as when the service has no state to put the change in
+            w.call("test", { control: [{ ms: 700, state: withValues({ sound: "HDMI ARC" }) }, { ms: 20, state: withValues({ sound: "TV Speaker", sleepTimer: "20 min" }) },
+                                       { ms: 20, state: withValues({ sound: "HDMI ARC", sleepTimer: "20 min" }) }] });
+            break;
+        case 139:
+            v.focusIndex = v.find("sound");
+            v.ok();
+            break;
+        case 140:
+            v.focusIndex = v.find("sleepTimer");
+            v.ok();
+            break;
+        case 141:
+            expect(v.focusedText() === "Sleep Timer. 20 min" && says(v, "sound") === "TV Speaker", "answered in full: " + v.focusedText());
+            break;
+        case 142:
+        case 143:
+            break;
+        case 144:
+            expect(says(v, "sound") === "HDMI ARC", "one in full that's late isn't shown, so it's asked for: " + says(v, "sound"));
+            // OK before the TV's own state is in, and refused: that state still comes
+            v.close();
+            w.call("test", { opened: withValues({ network: "Another Wi-Fi" }), openedMs: 700,
+                             control: [{ ms: 20, state: { returnValue: false } }, { ms: 20, state: withValues({ network: "Another Wi-Fi" }) }] });
+            break;
+        case 145:
+            relaunch({});
+            break;
+        case 146:
+            v.focusIndex = v.find("sleepTimer");
+            v.ok();
+            break;
+        case 147:
+            break;
+        case 148:
+            expect(v.problem !== "" && says(v, "network") === "Another Wi-Fi", "refused, it says so and shows how the TV is: " + says(v, "network"));
+            break;
+        case 149:
             finish();
             break;
         }
+    }
+
+    function withValues(values) { // the sample, with other values (inputs: the ports)
+        var state = JSON.parse(JSON.stringify(sample));
+        state.controls.forEach(function (c) { if (typeof values[c.id] === "string") c.value = values[c.id]; });
+        if (values.inputs) state.inputs = values.inputs.map(function (name) {
+            return { appId: "com.webos.app." + name.toLowerCase().replace(" ", ""), label: name, device: name === "HDMI 1" ? "PS5" : "", plugged: true };
+        });
+        return state;
+    }
+    function quick(values) { // the same, as the service answers an action at once
+        var state = withValues(values);
+        state.quick = true;
+        return state;
     }
 
     function relaunch(extra) { // a new window (LG's compositor makes one each time), launched with the sample and `extra`
@@ -729,6 +881,11 @@ Item {
         var params = { state: JSON.parse(JSON.stringify(sample)), token: "t0ken", port: 47999, frame: "" };
         for (var k in extra) params[k] = extra[k];
         win.item.lifeCycleStatus.launch({ params: params });
+    }
+
+    function says(v, id) { // what a control says
+        var c = v.cc.controls.filter(function (o) { return o.id === id; })[0];
+        return c ? c.value : "";
     }
 
     function order(v) { // the controls' ids, in order
