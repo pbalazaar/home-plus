@@ -529,7 +529,8 @@ appears in your own SSH command line** — it kills the session. Use:
   gate over LG Home, with Home+ as its choice (`/var/lib/webosbrew/homechooser/home`) and its redirect on (`homekey` beside it:
   the two files the gate goes by, which Home Chooser calls internal; as they were in 0.3.0, or Home+ waits for it as before).
   It's the first time LG Home is in front within two minutes of the boot script's `startup`, and once, whether it works or not, but
-  not while SAM says that another app is on its way (`on_its_way()`: it's looked at again once that one should be there, 10 s at most);
+  not while SAM says that another app is on its way (`on_its_way()`: it's looked at again once that one should be there, 10 s at most),
+  nor while the TV isn't on (standby within those two minutes ends the start);
   the gate, 36 s later on the C3, then finds Home+ in front and launches nothing (2026-12-26: Home+ was in front 26 s after
   power-on, where it took 54 on 0.33.0). Design: `docs/plans/2026-12-26-start-with-home-chooser-design.md`. Home+ is one of its
   launchers by `appCategory: ["home"]` (no `requiredPermissions`: that install fails unless Home Chooser was opened

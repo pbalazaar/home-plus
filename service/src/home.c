@@ -1605,11 +1605,11 @@ static void start_look(void *arg);
 /* The TV starts: it opens LG Home, and on webOS 6 to 9 Home Chooser puts the launcher that was chosen in its place, once it
  * has everything ready (20 to 27 s later on a C3). Where that's Home+, it opens over LG Home right away, the first time
  * that's in front, but not while an app is on its way there (picked in LG Home already, say). It's one try: should it fail,
- * Home Chooser opens Home+ when it's ready, as it would have.
+ * Home Chooser opens Home+ when it's ready, as it would have. Nor while the TV isn't on: home_on_power_state() looks again.
  * When Home+ is first in front, whoever opened it, goes into the start-ups' history. */
 static void starting(Home *h)
 {
-    if (!h->start_until) return;
+    if (!h->start_until || !h->tv_on) return;
     const char *front = text(h->last_foreground);
     if (monotonic_ms() >= h->start_until) {
         h->start_until = 0;
@@ -1911,11 +1911,13 @@ void home_on_power_state(Home *h, const char *state, int processing)
             (!h->last_foreground && !strcmp(text(h->emptied_app), target) && clock_now_ms() - h->emptied_at < 2000);
         cJSON_Delete(cfg);
         home_clear_wake(h);
+        if (h->power_state) h->start_until = 0; /* turned off again: it isn't starting any more */
     }
     int woke = was_standby && h->tv_on && !h->uninstalling;
     if (woke) log_msg("power wake %s -> Active", h->power_state);
     if (strcmp(state, "Active") || !processing) set_text(&h->power_state, state);
     if (woke) tv_woke(h);
+    if (!was_on && h->tv_on) starting(h);
 }
 
 /* ------------------------------------------------------------------ the boot script, and Homebrew Channel's elevation */

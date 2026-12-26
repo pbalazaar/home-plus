@@ -2451,6 +2451,51 @@ static void test_start_not_over_an_app(void)
     hf_free(f);
 }
 
+/* Nothing is opened while the TV isn't on. Turned off again, it isn't starting any more: on again, it's left to Home Chooser */
+static void test_start_not_while_off(void)
+{
+    HomeFix *f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+    f->opts.coming_ms = 80;
+    hf_restart(f);
+    home_on_power_state(f->h, "Active", 0);
+    starts(f);
+    home_on_app_life_event(f->h, "netflix", "launch");
+    in_front(f, HOME_LG_ID);
+    CHECK(!f->launches, "netflix is waited for");
+    home_on_power_state(f->h, "Active", 1); /* (its power button) */
+    home_on_power_state(f->h, "Active Standby", 0);
+    pump_ms(f->loop, 160);
+    CHECK(!f->launches, "in standby: %d opened", f->launches);
+    home_on_power_state(f->h, "Active", 0);
+    in_front(f, "netflix");
+    in_front(f, HOME_LG_ID);
+    CHECK(!f->launches, "on again: %d opened", f->launches);
+    in_front(f, HOME_NATIVE_ID);
+    CHECK(!has(f->boots_log, "in front"), "nor is that how long the start took");
+    hf_free(f);
+
+    /* it may not be on yet as the service first hears of it (before the boot script has its say, or after), or be busy for a moment */
+    static const struct {
+        const char *what, *state;
+        int processing, first;
+    } CASES[] = { { "in standby", "Active Standby", 0, 1 }, { "coming on", "Active", 1, 1 }, { "busy", "Active", 1, 0 }, { "its picture off", "Screen Off", 0, 0 } };
+    for (size_t i = 0; i < 2 * sizeof CASES / sizeof *CASES; i++) {
+        const char *what = CASES[i / 2].what;
+        int late = i % 2;
+        f = with_choice(WEBOS_9, HOME_NATIVE_ID, 1);
+        if (!CASES[i / 2].first) home_on_power_state(f->h, "Active", 0);
+        if (late) starts(f);
+        home_on_power_state(f->h, CASES[i / 2].state, CASES[i / 2].processing);
+        in_front(f, HOME_LG_ID);
+        if (!late) CHECK(!starts(f), "%s: not at once", what);
+        CHECK(!f->launches, "%s (%d): %d opened", what, late, f->launches);
+        home_on_power_state(f->h, "Active", 0);
+        pump_ms(f->loop, 5);
+        CHECK(f->launches == 1, "%s (%d), then on: %d opened", what, late, f->launches);
+        hf_free(f);
+    }
+}
+
 /* Home+ can't be opened: that isn't tried again, as Home Chooser will */
 static void test_start_tried_once(void)
 {
@@ -2817,6 +2862,7 @@ static void test_slow_ones(void)
     test_start();
     test_start_tried_once();
     test_start_not_over_an_app();
+    test_start_not_while_off();
     test_restore_is_tried_again(0);
     test_restore_is_tried_again(1);
 }

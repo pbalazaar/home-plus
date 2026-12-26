@@ -29,6 +29,8 @@ Home+'s service opens Home+ over LG's home as the TV starts, where Home Chooser 
   Home+ would have gone over it. webOS says when it opens an app: Home+ waits for that one, 10 s at most, and opens only if LG's
   home is in front all the same. What was picked before Home+'s service was up isn't known to it, so in those seconds Home+ can
   still go over it, as it always has on TVs without Home Chooser. (The logs don't say how long LG's home was on screen by then.)
+- **Not while the TV is off.** Turned off again before Home+ could open, it isn't starting any more, and what's in front once it's
+  back on is left to Home Chooser. (A TV that isn't quite on yet as Home+'s service hears of it first is waited for.)
 - **Once.** The first time LG's home is in front within two minutes of the boot script's `startup` call, Home+ is launched, whether that
   works or not. If it doesn't, Home Chooser opens Home+ 20 s later, as now. Nothing is tried again, so nothing can go round.
 
