@@ -1042,14 +1042,16 @@ static int tv_next(double until)
         r->read = r->full = 1;
         return 1;
     }
-    char json[700] = "{";
-    int n = 1, *v = r->full ? r->value : tv.known, *o = r->full ? r->order : tv.order;
-    if (!r->full) n += snprintf(json + n, sizeof json - (size_t)n, "\"quick\":true,");
-    n += snprintf(json + n, sizeof json - (size_t)n, "\"controls\":[");
-    for (int c = 0; c < TVC; c++)
-        n += snprintf(json + n, sizeof json - (size_t)n, "%s{\"id\":\"c%d\",\"kind\":\"stepper\",\"title\":\"C\",\"value\":\"%d\",\"icon\":\"timer\",\"size\":\"small\",\"available\":true}",
-                      c ? "," : "", o[c], v[o[c]]);
-    snprintf(json + n, sizeof json - (size_t)n, "],\"catalog\":[],\"inputs\":[]}");
+    char json[700] = "{", part[160];
+    int *v = r->full ? r->value : tv.known, *o = r->full ? r->order : tv.order;
+    if (!r->full) append(json, sizeof json, "\"quick\":true,");
+    append(json, sizeof json, "\"controls\":[");
+    for (int c = 0; c < TVC; c++) {
+        snprintf(part, sizeof part, "%s{\"id\":\"c%d\",\"kind\":\"stepper\",\"title\":\"C\",\"value\":\"%d\",\"icon\":\"timer\",\"size\":\"small\",\"available\":true}",
+                 c ? "," : "", o[c], v[o[c]]);
+        append(json, sizeof json, part);
+    }
+    append(json, sizeof json, "],\"catalog\":[],\"inputs\":[]}");
     if (!r->refused && r->full && r->was == tv.changes) memcpy(tv.known, r->value, sizeof tv.known);
     r->used = 0;
     answer(TAG_CONTROL, r->index, r->number, r->refused ? 500 : 200, r->refused ? "{}" : json);

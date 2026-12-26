@@ -422,15 +422,15 @@ static void test_fs_tmp_log_config(void)
     memset(big, 'b', sizeof big - 1);
     big[0] = 'a', big[sizeof big - 2] = 'z', big[sizeof big - 1] = '\0';
     CHECK(write_file_atomic(vfile, "12345678", 8, 0600) == 0 && (all = read_file_all(vfile, 8, &len)) && len == 8 && !strcmp(all, "12345678"), "as long as it may be");
-    free(all);
+    free(all), all = NULL;
     CHECK(!read_file_all(vfile, 7, &len) && errno == EFBIG && len == 0, "a byte longer");
     CHECK(write_file_atomic(vfile, "", 0, 0600) == 0 && (all = read_file_all(vfile, 8, &len)) && len == 0 && !*all, "empty");
-    free(all);
+    free(all), all = NULL;
     CHECK(write_file_atomic(vfile, big, sizeof big - 1, 0600) == 0 && (all = read_file_all(vfile, 0, &len)) && len == sizeof big - 1 && !strcmp(all, big), "a big one");
-    free(all);
+    free(all), all = NULL;
 #ifdef __linux__
     CHECK((all = read_file_all("/proc/self/smaps", 0, &len)) && len > 8192 && strlen(all) == len, "one whose size says 0: %zu", len);
-    free(all);
+    free(all), all = NULL;
 #endif
     CHECK(!read_file_all(dir, 0, NULL) && errno == EISDIR, "nor a folder");
 
