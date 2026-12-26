@@ -89,7 +89,7 @@ Item {
     property real t: view.listKind === 4 ? 1 : 0 // (closing, it goes with the panel)
     Behavior on t { NumberAnimation { duration: panel.view.standard; easing.type: Easing.OutCubic } }
     visible: t > 0.01
-    opacity: view.fadeIn(view.shown)
+    opacity: view.panelOpacity
 
     // ---- the service's pages
 
