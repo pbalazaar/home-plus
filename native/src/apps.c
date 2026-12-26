@@ -7,9 +7,16 @@
 
 /* ------------------------------------------------------------------ items & layout */
 
-/* an input that's in the inputs' row, not the grid: one webOS doesn't list as an app (Live TV) is in neither while the
- * row is off */
-static int in_row(const App *a) { return a->input && (!S.inputs_off || !a->listed); }
+/* A port can have both a capsule and a tile. Otherwise keep webOS's own tiles while the row is off. */
+static int in_grid(const App *a) { return a->hdmi_grid || !a->input || (S.inputs_off && a->listed); }
+
+static int input_id(const char *id)
+{
+    if (!strcmp(id, "com.webos.app.livetv")) return 1;
+    if (strncmp(id, "com.webos.app.hdmi", 18)) return 0;
+    const char *port = id + 18, *end = port + strspn(port, "0123456789");
+    return end != port && (!*end || *end == '#'); /* a port or its downstream CEC device */
+}
 
 void rebuild_items(void)
 {
@@ -17,13 +24,13 @@ void rebuild_items(void)
     S.nitems = 0;
     for (int o = 0; o < S.norder; o++) {
         for (int i = 0; i < S.napps; i++) {
-            if (!used[i] && !in_row(&S.apps[i]) && !strcmp(S.apps[i].id, S.order[o])) {
+            if (!used[i] && in_grid(&S.apps[i]) && !strcmp(S.apps[i].id, S.order[o])) {
                 used[i] = 1;
                 if (!is_hidden(S.apps[i].id) && !S.apps[i].deleted) S.items[S.nitems++] = i;
             }
         }
     }
-    for (int i = 0; i < S.napps; i++) if (!used[i] && !in_row(&S.apps[i]) && !is_hidden(S.apps[i].id) && !S.apps[i].deleted) S.items[S.nitems++] = i;
+    for (int i = 0; i < S.napps; i++) if (!used[i] && in_grid(&S.apps[i]) && !is_hidden(S.apps[i].id) && !S.apps[i].deleted) S.items[S.nitems++] = i;
     int any_hidden = 0;
     for (int i = 0; i < S.napps; i++) if (is_hidden(S.apps[i].id)) any_hidden = 1;
     if (any_hidden) S.items[S.nitems++] = -1;
@@ -41,32 +48,30 @@ void rebuild_items_keep(void)
         if (S.items[i] >= 0 && !strcmp(S.apps[S.items[i]].id, keep)) S.focus = i;
 }
 
-static int app_index(const char *id)
+static int order_index(const char *id)
 {
-    for (int i = 0; i < S.napps; i++) if (!strcmp(S.apps[i].id, id)) return i;
+    for (int i = 0; i < S.norder; i++) if (!strcmp(S.order[i], id)) return i;
     return -1;
 }
 
 void save_layout(void)
 {
-    /* order = what's on screen, then hidden apps (their position doesn't matter). An HDMI input in the inputs' row
-     * isn't on screen but keeps its place: after the app it followed before */
+    /* Keep inputs missing from the grid (disconnected or Off) after the app they followed. */
     static char old[MAX_APPS][ID_LEN];
     int nold = S.norder;
     for (int i = 0; i < nold; i++) copy_id(old[i], S.order[i]);
     S.norder = 0;
     for (int i = 0; i < S.nitems && S.norder < MAX_APPS; i++) if (S.items[i] >= 0) copy_id(S.order[S.norder++], S.apps[S.items[i]].id);
     for (int k = 0; k < nold && S.norder < MAX_APPS; k++) {
-        int a = app_index(old[k]);
-        if (a < 0 || !S.apps[a].input || !S.apps[a].listed || !in_row(&S.apps[a]) || is_hidden(old[k])) continue;
+        if (!input_id(old[k]) || order_index(old[k]) >= 0) continue;
         int at = 0; /* after the nearest app before it that's still in the order */
-        for (int p = k - 1; p >= 0 && !at; p--)
-            for (int j = 0; j < S.norder; j++) if (!strcmp(S.order[j], old[p])) { at = j + 1; break; }
-        memmove(S.order[at + 1], S.order[at], (size_t)(S.norder - at) * ID_LEN);
+        for (int p = k - 1; p >= 0 && !at; p--) at = order_index(old[p]) + 1;
+        if (at < S.norder) memmove(S.order[at + 1], S.order[at], (size_t)(S.norder - at) * ID_LEN);
         copy_id(S.order[at], old[k]);
         S.norder++;
     }
-    for (int i = 0; i < S.napps && S.norder < MAX_APPS; i++) if (is_hidden(S.apps[i].id)) copy_id(S.order[S.norder++], S.apps[i].id);
+    for (int i = 0; i < S.napps && S.norder < MAX_APPS; i++)
+        if (is_hidden(S.apps[i].id) && order_index(S.apps[i].id) < 0) copy_id(S.order[S.norder++], S.apps[i].id);
 
     cJSON *o = cJSON_CreateObject(), *ord = cJSON_AddArrayToObject(o, "order"), *hid = cJSON_AddArrayToObject(o, "hidden");
     for (int i = 0; i < S.norder; i++) cJSON_AddItemToArray(ord, cJSON_CreateString(S.order[i]));
@@ -90,6 +95,7 @@ void parse_layout(const char *json)
     cJSON_Delete(o);
     S.layout_loaded = 1;
     if (S.napps) { /* the apps arrived first (the requests race): put them in this order now */
+        inputs_rebuild();
         rebuild_items();
         S.shelf_cur = S.page_app = S.prev_app = -1;
     }
@@ -124,12 +130,16 @@ static void read_app(App *a, cJSON *v)
     a->has_col = parse_hex(jstr(v, "color"), a->col);
     a->removable = cJSON_IsTrue(cJSON_GetObjectItem(v, "removable"));
     a->input = cJSON_IsTrue(cJSON_GetObjectItem(v, "input"));
+    a->hdmi_grid = cJSON_IsTrue(cJSON_GetObjectItem(v, "hdmiGrid"));
     a->active = cJSON_IsTrue(cJSON_GetObjectItem(v, "active"));
     a->listed = cJSON_IsTrue(cJSON_GetObjectItem(v, "listed"));
     text_fmt(a->device, sizeof a->device, "%s", jstr(v, "device"));
 }
 
-static int is_input(cJSON *v) { return cJSON_IsTrue(cJSON_GetObjectItem(v, "input")); }
+static int is_input(cJSON *v)
+{
+    return cJSON_IsTrue(cJSON_GetObjectItem(v, "input")) || cJSON_IsTrue(cJSON_GetObjectItem(v, "hdmiGrid"));
+}
 static int is_listed(cJSON *v) { return !is_input(v) || cJSON_IsTrue(cJSON_GetObjectItem(v, "listed")); }
 
 /* The apps of an answer in webOS's order, an HDMI input it lists as an app among them ("place"), plugged in (an
@@ -161,7 +171,7 @@ static void number_inputs(cJSON *arr)
     cJSON *v;
     int row = 0;
     cJSON_ArrayForEach(v, arr) {
-        if (!is_input(v)) continue;
+        if (!cJSON_IsTrue(cJSON_GetObjectItem(v, "input"))) continue;
         row++;
         for (int i = 0; i < S.napps; i++) if (S.apps[i].input && !strcmp(S.apps[i].id, jstr(v, "id"))) S.apps[i].row = row;
     }
@@ -175,6 +185,8 @@ static int update_app(App *a, cJSON *v)
     read_app(&now, v);
     int named = strcmp(a->title, now.title) || strcmp(a->device, now.device), moved = a->input != now.input || a->listed != now.listed;
     a->active = now.active;
+    moved |= a->hdmi_grid != now.hdmi_grid;
+    a->hdmi_grid = now.hdmi_grid;
     a->input = now.input;
     a->listed = now.listed;
     a->removable = now.removable;

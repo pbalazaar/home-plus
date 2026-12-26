@@ -654,10 +654,12 @@ static cJSON *input_item(const Apps *apps, const cJSON *eim, const cJSON *inputs
     return item;
 }
 
-/* The apps (it takes listed), after Live TV and the inputs with something plugged in: those that are both are in the
- * row alone. eim is getAllInputStatus's answer. */
+/* One record per input, even when it's in both locations or webOS also lists it as an app. */
 static cJSON *with_inputs(const Apps *apps, const cJSON *eim, cJSON *listed)
 {
+    cJSON *cfg = config_read();
+    int mode = inputs_mode(js_get(cfg, "prefs"));
+    cJSON_Delete(cfg);
     cJSON *inputs = control_inputs(eim, apps_is_known(apps, CONTROL_LIVE_TV)), *row = cJSON_CreateArray(), *app;
     const char *in_front = NULL; /* the port in front last (a device behind another opens its port's app) */
     int64_t at = 0;
@@ -669,8 +671,24 @@ static cJSON *with_inputs(const Apps *apps, const cJSON *eim, cJSON *listed)
         at = then;
     }
     cJSON_ArrayForEach(d, inputs) {
-        if (!cJSON_IsTrue(js_get(d, "plugged"))) continue;
-        cJSON_AddItemToArray(row, input_item(apps, eim, inputs, d, in_front, listed));
+        const char *id = js_str(d, "appId");
+        const char *port = !strncmp(id, "com.webos.app.hdmi", 18) ? id + 18 : "";
+        int physical = *port && strspn(port, "0123456789") == strlen(port);
+        int plugged = cJSON_IsTrue(js_get(d, "plugged"));
+        int grid = (mode & INPUTS_GRID) && (plugged || physical);
+        int capsule = (mode & INPUTS_ROW) && plugged;
+        if (!capsule && !grid) continue;
+        cJSON *item = input_item(apps, eim, inputs, d, in_front, listed);
+        if (!capsule) cJSON_DeleteItemFromObjectCaseSensitive(item, "input");
+        if (grid) {
+            cJSON_AddTrueToObject(item, "hdmiGrid");
+            if (physical && (!plugged || !*js_str(item, "title"))) {
+                char *name = joined("HDMI ", port, "");
+                if (name) js_set(item, "title", cJSON_CreateString(name));
+                free(name);
+            }
+        }
+        cJSON_AddItemToArray(row, item);
     }
     cJSON_Delete(inputs);
 

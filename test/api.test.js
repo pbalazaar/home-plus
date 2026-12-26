@@ -144,6 +144,13 @@ test('api: an HDMI input webOS lists as an app says where in the list it is, for
     assert.ok(hdmi[0].input && hdmi[0].listed);
     assert.ok(ids.includes('com.webos.app.hdmi2'));
     assert.equal(hdmi[0].place, ids.indexOf('com.webos.app.hdmi2'));
+    for (const inputsRow of [false, true]) {
+      await s.call('POST', '/api/prefs', { body: { inputsRow, inputsGrid: true } });
+      const list = (await s.call('GET', '/api/apps')).json.apps;
+      assert.deepEqual(list.filter(a => a.hdmiGrid).map(a => a.title), ['Live TV', 'HDMI 1', 'PS5', 'Receiver', 'Blu-ray']);
+      assert.equal(list.filter(a => a.id === 'com.webos.app.hdmi2').length, 1);
+      assert.deepEqual(list.filter(a => a.input).map(a => a.id), inputsRow ? apps.filter(a => a.input).map(a => a.id) : []);
+    }
   } finally {
     await s.stop();
     fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
@@ -156,11 +163,15 @@ test('api: the launcher opens a player behind an AV receiver by the id the Contr
   const log = path.join(d, 'luna.log');
   const s = await startService(d, { HOMEPLUS_PREVIEW_LUNA_LOG: log });
   try {
+    await s.call('POST', '/api/prefs', { body: { inputsGrid: true } });
+    const tiles = (await s.call('GET', '/api/apps')).json.apps.filter(a => a.hdmiGrid);
     const player = (await s.call('GET', '/api/control')).json.inputs.find((i) => i.label === 'Blu-ray');
+    assert.equal(tiles.find(a => a.title === 'Blu-ray')?.id, player.appId);
+    assert.equal((await s.call('POST', '/api/launch', { body: { id: tiles.find(a => a.title === 'Live TV').id } })).json.returnValue, true);
     assert.equal((await s.call('POST', '/api/launch', { body: { id: player.appId } })).json.returnValue, true);
     const launches = jsonLines(log)
       .filter((l) => l.uri === 'luna://com.webos.applicationManager/launch').map((l) => l.params);
-    assert.deepEqual(launches, [{ id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } }]);
+    assert.deepEqual(launches, [{ id: 'com.webos.app.livetv' }, { id: 'com.webos.app.hdmi3', params: { id: 'uniqueId', value: '11', PhysicalAddress: '2300' } }]);
   } finally {
     await s.stop();
     fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });

@@ -259,7 +259,8 @@ int handle_result(Result *r)
             S.reduce_motion = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceMotion"));
             S.reduce_transparency = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceTransparency"));
             S.cc_blur_video = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "ccBlurVideo"));
-            S.inputs_off = !(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsRow"))); /* (off unless turned on) */
+            S.inputs_off = !(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsRow")));
+            S.inputs_grid = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsGrid"));
             if (S.napps) inputs_rebuild(), rebuild_items_keep(); /* (turned off or on in Settings, maybe over another app) */
             double dm = jnum(o, "dimMinutes"), om = jnum(o, "offMinutes"); /* -1: never */
             S.idle_dim_ms = dm > 0 ? (Uint32)(dm * 60000) : dm < 0 ? IDLE_NEVER : 0;

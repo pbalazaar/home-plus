@@ -29,6 +29,8 @@ Inter-Medium.ttf	35	360	Accounts
 Inter-SemiBold.ttf	44	900	Accounts
 Inter-Medium.ttf	31	600	Acknowledgements
 Inter-SemiBold.ttf	30	900	Acknowledgements
+Inter-Medium.ttf	24	660	Active inputs in a row, all inputs as tiles.
+Inter-Medium.ttf	24	760	Active inputs in a row, all inputs as tiles.
 Inter-SemiBold.ttf	24	632	Add a Control
 Inter-Medium.ttf	31	600	Advanced Settings
 Inter-Medium.ttf	40	839	Advanced Settings
@@ -42,6 +44,7 @@ Inter-Medium.ttf	29	310	App Tiles
 Inter-Medium.ttf	35	360	App Tiles
 Inter-SemiBold.ttf	44	900	App Tiles
 Inter-Medium.ttf	24	402	App options
+Inter-Medium.ttf	31	380	Application Tile
 Inter-Medium.ttf	24	300	Apply preset
 Inter-Medium.ttf	31	600	Apps Without Artwork
 Inter-Medium.ttf	26	912	Arrows move it  ·  OK puts it down
@@ -208,9 +211,8 @@ Inter-Medium.ttf	31	600	Input
 Inter-SemiBold.ttf	24	292	Input
 Inter-Medium.ttf	31	600	Input Button
 Inter-Medium.ttf	40	529	Input Button
+Inter-Medium.ttf	31	600	Inputs
 Inter-SemiBold.ttf	24	348	Inputs
-Inter-Medium.ttf	31	600	Inputs Row
-Inter-Medium.ttf	40	778	Inputs Row
 Inter-Medium.ttf	26	900x8	Its Continue Watching leaves the Top Shelf until you sign in again.
 Inter-Medium.ttf	26	900x8	Its titles still play from where you left off.\nPlay From Beginning asks to pair again.
 Inter-Medium.ttf	31	600	Keep English
@@ -249,7 +251,6 @@ Inter-Medium.ttf	26	864	Left and right for more  ·  OK plays  ·  Hold OK for o
 Inter-Medium.ttf	24	300	Live TV
 Inter-SemiBold.ttf	20	420	Live TV
 Inter-SemiBold.ttf	26	420	Live TV
-Inter-Medium.ttf	24	760	Live TV and the inputs in use, above your apps.
 Inter-Medium.ttf	26	1060	Looking after the screen while Home+ is on it.
 Inter-Medium.ttf	32	1010	Looking after the screen while Home+ is on it.
 Inter-Medium.ttf	26	900x6	MIT licence · github.com/pbalazaar/home-plus
@@ -257,6 +258,7 @@ Inter-Medium.ttf	31	600	Motion
 Inter-Medium.ttf	38	839	Motion
 Inter-Medium.ttf	31	600	Move
 Inter-Medium.ttf	31	600	Move to Front
+Inter-SemiBold.ttf	26	248	Music
 Inter-Medium.ttf	26	1300	Netflix’s recommendations are hidden
 Inter-Medium.ttf	31	600	New Picture
 Inter-Medium.ttf	40	645	New Picture
@@ -365,6 +367,7 @@ Inter-Medium.ttf	31	600	Restore LG Home
 Inter-SemiBold.ttf	24	730	Restore LG Home
 Inter-Medium.ttf	26	900x8	Restore LG Home and turn off Home+ at startup and the Settings and Input shortcuts.
 Inter-Medium.ttf	24	650	Return here when you close an app, too.
+Inter-Medium.ttf	31	380	Row
 Inter-Medium.ttf	24	760	Say how Home+ runs on this TV, from your phone.
 Inter-Medium.ttf	26	900x8	Scan this with your phone to report a wrong line in this translation.\nThe form is on GitHub, with the language and your Home+ version filled in.\nIt needs a GitHub account.
 Inter-Medium.ttf	26	900x8	Scan this with your phone to say how Home+ runs on this TV.\nThe form is on GitHub, with your Home+ version filled in.\nIt needs a GitHub account.

@@ -418,11 +418,57 @@ static void test_inputs_row(void)
     rebuild_items();
     check(S.nitems == 4 && item_app(1) && !strcmp(item_app(1)->id, "com.webos.app.hdmi1"), "the row off: its tile is back in its place");
 
-    /* an input hidden while it was a tile isn't in the row */
-    snprintf(S.hidden[S.nhidden++], ID_LEN, "%s", "com.webos.app.hdmi1");
+    /* The saved layout can arrive after the apps. */
     S.inputs_off = 0;
     inputs_rebuild();
-    check(S.ninputs == 0, "a hidden input stays out of the row");
+    parse_layout("{\"hidden\":[\"com.webos.app.hdmi1\"]}");
+    check(S.ninputs == 0 && S.nitems == 4 && !item_app(3), "a hidden port leaves the row but can be restored from Hidden");
+    reset();
+    const char *both = "{\"apps\":[{\"id\":\"com.webos.app.hdmi2\",\"title\":\"PS5\",\"input\":true,\"hdmiGrid\":true},"
+                       "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"hdmiGrid\":true},{\"id\":\"a\"}]}";
+    parse_layout("{\"order\":[\"a\",\"com.webos.app.hdmi2\",\"com.webos.app.hdmi1\"]}");
+    parse_apps(both, 0);
+    S.focus = 1;
+    move_item_to(0);
+    save_layout();
+    check(S.norder == 3 && !strcmp(S.order[0], "com.webos.app.hdmi2"), "move port to front without duplicating it");
+    check(S.ninputs == 1 && S.nitems == 3 && item_app(0) == &S.apps[S.inputs[0]], "Both shares a port, unplugged is grid only");
+    int anim = 0;
+    item_app(0)->s = 1;
+    inputs_update(0.016f, &anim, 1, 0.35f, 0.7f);
+    check(item_app(0)->s == 1, "a capsule's focus animation leaves the tile alone");
+    copy_id(S.hidden[S.nhidden++], "com.webos.app.hdmi2");
+    save_layout(); /* ACT_HIDE saves before rebuilding */
+    check(S.norder == 3, "hiding a port saves its ID just once");
+    rebuild_items();
+    inputs_rebuild();
+    check(S.ninputs == 0 && S.nitems == 3 && !item_app(2), "Hide removes both the tile and capsule");
+    parse_apps("{\"apps\":[{\"id\":\"a\"}]}", 0);
+    save_layout();
+    parse_apps(both, 0);
+    check(S.nhidden == 1 && S.ninputs == 0 && !item_app(2), "hidden port stays hidden after Off");
+    S.nhidden = 0;
+    rebuild_items();
+    inputs_rebuild();
+    check(S.ninputs == 1 && item_app(0) == &S.apps[S.inputs[0]] && !strcmp(item_app(0)->title, "PS5"), "restore HDMI tile and capsule");
+    parse_apps("{\"apps\":[{\"id\":\"a\"}]}", 0);
+    save_layout();
+    parse_apps(both, 0);
+    check(S.nitems == 3 && item_app(1) && !strcmp(item_app(1)->id, "a"), "saving while Off keeps HDMI positions");
+
+    reset();
+    const char *devices = "{\"apps\":[{\"id\":\"com.webos.app.livetv\",\"input\":true,\"hdmiGrid\":true},"
+        "{\"id\":\"com.webos.app.hdmi3#11#2300\",\"input\":true,\"hdmiGrid\":true},{\"id\":\"a\"}]}";
+    parse_layout("{\"order\":[\"com.webos.app.hdmi3#11#2300\",\"com.webos.app.livetv\",\"a\"]}");
+    parse_apps(devices, 0);
+    parse_apps("{\"apps\":[{\"id\":\"com.webos.app.livetv\",\"input\":true,\"hdmiGrid\":true},{\"id\":\"a\"}]}", 0);
+    check(S.nitems == 2 && S.ninputs == 1, "disconnected player leaves both locations");
+    save_layout();
+    parse_apps("{\"apps\":[{\"id\":\"a\"}]}", 0);
+    save_layout();
+    parse_apps(devices, 0);
+    check(S.nitems == 3 && S.ninputs == 2 && !strcmp(item_app(0)->id, "com.webos.app.hdmi3#11#2300")
+          && !strcmp(item_app(1)->id, "com.webos.app.livetv"), "player and Live TV retain their positions after Off");
     reset();
 }
 

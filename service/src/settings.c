@@ -9,6 +9,7 @@
 #include <strings.h>
 
 #include "immich.h"
+#include "inputs.h"
 #include "js.h"
 #include "lang.h"
 #include "service.h"
@@ -420,9 +421,9 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
                                                      trending ? tr("Trending Now") : tr("Wallpaper"),
                                                      tr("Your wallpaper, or what’s trending now from TMDB."), NULL));
         }
-        cJSON_AddItemToArray(rows, make_row_step("inputsRow", tr("Inputs Row"),
-                                                 cJSON_IsTrue(js_get(p, "inputsRow")) ? tr("On") : tr("Off"),
-                                                 tr("Live TV and the inputs in use, above your apps."), NULL));
+        static const char *const modes[] = { tn("Off"), tn("Row"), tn("Application Tile"), tn("Both") };
+        cJSON_AddItemToArray(rows, make_row_step("inputsRow", tr("Inputs"), tr(modes[inputs_mode(p)]),
+                                                 tr("Active inputs in a row, all inputs as tiles."), NULL));
 
         cJSON_AddItemToArray(pages, make_page("display", tr("Display & OLED"),
                                               tr("Looking after the screen while Home+ is on it."),
@@ -883,9 +884,10 @@ static void run_act_on_snapshot(FetchJob *j)
         }
     }
     if (strcmp(id, "inputsRow") == 0) {
-        int on = cJSON_IsTrue(js_get(p, "inputsRow"));
+        int mode = (inputs_mode(p) + (dir < 0 ? 3 : 1)) % 4;
         cJSON *patch = cJSON_CreateObject();
-        cJSON_AddBoolToObject(patch, "inputsRow", !on);
+        cJSON_AddBoolToObject(patch, "inputsRow", mode & INPUTS_ROW);
+        cJSON_AddBoolToObject(patch, "inputsGrid", mode & INPUTS_GRID);
         cJSON_Delete(cfg);
         apply_pref_and_done(j, patch);
         return;

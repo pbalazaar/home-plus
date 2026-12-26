@@ -1,6 +1,7 @@
 /* Home+ native: drawing what's shared: text, glass panels, tiles' faces, skeletons; the home screen itself. */
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include "home.h"
@@ -144,7 +145,7 @@ static void lift(const Uint8 *c, Uint8 *out)
  * goes there). In the backdrop pass glass can't sample itself: a faint flat tile stands in. on_blur: how far it sits
  * on the blurred, dimmed picture (the grid's, Recents'), which its glass then shows as it is, not sharp and bright. */
 static int draw_face(App *a, float x, float y, float w, float h, float rad, float lk, Uint8 alpha, float focus, int backdrop,
-                     float on_blur, int look)
+                     float on_blur, int look, int grid)
 {
     int glassy = look == LOOK_CLEAR || look == LOOK_TINTED;
     const Uint8 *t = TINTS[S.icon_tint].rgb;
@@ -166,6 +167,12 @@ static int draw_face(App *a, float x, float y, float w, float h, float rad, floa
         r_shape(x, y, w, h, rad, r, g, b, alpha, 0, 1, 1);
         if (0.299f * r + 0.587f * g + 0.114f * b < 32) /* dark tiles keep their shape */
             r_shape(x, y, w, h, rad, 255, 255, 255, (Uint8)(26 * alpha / 255), 1.5f, 1, 1);
+    }
+    if (grid && a->hdmi_grid && !strncmp(a->id, "com.webos.app.hdmi", 18) && !strchr(a->id, '#')) {
+        float size = h * 0.6f;
+        if (!(glassy && backdrop))
+            r_image(cc_glyph(ICON_INPUT, 1), x + (w - size) / 2, y + (h - size) / 2, size, size, 255, 255, 255, alpha, 0);
+        return 1;
     }
     if (!a->logo_tex) return 0;
     if (glassy && backdrop) return 1; /* glass would refract its own logo, as a halo */
@@ -217,7 +224,7 @@ static void tile_face(App *a, float x, float y, float w, float h, float radius, 
 {
     float k = fminf(fminf(w / TILE_W, h / TILE_H), 3.5f);
     if (shadow) r_shadow(x, y, w, h, radius, 40, 20, 0.45f * alpha / 255);
-    if (draw_face(a, x, y, w, h, radius, k, alpha, 0, backdrop, on_blur, look)) return;
+    if (draw_face(a, x, y, w, h, radius, k, alpha, 0, backdrop, on_blur, look, 0)) return;
     ensure_big(a);
     if (!a->big) return;
     float f = fminf(fminf(1, w * 0.8f / a->bw), k / 2.5f), bw = a->bw * f, bh = a->bh * f;
@@ -337,7 +344,7 @@ static void draw_tile(int i, int backdrop)
         }
         if (!ht) ht = text_render(S.f_semi, S.large_text ? 28 + 4 * S.large_text : 28, T("\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2   Hidden"), GRID_W - 32, &hw, &hh);
         draw_text(ht, hw, hh, x + (w - hw) / 2, y + (h - hh) / 2, 205);
-    } else if (draw_face(a, x, y, w, h, rad, sc * scale, 255, k, backdrop, S.scrolled, S.icon_look)) { /* opaque, the icon's own colour (or a look's) */
+    } else if (draw_face(a, x, y, w, h, rad, sc * scale, 255, k, backdrop, S.scrolled, S.icon_look, 1)) { /* opaque, the icon's own colour (or a look's) */
     } else if (a->icon_state == 1) { /* its icon is on its way: a placeholder */
         float bw = w * 0.46f, bh = h * 0.15f;
         draw_skeleton(x + (w - bw) / 2, y + (h - bh) / 2, bw, bh, bh / 2, 1);
