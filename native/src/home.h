@@ -209,7 +209,7 @@ static const char *const LOOK_NAME[] = { TN("Default"), TN("Dark"), TN("Clear"),
 #define TINT_INDIGO 6
 /* the top bar: the clock capsule, with Settings in the circle at its end (Recents is
  * Back on the first app, or Red; Inputs are the remote's Input key) */
-enum { TOP_SETTINGS, TOP_COUNT };
+enum { TOP_SETTINGS, TOP_ACCOUNTS, TOP_COUNT };
 #define MAX_RUNNING 32
 #define MAX_SYS 16
 
@@ -963,6 +963,7 @@ void on_wall_next(Result *r);
 void wall_action(int arg);
 
 /* input.c */
+float account_width(void);
 float top_w(void);
 float top_x(void);
 void enter_top(int col);
