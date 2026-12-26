@@ -44,7 +44,7 @@ typedef struct {
     int port;
     pthread_t tid;
     atomic_int running;
-    atomic_int x_hits;
+    atomic_int x_hits, later;
     atomic_int trickle_hungup;
     atomic_int endless_hungup;
 } ArtMock;
@@ -159,6 +159,14 @@ static void *art_client(void *arg)
         send_all(fd, r, strlen(r));
     } else if (strcmp(path, "/bad-type") == 0) {
         const char *r = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\rX-Evil: 1\r\nContent-Length: 1\r\n\r\nx";
+        send_all(fd, r, strlen(r));
+    } else if (strncmp(path, "/says/", 6) == 0) {
+        char r[96];
+        snprintf(r, sizeof r, "HTTP/1.1 %d Whatever\r\nContent-Length: 0\r\n\r\n", atoi(path + 6));
+        send_all(fd, r, strlen(r));
+    } else if (strcmp(path, "/later") == 0) { /* (its server is starting) */
+        const char *r = atomic_fetch_add(&m->later, 1) ? "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 9\r\n\r\na picture"
+                                                       : "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
         send_all(fd, r, strlen(r));
     } else if (strcmp(path, "/slow-404") == 0) {
         usleep(150000);
@@ -342,8 +350,35 @@ static void test_images_proxy_and_cache(void)
     snprintf(u, sizeof u, "%s/twice", base);
     images_register(im, u, NULL, p_twice, sizeof p_twice);
 
+    /* what the launcher is told: 503, not now; 404, there's none; of two addresses, that either may have it later */
+    struct { const char *url, *fallback; int status; const char *body; char path[32]; } told[] = {
+        { "/later", NULL, 503, "" }, { "/later", NULL, 200, "a picture" }, /* (asked again, it's there) */
+        { "/says/429", NULL, 503, "" }, { "/says/408", NULL, 503, "" }, { "/says/500", NULL, 503, "" },
+        { "/says/403", NULL, 404, "" }, { "/says/410", NULL, 404, "" }, { "/says/304", NULL, 404, "" },
+        { "http://nobody.invalid/x", NULL, 503, "" }, /* (as with no network: its name isn't known) */
+        { "/says/503", "/says/404", 503, "" }, { "/says/404", "/says/503", 503, "" }, { "/says/404", "/says/410", 404, "" },
+        { "/says/500", "/fallback-ok", 200, "thumbnail" },
+    };
+    const size_t ntold = sizeof told / sizeof told[0];
+    for (size_t i = 0; i < ntold; i++) {
+        snprintf(u, sizeof u, "%s%s", told[i].url[0] == '/' ? base : "", told[i].url);
+        snprintf(fb_u, sizeof fb_u, "%s%s", base, told[i].fallback ? told[i].fallback : "");
+        images_register(im, u, told[i].fallback ? fb_u : NULL, told[i].path, sizeof told[i].path);
+    }
+
     pthread_t tid;
     pthread_create(&tid, NULL, loop_thread_fn, loop);
+
+    for (size_t i = 0; i < ntold; i++) {
+        char url[128];
+        snprintf(url, sizeof url, "http://127.0.0.1:%d%s", port, told[i].path);
+        HttpClientReq req = { .url = url, .timeout_ms = 3000 };
+        HttpClientResp r;
+        CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == told[i].status && r.body && !strcmp(r.body, told[i].body),
+              "%s%s%s -> %d (got %d %s)", told[i].url, told[i].fallback ? ", else " : "", told[i].fallback ? told[i].fallback : "",
+              told[i].status, r.status, r.body ? r.body : r.error);
+        http_client_resp_free(&r);
+    }
 
     /* 1. Valid JPEG fetched & cached, then served from cache */
     {
@@ -363,14 +398,15 @@ static void test_images_proxy_and_cache(void)
               strcmp(r.body, "a picture") == 0, "cached JPEG served");
         http_client_resp_free(&r);
 
-        /* ...and is dated to today, by a write only when it wasn't: the oldest go first */
+        /* ...and is dated to today, by a write only when it wasn't: the oldest go first. Never back: as the TV starts, its
+         * clock may still be years behind */
         const time_t now = time(NULL), dates[] = { now - 3600, now - 2 * 86400, now + 7 * 86400 };
         for (int i = 0; i < 3; i++) {
             struct timeval tv[2] = { { dates[i], 0 }, { dates[i], 0 } };
             struct stat st = { 0 };
             CHECK(utimes(kept, tv) == 0 && http_fetch(&req, NULL, &r) == 0 && r.status == 200, "shown again");
             http_client_resp_free(&r);
-            CHECK(stat(kept, &st) == 0 && (i == 0 ? st.st_mtime == dates[0] : st.st_mtime >= now && st.st_mtime < now + 60),
+            CHECK(stat(kept, &st) == 0 && (i != 1 ? st.st_mtime == dates[i] : st.st_mtime >= now && st.st_mtime < now + 60),
                   "a picture dated %ld s from now: %ld", (long)(dates[i] - now), (long)(st.st_mtime - now));
         }
     }
@@ -408,14 +444,14 @@ static void test_images_proxy_and_cache(void)
         CHECK(!file_exists(kept) && !has_part_files(cache_dir), "oversized stream not kept & no .part left");
     }
 
-    /* 4. Hanging server times out -> 502 */
+    /* 4. Hanging server times out -> 503 */
     {
         char url[128];
         snprintf(url, sizeof url, "http://127.0.0.1:%d%s", port, p_hang);
         HttpClientReq req = { .url = url, .timeout_ms = 3000 };
         HttpClientResp r;
         int64_t t0 = monotonic_ms();
-        CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 502, "hang -> 502 (status=%d err=%s)", r.status, r.error);
+        CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 503, "hang -> 503 (status=%d err=%s)", r.status, r.error);
         int64_t dt = monotonic_ms() - t0;
         CHECK(dt >= 250 && dt < 2000, "hang timed out in %lld ms", (long long)dt);
         http_client_resp_free(&r);

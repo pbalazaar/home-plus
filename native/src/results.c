@@ -380,12 +380,15 @@ int handle_result(Result *r)
         {
             RailItem *it = &S.rail[r->index];
             Tex *t = result_tex(r);
+            int state = t ? 2 : r->status == 503 || !r->status ? 4 : 3; /* (503: not now, images.c; 0: the service didn't answer) */
+            if (state == 2) S.pics_tries = 0;
+            if (state == 4) pics_wait();
             if (r->tag == TAG_RAIL_LOGO) {
                 tex_free(&it->logo_tex);
-                it->logo_tex = t, it->logo_state = t ? 2 : 3, it->lw = r->w, it->lh = r->h;
+                it->logo_tex = t, it->logo_state = state, it->lw = r->w, it->lh = r->h;
             } else {
                 tex_free(&it->bg_tex);
-                it->bg_tex = t, it->bg_state = t ? 2 : 3;
+                it->bg_tex = t, it->bg_state = state;
             }
         }
         break;

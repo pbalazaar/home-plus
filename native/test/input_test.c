@@ -1,7 +1,15 @@
 /* Input handoff on return: real input.c/idle.c, with the service and perf calls stood in. */
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "home.h"
+
+static time_t clock_at = 1798000000; /* (40 s into a minute, in December 2026) */
+time_t time(time_t *t)
+{
+    if (t) *t = clock_at;
+    return clock_at;
+}
 
 State S;
 static int asked_all;
@@ -376,6 +384,21 @@ int main(void)
     S.updates_poll = SDL_GetTicks() - 1000;
     int w_unonboarded = next_wake_ms();
     check(w_unonboarded > 0, "next_wake_ms ignores updates_poll before onboarding");
+
+    /* the clock on screen: its next minute. As the TV starts its own may not be set yet, so it's looked at often */
+    memset(&S, 0, sizeof S);
+    S.orbit_off = 1;
+    S.last_input = SDL_GetTicks();
+    int w_minute = next_wake_ms();
+    check(w_minute == 20005, "the clock's next minute");
+    clock_at = 1672531223; /* 2023-01-01 00:00:23 */
+    check(next_wake_ms() == 1000, "a clock that isn't set yet is looked at each second");
+    S.pics_again = SDL_GetTicks() + 500;
+    int w_pics = next_wake_ms();
+    check(w_pics > 300 && w_pics <= 500, "and the pictures that couldn't be had are asked for again at their time");
+    S.offscreen = 1;
+    S.pics_again = SDL_GetTicks() | 1;
+    check(next_wake_ms() == 100, "neither while hidden: only the pump, as ever");
 
     SDL_Quit();
     printf(failures ? "input: %d failed\n" : "input: all passed\n", failures);

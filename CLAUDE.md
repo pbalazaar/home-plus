@@ -362,12 +362,17 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   out deletes the file at once (`shelf_forget()`). One made while a server, TMDB or webOS didn't answer is shown for want of a
   better, never in place of a whole one. So a card can be there before its module has a list: OK on it looks its title up in the
   one shown (`shelf_title()`). What changes a list from inside Home+ says so (`shelf_again()`).
+- **A TV that has just come on** may have no network for some seconds yet, nor its clock set (it says 2023), with last time's
+  titles on show already. For a title's picture the service answers 503 when it can't be had now (`failed_as()`, `images.c`),
+  404 when its server has none and 502 when it never can be; after a 503 the launcher asks again by itself, 2 s later, then after
+  twice as long each time, 64 s at most (`pics_wait()`, `shelf.c`), and what stands in for the picture stays till it's in.
 - webOS's **app list** is asked once for all who want it and kept while nothing says it changed (`apps_look()`, `apps.c`).
 - **Requests** (`http_client.c`): an https connection stays open for 8 s for the next GET to that server (never a POST: only what may
   be asked twice goes over one that may be closed). A reply's JSON is read on the worker. After 10 s with nothing to do the
   pool's last thread closes them and gives the memory back (`on_quiet()`, `main.c`).
 - **Waiting** is by events, not by asking again: the launcher's long poll is 55 s, and `release` says the check for
-  updates has an answer. With nothing on screen moving, the launcher wakes for the clock and little else.
+  updates has an answer. With nothing on screen moving, the launcher wakes for the clock (each second until it's set) and
+  little else.
 - `config.json` is saved, and synced to the disk, on the service's one thread. A save that took 50 ms or more is in the log: move it
   only if a TV's log says so, and never by renaming before the data is on the disk, as sign-ins are in it.
 - **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N)"; with

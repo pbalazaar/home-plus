@@ -547,7 +547,7 @@ static int page_wall(const App *a, int rail)
     if (!wall_for(a) || rail < -1) return 0;
     if (rail == -1) return 1;
     if (!rail_for(a)) return 0;
-    return rail >= S.nrail || !S.rail[rail].bg[0] || S.rail[rail].bg_state == 3;
+    return rail >= S.nrail || !S.rail[rail].bg[0] || S.rail[rail].bg_state >= 3;
 }
 
 /* The page on show, or the one the Top Shelf wants next, has the wallpaper for its picture: one of the two that
@@ -598,6 +598,26 @@ static Pic page_pic(int item, int rail)
     return (Pic){ a->art_tex ? PIC_ART : rail == -1 ? PIC_GLOW : PIC_COVER, (int)(a - S.apps) };
 }
 
+/* A title's picture couldn't be had: its server is asleep, or the TV has just come on and its network isn't up yet. Those that
+ * couldn't are asked for again 2 s later, and twice as long after that each time (64 s at most) until one comes. */
+void pics_wait(void)
+{
+    if (S.pics_again) return; /* (along with another's) */
+    S.pics_again = (SDL_GetTicks() + (2000u << S.pics_tries)) | 1;
+    if (S.pics_tries < 5) S.pics_tries++;
+}
+
+/* A picture to ask for: 1 (its state is now that it has been). One that couldn't be had stays so till it's in: what stands in
+ * for it stays, and its page isn't waited for. */
+static int pic_ask(const char *path, int *state, int again)
+{
+    if (!path[0] || (*state != 0 && !(*state == 4 && again))) return 0;
+    *state = *state ? 5 : 1;
+    return 1;
+}
+
+static int pic_asked(int state) { return state == 1 || state == 5; }
+
 /* What the Top Shelf needs from the service: the carousel of the app it's for, and its pictures. On screen,
  * the selected title's first, then both of its neighbours, loaded ahead so turning or stepping through never
  * waits; and those still on show. The rest are let go (~8 MB each on this GPU), with their requests, waiting
@@ -605,6 +625,8 @@ static Pic page_pic(int item, int rail)
  * its neighbours go too. */
 void shelf_load(void)
 {
+    int again = !S.pics_again || (Sint32)(SDL_GetTicks() - S.pics_again) >= 0;
+    if (again) S.pics_again = 0;
     if (wall_wanted()) wall_load();
     int want = want_source();
     if (want && want != SRC_FEATURED && want != S.rail_source && want != S.rail_req && S.service_ok) rail_request(want);
@@ -616,26 +638,20 @@ void shelf_load(void)
         int nx = (S.rail_index + 1) % S.nrail, pv = (S.rail_index + S.nrail - 1) % S.nrail;
         int order[3] = { S.rail_index, nx, pv }, n = S.offscreen ? 1 : 3;
         RailItem *sel = &S.rail[S.rail_index];
-        if (sel->logo_state == 1) net_bump(TAG_RAIL_LOGO, S.rail_index, S.rail_generation); /* asked for as a neighbour */
-        if (sel->bg_state == 1) net_bump(TAG_RAIL_BG, S.rail_index, S.rail_generation);
+        if (pic_asked(sel->logo_state)) net_bump(TAG_RAIL_LOGO, S.rail_index, S.rail_generation); /* asked for as a neighbour */
+        if (pic_asked(sel->bg_state)) net_bump(TAG_RAIL_BG, S.rail_index, S.rail_generation);
         for (int k = 0; k < n; k++) {
             RailItem *it = &S.rail[order[k]];
             int prio = k ? PRIO_SOON : PRIO_NOW; /* (the selected title's, then its neighbours') */
-            if (it->bg[0] && it->bg_state == 0) {
-                it->bg_state = 1;
-                net_get_image(it->bg, TAG_RAIL_BG, order[k], S.rail_generation, 0, W, H, prio);
-            }
-            if (it->logo[0] && it->logo_state == 0) {
-                it->logo_state = 1;
-                net_get_image(it->logo, TAG_RAIL_LOGO, order[k], S.rail_generation, 0, 640, 240, prio);
-            }
+            if (pic_ask(it->bg, &it->bg_state, again)) net_get_image(it->bg, TAG_RAIL_BG, order[k], S.rail_generation, 0, W, H, prio);
+            if (pic_ask(it->logo, &it->logo_state, again)) net_get_image(it->logo, TAG_RAIL_LOGO, order[k], S.rail_generation, 0, 640, 240, prio);
         }
         for (int i = 0; i < S.nrail; i++) {
             int near = !S.offscreen && (i == nx || i == pv);
             if (i == S.rail_index || near || i == S.page_rail || i == S.prev_rail || pic_rail(i)) continue;
             RailItem *it = &S.rail[i];
-            if (it->bg_state == 1 && net_drop(TAG_RAIL_BG, i, S.rail_generation)) it->bg_state = 0;
-            if (it->logo_state == 1 && net_drop(TAG_RAIL_LOGO, i, S.rail_generation)) it->logo_state = 0;
+            if (pic_asked(it->bg_state) && net_drop(TAG_RAIL_BG, i, S.rail_generation)) it->bg_state = 0;
+            if (pic_asked(it->logo_state) && net_drop(TAG_RAIL_LOGO, i, S.rail_generation)) it->logo_state = 0;
             if (it->bg_tex) tex_free(&it->bg_tex), it->bg_state = 0;
             if (it->logo_tex) tex_free(&it->logo_tex), it->logo_state = 0;
             rail_texts_free(it);

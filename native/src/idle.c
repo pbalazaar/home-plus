@@ -20,6 +20,7 @@
  * (network results) write to. While hidden it still pumps SDL every 100 ms:
  * LG's SDL finishes SAM's relaunch, i.e. the Home button, in SDL_PumpEvents. */
 #define HIDDEN_PUMP_MS 100
+#define CLOCK_SET 1735689600 /* 2025. A TV that has just come on says less until its network has told it the time */
 
 static int wake_pipe[2] = { -1, -1 };
 
@@ -109,7 +110,7 @@ int next_wake_ms(void)
                       visible && S.spoken ? S.speak_due : 0,
                       visible && S.setup == SETUP_DONE && S.onboarded ? S.updates_poll : 0,
                       S.setup_retry, S.next_retry, S.trakt_poll, S.youtube_poll, S.media_poll,
-                      S.ok_down && !S.ok_long ? (S.ok_down + HOLD_MS) | 1 : 0, turn,
+                      S.ok_down && !S.ok_long ? (S.ok_down + HOLD_MS) | 1 : 0, turn, visible ? S.pics_again : 0,
                       S.toast_tex && (Sint32)(S.toast_until - now) > 0 ? S.toast_until : 0,
                       S.offscreen || S.idle_stage >= 2 ? 0 : idle_due(dim_ms, off_ms),
                       snd_active() ? (now + 1000) | 1 : 0,
@@ -123,9 +124,9 @@ int next_wake_ms(void)
         int d = (Sint32)(due[i] - now) > 0 ? (int)(due[i] - now) : 0;
         if (wait < 0 || d < wait) wait = d;
     }
-    if (visible) { /* the clock's next minute */
+    if (visible) { /* the clock's next minute; one that isn't set yet, as the TV starts, may be any moment */
         time_t tt = time(NULL);
-        int d = (60 - (int)(tt % 60)) * 1000 + 5;
+        int d = tt < CLOCK_SET ? 1000 : (60 - (int)(tt % 60)) * 1000 + 5;
         if (wait < 0 || d < wait) wait = d;
     }
     if (S.offscreen && (wait < 0 || wait > HIDDEN_PUMP_MS)) wait = HIDDEN_PUMP_MS;

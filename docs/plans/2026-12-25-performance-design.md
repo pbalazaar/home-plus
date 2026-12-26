@@ -120,6 +120,13 @@ before its service is up and the one or two before its first frame:
   window; most of the second is that driver's own work on the shader programs. What a TV's takes is in its log now.
 - **The Top Shelf** is what's there sooner: last time's lists are given at once, where each took as long as its server did, and
   before the TV's network is up there was none.
+- **Before the network is up and the clock is set** (in one start-up in the C3's logs Home+ was on screen for nine seconds by then)
+  two things went wrong, found on 2026-12-26 by playing such a start with both programs. The pictures of last time's titles,
+  which couldn't be had yet, never came, as the list turned out to be the same; and the clock, as before this work, could stay
+  wrong for a minute after it was set. Now the launcher asks again by itself for a picture that couldn't be had, 2 s later and
+  then after twice as long each time (64 s at most; not for one its server doesn't have); and the clock is looked at each second
+  until it's set. (Having the service say when a list can be had again, tried first, left out too much: an app's own titles, which
+  webOS lists with no network; a picture that failed after that; the titles of an app the focus had left.)
 
 **The owner's to decide:** Home+ could open itself at power-on when Home Chooser has it as the home app, as it does without Home
 Chooser, and as Home Chooser does 20 s later. By these logs it would be on screen about 30 s after power-on instead of about

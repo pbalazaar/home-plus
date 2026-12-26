@@ -1571,6 +1571,111 @@ static int picture(int tag, int index, int generation, int ok)
     return handle_result(&r);
 }
 
+/* 404: there's none; 503: not now; 0: the service itself didn't answer */
+static void no_picture(int tag, int index, int generation, int status)
+{
+    Result r = { 0 };
+    r.kind = JOB_IMAGE, r.tag = tag, r.index = index, r.generation = generation, r.status = status;
+    handle_result(&r);
+}
+
+/* With a wallpaper, whether it would stand in for the picture of the page on show */
+static int wallpaper_stands_in(void)
+{
+    snprintf(S.wall_path, sizeof S.wall_path, "/wallpaper/1");
+    int yes = shelf_wants_wall();
+    S.wall_path[0] = 0;
+    return yes;
+}
+
+/* A title's picture that couldn't be had (as the TV starts, before its network is up) is asked for again by itself, after a while
+ * that grows; what stands in for it stays until it's in, and one there isn't is never asked for again. */
+static void test_picture_had_later(void)
+{
+    static const char LIST[] = "{\"connected\":true,\"items\":[{\"id\":\"a\",\"name\":\"A\",\"background\":\"/img/a\",\"logo\":\"/img/la\"},"
+                               "{\"id\":\"b\",\"name\":\"B\",\"background\":\"/img/b\",\"logo\":\"/img/lb\"}]}";
+    reset();
+    S.napps = S.nitems = 2;
+    S.items[1] = 1;
+    S.service_ok = 1;
+    copy_id(S.apps[0].id, "org.jellyfin.webos");
+    copy_id(S.apps[1].id, "com.example.other");
+    S.apps[1].feat = 1; /* (it has no titles) */
+    parse_continue(LIST, SRC_JELLYFIN);
+    frame();
+    int gen = S.rail_generation;
+    check(S.nrail == 2 && pictured.n == 4, "two titles' pictures and logos are asked for");
+    no_picture(TAG_RAIL_BG, 0, gen, 503), no_picture(TAG_RAIL_LOGO, 0, gen, 404); /* (as service/src/images.c answers) */
+    picture(TAG_RAIL_BG, 1, gen, 1), no_picture(TAG_RAIL_LOGO, 1, gen, 0);
+    frames(60);
+    check(S.page_rail == 0 && rail_ready(0) && pictured.n == 4, "the first is on show without them, and they aren't asked for over and over");
+    check(wallpaper_stands_in(), "(with a wallpaper, on that)");
+    check(S.pics_again == ((fake_ticks + 2000) | 1), "they're to be asked for again in 2 s");
+    fake_ticks += 1900;
+    frame();
+    check(pictured.n == 4, "not before");
+    fake_ticks += 200;
+    frames(5);
+    check(pictured.n == 6 && !S.pics_again, "then the picture and the logo that couldn't be had are, once; not the logo there isn't, nor what's in");
+    check(S.page_rail == 0 && rail_ready(0) && rail_ready(1) && wallpaper_stands_in(), "and meanwhile their pages are as they were, not still to come");
+    parse_continue(LIST, SRC_JELLYFIN);
+    fake_ticks += 5000;
+    frames(5);
+    check(S.rail_generation == gen && pictured.n == 6, "nor are they asked for twice while they're on their way, though the list is given again");
+    picture(TAG_RAIL_BG, 0, gen, 1), no_picture(TAG_RAIL_LOGO, 1, gen, 503);
+    frames(60);
+    check(S.rail[0].bg_state == 2 && S.pic_top.kind == PIC_RAIL && S.pic_top.i == 0 && pictured.n == 6, "it's in now, and on show");
+
+    /* one that still can't: after 2 s (another has come), 4, 8... and never more than 64 */
+    static const Uint32 waits[] = { 2000, 4000, 8000, 16000, 32000, 64000, 64000 };
+    for (int i = 0; i < 7; i++) {
+        char what[96];
+        fake_ticks += waits[i] - 100;
+        frame();
+        int early = pictured.n;
+        fake_ticks += 200;
+        frame();
+        snprintf(what, sizeof what, "what still can't be had is asked for again after %d s", (int)(waits[i] / 1000));
+        check(early == 6 + i && pictured.n == 7 + i && pictured.tag == TAG_RAIL_LOGO && pictured.index == 1, what);
+        no_picture(TAG_RAIL_LOGO, 1, gen, 503);
+    }
+
+    /* meanwhile the focus was on another app: it's asked for as soon as it's wanted */
+    S.focus = 1;
+    fake_ticks += 70000;
+    frames(60);
+    check(pictured.n == 13 && !S.pics_again, "on another app it isn't asked for, and nothing waits for it any more");
+    S.focus = 0;
+    frame();
+    check(pictured.n == 14 && pictured.tag == TAG_RAIL_LOGO, "back on its app, it is");
+    picture(TAG_RAIL_LOGO, 1, gen, 1);
+    fake_ticks += 200000;
+    frames(5);
+    check(pictured.n == 14 && !S.pics_again && !S.pics_tries && S.rail[0].logo_state == 3, "all are in, but for the one there isn't");
+
+    /* asked for again, and then its title is far from the one on show: it's let go with its request, for when it's near */
+    parse_continue("{\"connected\":true,\"items\":[{\"id\":\"1\",\"background\":\"/img/1\"},{\"id\":\"2\",\"background\":\"/img/2\"},"
+                   "{\"id\":\"3\",\"background\":\"/img/3\"},{\"id\":\"4\",\"background\":\"/img/4\"},{\"id\":\"5\",\"background\":\"/img/5\"},"
+                   "{\"id\":\"6\",\"background\":\"/img/6\"}]}", SRC_JELLYFIN);
+    gen = S.rail_generation, pictured.n = 0;
+    frame();
+    no_picture(TAG_RAIL_BG, 0, gen, 503), no_picture(TAG_RAIL_BG, 1, gen, 503), no_picture(TAG_RAIL_BG, 5, gen, 503);
+    fake_ticks += 2100;
+    frame();
+    check(pictured.n == 6 && S.rail[1].bg_state == 5 && S.rail[5].bg_state == 5, "six titles: the first and those beside it, asked for again");
+    drops = 1;
+    rail_focus(3);
+    frame();
+    picture(TAG_RAIL_BG, 3, gen, 1);
+    frames(120);
+    check(S.page_rail == 3 && !S.rail[1].bg_state && !S.rail[5].bg_state, "far from the one on show, they're let go");
+    drops = 0, pictured.n = 0;
+    rail_focus(0);
+    frame();
+    check(pictured.n >= 2 && S.rail[1].bg_state == 1 && S.rail[5].bg_state == 1, "near again, they're asked for");
+    reset();
+}
+
 /* The wallpaper: where it is comes with the app list and after the "wallpaper" event; its picture is loaded when a
  * page with no artwork wants it and shown where the glow was; and what comes late changes nothing (a picture asked
  * for at the address before, an app list or an answer from before the last question). */
@@ -2185,6 +2290,7 @@ int main(void)
     test_signin_code_expired();
     test_large_text_control_center();
     test_rail_switch_to_empty();
+    test_picture_had_later();
     test_wallpaper();
     test_wallpaper_behind_the_grid();
     test_wallpaper_album();

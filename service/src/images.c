@@ -80,6 +80,7 @@ struct ImgJob {
     int cached_ok;
     int ok;
     int fail_status;
+    int not_now; /* (a fallback's) the first address couldn't be had now, but may be later */
 
     /* loop-side state */
     int sent_headers_loop;
@@ -486,6 +487,27 @@ static int worker_on_chunk(const void *data, size_t len, void *ctx)
     return 0;
 }
 
+/* What the launcher is told when there's no picture. 503: not now, so it asks again (the TV's network isn't up yet or its clock not
+ * set, or the server is down, starting or busy); 404: its server has none; 502: never (too large, broken, from the TV itself). */
+static int failed_as(const ImgJob *j, HttpClientErr err)
+{
+    int said = j->upstream_status;
+    switch (err) {
+    case HTTP_ERR_ABORTED: /* (by worker_on_headers) */
+        if (j->bad_reply || said == 200) return 502;
+        return said == 408 || said == 425 || said == 429 || said >= 500 ? 503 : 404;
+    case HTTP_ERR_CONNECT:
+    case HTTP_ERR_TLS:
+    case HTTP_ERR_TIMEOUT:
+    case HTTP_ERR_TRUNCATED:
+    case HTTP_ERR_IO:
+    case HTTP_ERR_CANCELLED:
+        return 503;
+    default:
+        return 502;
+    }
+}
+
 static void img_work_fn(WorkTask *task, void *ctx)
 {
     ImgJob *j = ctx;
@@ -495,7 +517,7 @@ static void img_work_fn(WorkTask *task, void *ctx)
         int64_t elapsed = monotonic_ms() - j->started_ms;
         int rem_deadline = j->deadline_ms - (int)elapsed;
         if (rem_deadline <= 0) {
-            j->fail_status = 502;
+            j->fail_status = 503;
             break;
         }
 
@@ -543,11 +565,8 @@ static void img_work_fn(WorkTask *task, void *ctx)
                     drop_part(j);
                 }
             }
-        } else if (resp.err == HTTP_ERR_ABORTED && !j->bad_reply && j->upstream_status > 0 &&
-                   j->upstream_status != 200) {
-            j->fail_status = 404;
         } else {
-            j->fail_status = 502;
+            j->fail_status = failed_as(j, resp.err);
         }
         http_client_resp_free(&resp);
         break;
@@ -556,8 +575,8 @@ static void img_work_fn(WorkTask *task, void *ctx)
     if (!j->ok) drop_part(j);
 }
 
-static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
-                                  const char *url, const char *fallback, int64_t started_ms);
+static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key, const char *url,
+                                  const char *fallback, int64_t started_ms, int not_now);
 
 static void on_client_disconnect(HttpReq *req, void *ctx)
 {
@@ -596,21 +615,21 @@ static void img_work_done(Loop *loop, void *ctx, int cancelled)
     if (fall_back) {
         char fb_key[17];
         images_key(j->fallback, NULL, fb_key);
-        start_fetch_or_cached(im, req, fb_key, j->fallback, NULL, j->started_ms);
+        start_fetch_or_cached(im, req, fb_key, j->fallback, NULL, j->started_ms, j->fail_status == 503);
     } else if (req && cancelled) {
         http_reply_abort(req);
     } else if (req) {
         if (j->ok && j->sent_headers_loop) http_reply_end(req);
         else if (j->sent_headers_loop) http_reply_abort(req); /* cut short: so is the launcher's */
-        else http_reply_empty(req, j->fail_status ? j->fail_status : 502);
+        else http_reply_empty(req, j->not_now ? 503 : j->fail_status ? j->fail_status : 502);
     }
 
     job_unref(j);
 }
 
 /* req NULL: only into the cache, for the next time it's on show */
-static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
-                                  const char *url, const char *fallback, int64_t started_ms)
+static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key, const char *url,
+                                  const char *fallback, int64_t started_ms, int not_now)
 {
     /* 1. Try disk cache first */
     char dir[1024];
@@ -629,8 +648,9 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
         char *buf = read_file_all(cache_file, im->max_image_bytes, &len);
         if (buf && len > 0) {
             struct stat st;
-            if (stat(cache_file, &st) != 0 || time(NULL) - st.st_mtime > 86400 || st.st_mtime > time(NULL))
-                utimes(cache_file, NULL); /* recently shown (to the day: not a write to the flash each time) */
+            if (stat(cache_file, &st) == 0 && time(NULL) - st.st_mtime > 86400)
+                utimes(cache_file, NULL); /* recently shown (to the day: not a write to the flash each time; and never back, by a
+                                           * clock that isn't set yet, or it would be the first to go) */
             const char *ct = ((unsigned char)buf[0] == 0x89) ? "image/png" : "image/jpeg";
             if (req) http_reply(req, 200, ct, "Cache-Control: max-age=86400\r\n", buf, len);
             free(buf);
@@ -649,10 +669,10 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
         if (fallback && fallback[0] && monotonic_ms() - started_ms < im->deadline_ms) {
             char fb_key[17];
             images_key(fallback, NULL, fb_key);
-            start_fetch_or_cached(im, req, fb_key, fallback, NULL, started_ms);
+            start_fetch_or_cached(im, req, fb_key, fallback, NULL, started_ms, not_now);
             return;
         }
-        if (req) http_reply_empty(req, 404);
+        if (req) http_reply_empty(req, not_now ? 503 : 404);
         return;
     }
 
@@ -671,6 +691,7 @@ static void start_fetch_or_cached(Images *im, HttpReq *req, const char *key,
     j->has_cache = has_cache;
     j->allow_initial_local = allow_local;
     j->started_ms = started_ms;
+    j->not_now = not_now;
     j->idle_ms = im->timeout_ms;
     j->deadline_ms = im->deadline_ms;
     j->max_bytes = im->max_image_bytes;
@@ -826,5 +847,5 @@ void images_serve(Images *im, HttpReq *req, const char *key)
     lru_unlink(im, e);
     lru_push_front(im, e);
 
-    start_fetch_or_cached(im, req, e->key, e->url, e->fallback, monotonic_ms());
+    start_fetch_or_cached(im, req, e->key, e->url, e->fallback, monotonic_ms(), 0);
 }

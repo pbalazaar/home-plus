@@ -248,7 +248,7 @@ typedef struct {
     int season, episode, remaining, year;
     Tex *bg_tex, *logo_tex, *title_tex, *title2_tex, *meta_tex, *resume_tex, *overview_tex[OVERVIEW_LINES]; /* title2: a long one's second line */
     int texts_made; /* title and detail textures are made (either can be NULL: a name with nothing to draw) */
-    int bg_state, logo_state; /* 0 idle, 1 loading, 2 ready, 3 failed */
+    int bg_state, logo_state; /* 0 idle, 1 loading, 2 ready, 3 there's none; 4 couldn't be had now, 5 ...and is asked for again (pics_again) */
     int tw, th, t2w, t2h, mw, mh, rw, rh, ow[OVERVIEW_LINES], oh[OVERVIEW_LINES], lw, lh;
 } RailItem;
 
@@ -339,6 +339,8 @@ typedef struct {
     char rail_app[ID_LEN];        /* SRC_FEATURED: whose popular titles */
     char rail_says[2 * ID_LEN + 112]; /* its heading and what OK opens, as their texts were made */
     Uint32 rail_next;             /* when it turns to its next title (0: it isn't turning) */
+    Uint32 pics_again;            /* when the pictures that couldn't be had are asked for again (0: as soon as they're wanted) */
+    int pics_tries;               /* ...how many times in a row that came to nothing */
     int feat_req, tmdb_configured; /* the app whose titles are on the way (-1: none); TMDB set up */
     int rail_trending;            /* SRC_FEATURED: what's trending, not what's on the app */
     char rail_sig[2048];
@@ -851,6 +853,7 @@ void recs_toggle(App *a);
 int rail_active(void);
 int rail_ready(int i);
 int carousel_coming(const App *a);
+void pics_wait(void);
 void shelf_load(void);
 void shelf_set_details(int mode);
 void shelf_language(void);
