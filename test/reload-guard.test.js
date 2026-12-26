@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService, until } = require('./helpers');
+const { startService, until, jsonLines } = require('./helpers');
 
 const QUICK_SETTINGS = 'com.webos.app.quicksettings';
 const KEY_FILTERS = 'com.webos.surfacemanager.keyFilters';
@@ -36,7 +36,6 @@ async function startTV(dir, lunaLog, list, onScreen, port) {
     })
   }));
 }
-const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const ours = (list) => list.find((f) => f.handler === 'handleHomePlusKeys');
 
 test('reload guard: on the TV, Quick Settings up by itself as Home+\'s filter goes in is closed; a restart leaves the list alone', async () => {
@@ -45,8 +44,8 @@ test('reload guard: on the TV, Quick Settings up by itself as Home+\'s filter go
   fs.mkdirSync(path.join(dir, 'config'));
   fs.writeFileSync(path.join(dir, 'config', 'config.json'), JSON.stringify({ stremioAuthKey: 'preview', homeAsked: true, homeMode: 'watch', settingsKey: true }));
   const first = path.join(dir, 'luna-1.log'), second = path.join(dir, 'luna-2.log');
-  const sets = (file) => lines(file).filter((c) => c.uri.endsWith('/setConfigs') && c.params);
-  const closes = (file) => lines(file).filter((c) => c.uri.endsWith('.systemUIManager/closeByAppId') && c.params);
+  const sets = (file) => jsonLines(file).filter((c) => c.uri.endsWith('/setConfigs') && c.params);
+  const closes = (file) => jsonLines(file).filter((c) => c.uri.endsWith('.systemUIManager/closeByAppId') && c.params);
   let svc = await startTV(dir, first, LG_LIST, [[50, { returnValue: true, subscribed: true, foregroundAppInfo: [] }],
     [3000, { returnValue: true, foregroundAppInfo: [{ appId: QUICK_SETTINGS }] }]]);
   let placed;

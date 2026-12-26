@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService, until } = require('./helpers');
+const { startService, until, jsonLines } = require('./helpers');
 
 test('failed unmount is reported to HTTP and Luna, remains visible, and retries the same target', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-exit-'));
@@ -35,7 +35,7 @@ test('failed unmount is reported to HTTP and Luna, remains visible, and retries 
     const luna = await lunaCall({ enabled: false });
     assert.equal(luna.returnValue, false);
     assert.match(luna.errorText, /could not unmount/);
-    const attempts = () => fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse).filter((c) => c.cmd === 'umount');
+    const attempts = () => jsonLines(calls).filter((c) => c.cmd === 'umount');
     const failed = attempts().length; /* (the service applies the Home button's mode itself 1.5 s after its start, and may try as well) */
     assert.ok(failed >= 2, `${failed} attempts`);
     fs.unlinkSync(fail);

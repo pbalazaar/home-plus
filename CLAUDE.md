@@ -74,7 +74,15 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
     takes ~350 ms a frame at any size, so ~3 a second; DRM'd video gives none.
   - The service (`service/src/overlay.c`) takes one capture at a time (`96×54` PNGs, the snapshot too, and the next
     opening's), up to 10 a second from each start (paced by the TV's own capture speed); a frame the same as the
-    one on show isn't sent, and with no picture it tries less often (to 5 s).
+    one on show isn't sent, one that stays the same is looked at less and less often (`still_wait()`: once a second after
+    a dozen, every frame again from the first change), and with no picture it tries less often (to 5 s).
+  - The panel opens with the last state the Control Center had (`control_last()`), without waiting for the TV, which is
+    asked at the same time: its answer is the one to the panel's `opened`, and `fresh()` puts in what changed. The log
+    says how long each opening took ("on screen N ms after the key").
+  - Glass and what lies on it are one pass where they can be: `Glass.qml` draws the colour over it (`veil`) and its rim
+    itself, `plate` (`ControlCenterView.qml`) is two layers' colours worked out as one, the corner's shade is drawn at an
+    eighth of its size, and Settings' rows stay from page to page (`made`, `SettingsPanel.qml`). A layer of one's own over the
+    whole panel costs more than all its text.
   - The C3 has one video capture (the media resource `VT_CAPTURE`, `com.webos.media/getActivePipelines`
     shows who holds it), and PicCap's vtcapture keeps it while it captures (after a reboot, from boot): then
     VIDEO says `ERROR_NOT_INITIALIZED`, and DISPLAY, screenshots included, is black where the video is. The
@@ -99,7 +107,7 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
     frame rate and the last key code. A failure to load is reported to the service (`overlay failed:` in its log).
 - `native/` — the launcher (`com.github.pbalazaar.homeplus`): C, SDL2 + our own GLES2 renderer
   (`src/render.c`: Liquid Glass shader, SDF shapes, Kawase blur; GL loaded at run time),
-  `src/sound.c` (focus sounds made at start-up, in stereo: deeper on big items, softer on quick moves, panned
+  `src/sound.c` (focus sounds made at the first quiet moment, in stereo: deeper on big items, softer on quick moves, panned
   with the focus, each mixed into what's still playing; `docs/plans/2026-11-28-focus-sounds-design.md`).
   The launcher itself is a file per feature (`src/home.h` lists them, with the layout, types and the one
   global state `S` they share): OLED idle stages and pixel orbit are in
@@ -124,8 +132,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   waits for the GPU after each part of a frame, which says what each costs (`perf gpu:`). Each return to the
   front is a `perf: back:` line: when its window events came, come_back(), the first frame and the first with the
   Top Shelf complete and settled, with the first event's wall-clock ms (a script on the TV can line it up with the
-  Home button). `perf: pictures:` says what pictures cost since the last rest (`net.c`: one decoded at a time within
-  64 MB, at most 16 MB of them waiting to be taken), and `perf: memory` what textures and render targets hold
+  Home button). `perf: pictures:` says what pictures cost since the last rest and how many the TV's own libjpeg read
+  (`net.c`: those being decoded hold 64 MB at most, those waiting to be taken 16 MB), and `perf: memory` what textures and render targets hold
   as Home+ hides, and after 30 s hidden, when it lets go of the render targets (`hidden_idle()`; the first frame back
   makes them again). A backdrop is drawn only when what's in it changes (`draw_backdrop()`: each draw is first noted
   into a fingerprint). Back from an app opened from Home+, the home screen is as it was left, the focus on what
@@ -197,10 +205,14 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `youtube.c`), so a list or a 401 that arrives for the account before isn't kept or acted on. config.json is read
   again in the callback of anything waited for, then changed and written at once: written as read before, it undoes what was saved
   meanwhile (`tmdb.setKey`, `changeHome`); Stremio's sign-out forgets first and tells Stremio after. In the launcher a
-  sign-in is `S.signin_gen` and the Control Center's list `S.cc.edits`, sent as the request's generation
-  (`net_post_for`, `net_get_json`) and compared with its answer's (`accounts.c`, `parse_control`); the overlay's list
-  has its own `edits`. Tests hold a stand-in's answer back until what comes in between has happened (`test/held.js`:
-  `gate()`), and the launcher's are in `native/test/state_test.c`.
+  sign-in is `S.signin_gen`, sent as the request's generation (`net_post_for`, `net_get_json`) and compared with its
+  answer's (`accounts.c`), and the Control Center numbers its requests (`S.cc.asked`): an answer older than the one on show
+  (`shown`) isn't taken, nor is the list in one from before it was last saved (`edited`; `parse_control`, `cc.c`). Once the
+  last thing asked of the TV is answered (`posted`), its state is asked for again, and once more for each earlier one
+  answered after that: a state read in between may be from before a slower control was done (`cc_answered()`; the
+  overlay's `run()` and `look()` go by the same rule, and its list has its own `edits`). Tests hold a stand-in's answer back
+  until what comes in between has happened (`test/held.js`: `gate()`), and the launcher's are in
+  `native/test/state_test.c`, where one presses, moves and answers at random.
 - Release checks (`service/src/updates.c`, `/api/updates`; the launcher's `updates.c`):
   Settings → About → Check for Updates, and Automatic Update Checks (off until asked; then daily, an hour after a
   failure). The version asked for is the one in the Homebrew Channel's app list
@@ -325,6 +337,53 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Safari on a simulated iPhone, whose Back shows a page as it was left (so the script puts its button right again); not
   on a TV, nor with a phone itself.
 
+## Kept fast
+Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-design.md`. What a change has to keep to:
+- **The launcher's thread** draws and nothing else that takes long. Pictures are decoded, and icons made into tiles, on
+  `net.c`'s four workers (the first never takes a picture, so an action never waits for one; the last takes only
+  pictures). A big one goes to the GPU a part at a time while something moves (`upload_part()`, `main.c`; `NET_BIG`). What's
+  needed later is made one thing at a time while nothing moves (`chore()`, `main.c`: shader programs, the Control
+  Center's and Settings' glyphs, the sounds), and sooner by whoever needs it first.
+- **Pictures**: a JPEG is read by the TV's own libjpeg-turbo (`jpeg.c`, opened as it runs: `libjpeg.so.62`), at the
+  smallest eighth of its size that's enough and a row at a time into the shrinking (`Shrink`, `net.c`), so a large one is never
+  whole in memory. stb_image reads the rest, whole and one at a time: other kinds, icons (their colour is taken from every
+  pixel), a JPEG that's broken or odd, and all of them where there's no such library (`HOMEPLUS_LIBJPEG` names another, for
+  tests). `native/test/net_test.c` compares both with stb_image's plain code; without the library here (CI) it says that it left
+  that part out. `icon.c` goes down an icon once; `icon_test.c` holds it to the slow way, bit for bit.
+- **The Top Shelf** is one opaque layer: `r_shelf()` multiplies the picture by the gradients that keep the text readable
+  (High Contrast has its own). A layer over the whole screen is what a frame costs most.
+- **Texts** are one byte a pixel and shared: `text_render()` gives the texture it made before for the same font, size, room
+  and words (`r_tex_share()`), up to 2 MB of those nobody shows, none while hidden (`text_forget()`). A glyph is sampled fully only
+  where an edge passes; `native/test/gfx_test.c` holds it to the slow way, and the cut of a long title to the letter-by-letter one.
+- **The Control Center** answers a press with what's known (`"quick": true`) and asks the TV after.
+- **The service's lists** (`kept.c`, `shelf.c`): Continue Watching and an app's titles are given at once as they were, and
+  asked again behind; another list then is the event `continue` or `featured`. They're in `top-shelf` beside config.json
+  for the next start, each with whose it is (account, language, settings: `whose()`): another's is never given, and signing
+  out deletes the file at once (`shelf_forget()`). One made while a server, TMDB or webOS didn't answer is shown for want of a
+  better, never in place of a whole one. So a card can be there before its module has a list: OK on it looks its title up in the
+  one shown (`shelf_title()`). What changes a list from inside Home+ says so (`shelf_again()`).
+- **A TV that has just come on** may have no network for some seconds yet, nor its clock set (it says 2023), with last time's
+  titles on show already. For a title's picture the service answers 503 when it can't be had now (`failed_as()`, `images.c`),
+  404 when its server has none and 502 when it never can be; after a 503 the launcher asks again by itself, 2 s later, then after
+  twice as long each time, 64 s at most (`pics_wait()`, `shelf.c`), and what stands in for the picture stays till it's in.
+- webOS's **app list** is asked once for all who want it and kept while nothing says it changed (`apps_look()`, `apps.c`).
+- **Requests** (`http_client.c`): an https connection stays open for 8 s for the next GET to that server (never a POST: only what may
+  be asked twice goes over one that may be closed). A reply's JSON is read on the worker. After 10 s with nothing to do the
+  pool's last thread closes them and gives the memory back (`on_quiet()`, `main.c`).
+- **Waiting** is by events, not by asking again: the launcher's long poll is 55 s, and `release` says the check for
+  updates has an answer. With nothing on screen moving, the launcher wakes for the clock (each second until it's set) and
+  little else.
+- `config.json` is saved, and synced to the disk, on the service's one thread. A save that took 50 ms or more is in the log: move it
+  only if a TV's log says so, and never by renaming before the data is on the disk, as sign-ins are in it.
+- **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N)"; with
+  perf logging on, "perf: on" says what the driver could do for a quicker one, and "perf: sound" how long opening the sound device took.
+  The boot script starts the service first and has its elevation checked after, but where webOS's file for it still has the jail. Where a
+  power-on's time goes, with Home Chooser: "Starting up" in the plan above.
+- **The panel's files** are read ahead by LG's compositor, once a start of the service, and nothing on screen moves while it does (0.4 s
+  on the C3): `overlay.c` has it done only while nobody's at the remote. From 20 s after the service's start Home+ in front is asked,
+  by the event `rest`, and says so 5 s after the last press, with nothing moving and the Top Shelf not about to turn (`rest_tell()`,
+  `idle.c`); another app can't be asked, so it's once it has been in front for 5 minutes. A panel opened before that reads them itself.
+
 ## The service's C
 - One thread owns every module's state: `loop.c`, a `poll()` loop with timers. What blocks (a request, a tree of files,
   a command) runs on `work.c`'s workers with a copy of what it needs, and its answer is taken up on the loop; a name is
@@ -394,7 +453,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `service/build/<system>/settings-pages` prints Settings' pages for the tests that compare the two panels' words.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
   through a link: `util.c`'s `tmp_open()`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
-  the image proxy's and luna calls' 15 s. The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
+  the image proxy's and luna calls' 15 s, `HOMEPLUS_LISTS_WRITE_MS` the wait before the Top Shelf's lists are saved, `HOMEPLUS_PRELOAD_MS`
+  the 20 s before the panel's files are read ahead (in the preview they are only with it). The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
   one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer
   (`HOMEPLUS_PREVIEW_LUNA_REFUSED` refuse, `HOMEPLUS_PREVIEW_LUNA_SLOW`, `<regular expression>=<ms>`, answer late),
@@ -440,8 +500,9 @@ appears in your own SSH command line** — it kills the session. Use:
   (inside the app's jail; `find / -name homeplus-native.log`).
 - Homebrew Channel doesn't elevate other apps' services on install (only its own), and every
   install un-elevates ours, so the launcher's elevation step runs after each update too.
-- The launcher starts with `GET /api/status` (no token needed). No answer: it wakes the service
-  (a luna ping) and retries ("Setting Up Home+"; after ~24 s "Home+ Couldn't Start"). Answer but not
+- The launcher starts with `GET /api/status` (no token needed), asked before it has a window. No answer: it wakes the
+  service (a luna ping, one at a time, whose answer says it's up) and looks every 200 ms ("Setting Up Home+" once that
+  has taken a second; after 24 s "Home+ Couldn't Start": by the clock, `waited()`, not by the number of tries). Answer but not
   root: it calls Homebrew Channel's `elevateService` with the service id, then `POST /api/restart`
   (refused once root) so the next start runs elevated. Errors: "Homebrew Channel Needed" (luna says
   the service doesn't exist) or "Couldn't Get Permission". Every failure screen has Try Again.
@@ -564,7 +625,7 @@ appears in your own SSH command line** — it kills the session. Use:
   the device is opened: Home+ 0.32.0 did at the first key on a UM7400PLB (4.10, firmware 05.40.97, issue 136), its
   crash reports naming `libkadaptor.so.1.0.0`, `delete_flow()` + 0x99. Other apps crash at that place on the same chip,
   Realtek's k5lp (renjfk/hotaru-webos#29), and one of them plays through PulseAudio on a 43UM7400PLB
-  (laurorual/sysdvr-webos#8). So `snd_init()` has an SDL older than webOS 5's 2.0.10 use PulseAudio
+  (laurorual/sysdvr-webos#8). So `snd_driver()` has an SDL older than webOS 5's 2.0.10 use PulseAudio
   (`SDL_AUDIODRIVER`, which that SDL reads from the environment only); where it can't, there are no sounds. On that
   UM7400PLB "now it works perfectly" (its owner, 2026-12-25). The port of 0.29.0 leaves the choice to SDL and ran on a
   2018 50UK6950PLB, so not every webOS 4 TV crashes.
@@ -629,16 +690,19 @@ appears in your own SSH command line** — it kills the session. Use:
   once Home+ has looked: till then the hook's own script may be about to load it. Restore LG Defaults turns both keys
   off whatever they're said to be. Preview: `HOMEPLUS_PREVIEW_SCENE=remote-hook`. On the C3 (2026-12-23, its script
   moved away for one start-up) Home+ asked 61 s in, once, and the hook was loaded 0.7 s later.
-- Home+'s binds outlive a plain uninstall, so they're `exec` binds that check for Home+ and otherwise
-  do the key's LG job: Home `[ -f <app>/appinfo.json ] && exec luna-send ... launch Home+; exec
-  luna-send ... launch com.webos.app.home`, Settings settings-key.sh or LG's Quick Settings, Input
-  input-key.sh or LG's Input picker (`OUR_BINDS`).
+- Home+'s binds outlive a plain uninstall, so they're `exec` binds of scripts beside keybinds.json
+  (`homeplus-home.sh`, `-settings.sh`, `-input.sh`, written by the service), which run the service's `homeplus-key` with the
+  key's name and otherwise do the key's LG job: LG's home (Home+ itself first, if `appinfo.json` is there: its service may
+  not be up), Quick Settings, the Input picker.
   They test a packaged file, not the folder: the app folder also holds the service's `api-token`, which
   isn't the package's. At start and whenever keybinds.json changes, the service upgrades the old
-  forms (`OLD_BINDS`): a `launch` of Home+ on 773 (LG Input Hook's "Launch App") and 0.11's
-  `sh settings-key.sh`. Others' binds are never touched. Speed: the TV's 1.5.1 hook runs both `launch`
-  and `exec` binds through `/bin/sh` (popen), so `exec` costs nothing extra; current inputhookpp
-  spawns luna-send directly for `launch`, and the shell adds ~1.5 ms (measured on the C3).
+  forms (`home_upgrade_binds()`): a `launch` of Home+ on 773 (LG Input Hook's "Launch App"), 0.11's
+  `sh settings-key.sh`, and the scripts up to 0.33 ran (`settings-key.sh` and `input-key.sh`, with curl, and luna-send for
+  Home). Others' binds are never touched.
+  `homeplus-key` (`service/src/homeplus_key.c`) needs the C library alone, as all it takes is time between the press and
+  the screen: from the press to the service having it, 12 ms where the scripts took 22 (on a Mac; not measured on a TV).
+  The TV's 1.5.1 hook runs both `launch` and `exec` binds through `/bin/sh` (popen), so `exec` costs nothing extra;
+  current inputhookpp spawns luna-send directly for `launch`, and the shell adds ~1.5 ms (measured on the C3).
 - Developer-installed web apps can't read other apps' files; icons are served by the service.
 - Stremio's LG app (io.strem.tv 1.13.3) doesn't open titles from launch params (10+ formats
   tested, cold and warm). Its files are encrypted LG Store content; don't try to work around

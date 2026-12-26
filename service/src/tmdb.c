@@ -393,6 +393,7 @@ struct Tmdb {
 
     char api_base[512];
     char img_base[512];
+    int failures; /* how often a list for an app couldn't be had */
 
     int64_t providers_at;
     char providers_region[16];
@@ -1459,6 +1460,7 @@ static void list_build_finish(ListBuild *lb, cJSON *items, const char *err_msg)
     } else {
         log_msg("tmdb: %s %s", lb->has_provider ? lb->provider_name : "trending",
                 err_msg ? err_msg : "failed");
+        t->failures++;
         deliver = lb->fallback_items ? cJSON_Duplicate(lb->fallback_items, 1) : cJSON_CreateArray();
     }
 
@@ -1804,6 +1806,7 @@ static void on_featured_providers_done(int ok, const char *err, void *ctx)
 {
     FeaturedJob *fj = ctx;
     if (!ok && err && !fj->t->destroyed) log_msg("tmdb: %s", err);
+    if (!ok) fj->t->failures++;
     if (fj->t->destroyed || fj->creq->cancelled) {
         featured_job_finish(fj, NULL);
         return;
@@ -1820,6 +1823,8 @@ static void on_featured_providers_done(int ok, const char *err, void *ctx)
     }
     fetch_list(fj->t, NULL, on_featured_trending_done, fj);
 }
+
+int tmdb_failures(const Tmdb *t) { return t ? t->failures : 0; }
 
 TmdbReqId tmdb_featured(Tmdb *t, const char *app_title, int has_art,
                         TmdbJsonCb cb, void *ctx)

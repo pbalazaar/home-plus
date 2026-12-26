@@ -160,6 +160,10 @@ typedef struct {
     int cap_overlap_seen;
     HeldCall held_cap;
 
+    const char *front; /* the app in front (NULL: Netflix) */
+    int no_keys, keys_asked; /* neither key opens the panel; how often that was asked */
+    int rests; /* how often Home+ was asked to say when nobody's at the remote */
+
     RecCall *calls;
     int ncalls;
     int cap_calls;
@@ -323,7 +327,12 @@ static void fx_pic_resume(void *ctx)
     f->pic_resume_calls++;
     f->pic_paused = 0;
 }
-static int fx_preload_keys(void *ctx) { (void)ctx; return 1; }
+static int fx_preload_keys(void *ctx)
+{
+    OvFixture *f = ctx;
+    f->keys_asked++;
+    return !f->no_keys;
+}
 static void fx_api_running(void *ctx, OverlayJsonCb cb, void *cb_ctx)
 {
     OvFixture *f = ctx;
@@ -341,10 +350,11 @@ static void fx_emit(const char *ev, void *ctx)
 {
     OvFixture *f = ctx;
     snprintf(f->last_emit, sizeof f->last_emit, "%s", ev ? ev : "");
+    if (!strcmp(f->last_emit, "rest")) f->rests++;
 }
 static void fx_clear_wake(void *ctx) { ((OvFixture *)ctx)->clear_wake_calls++; }
 static int fx_uninstalling(void *ctx) { (void)ctx; return 0; }
-static const char *fx_last_fg(void *ctx) { (void)ctx; return "netflix"; }
+static const char *fx_last_fg(void *ctx) { return ((OvFixture *)ctx)->front ? ((OvFixture *)ctx)->front : "netflix"; }
 static void fx_qs(void *ctx, OverlayDoneCb cb, void *cb_ctx)
 {
     ((OvFixture *)ctx)->qs_calls++;
@@ -355,6 +365,8 @@ static void fx_ip(void *ctx, OverlayDoneCb cb, void *cb_ctx)
     ((OvFixture *)ctx)->ip_calls++;
     if (cb) cb(NULL, cb_ctx);
 }
+
+#define PRELOAD_APP 150 /* ms in front, and an app is being watched */
 
 static Control *fx_control; /* the Control Center the next overlay asks for its state, if a test sets one */
 
@@ -401,6 +413,8 @@ static Overlay *fx_init(OvFixture *f, Loop *loop, const char *cfg_json, int open
         .pic_pause = fx_pic_pause,
         .pic_resume = fx_pic_resume,
         .preload_keys_on = fx_preload_keys,
+        .preload_delay_ms = 30,
+        .preload_app_ms = PRELOAD_APP,
         .api_running = fx_api_running,
         .image_file = fx_image_file,
         .emit = fx_emit,
@@ -741,6 +755,35 @@ static void test_08_capture_bright_same_dark_and_waiters(Loop *loop)
     fx_cleanup(&f, ov);
 }
 
+/* A picture that stays as it is is captured less often; one that changes, at the full rate again at once */
+static void test_08b_still_picture_captured_less(Loop *loop)
+{
+    OvFixture f;
+    Overlay *ov = fx_init(&f, loop, "{\"prefs\":{\"reduceTransparency\":false}}", 2000, 25);
+    f.cap_mode = 0; /* the same each time */
+    EvRes r = { 0 };
+    overlay_open(ov, "", on_open_res, &r);
+    CHECK(r.done && r.ok == 1, "t8b open");
+    EvRes ev = send_event_sync(ov, "{\"event\":\"opened\"}");
+    cJSON_Delete(ev.json);
+
+    pump_ms(loop, 1000); /* 25 of them, at the full rate */
+    CHECK(f.cap_count >= 5 && f.cap_count <= 10, "t8b a still picture: %d captures in a second", f.cap_count);
+
+    f.cap_mode = 2; /* another each time */
+    int was = f.cap_count;
+    for (int i = 0; i < 60 && f.cap_count < was + 2; i++) pump_ms(loop, 10);
+    CHECK(f.cap_count >= was + 2, "t8b the change is seen");
+    was = f.cap_count;
+    pump_ms(loop, 400);
+    CHECK(f.cap_count - was >= 6, "t8b and followed at the full rate: %d in 0.4 s", f.cap_count - was);
+
+    ev = send_event_sync(ov, "{\"event\":\"closed\"}");
+    cJSON_Delete(ev.json);
+    pump_ms(loop, 80);
+    fx_cleanup(&f, ov);
+}
+
 static void test_09_capture_timeout_serialization(Loop *loop)
 {
     OvFixture f;
@@ -943,6 +986,114 @@ static void test_13_behind_a_receiver(Loop *loop)
     fx_control = NULL;
 }
 
+static void rest(Overlay *ov) /* Home+ says that nobody's at the remote */
+{
+    EvRes r = send_event_sync(ov, "{\"event\":\"rest\"}");
+    CHECK(r.done && r.json && !r.has_err, "t14 the word is answered");
+    cJSON_Delete(r.json);
+}
+
+/* LG's compositor reads the panel's files ahead, and nothing on screen moves while it does. So it's when nobody's at the
+ * remote: Home+ in front says so, once it's asked; another app has been in front for long enough */
+static void test_14_preload_when_nobody_is_at_the_remote(Loop *loop)
+{
+    static const char HOME[] = "com.github.pbalazaar.homeplus";
+    setenv("HOMEPLUS_LUNA_MOCK", "127.0.0.1:1", 1); /* (only root preloads) */
+    setenv("HOMEPLUS_MOCK_UID", "0", 1);
+    OvFixture f;
+
+    /* Home+ in front */
+    Overlay *ov = fx_init(&f, loop, NULL, 0, 0);
+    f.front = HOME;
+    overlay_start_preload(ov);
+    overlay_in_front(ov, HOME);
+    rest(ov);
+    CHECK(!f.rests && !f.launch_count, "t14 nothing as the service starts, whatever comes to the front");
+    pump_until(loop, &f.rests, 2000);
+    CHECK(f.rests == 1, "t14 Home+ is asked, %d", f.rests);
+    pump_ms(loop, PRELOAD_APP + 50);
+    CHECK(!f.launch_count, "t14 and waited for, however long it's in front");
+    overlay_in_front(ov, "netflix");
+    overlay_in_front(ov, HOME);
+    CHECK(f.rests == 2, "t14 asked again as it's back");
+    pump_ms(loop, PRELOAD_APP + 50);
+    CHECK(!f.launch_count, "t14 the app it's back from has no time of its own left");
+    rest(ov);
+    const RecCall *lc = last_call(&f, "systemUIManager/launch");
+    const cJSON *params = lc ? cJSON_GetObjectItemCaseSensitive(lc->params, "params") : NULL;
+    CHECK(f.launch_count == 1 && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(params, "preload")), "t14 at its word they're read");
+    rest(ov);
+    overlay_in_front(ov, "netflix");
+    pump_ms(loop, PRELOAD_APP + 50);
+    overlay_in_front(ov, HOME);
+    CHECK(f.launch_count == 1 && f.rests == 2, "t14 once, and nothing's asked after");
+    fx_cleanup(&f, ov);
+
+    /* another app in front: after its time, which begins anew with the next one */
+    ov = fx_init(&f, loop, NULL, 0, 0);
+    int64_t since = monotonic_ms();
+    overlay_start_preload(ov);
+    pump_until(loop, &f.keys_asked, 2000);
+    pump_ms(loop, PRELOAD_APP / 2);
+    if (f.launch_count) { /* (this computer stood still meanwhile) */
+        CHECK(monotonic_ms() - since >= 30 + PRELOAD_APP, "t14 not before its time, %d ms", (int)(monotonic_ms() - since));
+    } else {
+        since = monotonic_ms();
+        overlay_in_front(ov, "youtube");
+        pump_until(loop, &f.launch_count, 2000);
+        CHECK(monotonic_ms() - since >= PRELOAD_APP, "t14 the next one has its own, %d ms", (int)(monotonic_ms() - since));
+    }
+    CHECK(f.launch_count == 1 && !f.rests, "t14 an app isn't asked");
+    fx_cleanup(&f, ov);
+
+    /* the panel opened first: its files are read by then */
+    ov = fx_init(&f, loop, NULL, 0, 0);
+    f.front = HOME;
+    overlay_start_preload(ov);
+    pump_until(loop, &f.rests, 2000);
+    EvRes r = { 0 };
+    overlay_open(ov, "", on_open_res, &r);
+    EvRes ev = send_event_sync(ov, "{\"event\":\"opened\"}");
+    cJSON_Delete(ev.json);
+    ev = send_event_sync(ov, "{\"event\":\"closed\"}");
+    cJSON_Delete(ev.json);
+    rest(ov);
+    overlay_in_front(ov, "netflix");
+    overlay_in_front(ov, HOME);
+    CHECK(r.ok && f.launch_count == 1 && f.rests == 1, "t14 not after it was opened: %d launches, asked %d times", f.launch_count, f.rests);
+    fx_cleanup(&f, ov);
+
+    /* ...as the service starts, too */
+    ov = fx_init(&f, loop, NULL, 0, 0);
+    f.front = HOME;
+    overlay_start_preload(ov);
+    memset(&r, 0, sizeof r);
+    overlay_open(ov, "", on_open_res, &r);
+    ev = send_event_sync(ov, "{\"event\":\"opened\"}");
+    cJSON_Delete(ev.json);
+    pump_ms(loop, 100);
+    CHECK(r.ok && f.launch_count == 1 && !f.rests, "t14 nor is it asked then");
+    fx_cleanup(&f, ov);
+
+    /* no key opens the panel: nothing to read ahead, till one does */
+    ov = fx_init(&f, loop, NULL, 0, 0);
+    f.front = HOME;
+    f.no_keys = 1;
+    overlay_start_preload(ov);
+    pump_until(loop, &f.keys_asked, 2000);
+    CHECK(f.keys_asked && !f.rests, "t14 with neither key, Home+ isn't asked");
+    f.no_keys = 0;
+    overlay_in_front(ov, "netflix");
+    overlay_in_front(ov, HOME);
+    CHECK(f.rests == 1, "t14 with one, at the next return");
+    f.no_keys = 1;
+    rest(ov);
+    CHECK(!f.launch_count, "t14 its word comes to nothing if the key was turned off meanwhile");
+    fx_cleanup(&f, ov);
+    unsetenv("HOMEPLUS_LUNA_MOCK");
+    unsetenv("HOMEPLUS_MOCK_UID");
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-ov-log-XXXXXX";
@@ -964,11 +1115,13 @@ int main(void)
     test_06_qml_symlink_and_words(loop);
     test_07_opened_timeout_fallback(loop);
     test_08_capture_bright_same_dark_and_waiters(loop);
+    test_08b_still_picture_captured_less(loop);
     test_09_capture_timeout_serialization(loop);
     test_10_blur_over_video_piccap_pause(loop);
     test_11_deferred_home_chooser_and_safety_timer(loop);
     test_12_events_open_recents_again_and_cancel_wait(loop);
     test_13_behind_a_receiver(loop);
+    test_14_preload_when_nobody_is_at_the_remote(loop);
 
     luna_set_test_hooks(NULL);
     luna_shutdown();
@@ -979,6 +1132,6 @@ int main(void)
         printf("overlay_test: %d failure(s)\n", failures);
         return 1;
     }
-    printf("overlay_test: ok (13 cases)\n");
+    printf("overlay_test: ok (14 cases)\n");
     return 0;
 }

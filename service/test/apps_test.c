@@ -28,6 +28,11 @@ static int failures;
     } while (0)
 
 typedef struct {
+    int list_calls;
+    int list_waits; /* /listApps isn't answered until list_cb is called */
+    LunaCallCb list_cb;
+    void *list_ctx;
+    uint64_t cancelled;
     cJSON *list_apps_resp;
     cJSON *running_resp;
     char closed_ids[8][64];
@@ -52,7 +57,11 @@ static LunaCallId mock_call(const char *uri, const char *params_json, int timeou
     LunaCallId id = next_cid++;
 
     if (strcmp(uri, LUNA_APPMGR "/listApps") == 0) {
-        if (cb) cb(b->list_apps_resp, ctx);
+        b->list_calls++;
+        if (b->list_waits) {
+            b->list_cb = cb;
+            b->list_ctx = ctx;
+        } else if (cb) cb(b->list_apps_resp, ctx);
         return id;
     }
     if (strcmp(uri, LUNA_APPMGR "/running") == 0) {
@@ -481,7 +490,9 @@ static void test_apps_more(void)
 
     bus.list_apps_resp = list;
     bus.running_waits = 0;
+    CHECK(bus.list_calls == 1, "(asked once so far)");
     apps_list(apps, cap_json_cb, &cap);
+    CHECK(bus.list_calls == 2, "after a failure it's asked for again");
     const cJSON *it = NULL;
     cJSON_ArrayForEach(it, cap.res) {
         if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(it, "id")), "sys.app"))
@@ -646,12 +657,14 @@ static void test_inputs_row(void)
     apps_list(apps, cap_json_cb, &cap);
     CHECK_LIST(cap.res, "netflix=Netflix; com.webos.app.hdmi1=HDMI 1; com.webos.app.hdmi2=HDMI 2; ");
     cap_free(&cap);
+    CHECK(bus.list_calls == 1, "all that from one question to webOS: %d", bus.list_calls);
     cJSON *none = cJSON_Parse("{\"apps\":[]}");
     bus.list_apps_resp = none;
+    apps_again(apps);
     apps_list_with_inputs(apps, cap_json_cb, &cap);
     CHECK_LIST(cap.res, "");
     cap_free(&cap);
-    bus.list_apps_resp = NULL;
+    bus.list_apps_resp = NULL; /* (none at all isn't kept: webOS isn't up yet) */
     apps_list_with_inputs(apps, cap_json_cb, &cap);
     CHECK(cap.err == -1 && !strcmp(cap.err_msg, "the TV didn't list its apps: no answer"), "no list: %s", cap.err_msg);
     cap_free(&cap);
@@ -678,12 +691,90 @@ static void test_inputs_row(void)
     rm_rf(dir);
 }
 
+static void mock_cancel(uint64_t handle, void *hook_ctx) { ((MockAppsBus *)hook_ctx)->cancelled = handle; }
+
+/* webOS's list is asked for once for all who want it at the same time or soon after, and anew when it has changed */
+static void test_asked_once(void)
+{
+    puts("apps: webOS is asked once for all who want its apps, and again after a change");
+    cJSON *one = cJSON_Parse("{\"apps\":[{\"id\":\"one\",\"title\":\"One\",\"folderPath\":\"/a\",\"removable\":true},"
+                             "{\"id\":\"com.palm.app.settings\",\"title\":\"Settings\",\"visible\":false}]}");
+    cJSON *two = cJSON_Parse("{\"apps\":[{\"id\":\"two\",\"title\":\"Two\",\"folderPath\":\"/a\"}]}");
+    MockAppsBus bus = { .list_waits = 1, .list_apps_resp = one };
+    LunaTestHooks hooks = { .call = mock_call, .cancel = mock_cancel, .hook_ctx = &bus };
+    luna_set_test_hooks(&hooks);
+    Loop *loop = loop_new();
+    Apps *apps = apps_new(loop, "/nonexistent/recents", NULL);
+    JsonCap a = { 0 }, b = { 0 }, c = { 0 };
+
+    apps_look(apps); /* as the service starts */
+    apps_list(apps, cap_json_cb, &a);
+    apps_system_settings(apps, cap_json_cb, &b);
+    apps_image_file(apps, APPS_IMG_ICON, "one", on_found, NULL);
+    apps_look(apps);
+    CHECK(bus.list_calls == 1 && !a.done && !b.done, "all wait for one answer");
+    bus.list_cb(one, bus.list_ctx);
+    CHECK_LIST(a.res, "one=One; ");
+    CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(b.res, "settings")) == 1, "Settings' apps are of the same list");
+    cap_free(&a), cap_free(&b);
+    apps_list(apps, cap_json_cb, &a);
+    CHECK(a.done && bus.list_calls == 1, "soon after, nothing's asked");
+    cap_free(&a);
+
+    /* deleted, or in another language: anew, and an answer from before the change is nobody's */
+    apps_again(apps);
+    apps_list(apps, cap_json_cb, &a);
+    CHECK(!a.done && bus.list_calls == 2 && !bus.cancelled, "asked again");
+    apps_again(apps);
+    CHECK(!a.done && bus.list_calls == 3 && bus.cancelled, "a change while it's asked for: that answer isn't waited for");
+    bus.list_cb(two, bus.list_ctx);
+    CHECK(a.calls == 1, "answered once");
+    CHECK_LIST(a.res, "two=Two; ");
+    cap_free(&a);
+    bus.list_waits = 0;
+    bus.list_apps_resp = one;
+    apps_again(apps);
+    apps_remove(apps, "one", cap_json_cb, &a);
+    CHECK(!a.err && bus.list_calls == 4, "deleting asks webOS itself: %s", a.err_msg);
+    apps_list(apps, cap_json_cb, &b);
+    CHECK(bus.list_calls == 5, "and the list is asked for again after it");
+    cap_free(&a), cap_free(&b);
+
+    /* what a panel shows as it opens: the last list, at once, and webOS asked behind */
+    bus.list_waits = 1;
+    apps_again(apps);
+    apps_list_known(apps, cap_json_cb, &a);
+    apps_system_settings(apps, cap_json_cb, &b);
+    CHECK(a.done && b.done && bus.list_calls == 6, "given at once, and asked for once behind: %d", bus.list_calls);
+    CHECK_LIST(a.res, "one=One; ");
+    cap_free(&a), cap_free(&b);
+    bus.list_cb(two, bus.list_ctx);
+    apps_list_known(apps, cap_json_cb, &a);
+    CHECK_LIST(a.res, "two=Two; ");
+    cap_free(&a);
+
+    /* one who waits as it all ends hears so */
+    bus.list_waits = 1;
+    apps_again(apps);
+    apps_list(apps, cap_json_cb, &c);
+    apps_free(apps);
+    CHECK(c.calls == 1 && c.err == -1, "answered as it ends");
+    cap_free(&c);
+    luna_set_test_hooks(NULL);
+    loop_free(loop);
+    cJSON_Delete(one);
+    cJSON_Delete(two);
+    free((char *)found_file);
+    found_file = NULL;
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
     test_apps_all();
     test_apps_more();
     test_inputs_row();
+    test_asked_once();
     printf(failures ? "apps_test: %d failed\n" : "apps_test: all passed\n", failures);
     return failures ? 1 : 0;
 }

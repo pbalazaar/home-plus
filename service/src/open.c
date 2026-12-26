@@ -405,6 +405,8 @@ void open_resume(const cJSON *body, ReplyCb cb, void *ctx)
     r->ctx = ctx;
     if (!*app || (r->origin ? strcmp(app, STREMIO_ORIGIN_APP) : strcmp(source, "jellyfin"))) {
         refuse(r, 400, "app and a source that can play are required");
+    } else if (strncmp(r->id, "trakt-", 6) && (r->item = shelf_title(source, r->id))) { /* (Stremio doesn't have Trakt's own) */
+        known(r); /* at once: a card is there before its server has answered, which may be asleep */
     } else if (r->origin) {
         stremio_known(S.stremio, S.trakt, r->id, on_stremio_known, r);
     } else if (jellyfin_known(S.jellyfin, r->id, on_jellyfin_known, r) != 0) {

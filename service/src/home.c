@@ -107,7 +107,7 @@ typedef struct {
     char *hook_service, *hook_mark;                     /* its service, and what that leaves in /tmp once it's loaded */
     char *hook_tried;                                   /* a dot for each time Home+ asked it to start, in /tmp too */
     char *home_script, *settings_script, *input_script; /* what Home+'s binds run, beside them */
-    char *settings_key, *input_key;                     /* Home+'s own scripts, in its service, which those run while it's installed */
+    char *key_program, *settings_key;                   /* what those run, in Home+'s service; and what 0.11's bind did */
     char *elevation, *mounts, *mountinfo;
     char *mount_bin, *umount_bin, *ls_control_bin;
 } Paths;
@@ -732,28 +732,29 @@ static cJSON *our_bind(const Home *h, const char *key)
 }
 
 /* Home+'s binds outlive it when it's removed without Remove Home+ (from the Homebrew Channel, say). So each runs a small
- * script beside LG Input Hook's binds, which outlives Home+ as they do: it checks that Home+ is still installed, by a
- * file of its package (its folders can outlive it), and otherwise does what the key does without Home+. The binds
- * themselves are plain commands: LG Input Hook runs one without a shell (on the C3, a bind starting with `[` or `{` did
- * nothing). */
+ * script beside LG Input Hook's binds, which outlives Home+ as they do: it hands the key to the service (homeplus_key.c),
+ * and where that's gone, or isn't answering, does what the key does without it (Home, while Home+ is installed by a file
+ * of its package, opens it: its folders can outlive it). The binds themselves are plain commands: LG Input Hook runs one
+ * without a shell (on the C3, a bind starting with `[` or `{` did nothing). */
 static int write_key_scripts(const Home *h, LangProblem **err)
 {
     struct { const char *file; char *want; } scripts[] = {
         { h->at.home_script, lang_fmt_dup(
             "#!/bin/sh\n"
             "# Home+'s Home button, run by LG Input Hook: Home+, or LG's home screen once Home+ is gone.\n"
+            "%s home 2>/dev/null && exit\n"
             "[ -f %s/appinfo.json ] && exec luna-send -n 1 " APPMGR "/launch '{\"id\":\"" HOME_NATIVE_ID "\"}'\n"
-            "exec luna-send -n 1 " APPMGR "/launch '{\"id\":\"" HOME_LG_ID "\"}'\n", h->at.app) },
+            "exec luna-send -n 1 " APPMGR "/launch '{\"id\":\"" HOME_LG_ID "\"}'\n", h->at.key_program, h->at.app) },
         { h->at.settings_script, lang_fmt_dup(
             "#!/bin/sh\n"
             "# Home+'s Settings button, run by LG Input Hook: Home+'s Control Center, or LG's Quick Settings once Home+ is gone.\n"
-            "[ -f %s ] && exec sh %s\n"
-            "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_QUICK_SETTINGS "\"}'\n", h->at.settings_key, h->at.settings_key) },
+            "%s settings 2>/dev/null && exit\n"
+            "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_QUICK_SETTINGS "\"}'\n", h->at.key_program) },
         { h->at.input_script, lang_fmt_dup(
             "#!/bin/sh\n"
             "# Home+'s Input button, run by LG Input Hook: Home+'s inputs, or LG's Input picker once Home+ is gone.\n"
-            "[ -f %s ] && exec sh %s\n"
-            "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_INPUT_PICKER "\"}'\n", h->at.input_key, h->at.input_key) },
+            "%s input 2>/dev/null && exit\n"
+            "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_INPUT_PICKER "\"}'\n", h->at.key_program) },
     };
     int ok = 1;
     for (size_t i = 0; i < sizeof scripts / sizeof *scripts; i++) {
@@ -1942,6 +1943,13 @@ void home_reload_guard_asked(Home *h, const char *app_id)
     if (h && app_id) reload_guard_asked(h->reload_guard, app_id);
 }
 
+void home_open(Home *h, LunaCallCb cb, void *ctx)
+{
+    /* (the launcher, which only checks for it every 100 ms while it's hidden, hears that it's on its way back) */
+    if (strcmp(text(h->last_foreground), HOME_NATIVE_ID) && h->on_emit) h->on_emit("wake", h->ctx);
+    ask(h, APPMGR "/launch", "id", HOME_NATIVE_ID, cb, ctx);
+}
+
 void home_quick_settings(Home *h, LunaCallCb cb, void *ctx)
 {
     home_reload_guard_asked(h, HOME_QUICK_SETTINGS);
@@ -3015,8 +3023,8 @@ static int set_paths(Home *h, const HomeOpts *o)
     p->home_script = path_in(p->hook, "homeplus-home.sh");
     p->settings_script = path_in(p->hook, "homeplus-settings.sh");
     p->input_script = path_in(p->hook, "homeplus-input.sh");
-    p->settings_key = path_in(service, "settings-key.sh");
-    p->input_key = path_in(service, "input-key.sh");
+    p->settings_key = path_in(service, "settings-key.sh"); /* (Home+ 0.11's bind ran it: up to 0.33 it was there) */
+    p->key_program = path_in(service, "homeplus-key");
     p->elevation = path_of(o->elevation_dir, "HOMEPLUS_ELEVATION_DIR", "/var/luna-service2-dev");
     p->mounts = path_of(o->mounts_file, "HOMEPLUS_MOUNTS_FILE", "/proc/mounts");
     p->mountinfo = path_of(o->mountinfo_file, "HOMEPLUS_MOUNTINFO_FILE", "/proc/self/mountinfo");

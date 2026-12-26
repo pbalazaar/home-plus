@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService, sleep, until } = require('./helpers');
+const { startService, sleep, until, jsonLines } = require('./helpers');
 const standIn = require('../tools/native-preview/stremio-origin');
 
 const ORIGIN = 'tv.stremioorigin.app';
@@ -32,7 +32,7 @@ async function start({ rx = { tokens: [TOKEN] }, paired = true, env = {} } = {})
   const file = path.join(dir, 'config', 'config.json');
   const config = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   if (paired) fs.writeFileSync(file, JSON.stringify(Object.assign(config(), { stremioOriginToken: TOKEN })));
-  const lines = () => (fs.existsSync(luna) ? fs.readFileSync(luna, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const lines = () => jsonLines(luna);
   return {
     receiver, config,
     post: (p, body = {}) => svc.call('POST', p, { body }),

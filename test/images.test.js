@@ -122,7 +122,7 @@ test('images: one over 8 MB isn\'t passed on whole, nor kept', async () => {
 
 test('images: a server that never answers is given up on', async () => {
   const r = await get(pics[2]); /* HOMEPLUS_FETCH_TIMEOUT_MS: 500 ms here (15 s on the TV) */
-  assert.equal(r.status, 502);
+  assert.equal(r.status, 503, 'not now: the launcher asks again');
   assert.ok(r.ms < 2000, `it took ${r.ms} ms`);
 });
 

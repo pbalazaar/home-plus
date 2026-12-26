@@ -57,6 +57,13 @@ async function until(check, ms = 8000, what = 'condition') {
   }
 }
 
+/* What a log of the harness's (a JSON text a line) has so far; none: nothing. It may be being written to: a line that has no
+ * end yet isn't read (half of one that crosses a page of the file can be seen for a moment). */
+function jsonLines(file) {
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
 function freePort() {
   return new Promise((resolve) => {
     const s = net.createServer().listen(0, '127.0.0.1', () => {
@@ -205,4 +212,4 @@ function ask(url, { method = 'GET', body, type, token } = {}) {
   });
 }
 
-module.exports = { mockServer, sleep, until, startService, jpeg, ask };
+module.exports = { mockServer, sleep, until, jsonLines, startService, jpeg, ask };

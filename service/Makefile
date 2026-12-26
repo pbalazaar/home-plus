@@ -3,7 +3,7 @@
 #                        (src/luna_mock.c), which tools/native-preview/harness.js speaks for. It's what the tests in
 #                        ../test and the preview run. settings-pages beside it prints Settings' pages for them
 #   make webos        -> build/webos/homeplus-service, for the TV: 32-bit ARM, its luna bus (src/luna_ls2.c), OpenSSL
-#                        linked in
+#                        linked in; and homeplus-key, what the remote's keys run
 #   make test         -> its own tests (test/*_test.c), on this computer; T="keys_test qr_test" runs those alone
 #   make sanitize     -> the same tests under AddressSanitizer and UBSan: the first fault fails them
 # It needs OpenSSL 3's and zlib's headers (Debian: libssl-dev zlib1g-dev; a Mac: Homebrew's openssl@3).
@@ -60,7 +60,7 @@ WEBOS_LIBS = -L$(WEBOS_SYSROOT)/usr/lib -pie -Wl,-z,relro,-z,now -Wl,--gc-sectio
              -Wl,-Bstatic -lssl -lcrypto -Wl,-Bdynamic -lpthread -ldl -lm -Wl,-rpath-link,$(WEBOS_SYSROOT)/usr/lib
 
 # Everything but main.c is in a library the tests link; the version is compiled in, so a new one rebuilds it all
-MODULES := $(filter-out main luna_ls2 luna_mock,$(basename $(notdir $(wildcard src/*.c)))) cJSON
+MODULES := $(filter-out main luna_ls2 luna_mock homeplus_key,$(basename $(notdir $(wildcard src/*.c)))) cJSON
 HOST_OBJ := $(MODULES:%=$(BUILD_DIR)/obj/%.o) $(BUILD_DIR)/obj/luna_mock.o
 WEBOS_OBJ := $(MODULES:%=build/webos/obj/%.o) build/webos/obj/luna_ls2.o build/webos/obj/main.o
 LIB := $(BUILD_DIR)/libservice.a
@@ -71,7 +71,7 @@ RUN := $(addprefix run-,$(T))
 .PHONY: all test sanitize webos clean $(RUN)
 .SECONDARY:
 
-all: $(BUILD_DIR)/homeplus-service $(BUILD_DIR)/settings-pages
+all: $(BUILD_DIR)/homeplus-service $(BUILD_DIR)/settings-pages $(BUILD_DIR)/homeplus-key
 
 vpath %.c src ../native/third_party test
 
@@ -85,6 +85,9 @@ $(LIB): $(HOST_OBJ)
 
 $(BUILD_DIR)/homeplus-service: $(BUILD_DIR)/obj/main.o $(LIB)
 	$(CC) $(OPT) -o $@ $^ $(HOST_LIBS)
+
+$(BUILD_DIR)/homeplus-key: $(BUILD_DIR)/obj/homeplus_key.o
+	$(CC) $(OPT) -o $@ $^
 
 $(BUILD_DIR)/settings-pages: $(BUILD_DIR)/obj/settings_pages.o $(LIB)
 	$(CC) $(OPT) -o $@ $^ $(HOST_LIBS)
@@ -104,7 +107,7 @@ $(RUN): run-%: $(BUILD_DIR)/%
 sanitize:
 	@$(MAKE) test SANITIZE=1 BUILD_DIR=$(BUILD_DIR)-sanitize
 
-webos: build/webos/homeplus-service
+webos: build/webos/homeplus-service build/webos/homeplus-key
 
 build/webos/obj/%.o: %.c ../native/appinfo.json Makefile
 	@mkdir -p $(@D)
@@ -115,7 +118,10 @@ build/webos/homeplus-service: $(WEBOS_OBJ)
 	$(WEBOS_CC) -o $@.debug $^ $(WEBOS_LIBS)
 	$(WEBOS_STRIP) -o $@ $@.debug
 
+build/webos/homeplus-key: build/webos/obj/homeplus_key.o
+	$(WEBOS_CC) -o $@ $^ -pie -s -Wl,-z,relro,-z,now -Wl,--gc-sections
+
 clean:
 	rm -rf build
 
--include $(HOST_OBJ:.o=.d) $(BUILD_DIR)/obj/main.d $(BUILD_DIR)/obj/settings_pages.d $(T:%=$(BUILD_DIR)/obj/%.d) $(WEBOS_OBJ:.o=.d)
+-include $(HOST_OBJ:.o=.d) $(BUILD_DIR)/obj/main.d $(BUILD_DIR)/obj/homeplus_key.d $(BUILD_DIR)/obj/settings_pages.d $(T:%=$(BUILD_DIR)/obj/%.d) $(WEBOS_OBJ:.o=.d)

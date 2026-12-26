@@ -248,7 +248,7 @@ typedef struct {
     int season, episode, remaining, year;
     Tex *bg_tex, *logo_tex, *title_tex, *title2_tex, *meta_tex, *resume_tex, *overview_tex[OVERVIEW_LINES]; /* title2: a long one's second line */
     int texts_made; /* title and detail textures are made (either can be NULL: a name with nothing to draw) */
-    int bg_state, logo_state; /* 0 idle, 1 loading, 2 ready, 3 failed */
+    int bg_state, logo_state; /* 0 idle, 1 loading, 2 ready, 3 there's none; 4 couldn't be had now, 5 ...and is asked for again (pics_again) */
     int tw, th, t2w, t2h, mw, mh, rw, rh, ow[OVERVIEW_LINES], oh[OVERVIEW_LINES], lw, lh;
 } RailItem;
 
@@ -273,6 +273,8 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELE
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
+#define APPS_AGAIN_MS 500 /* how soon the apps are asked for again when there were none */
+#define LOOK_MS 200 /* how often the service is looked for while it starts: it's up within a second or so */
 enum { SETUP_CHECK, SETUP_STARTING, SETUP_ELEVATING, SETUP_RESTARTING, SETUP_NO_HBC, SETUP_DENIED,
        SETUP_FAILED, SETUP_OLD, SETUP_REMOVING, SETUP_DONE };
 /* ...then, the first time, the welcome steps (PAGE_WELCOME): a sheet each, the ones this TV has a use for */
@@ -283,6 +285,7 @@ enum { WELCOME_HELLO, WELCOME_LANGUAGE, WELCOME_HOME, WELCOME_TILES, WELCOME_COU
 #define IDLE_DIM_MS (2 * 60 * 1000)  /* defaults; /api/prefs dimMinutes / offMinutes override */
 #define IDLE_OFF_MS (10 * 60 * 1000)
 #define IDLE_NEVER 0xFFFFFFFFu /* Settings: never dim / never turn off */
+#define REST_MS 5000 /* nothing pressed for so long: nobody's at the remote (rest_tell) */
 
 typedef struct {
     Action act;
@@ -307,8 +310,6 @@ typedef struct {
     SDL_Window *win;
     Font *f_medium, *f_semi, *f_bold;
 
-    /* shared textures, tinted per draw (shapes and glass are shaders) */
-    Tex *scrim_v, *scrim_h, *scrim_top;
     /* top bar: a label under the focused button, and the Top Shelf hint while it has focus */
     Tex *top_hint[TOP_COUNT];
     int top_hw[TOP_COUNT], top_hh[TOP_COUNT];
@@ -339,6 +340,8 @@ typedef struct {
     char rail_app[ID_LEN];        /* SRC_FEATURED: whose popular titles */
     char rail_says[2 * ID_LEN + 112]; /* its heading and what OK opens, as their texts were made */
     Uint32 rail_next;             /* when it turns to its next title (0: it isn't turning) */
+    Uint32 pics_again;            /* when the pictures that couldn't be had are asked for again (0: as soon as they're wanted) */
+    int pics_tries;               /* ...how many times in a row that came to nothing */
     int feat_req, tmdb_configured; /* the app whose titles are on the way (-1: none); TMDB set up */
     int rail_trending;            /* SRC_FEATURED: what's trending, not what's on the app */
     char rail_sig[2048];
@@ -475,8 +478,10 @@ typedef struct {
     Uint32 ok_down;
     int ok_long;
     int away;           /* we launched another app: its Top Shelf page is made ready while it's in front (ready_home) */
-    int service_ok, wake_tries;
-    int setup, setup_tries, elevate_tries, home_asked;
+    int service_ok;
+    Uint32 none_since; /* since when it has given no apps, 0: it has */
+    int setup, elevate_tries, home_asked;
+    Uint32 setup_since; /* since when the service is looked for (or waited for to restart), 0: it isn't */
     int onboarded, welcome;  /* the welcome steps are done (/api/status), and the one on show (WELCOME_*) */
     int columns, large_text, high_contrast, strong_focus, show_names;
     int hold_ms, slow_repeat, pointer_speed, pointer_off, hide_hints, spoken, preset;
@@ -514,9 +519,11 @@ typedef struct {
     int updates_automatic;
     Uint32 setup_retry;
     Uint32 next_retry;
+    Uint32 asked_all_at; /* when request_data() last asked for all of it */
     int logged_keys;
     /* OLED protection: idle stages, fades, pixel orbit */
     Uint32 last_input;
+    int rest_asked;                   /* the service waits to be told that nobody's at the remote (rest_tell) */
     Uint32 drawn_at;                  /* when the last frame was drawn */
     int idle_stage, swallow_up, offscreen, orbit_k; /* offscreen: another app is in front */
     Uint32 hidden_at;       /* when it went offscreen */
@@ -554,12 +561,14 @@ typedef struct {
         struct { char id[32], name[96]; } modes[24]; /* the picture modes this input offers now */
         int nmodes, mode, marquee;   /* mode: the one on (-1 unknown); marquee: a long value is scrolling */
         Uint32 focus_at;             /* when the focused control got focus: its long value scrolls from then */
-        int ran;                     /* the control whose `run` is on its way (-1 none) */
+        int asked, shown;            /* requests to /api/control so far, each with its number, and the newest one answered: an older answer is dropped */
+        int posted;                  /* the last of them that asked the TV to do something (cc_post) */
+        int ran, ran_by;             /* the control whose `run` is on its way (-1 none), and that request's number */
         int to_network;              /* just opened: the focus goes to Wi-Fi once the list is in */
         int from_row;                /* a key opened it with the focus below the first row, where the clock isn't on screen: closed, that tile has it again */
         /* editing, like iOS 18's: picked is the control being moved (-1 none) */
         int editing, picked;
-        int edits;                   /* changes made here to the list on show: an answer to a request older than one doesn't undo it (as the overlay's) */
+        int edited;                  /* how many had been asked as the list on show was last saved (cc_save): only one asked since has the list as it is */
         Tex *edit_hint, *move_hint, *no_room, *reset;
         int ehw, ehh, mhw, mhh, nrw, nrh, rsw, rsh;
         Tex *problem;                /* what went wrong (no room for one), under the grid until the focus moves or something changes */
@@ -773,7 +782,10 @@ void draw_switcher(void);
 /* cc.c */
 void cc_texts(CCItem *c, const char *title, const char *value);
 void cc_text_size(void);
-void parse_control(const char *json, int asked);
+/* what a request to /api/control is for: how things are, the same with nothing on screen asking (a failure isn't said),
+ * or something the TV is to do */
+enum { CC_LOOK, CC_QUIET, CC_DO };
+int parse_control(const char *json, int asked);
 void parse_system(const char *json);
 float cc_grid_x(void);
 float cc_grid_y(void);
@@ -786,7 +798,8 @@ float cc_shift(int i);
 int cc_find(const char *id);
 void cc_problem(const char *text);
 void cc_post(const char *body);
-void cc_ask(int quiet);
+void cc_ask(int why);
+void cc_answered(int number);
 void cc_open(void);
 void cc_close(void);
 void cc_save(void);
@@ -808,7 +821,8 @@ void input_show(int i);
 void inputs_update(float dt, int *anim, float on, float resp, float damp);
 void inputs_open(void);
 void draw_inputs(float alpha, int backdrop);
-void cc_warm(void);
+int cc_warm(void);
+int settings_warm(void);
 void draw_control_center(void);
 void settings_key(void);
 void input_key(void);
@@ -841,6 +855,7 @@ void recs_toggle(App *a);
 int rail_active(void);
 int rail_ready(int i);
 int carousel_coming(const App *a);
+void pics_wait(void);
 void shelf_load(void);
 void shelf_set_details(int mode);
 void shelf_language(void);
@@ -875,7 +890,9 @@ int apps_loading(void);
 void setup_check(void);
 void setup_set(int state);
 void set_home_mode(const char *mode, int asked);
+Uint32 waited(Uint32 *since);
 void on_status(Result *r);
+void on_awake(void);
 void on_elevate(Result *r);
 void setup_retry_now(void);
 void setup_again(void);
@@ -910,6 +927,7 @@ void open_settings_sheet(void);
 
 /* updates.c */
 void updates_tick(void);
+void updates_changed(void);
 void updates_open(int check);
 void updates_result(Result *r);
 void updates_action(Action act, int arg);
@@ -989,6 +1007,7 @@ void to_logical(int *x, int *y);
 void start_idle_wait(void);
 int wait_event(SDL_Event *e, int timeout_ms, int drew);
 int next_wake_ms(void);
+void rest_tell(void);
 void ready_home(void);
 void go_offscreen(void);
 void come_back(void);
@@ -997,6 +1016,7 @@ int wake(int key);
 
 /* results.c */
 int handle_result(Result *r); /* 1 when it may change what's on screen */
+Tex *result_tex(Result *r);
 
 /* perf.c */
 enum { PROBE_ART, PROBE_SCREEN, PROBE_SCENE, PROBE_BACKDROP, PROBE_OVERLAYS, PROBE_N }; /* a frame's parts */

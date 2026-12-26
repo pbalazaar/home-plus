@@ -699,6 +699,46 @@ static void test_unsupported_preflights(void)
     }
 }
 
+static int64_t later_ms;
+static int64_t later_clock(void) { return 1766700000000LL + later_ms; }
+
+/* What the TV can do is given at once from the last answer, and checked behind; who asks at the same time waits for one check */
+static void test_status_known(void)
+{
+    Fix *f = fix_new(NULL);
+    later_ms = 0;
+    util_set_clock_fn(later_clock);
+    CallResult a = { .loop = f->loop }, b = { .loop = f->loop };
+    default_home_status(f->dh, on_dh_status_cb, &a);
+    default_home_status(f->dh, on_dh_status_cb, &b);
+    run_until_done(f->loop, &b.done, 5000);
+    int once = f->calls;
+    CHECK(a.done == 1 && b.done == 1 && once == 4, "the first two wait, for one check: %d calls", once);
+    cJSON_Delete(a.status), cJSON_Delete(b.status);
+    later_ms = 40000;
+    f->flags.no_category = 1; /* (it can't any more) */
+    a = b = (CallResult){ .loop = f->loop };
+    default_home_status(f->dh, on_dh_status_cb, &a);
+    default_home_status(f->dh, on_dh_status_cb, &b);
+    CHECK(a.done == 1 && b.done == 1 && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(a.status, "defaultHomeAvailable")), "later: the last answer, at once");
+    cJSON_Delete(a.status), cJSON_Delete(b.status);
+    for (int i = 0; i < 40; i++) loop_step(f->loop, 5);
+    CHECK(f->calls == once + 2, "checked once behind it: %d calls", f->calls - once);
+    a = sync_status(f);
+    CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(a.status, "defaultHomeAvailable")), "and the next one has that");
+    cJSON_Delete(a.status);
+    later_ms = 80000;
+    f->flags.no_category = 0;
+    a = (CallResult){ .loop = f->loop };
+    default_home_status(f->dh, on_dh_status_cb, &a);
+    CHECK(!a.done, "that it can't isn't given again: it's asked");
+    run_until_done(f->loop, &a.done, 5000);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(a.status, "defaultHomeAvailable")), "and it can");
+    cJSON_Delete(a.status);
+    util_set_clock_fn(NULL);
+    fix_free(f);
+}
+
 static void test_failed_trials_restore_snapshot(void)
 {
     FixFlags cases[] = {
@@ -2091,6 +2131,7 @@ int main(int argc, char **argv)
 
     test_guard_helpers();
     test_unsupported_preflights();
+    test_status_known();
     test_failed_trials_restore_snapshot();
     test_successful_trial_and_disable();
     test_other_home_and_bad_rollback_and_expire();

@@ -62,6 +62,11 @@ typedef struct {
     /* replies of this test's own: for a call whose URI ends so (and, for settings, asks for that key) */
     struct { const char *suffix, *key, *json; } own[8];
     int nown;
+    /* the next answer to a call whose URI ends so is held back until let_go() */
+    const char *hold;
+    LunaCallCb held_cb;
+    void *held_ctx;
+    cJSON *held;
 
     CallLog *calls;
     int ncalls;
@@ -313,9 +318,24 @@ static LunaCallId fake_luna_call(const char *uri, const char *params_json, int t
     }
 
     cJSON_Delete(params);
+    if (tv->hold && ends_with(uri, tv->hold)) {
+        tv->hold = NULL;
+        tv->held = r;
+        tv->held_cb = cb;
+        tv->held_ctx = ctx;
+        return (LunaCallId)tv->ncalls;
+    }
     if (cb) cb(r, ctx);
     cJSON_Delete(r);
     return (LunaCallId)tv->ncalls;
+}
+
+static void let_go(FakeTv *tv)
+{
+    cJSON *r = tv->held;
+    tv->held = NULL;
+    tv->held_cb(r, tv->held_ctx);
+    cJSON_Delete(r);
 }
 
 typedef struct {
@@ -1436,6 +1456,154 @@ static void test_27_webos_4(void)
     }
 }
 
+/* What the TV says when it's asked anew is what the state kept has already, without asking */
+static void kept_is_asked(FakeTv *tv, Control *c, const char *when)
+{
+    int calls = tv->ncalls;
+    cJSON *kept = control_last(c);
+    CHECK(kept && tv->ncalls == calls, "t28 %s: there's a state, and nothing is asked", when);
+    SyncRes s = sync_state(c);
+    char *a = cJSON_PrintUnformatted(kept), *b = cJSON_PrintUnformatted(s.res);
+    CHECK(kept && s.res && cJSON_Compare(kept, s.res, 1), "t28 %s: the state kept\n%s\n  isn't the TV's\n%s", when, a, b);
+    free(a);
+    free(b);
+    cJSON_Delete(kept);
+    cJSON_Delete(s.res);
+}
+
+static int tv_has_live_tv(void *ctx) { (void)ctx; return 1; }
+
+static void test_28_last_state(void)
+{
+    static const char *const RUN[] = { "sound", "sleepTimer", "sleepTimer", "eyeComfort", "soundMode", "brightness", "energySaving",
+                                       "gameOptimizer", "toneMapping", "lamp", "lamp" };
+    FakeTv tv; fake_tv_init(&tv);
+    tv.sdr = 0;
+    MemCfg mem = { cJSON_CreateObject() };
+    cJSON *list = cJSON_AddArrayToObject(mem.cfg, "controlCenter");
+    static const char *const SMALL[] = { "power", "screenOff", "sleepTimer", "inputs", "pictureMode", "eyeComfort", "sound", "soundMode",
+                                         "brightness", "energySaving", "gameOptimizer", "toneMapping", "lamp", "network", "settings" };
+    for (size_t i = 0; i < sizeof SMALL / sizeof *SMALL; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "id", SMALL[i]);
+        cJSON_AddStringToObject(it, "size", "small");
+        cJSON_AddItemToArray(list, it);
+    }
+    LampState lamp = { 0 };
+    ControlExtra extra = {
+        .id = "lamp", .title = "Lamp", .kind = "switch", .icon = "ambient", .group = "Ambient Light", .sizes = { "small", NULL },
+        .ctx = &lamp, .available = lamp_avail, .read = lamp_read, .run = lamp_run
+    };
+    Control *c = make_ctrl(&tv, &mem, &extra, 1);
+    CHECK(!control_last(c), "t28 none before one was read");
+    SyncRes s = sync_state(c);
+    cJSON_Delete(s.res);
+    kept_is_asked(&tv, c, "as read");
+
+    /* after each control that steps or switches, and the actions the lists make */
+    for (size_t i = 0; i < sizeof RUN / sizeof *RUN; i++) {
+        cJSON *quick = cJSON_CreateObject();
+        cJSON_AddTrueToObject(quick, "quick");
+        s = sync_act(c, "run", RUN[i], quick);
+        CHECK(!s.has_err, "t28 %s: %s", RUN[i], s.err);
+        cJSON_Delete(quick);
+        cJSON_Delete(s.res);
+        kept_is_asked(&tv, c, RUN[i]);
+    }
+    static const struct { const char *action, *value; } ACT[] = { { "pictureMode", "vivid" }, { "sound", "tv_speaker" }, { "sleepTimer", "off" }, { "eyeComfort", "off" } };
+    for (size_t i = 0; i < sizeof ACT / sizeof *ACT; i++) {
+        s = sync_act(c, ACT[i].action, ACT[i].value, NULL);
+        CHECK(!s.has_err, "t28 %s: %s", ACT[i].action, s.err);
+        cJSON_Delete(s.res);
+        kept_is_asked(&tv, c, ACT[i].action);
+    }
+
+    /* one asked for before a change, and answered after it, doesn't take the change back */
+    SyncRes late = { 0 };
+    tv.hold = "connectionmanager/getStatus";
+    control_state(c, capture_res, &late);
+    CHECK(!late.done, "t28 a state on its way");
+    s = sync_act(c, "eyeComfort", "on", NULL);
+    cJSON_Delete(s.res);
+    let_go(&tv);
+    CHECK(late.done && late.res, "t28 it comes");
+    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(late.res, "eyeComfort")), "off", "t28 with what was so");
+    cJSON_Delete(late.res);
+    cJSON *kept = control_last(c);
+    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(kept, "eyeComfort")), "on", "t28 and the change stays");
+    cJSON_Delete(kept);
+    /* nor does an older one take a newer one's place */
+    late = (SyncRes){ 0 };
+    tv.hold = "connectionmanager/getStatus";
+    control_state(c, capture_res, &late);
+    tv.wifi = "Another Wi-Fi";
+    s = sync_state(c);
+    cJSON_Delete(s.res);
+    let_go(&tv);
+    cJSON_Delete(late.res);
+    kept_is_asked(&tv, c, "an older one came after a newer one");
+
+    /* an extra control run by one who doesn't show the state kept: it's read when it's next asked for */
+    s = sync_act(c, "run", "lamp", NULL);
+    cJSON_Delete(s.res);
+    CHECK(!control_last(c), "t28 a control whose value isn't known");
+
+    /* the controls on show change: a new one has no value yet */
+    s = sync_state(c);
+    cJSON_Delete(s.res);
+    s = sync_act(c, "reset", NULL, NULL);
+    cJSON_Delete(s.res);
+    CHECK(!control_last(c), "t28 the controls on show changed");
+
+    /* what the TV didn't say isn't kept as the last known */
+    own_reply(&tv, "/getAllInputStatus", NULL, "{\"returnValue\":false,\"errorText\":\"no answer\"}");
+    s = sync_state(c);
+    CHECK(s.res && !control_last(c), "t28 a service that isn't up yet");
+    cJSON_Delete(s.res);
+
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    fake_tv_free(&tv);
+}
+
+/* Everything is asked in one go, each thing once, and webOS's whole list of apps only when nobody knows of Live TV */
+static void test_29_what_is_asked(void)
+{
+    FakeTv tv; fake_tv_init(&tv);
+    MemCfg mem = { cJSON_Parse("{\"controlCenter\":[{\"id\":\"brightness\",\"size\":\"small\"},{\"id\":\"soundMode\",\"size\":\"small\"}]}") };
+    LunaTestHooks hooks = { .call = fake_luna_call, .hook_ctx = &tv };
+    luna_set_test_hooks(&hooks);
+    Control *c = control_new(&(ControlOpts){ .read_config = mem_read, .write_config = mem_write, .config_ctx = &mem, .live_tv = tv_has_live_tv });
+    SyncRes late = { 0 };
+    tv.hold = "connectionmanager/getStatus";
+    control_state(c, capture_res, &late);
+    int asked = tv.ncalls;
+    CHECK(asked == 6 + 5 + 2, "t29 six for the TV, a description for each of the five settings, a value for the two on show: %d", asked);
+    for (int i = 0; i < tv.ncalls; i++) {
+        CHECK(!ends_with(tv.calls[i].uri, "/listApps"), "t29 the apps aren't asked for");
+        for (int k = 0; k < i; k++)
+            CHECK(strcmp(tv.calls[i].uri, tv.calls[k].uri) || !cJSON_Compare(tv.calls[i].params, tv.calls[k].params, 1), "t29 asked twice: %s", tv.calls[i].uri);
+    }
+    let_go(&tv);
+    CHECK(late.done && tv.ncalls == asked, "t29 and no more once they're in");
+    CHECK_STR(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(late.res, "inputs"), 0), "appId")),
+              "com.webos.app.livetv", "t29 Live TV is listed");
+    cJSON_Delete(late.res);
+
+    /* a setting that steps: its description and its value at once, then the new one */
+    int before = tv.ncalls;
+    SyncRes s = sync_act(c, "run", "brightness", NULL);
+    CHECK(!s.has_err && tv.ncalls == before + 3, "t29 a step: %d calls", tv.ncalls - before);
+    cJSON_Delete(s.res);
+    before = tv.ncalls;
+    s = sync_act(c, "input", "com.webos.app.hdmi2", NULL);
+    CHECK(!s.has_err && tv.ncalls == before + 2, "t29 an input: whether it's there, and its app: %d calls", tv.ncalls - before);
+    cJSON_Delete(s.res);
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    fake_tv_free(&tv);
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-ctrl-test-XXXXXX";
@@ -1476,6 +1644,8 @@ int main(void)
     test_25_behind_a_receiver_left_out();
     test_26_in_a_language();
     test_27_webos_4();
+    test_28_last_state();
+    test_29_what_is_asked();
 
     luna_set_test_hooks(NULL);
     luna_shutdown();
@@ -1486,6 +1656,6 @@ int main(void)
         printf("control_test: %d failure(s)\n", failures);
         return 1;
     }
-    printf("control_test: ok (26 cases)\n");
+    printf("control_test: ok (28 cases)\n");
     return 0;
 }

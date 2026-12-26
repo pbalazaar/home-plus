@@ -34,6 +34,9 @@ int work_is_cancelled(const WorkTask *task);
 /* Registers/clears (-1) the active socket fd so work_cancel() can interrupt blocking I/O. */
 void work_set_fd(WorkTask *task, int fd);
 
+/* What the last thread does before it ends, on that thread: there's been no job for a while */
+void work_pool_on_quiet(WorkPool *pool, void (*fn)(void));
+
 /* For the tests: how long a thread stays with nothing to do, and how many there are */
 void work_pool_set_idle_ms(WorkPool *pool, int ms);
 int work_pool_threads(WorkPool *pool);

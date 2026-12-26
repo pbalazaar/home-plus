@@ -1497,14 +1497,15 @@ static void test_binds_and_scripts_to_the_byte(void)
     };
     char then[3][900];
     snprintf(then[0], sizeof then[0],
+             "%s/homeplus-key home 2>/dev/null && exit\n"
              "[ -f %s/appinfo.json ] && exec luna-send -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"com.github.pbalazaar.homeplus\"}'\n"
-             "exec luna-send -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"com.webos.app.home\"}'\n", f->app_dir);
+             "exec luna-send -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"com.webos.app.home\"}'\n", f->svc_dir, f->app_dir);
     snprintf(then[1], sizeof then[1],
-             "[ -f %s/settings-key.sh ] && exec sh %s/settings-key.sh\n"
-             "exec luna-send -n 1 luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quicksettings\"}'\n", f->svc_dir, f->svc_dir);
+             "%s/homeplus-key settings 2>/dev/null && exit\n"
+             "exec luna-send -n 1 luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quicksettings\"}'\n", f->svc_dir);
     snprintf(then[2], sizeof then[2],
-             "[ -f %s/input-key.sh ] && exec sh %s/input-key.sh\n"
-             "exec luna-send -n 1 luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quickinputpicker\"}'\n", f->svc_dir, f->svc_dir);
+             "%s/homeplus-key input 2>/dev/null && exit\n"
+             "exec luna-send -n 1 luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quickinputpicker\"}'\n", f->svc_dir);
     for (int i = 0; i < 3; i++) {
         snprintf(file, sizeof file, "%s/%s", hook, scripts[i].name);
         snprintf(want, sizeof want, "#!/bin/sh\n# Home+'s %s\n%s", scripts[i].line, then[i]);

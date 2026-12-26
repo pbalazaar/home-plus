@@ -111,6 +111,9 @@ void shelf_continue(ShelfCb cb, void *ctx);                     /* Continue Watc
 int shelf_is_media(const char *source);                         /* "jellyfin", "plex" or "emby" */
 void shelf_media(const char *source, ShelfCb cb, void *ctx);    /* a media server's own */
 void shelf_proxy(cJSON *item, const char *key, const char *fallback); /* item[key], a picture's address, through /img/ */
+cJSON *shelf_title(const char *source, const char *id);         /* as it is in the list last shown, to be freed; NULL: it isn't */
+void shelf_again(void);                                         /* an app's list is another now: it's asked for as the launcher next wants it */
+void shelf_forget(void);                                        /* someone signed out: no list is kept from before */
 
 /* language.c */
 int launcher_file(const char *name, const char *stand_in, const char *text); /* 1 once a file the launcher reads is written */
