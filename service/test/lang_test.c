@@ -432,6 +432,22 @@ static void test_shipped_order(void)
     char got[256] = "";
     for (int i = 0; i < n; i++) snprintf(got + strlen(got), sizeof got - strlen(got), "%s%s", i ? " " : "", list[i].tag);
     SAME(got, "ca cs de en es fr it hu nl pl pt-BR sv vi ru zh-Hans zh-Hant", "shipped order");
+
+    /* choosing one reads no other language's file, and comes to the same */
+    const char *const tvs[] = { "", "en-US", "it-IT", "de", "pt-PT", "pt_BR", "zh-Hant-TW", "zh-HK", "zh-CN", "zh", "ru-RU", "nb-NO", "-de", "d", NULL };
+    const char *const picks[] = { "auto", "en", "it", "zh-Hans", "pt-PT", "xx", "", NULL };
+    for (size_t t = 0; t < sizeof tvs / sizeof *tvs; t++) {
+        for (size_t k = 0; k < sizeof picks / sizeof *picks; k++) {
+            LangInfo *few = NULL;
+            int nfew = 0;
+            CHECK(lang_list_for(dir, picks[k], tvs[t], &few, &nfew) == 0 && nfew <= 4, "%d for \"%s\" on \"%s\"", nfew,
+                  picks[k] ? picks[k] : "-", tvs[t] ? tvs[t] : "-");
+            SAME(lang_choose(picks[k], tvs[t], few, nfew), lang_choose(picks[k], tvs[t], list, n), tvs[t] ? tvs[t] : "-");
+            const LangInfo *a = lang_offer(picks[k], tvs[t], few, nfew, 0), *b = lang_offer(picks[k], tvs[t], list, n, 0);
+            SAME(a ? a->tag : "none", b ? b->tag : "none", "the offer too");
+            free(few);
+        }
+    }
     free(list);
     lang_reset_list_cache();
 }

@@ -611,7 +611,14 @@ static void cache_evict(const char *path)
     }
 }
 
-int lang_list(const char *locales_dir, LangInfo **out_list, int *out_count)
+/* Whether two tags are of one language: "pt-BR" and "pt-PT" */
+static int same_language(const char *a, const char *b)
+{
+    size_t n = strcspn(a, "-_");
+    return n && n == strcspn(b, "-_") && !strncasecmp(a, b, n);
+}
+
+static int list_files(const char *locales_dir, int all, const char *picked, const char *tv, LangInfo **out_list, int *out_count)
 {
     if (!out_list || !out_count) return -1;
     *out_list = NULL;
@@ -631,6 +638,12 @@ int lang_list(const char *locales_dir, LangInfo **out_list, int *out_count)
             size_t nlen = strlen(de->d_name);
             if (nlen <= 5 || strcmp(de->d_name + nlen - 5, ".json") != 0) continue;
             if (!strcmp(de->d_name, "en.json")) continue;
+            if (!all) {
+                char tag[16];
+                if (nlen - 5 >= sizeof tag) continue;
+                snprintf(tag, sizeof tag, "%.*s", (int)(nlen - 5), de->d_name);
+                if (!(picked && !strcmp(tag, picked)) && !(tv && same_language(tag, tv))) continue;
+            }
             char full[1024];
             int fn = snprintf(full, sizeof full, "%s/%s", locales_dir, de->d_name);
             if (fn < 0 || (size_t)fn >= sizeof full) continue;
@@ -664,6 +677,16 @@ int lang_list(const char *locales_dir, LangInfo **out_list, int *out_count)
     *out_list = list;
     *out_count = count;
     return 0;
+}
+
+int lang_list(const char *locales_dir, LangInfo **out_list, int *out_count)
+{
+    return list_files(locales_dir, 1, NULL, NULL, out_list, out_count);
+}
+
+int lang_list_for(const char *locales_dir, const char *picked, const char *tv, LangInfo **out_list, int *out_count)
+{
+    return list_files(locales_dir, 0, picked, tv ? tv + strspn(tv, "-_") : NULL, out_list, out_count);
 }
 
 /* ------------------------------------------------------------------ TV language matching */

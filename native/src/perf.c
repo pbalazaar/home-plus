@@ -124,8 +124,8 @@ void perf_check(void)
     SDL_DisplayMode m;
     P.refresh = SDL_GetCurrentDisplayMode(0, &m) == 0 && m.refresh_rate > 0 ? 1000.0f / m.refresh_rate : 1000 / 60.0f;
     P.gpu = r_gpu_timer();
-    log_remote("perf: on: %s, %s, a refresh every %.2f ms, GPU times %s", r_gl_info(0), r_gl_info(1), P.refresh,
-               P.gpu ? "from the driver" : "unavailable");
+    log_remote("perf: on: %s, %s, a refresh every %.2f ms, GPU times %s; %s", r_gl_info(0), r_gl_info(1), P.refresh,
+               P.gpu ? "from the driver" : "unavailable", r_gl_info(2));
 }
 
 void perf_key(Uint32 timestamp)
@@ -253,15 +253,17 @@ static void pictures_line(void)
     NetStats n;
     net_stats(&n);
     if (!n.pictures && !n.cancelled && !n.refused && !n.late) return;
-    log_remote("perf: pictures: %d decoded (%d at once at most, the slowest %.0f ms, the most one held %.1f MB), %d dropped "
-               "on their way, %d too big, %d too slow; decoded and waiting %.1f MB at most; the longest wait in the queue: "
-               "a picture %.0f ms, an answer %.0f ms", n.pictures, n.decoding, n.decode_ms, n.decode_peak / 1048576.0,
+    log_remote("perf: pictures: %d decoded (%d by libjpeg, %d at once at most, the slowest %.0f ms, %.1f MB held at "
+               "most), %d dropped on their way, %d too big, %d too slow; decoded and waiting %.1f MB at most; the longest wait "
+               "in the queue: a picture %.0f ms, an answer %.0f ms", n.pictures, n.by_rows, n.decoding, n.decode_ms, n.decode_peak / 1048576.0,
                n.cancelled, n.refused, n.late, n.waiting_peak / 1048576.0, n.picture_wait_ms, n.action_wait_ms);
 }
 
 void perf_rest(void)
 {
     if (B.on && wall_ms() - B.event > 5000) back_line();
+    float opened = snd_open_ms();
+    if (P.on && opened > 0) log_remote("perf: sound: the device opened in %.1f ms", opened);
     if (P.on) pictures_line();
     if (!P.on || !P.n) {
         perf_check();

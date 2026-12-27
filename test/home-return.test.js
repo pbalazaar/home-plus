@@ -9,7 +9,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { startService, sleep, until } = require('./helpers');
+const { startService, sleep, until, jsonLines } = require('./helpers');
 
 const HP = 'com.github.pbalazaar.homeplus';
 /* Netflix in front, then no app, as on the C3 when an app quits: SAM says it closed, then that nothing's in front */
@@ -33,7 +33,7 @@ async function start(subs, env = {}, config) {
     HOMEPLUS_LOG: path.join(dir, 'service.log'),
     HOMEPLUS_RECENTS_FILE: path.join(dir, 'recents.json')
   }, env));
-  const lines = () => (fs.existsSync(luna) ? fs.readFileSync(luna, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const lines = () => jsonLines(luna);
   return {
     svc,
     lines,

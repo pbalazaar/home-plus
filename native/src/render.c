@@ -23,8 +23,8 @@
     X(EnableVertexAttribArray) X(FramebufferTexture2D) X(GenBuffers) X(GenFramebuffers) X(GenTextures)       \
     X(GetIntegerv) X(GetProgramInfoLog) X(GetProgramiv) X(GetShaderInfoLog) X(GetShaderiv) X(GetString)     \
     X(GetUniformLocation)                                                                                   \
-    X(LinkProgram) X(PixelStorei) X(ReadPixels) X(ShaderSource) X(TexImage2D) X(TexParameteri) X(Uniform1f)  \
-    X(Uniform1i) X(Uniform2f) X(Uniform4f) X(UseProgram) X(VertexAttribPointer) X(Viewport)
+    X(LinkProgram) X(PixelStorei) X(ReadPixels) X(ShaderSource) X(TexImage2D) X(TexParameteri) X(TexSubImage2D) \
+    X(Uniform1f) X(Uniform1i) X(Uniform2f) X(Uniform4f) X(UseProgram) X(VertexAttribPointer) X(Viewport)
 
 static struct {
 #define X(n) __typeof__(gl##n) *n;
@@ -69,8 +69,11 @@ static const char *FS_TEX =
     "uniform vec4 u_color;\n"
     "uniform vec4 u_rect;\n"
     "uniform float u_radius;\n"
+    "uniform float u_white;\n" /* 1: the texture is only an alpha (r_tex_alpha), which reads as black: white instead */
     "void main() {\n"
-    "    vec4 c = texture2D(u_tex, v_uv) * u_color;\n"
+    "    vec4 c = texture2D(u_tex, v_uv);\n"
+    "    c.rgb = max(c.rgb, u_white);\n"
+    "    c *= u_color;\n"
     "    if (u_radius > 0.0) {\n"
     "        vec2 h = u_rect.zw * 0.5;\n"
     "        c.a *= clamp(0.5 - sd_round(v_px - u_rect.xy - h, h, u_radius), 0.0, 1.0);\n"
@@ -137,25 +140,19 @@ static const char *FS_SHADOW =
     "    gl_FragColor = vec4(u_color.rgb, u_color.a * a * a);\n"
     "}\n";
 
-/* A rim that catches the light: brightest where it faces u_light (the direction
- * the light comes from), a fainter reflection opposite. */
-static const char *FS_RIM =
+/* The Top Shelf's picture and its scrims in one (r_shelf): gradients of black, eased at both ends so no edge shows,
+ * over the bottom 45% (as strong as 0.6), the left 1150 px (0.72) and the top 280 px (0.45). */
+static const char *FS_SHELF =
+    "uniform sampler2D u_tex;\n"
     "uniform vec4 u_color;\n"
-    "uniform vec4 u_rect;\n"
-    "uniform float u_radius;\n"
-    "uniform float u_stroke;\n"
-    "uniform vec2 u_light;\n"
+    "uniform vec4 u_under;\n" /* what it's drawn over, for a layer that's opaque (a: 1; 0: it's blended) */
+    "uniform float u_alpha;\n" /* how strong the scrims are */
     "void main() {\n"
-    "    vec2 h = u_rect.zw * 0.5;\n"
-    "    vec2 p = v_px - u_rect.xy - h;\n"
-    "    float d = sd_round(p, h, u_radius);\n"
-    "    float a = clamp(0.5 - d, 0.0, 1.0) - clamp(0.5 - (d + u_stroke), 0.0, 1.0);\n"
-    "    if (a <= 0.0) discard;\n"
-    "    vec2 n = vec2(sd_round(p + vec2(1.0, 0.0), h, u_radius) - sd_round(p - vec2(1.0, 0.0), h, u_radius),\n"
-    "                  sd_round(p + vec2(0.0, 1.0), h, u_radius) - sd_round(p - vec2(0.0, 1.0), h, u_radius));\n"
-    "    float facing = dot(n / max(length(n), 0.0001), u_light);\n"
-    "    float k = min(0.25 + 0.95 * max(facing, 0.0) + 0.35 * max(-facing, 0.0), 1.0);\n"
-    "    gl_FragColor = vec4(u_color.rgb, u_color.a * a * k);\n"
+    "    vec3 t = clamp(vec3(v_px.y - 594.0, 1150.0 - v_px.x, 280.0 - v_px.y) / vec3(486.0, 1150.0, 280.0), 0.0, 1.0);\n"
+    "    vec3 lit = 1.0 - t * t * (3.0 - 2.0 * t) * vec3(0.6, 0.72, 0.45) * u_alpha;\n"
+    "    vec4 c = texture2D(u_tex, v_uv) * u_color;\n"
+    "    c = mix(c, vec4(mix(u_under.rgb, c.rgb, c.a), 1.0), u_under.a);\n"
+    "    gl_FragColor = vec4(c.rgb * (lit.x * lit.y * lit.z), c.a);\n"
     "}\n";
 
 /* Dual-filter (Kawase) blur: cheap, wide, and stable when things move. */
@@ -298,10 +295,11 @@ static const char *FS_SHEEN =
 
 typedef struct {
     GLuint id;
+    const char *fs; /* its fragment shader; NULL once it has failed to compile */
     GLint rect, view, uv, offset, color, radius, tex, stroke, grad, shape, blur, halfpix;
-    GLint sharp, soft, lens, legible, light, focus, tint, alpha, mono, behind;
+    GLint sharp, soft, lens, legible, light, focus, tint, alpha, mono, behind, under, white;
     float off_x, off_y, uv_cur[4];
-    int off_set;
+    int off_set, white_cur;
 } Prog;
 
 typedef struct {
@@ -319,8 +317,11 @@ static struct {
     float orbit_x, orbit_y; /* OLED pixel orbit, screen only */
     float tx, ty;           /* r_translate(), on every target */
     float ox, oy;       /* offset for the current target */
-    Prog tex, logo, shape, shadow, rim, down, up, glass, sheen;
+    float bare[3];      /* the colour it was cleared to */
+    Prog tex, logo, shape, shadow, shelf, down, up, glass, sheen;
     Prog *cur;
+    int made;           /* how many programs there are, and the ms they took */
+    double made_ms;
     int active_unit, vp_w, vp_h;
     GLuint bound_tex[2], cur_fbo;
     GLuint quad;
@@ -378,10 +379,11 @@ static GLuint compile(GLenum kind, const char *src1, const char *src2)
     return s;
 }
 
-static int program(Prog *p, const char *fs)
+static int program(Prog *p)
 {
-    memset(p, 0, sizeof *p);
-    GLuint v = compile(GL_VERTEX_SHADER, VS, NULL), f = compile(GL_FRAGMENT_SHADER, FS_HEAD, fs);
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    GLuint v = compile(GL_VERTEX_SHADER, VS, NULL), f = compile(GL_FRAGMENT_SHADER, FS_HEAD, p->fs);
+    p->fs = NULL;
     if (!v || !f) {
         if (v) gl.DeleteShader(v);
         if (f) gl.DeleteShader(f);
@@ -410,7 +412,7 @@ static int program(Prog *p, const char *fs)
     U(halfpix, "u_halfpix") U(sharp, "u_sharp") U(soft, "u_soft") U(lens, "u_lens")
     U(legible, "u_legible")
     U(light, "u_light") U(focus, "u_focus") U(tint, "u_tint") U(alpha, "u_alpha") U(mono, "u_mono")
-    U(behind, "u_behind")
+    U(behind, "u_behind") U(under, "u_under") U(white, "u_white")
 #undef U
     gl.UseProgram(p->id);
     R.cur = p;
@@ -420,15 +422,27 @@ static int program(Prog *p, const char *fs)
     gl.Uniform1i(p->tex, 0);
     gl.Uniform1i(p->sharp, 0);
     gl.Uniform1i(p->soft, 1);
+    R.made++;
+    R.made_ms += (SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency();
     return 1;
 }
 
-static void use(Prog *p)
+int r_programs(double *ms)
 {
+    *ms = R.made_ms;
+    return R.made;
+}
+
+/* Draws with p from now on. It's compiled the first time: the start is no longer than what the first frame draws
+ * (r_warm makes the others while nothing moves). 0: it can't be. */
+static int use(Prog *p)
+{
+    if (!p->id && (!p->fs || !program(p))) return 0;
     if (R.cur != p) {
         gl.UseProgram(p->id);
         R.cur = p;
     }
+    return 1;
 }
 
 static void bind_tex(int unit, GLuint id)
@@ -449,7 +463,7 @@ static void forget_tex(GLuint id)
     if (R.bound_tex[1] == id) R.bound_tex[1] = 0;
 }
 
-static GLuint new_texture(int w, int h, const void *px)
+static GLuint new_texture(int w, int h, const void *px, GLenum format)
 {
     GLuint t;
     gl.GenTextures(1, &t);
@@ -464,7 +478,7 @@ static GLuint new_texture(int w, int h, const void *px)
     gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)format, w, h, 0, format, GL_UNSIGNED_BYTE, px);
     return t;
 }
 
@@ -472,7 +486,7 @@ static int target(Target *t, int w, int h)
 {
     t->w = w;
     t->h = h;
-    t->tex = new_texture(w, h, NULL);
+    t->tex = new_texture(w, h, NULL, GL_RGBA);
     gl.GenFramebuffers(1, &t->fbo);
     gl.BindFramebuffer(GL_FRAMEBUFFER, t->fbo);
     R.cur_fbo = t->fbo;
@@ -481,6 +495,22 @@ static int target(Target *t, int w, int h)
     gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     R.cur_fbo = 0;
     return ok;
+}
+
+/* every program, in r_init's order of their shaders */
+static Prog *const ALL_PROGS[] = { &R.tex, &R.logo, &R.shape, &R.shadow, &R.shelf, &R.down, &R.up, &R.glass, &R.sheen };
+enum { NPROGS = sizeof ALL_PROGS / sizeof *ALL_PROGS };
+
+int r_warm(void)
+{
+    static int next;
+    while (next < NPROGS) {
+        Prog *p = ALL_PROGS[next++];
+        if (p->id) continue;
+        use(p);
+        return 1;
+    }
+    return 0;
 }
 
 /* every render target, for making them and letting them go */
@@ -614,8 +644,12 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
     R.bound_tex[0] = R.bound_tex[1] = 0;
     gl.ActiveTexture(GL_TEXTURE0);
 
-    if (!program(&R.tex, FS_TEX) || !program(&R.logo, FS_LOGO) || !program(&R.shape, FS_SHAPE) || !program(&R.shadow, FS_SHADOW) || !program(&R.rim, FS_RIM) ||
-        !program(&R.down, FS_DOWN) || !program(&R.up, FS_UP) || !program(&R.glass, FS_GLASS) || !program(&R.sheen, FS_SHEEN)) {
+    static const char *const *const FS[] = { &FS_TEX, &FS_LOGO, &FS_SHAPE, &FS_SHADOW, &FS_SHELF, &FS_DOWN, &FS_UP, &FS_GLASS, &FS_SHEEN };
+    for (int i = 0; i < NPROGS; i++) {
+        memset(ALL_PROGS[i], 0, sizeof *ALL_PROGS[i]);
+        ALL_PROGS[i]->fs = *FS[i];
+    }
+    if (!use(&R.tex)) { /* (no shader works here, then) */
         r_shutdown();
         return 0;
     }
@@ -628,7 +662,7 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
     gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, 0);
 
     static const unsigned char white[4] = { 255, 255, 255, 255 };
-    R.white.id = new_texture(1, 1, white);
+    R.white.id = new_texture(1, 1, white, GL_RGBA);
     R.white.w = R.white.h = 1;
 
     if (!make_targets()) {
@@ -654,12 +688,9 @@ void r_shutdown(void)
             gl.DeleteBuffers(1, &R.quad);
             R.quad = 0;
         }
-        Prog *progs[] = { &R.tex, &R.logo, &R.shape, &R.shadow, &R.rim, &R.down, &R.up, &R.glass, &R.sheen };
-        for (size_t i = 0; i < sizeof progs / sizeof *progs; i++) {
-            if (progs[i]->id) {
-                gl.DeleteProgram(progs[i]->id);
-                progs[i]->id = 0;
-            }
+        for (int i = 0; i < NPROGS; i++) {
+            if (ALL_PROGS[i]->id) gl.DeleteProgram(ALL_PROGS[i]->id);
+            ALL_PROGS[i]->id = 0;
         }
         SDL_GL_DeleteContext(R.ctx);
     }
@@ -671,7 +702,8 @@ void r_frame_begin(Uint8 r, Uint8 g, Uint8 b)
 {
     SDL_GL_GetDrawableSize(R.win, &R.dw, &R.dh);
     bind_target(NULL);
-    gl.ClearColor(r / 255.0f, g / 255.0f, b / 255.0f, 1);
+    R.bare[0] = r / 255.0f, R.bare[1] = g / 255.0f, R.bare[2] = b / 255.0f;
+    gl.ClearColor(R.bare[0], R.bare[1], R.bare[2], 1);
     gl.Clear(GL_COLOR_BUFFER_BIT);
 }
 
@@ -691,26 +723,63 @@ void r_translate(float dx, float dy)
 
 /* ------------------------------------------------------------------ textures */
 
-Tex *r_tex(const unsigned char *rgba, int w, int h)
+static size_t tex_size(const Tex *t) { return (size_t)t->w * t->h * (t->alpha ? 1 : 4); }
+
+/* (px NULL: its pixels come later, r_tex_part) */
+static Tex *make_tex(const unsigned char *px, int w, int h, int alpha)
 {
-    if (!rgba || w <= 0 || h <= 0) return NULL;
+    if (w <= 0 || h <= 0) return NULL;
     Tex *t = malloc(sizeof *t);
     if (!t) return NULL;
-    t->id = new_texture(w, h, rgba);
+    t->id = new_texture(w, h, px, alpha ? GL_ALPHA : GL_RGBA);
     t->w = w;
     t->h = h;
     t->serial = ++R.serial;
-    R.tex_bytes += (size_t)w * h * 4;
+    t->alpha = alpha;
+    t->shared = 0;
+    R.tex_bytes += tex_size(t);
     R.textures++;
+    return t;
+}
+
+Tex *r_tex(const unsigned char *rgba, int w, int h) { return rgba ? make_tex(rgba, w, h, 0) : NULL; }
+
+Tex *r_tex_alpha(const unsigned char *alpha, int w, int h) { return alpha ? make_tex(alpha, w, h, 1) : NULL; }
+
+#define PART_BYTES (1024 * 1024)
+
+Tex *r_tex_part(Tex *t, const unsigned char *rgba, int w, int h, int *rows)
+{
+    if (!t && !(t = make_tex(NULL, w, h, 0))) {
+        *rows = h;
+        return NULL;
+    }
+    int n = PART_BYTES / (w * 4);
+    if (n < 1) n = 1;
+    if (n > h - *rows) n = h - *rows;
+    bind_tex(0, t->id);
+    gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, *rows, w, n, GL_RGBA, GL_UNSIGNED_BYTE, rgba + (size_t)*rows * w * 4);
+    *rows += n;
+    return t;
+}
+
+Tex *r_tex_share(Tex *t)
+{
+    if (t) t->shared++;
     return t;
 }
 
 void r_tex_free(Tex **t)
 {
     if (!*t) return;
+    if ((*t)->shared) { /* someone else still has it */
+        (*t)->shared--;
+        *t = NULL;
+        return;
+    }
     forget_tex((*t)->id);
     gl.DeleteTextures(1, &(*t)->id);
-    R.tex_bytes -= (size_t)(*t)->w * (*t)->h * 4;
+    R.tex_bytes -= tex_size(*t);
     R.textures--;
     free(*t);
     *t = NULL;
@@ -738,12 +807,21 @@ size_t r_targets_release(void)
 
 /* ------------------------------------------------------------------ drawing */
 
+/* what R.tex draws next is only an alpha, or a picture */
+static void white(int on)
+{
+    if (R.tex.white_cur == on) return;
+    gl.Uniform1f(R.tex.white, (float)on);
+    R.tex.white_cur = on;
+}
+
 static void image_uv(const Tex *t, float x, float y, float w, float h, float u0, float v0, float u1, float v1,
                      Uint8 r, Uint8 g, Uint8 b, Uint8 a, float radius)
 {
     if (!t || !a || w <= 0 || h <= 0) return;
     if (noting(1, t, (float[]){ x, y, w, h, u0, v0, u1, v1, r, g, b, a, radius }, 13)) return;
-    use(&R.tex);
+    if (!use(&R.tex)) return;
+    white(t->alpha);
     bind_tex(0, t->id);
     set_uv(&R.tex, u0, v0, u1, v1);
     gl.Uniform4f(R.tex.color, r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
@@ -765,7 +843,7 @@ void r_logo(const Tex *t, float x, float y, float w, float h, float radius, cons
 {
     if (!t || !a || w <= 0 || h <= 0) return;
     if (noting(2, t, (float[]){ x, y, w, h, radius, l->mono, l->ref, l->span, l->faint, l->ink, l->r, l->g, l->b, a }, 14)) return;
-    use(&R.logo);
+    if (!use(&R.logo)) return;
     bind_tex(0, t->id);
     gl.Uniform4f(R.logo.color, l->r / 255.0f, l->g / 255.0f, l->b / 255.0f, l->mono ? 1 : l->ink);
     gl.Uniform4f(R.logo.mono, l->mono ? 1 : 0, l->ref, l->span > 0.02f ? 1 / l->span : 1, l->faint);
@@ -774,13 +852,21 @@ void r_logo(const Tex *t, float x, float y, float w, float h, float radius, cons
     quad(&R.logo, x, y, w, h);
 }
 
-static void cover(const Tex *t, float x, float y, float w, float h, Uint8 shade, Uint8 a, float radius)
+/* the part of t (u0, v0, u1, v1) that covers w x h */
+static void crop(const Tex *t, float w, float h, float uv[4])
 {
-    if (!t) return;
     float s = fmaxf(w / t->w, h / t->h);
     float sw = w / s, sh = h / s;
     float x0 = (t->w - sw) / 2, y0 = (t->h - sh) / 4; /* bias upward, like the old cover crop */
-    image_uv(t, x, y, w, h, x0 / t->w, y0 / t->h, (x0 + sw) / t->w, (y0 + sh) / t->h, shade, shade, shade, a, radius);
+    uv[0] = x0 / t->w, uv[1] = y0 / t->h, uv[2] = (x0 + sw) / t->w, uv[3] = (y0 + sh) / t->h;
+}
+
+static void cover(const Tex *t, float x, float y, float w, float h, Uint8 shade, Uint8 a, float radius)
+{
+    if (!t) return;
+    float uv[4];
+    crop(t, w, h, uv);
+    image_uv(t, x, y, w, h, uv[0], uv[1], uv[2], uv[3], shade, shade, shade, a, radius);
 }
 
 void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius)
@@ -793,12 +879,29 @@ void r_cover_shaded(const Tex *t, float x, float y, float w, float h, Uint8 shad
     cover(t, x, y, w, h, shade, a, 0);
 }
 
+void r_shelf(const Tex *t, Uint8 r, Uint8 g, Uint8 b, Uint8 a, int first, float scrims)
+{
+    if (!a && !first) return;
+    if (noting(5, t, (float[]){ r, g, b, a, first, scrims }, 6)) return;
+    if (!use(&R.shelf)) return;
+    float uv[4] = { 0, 0, 1, 1 };
+    if (t) crop(t, (float)R.lw, (float)R.lh, uv);
+    bind_tex(0, t ? t->id : R.white.id);
+    set_uv(&R.shelf, uv[0], uv[1], uv[2], uv[3]);
+    gl.Uniform4f(R.shelf.color, r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
+    gl.Uniform4f(R.shelf.under, R.bare[0], R.bare[1], R.bare[2], first ? 1 : 0);
+    gl.Uniform1f(R.shelf.alpha, scrims);
+    if (first) gl.Disable(GL_BLEND);
+    quad(&R.shelf, 0, 0, (float)R.lw, (float)R.lh);
+    if (first) gl.Enable(GL_BLEND);
+}
+
 void r_shape(float x, float y, float w, float h, float radius, Uint8 r, Uint8 g, Uint8 b, Uint8 a,
              float stroke, float top_a, float bottom_a)
 {
     if (!a || w <= 0 || h <= 0) return;
     if (noting(3, NULL, (float[]){ x, y, w, h, radius, r, g, b, a, stroke, top_a, bottom_a }, 12)) return;
-    use(&R.shape);
+    if (!use(&R.shape)) return;
     gl.Uniform4f(R.shape.color, r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
     gl.Uniform1f(R.shape.radius, fminf(radius, fminf(w, h) / 2));
     gl.Uniform1f(R.shape.stroke, stroke);
@@ -810,7 +913,7 @@ static void shadow(float x, float y, float w, float h, float radius, float blur,
 {
     if (alpha <= 0 || w <= 0 || h <= 0) return;
     if (noting(4, NULL, (float[]){ x, y, w, h, radius, blur, dy, alpha, under }, 9)) return;
-    use(&R.shadow);
+    if (!use(&R.shadow)) return;
     radius = fminf(radius, fminf(w, h) / 2);
     gl.Uniform4f(R.shadow.color, 0, 0, 0, alpha);
     gl.Uniform4f(R.shadow.shape, x, y + dy, w, h);
@@ -839,20 +942,6 @@ void r_shadow(float x, float y, float w, float h, float radius, float blur, floa
 void r_shadow_under(float x, float y, float w, float h, float radius, float blur, float dy, float alpha)
 {
     shadow(x, y, w, h, radius, blur, dy, alpha, 1);
-}
-
-void r_rim(float x, float y, float w, float h, float radius, float width, Uint8 a, float light_x, float light_y)
-{
-    if (!a || w <= 0 || h <= 0) return;
-    if (noting(5, NULL, (float[]){ x, y, w, h, radius, width, a, light_x, light_y }, 9)) return;
-    float ll = sqrtf(light_x * light_x + light_y * light_y);
-    if (ll < 0.001f) { light_x = -0.6f; light_y = -0.8f; ll = 1; }
-    use(&R.rim);
-    gl.Uniform4f(R.rim.color, 1, 1, 1, a / 255.0f);
-    gl.Uniform1f(R.rim.radius, fminf(radius, fminf(w, h) / 2));
-    gl.Uniform1f(R.rim.stroke, width);
-    gl.Uniform2f(R.rim.light, light_x / ll, light_y / ll);
-    quad(&R.rim, x, y, w, h);
 }
 
 void r_fill(Uint8 r, Uint8 g, Uint8 b, Uint8 a)
@@ -890,6 +979,7 @@ void r_backdrop_begin(int which)
     R.drawing = which;
     R.drawn[which]++;
     bind_target(&R.backdrop[which]);
+    R.bare[0] = R.bare[1] = R.bare[2] = 0;
     gl.ClearColor(0, 0, 0, 1);
     gl.Clear(GL_COLOR_BUFFER_BIT);
 }
@@ -902,7 +992,7 @@ static void blur_pass(Prog *p, const Target *src, const Target *dst)
 {
     bind_target(dst);
     gl.Clear(GL_COLOR_BUFFER_BIT);
-    use(p);
+    if (!use(p)) return;
     bind_tex(0, src->tex);
     gl.Uniform2f(p->halfpix, 0.5f / src->w, 0.5f / src->h);
     set_uv(p, 0, 1, 1, 0);
@@ -929,7 +1019,8 @@ void r_backdrop_image(int blurred, Uint8 alpha, Uint8 dim)
     if (!R.targets) return;
     const Target *t = blurred ? &R.soft[R.used] : &R.backdrop[R.used];
     float k = alpha == 255 ? 1 - dim / 255.0f : 1; /* over nothing: dimmed as it's drawn, no fill over the screen */
-    use(&R.tex);
+    if (!use(&R.tex)) return;
+    white(0);
     bind_tex(0, t->tex);
     set_uv(&R.tex, 0, 1, 1, 0); /* FBO textures are bottom-up */
     gl.Uniform4f(R.tex.color, k, k, k, alpha / 255.0f);
@@ -945,7 +1036,7 @@ void r_glass(const Glass *g)
                                    g->alpha, g->tr, g->tg, g->tb, g->ta, g->blurred, g->dimmed, R.used }, 18))
         return;
     if (!R.targets) return;
-    use(&R.glass);
+    if (!use(&R.glass)) return;
     bind_tex(1, R.soft[R.used].tex);
     bind_tex(0, R.backdrop[R.used].tex);
     float lx = g->light_x, ly = g->light_y, ll = sqrtf(lx * lx + ly * ly);
@@ -999,7 +1090,17 @@ int r_gpu_timer(void)
 
 void r_finish(void) { gl.Finish(); }
 
-const char *r_gl_info(int what) { return (const char *)gl.GetString(what ? GL_VERSION : GL_RENDERER); }
+const char *r_gl_info(int what)
+{
+    if (what < 2) return (const char *)gl.GetString(what ? GL_VERSION : GL_RENDERER);
+    static char can[80];
+    const char *ext = (const char *)gl.GetString(GL_EXTENSIONS);
+    GLint formats = 0;
+    gl.GetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS_OES, &formats);
+    snprintf(can, sizeof can, "shader programs %s be kept, compiled %s", formats > 0 ? "can" : "can't",
+             ext && strstr(ext, "parallel_shader_compile") ? "side by side" : "one by one");
+    return can;
+}
 
 void r_gpu_begin(void)
 {
@@ -1035,7 +1136,7 @@ void r_sheen(float x, float y, float w, float h, float radius, float light_x, fl
     if (noting(8, NULL, (float[]){ x, y, w, h, radius, light_x, light_y, focus }, 8)) return;
     float ll = sqrtf(light_x * light_x + light_y * light_y);
     if (ll < 0.001f) { light_x = -0.6f; light_y = -0.8f; ll = 1; }
-    use(&R.sheen);
+    if (!use(&R.sheen)) return;
     gl.Uniform1f(R.sheen.radius, fminf(radius, fminf(w, h) / 2));
     gl.Uniform2f(R.sheen.light, light_x / ll, light_y / ll);
     gl.Uniform1f(R.sheen.focus, focus);

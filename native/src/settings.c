@@ -64,6 +64,17 @@ static const struct { int page; const char *name, *about; int icon; } CATS[] = {
 };
 #define NCATS ((int)(sizeof CATS / sizeof CATS[0]))
 
+/* ...and a glyph Settings opens with (1; 0: they're all made): the sidebar's, and those of its first page's rows */
+int settings_warm(void)
+{
+    static const int ROWS[] = { ICON_HOME, ICON_SETTINGS, ICON_INPUT, ICON_POWER, ICON_REMOTE, ICON_SLIDERS };
+    for (int i = 0; i < NCATS + (int)(sizeof ROWS / sizeof *ROWS); i++) {
+        int icon = i < NCATS ? CATS[i].icon : ROWS[i - NCATS];
+        if (!S.cc.glyph[icon]) return cc_glyph(icon, 0) != NULL;
+    }
+    return 0;
+}
+
 /* the pages this TV has a use for */
 static int cat_shown(int page)
 {

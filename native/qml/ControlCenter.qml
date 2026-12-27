@@ -4,9 +4,9 @@ import SystemUIComponent 1.0
 // Home+'s Control Center over other apps. LG's compositor runs this file as a system UI, an
 // overlay like LG's own Quick Settings, when the remote's Settings key is pressed and Home+ isn't
 // in front: the service opens it (systemUIManager/launch) with the controls' state in its params,
-// and the video underneath keeps playing. A second launch (the Settings key again) closes it. The
-// remote's Input key opens it on its inputs alone ({list: "inputs"}); again ({again: "input"}), it
-// turns an open panel to its inputs, or closes it if they're on show.
+// and the video underneath keeps playing. A second launch (the Settings key again: {again: "settings"})
+// closes it. The remote's Input key opens it on its inputs alone ({list: "inputs"}); again ({again:
+// "input"}), it turns an open panel to its inputs, or closes it if they're on show.
 // The panel itself is ControlCenterView.qml, loaded here so that a mistake in it can't take
 // anything else down: it's reported, and the service opens LG's Quick Settings instead. Settings and
 // Recents open in it, over what's playing too.
@@ -50,7 +50,7 @@ StarfishSystemUIWindow {
         }
         if (params.preload) { // compiled now, so the first time it opens is as quick as the rest
             if (view) return; // (it's open: leave it be)
-            ["ControlCenterView.qml", "SettingsPanel.qml", "RecentsStrip.qml"].forEach(function (file) {
+            ["ControlCenterView.qml", "Sounds.qml", "SettingsPanel.qml", "RecentsStrip.qml"].forEach(function (file) {
                 var p = Qt.createComponent(file);
                 if (p.status !== Component.Ready) console.warn("[Home+] Control Center: " + p.errorString());
             });
@@ -65,8 +65,8 @@ StarfishSystemUIWindow {
             else view.close();
             return;
         }
-        if (params.again) { // the Input key again, but the panel has gone: the next press opens it anew
-            leave({ "event": "closed" });
+        if (params.again) { // either key again, but the panel has gone: the service opens it anew
+            leave({ "event": "closed", "gone": true });
             return;
         }
         try {
@@ -93,7 +93,14 @@ StarfishSystemUIWindow {
             failed(e);
         }
     }
-    Timer { id: shown; interval: 16; onTriggered: if (root.view && !root.view.closing && !leaving.running) root.call("overlay", { "event": "opened" }) } // after its first frame
+    // After its first frame. It opened with the last state the service knew: the TV's own is the answer, once it's in
+    Timer {
+        id: shown
+        interval: 16
+        onTriggered: if (root.view && !root.view.closing && !leaving.running) root.call("overlay", { "event": "opened" }, function (r) {
+            if (r.state && root.view) root.view.fresh(r.state);
+        })
+    }
 
     // gone: the service stops taking frames of the video
     function quit() {

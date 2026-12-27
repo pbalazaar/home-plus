@@ -69,6 +69,8 @@ struct DefaultHome {
 
     int busy;
     int cap_valid;
+    int cap_asking;                 /* the TV is being asked */
+    struct StatusWait *cap_waiters; /* who waits for that, in the order they came */
     int cap_available;
     char *cap_reason;
     int64_t cap_checked_at;
@@ -848,11 +850,11 @@ static void dh_wait_foreground(DefaultHome *dh, const char *want_id, StepCb cb, 
 
 /* ------------------------------------------------------------------ Public: status() */
 
-typedef struct {
-    DefaultHome *dh;
+typedef struct StatusWait {
+    struct StatusWait *next;
     DefaultHomeStatusCb cb;
     void *ctx;
-} StatusOp;
+} StatusWait;
 
 static cJSON *build_status_json(const DefaultHome *dh)
 {
@@ -870,34 +872,49 @@ static void on_status_pf(int ok, cJSON *before, const char *stock_home, LangProb
 {
     (void)stock_home;
     cJSON_Delete(before);
-    StatusOp *op = arg;
-    op->dh->cap_valid = 1;
-    op->dh->cap_available = ok;
-    free(op->dh->cap_reason);
-    op->dh->cap_reason = err ? strdup(problem_message(err)) : NULL;
+    DefaultHome *dh = arg;
+    dh->cap_valid = 1;
+    dh->cap_asking = 0;
+    dh->cap_available = ok;
+    free(dh->cap_reason);
+    dh->cap_reason = err ? strdup(problem_message(err)) : NULL;
     problem_free(err);
-    op->dh->cap_checked_at = clock_now_ms();
-    cJSON *res = build_status_json(op->dh);
-    DefaultHomeStatusCb cb = op->cb;
-    void *ctx = op->ctx;
-    free(op);
-    cb(res, ctx);
+    dh->cap_checked_at = clock_now_ms();
+    StatusWait *w = dh->cap_waiters;
+    dh->cap_waiters = NULL;
+    for (StatusWait *x = w; x; x = x->next) {
+        cJSON *res = build_status_json(dh);
+        x->cb(res, x->ctx);
+    }
+    while (w) {
+        StatusWait *next = w->next;
+        free(w);
+        w = next;
+    }
 }
 
 void default_home_status(DefaultHome *dh, DefaultHomeStatusCb cb, void *ctx)
 {
     if (!dh) { if (cb) cb(NULL, ctx); return; }
     if (!cb) return;
-    if (dh->cap_valid && clock_now_ms() - dh->cap_checked_at <= 30000) {
-        cb(build_status_json(dh), ctx);
-        return;
+    /* What the TV can do hardly ever changes, and finding out takes four calls, one after another: the last answer is given
+     * at once, and an old one is checked behind (turning it on checks for itself). One that it can't is waited for: it may
+     * have been the TV that was slow. */
+    int fresh = dh->cap_valid && clock_now_ms() - dh->cap_checked_at <= 30000, known = fresh || (dh->cap_valid && dh->cap_available);
+    cJSON *res = known ? build_status_json(dh) : NULL;
+    if (!known) {
+        StatusWait *w = calloc(1, sizeof *w), **end = &dh->cap_waiters;
+        if (!w) { cb(build_status_json(dh), ctx); return; }
+        w->cb = cb;
+        w->ctx = ctx;
+        while (*end) end = &(*end)->next;
+        *end = w;
     }
-    StatusOp *op = calloc(1, sizeof *op);
-    if (!op) { cb(build_status_json(dh), ctx); return; }
-    op->dh = dh;
-    op->cb = cb;
-    op->ctx = ctx;
-    dh_preflight(dh, on_status_pf, op);
+    if (!fresh && !dh->cap_asking) {
+        dh->cap_asking = 1;
+        dh_preflight(dh, on_status_pf, dh);
+    }
+    if (known) cb(res, ctx);
 }
 
 /* ------------------------------------------------------------------ Public: set_enabled() */

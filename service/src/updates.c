@@ -374,6 +374,7 @@ static void on_fetch_complete(int ok, const char *id, const char *version,
         }
     }
     u->checking = 0;
+    if (u->opts.on_checked) u->opts.on_checked(u->opts.ctx);
 }
 
 typedef struct {

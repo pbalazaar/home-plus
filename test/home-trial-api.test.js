@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startService, until, sleep } = require('./helpers');
+const { startService, until, sleep, jsonLines } = require('./helpers');
 
 async function fixture(t, env = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-trial-'));
@@ -24,7 +24,7 @@ async function fixture(t, env = {}) {
   const call = (url, body, auth = true) => svc.call(body ? 'POST' : 'GET', '/api/' + url, { body, auth });
   return { dir, call, home: (body) => call('home', body),
     config: () => JSON.parse(fs.readFileSync(path.join(dir, 'config/config.json'))),
-    log: (file) => fs.readFileSync(path.join(dir, file), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+    log: (file) => jsonLines(path.join(dir, file)),
     async restart() { await svc.stop(); svc = await startService(dir, options); }
   };
 }

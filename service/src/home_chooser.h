@@ -16,6 +16,7 @@ typedef struct {
     Loop *loop;
     const char *apps_dir;     /* the folder the TV's apps are installed in (Home+'s) */
     const char *release_file; /* NULL -> HOMEPLUS_STARFISH_RELEASE or /etc/starfish-release */
+    const char *state_dir;    /* NULL -> HOMEPLUS_HOME_CHOOSER_DIR or /var/lib/webosbrew/homechooser: what it keeps */
     int check_ms;             /* 0 -> HOMEPLUS_HOME_CHOOSER_CHECK_MS or 60000: how often it's looked for besides when the folder changes */
     void (*on_change)(int installed, void *ctx); /* it came or went, and at start when it's there: from the loop, later */
     void *ctx;
@@ -33,6 +34,11 @@ int home_chooser_release(HomeChooser *hc);
 /* It's installed and sets the compositor's key filter list on this TV (a release that can't be read counts as one where
  * it does) */
 int home_chooser_owns_key_filters(HomeChooser *hc);
+
+/* It's about to open app_id in LG Home's place as the TV starts: the owner has chosen it there, and its redirect is on, on a
+ * webOS where it does so (6 to 9). That's told by the two files its own gate goes by, which it may change: where they
+ * aren't as they were in 0.3.0, it isn't said to. */
+int home_chooser_opens_at_start(HomeChooser *hc, const char *app_id);
 
 void home_chooser_start(HomeChooser *hc);
 void home_chooser_stop(HomeChooser *hc);

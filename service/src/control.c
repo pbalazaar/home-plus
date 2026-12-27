@@ -170,12 +170,19 @@ typedef struct {
     void (*extra_run)(void *ctx, ControlDoneCb cb, void *cb_ctx);
 } CatEntry;
 
+typedef struct StateJob StateJob;
+
 struct Control {
     int refcount;
     int alive;
     cJSON *(*read_config)(void *ctx);
     int (*write_config)(const cJSON *cfg, void *ctx);
+    int (*live_tv)(void *ctx);
     void *config_ctx;
+
+    StateJob *kept;     /* what the TV said for the last state (control_last), with the changes made since */
+    unsigned asked;     /* how many states were asked for: an older one doesn't take a newer one's place */
+    unsigned changes;   /* how many changes were made: nor does one asked for before a change */
 
     char **used_outputs;
     int used_count;
@@ -255,10 +262,13 @@ static void ctrl_ref(Control *ctrl)
     if (ctrl) ctrl->refcount++;
 }
 
+static void state_job_free(StateJob *j);
+
 static void ctrl_unref(Control *ctrl)
 {
     if (!ctrl) return;
     if (--ctrl->refcount > 0) return;
+    state_job_free(ctrl->kept);
     for (int i = 0; i < ctrl->used_count; i++) free(ctrl->used_outputs[i]);
     free(ctrl->used_outputs);
     for (int i = 0; i < ctrl->catalog_count; i++) {
@@ -739,6 +749,7 @@ Control *control_new(const ControlOpts *opts)
     if (opts) {
         ctrl->read_config = opts->read_config;
         ctrl->write_config = opts->write_config;
+        ctrl->live_tv = opts->live_tv;
         ctrl->config_ctx = opts->config_ctx;
     }
 
@@ -891,7 +902,9 @@ cJSON *control_layout(const Control *ctrl)
     return res;
 }
 
-/* ------------------------------------------------------------------ state() */
+/* ------------------------------------------------------------------ state()
+ * Everything is asked at once and the answers are kept (Control.kept), so that a panel can open with the last state
+ * and have the new one a moment later, and a change shows as soon as the TV has taken it. */
 
 typedef struct {
     int available;
@@ -901,19 +914,18 @@ typedef struct {
     char *icon;
 } PlacedReading;
 
-typedef struct StateJob StateJob;
-
 typedef struct {
     StateJob *job;
     int idx;
 } SlotCtx;
 
 struct StateJob {
-    Control *ctrl;
+    Control *ctrl; /* (NULL once it's kept: the control has it, not the other way round) */
     ControlJsonCb cb;
     void *cb_ctx;
     int pending;
-    int phase; /* 0: core + avail, 1: placed reads */
+    unsigned turn, changes; /* ctrl->asked and ctrl->changes as it was asked for */
+    char lang[16];          /* the language its words are in */
 
     cJSON *placed; /* cleaned layout array */
     int nplaced;
@@ -922,13 +934,16 @@ struct StateJob {
     cJSON *net;
     cJSON *sound;
     cJSON *sleep_r;
+    int64_t sleep_at; /* when it came: the timer has run on since */
     cJSON *eim;
+    int live_tv;      /* whether webOS has Live TV; -1: apps says */
     cJSON *apps;
     cJSON *pic;
     SettingDesc pic_desc;
 
     /* Per-catalog availability */
     int *avail;
+    int *placed_at; /* where the control is among those placed, or -1 */
     SlotCtx *avail_ctxs;
 
     /* Per-placed reading */
@@ -951,6 +966,7 @@ static void state_job_free(StateJob *j)
     cJSON_Delete(j->pic);
     desc_free(&j->pic_desc);
     free(j->avail);
+    free(j->placed_at);
     free(j->avail_ctxs);
     if (j->readings) {
         for (int i = 0; i < j->nplaced; i++) {
@@ -974,15 +990,17 @@ static void state_job_free(StateJob *j)
     free(j);
 }
 
-static void state_finish(StateJob *j)
+/* The sleep timer's minutes left, now */
+static double sleep_left(const StateJob *j)
 {
-    Control *ctrl = j->ctrl;
-    if (!ctrl->alive) {
-        if (j->cb) j->cb(NULL, "control closed", j->cb_ctx);
-        state_job_free(j);
-        return;
-    }
+    double left = parse_sleep_left(j->sleep_r);
+    if (left > 0.0) left -= (double)(monotonic_ms() - j->sleep_at) / 60000.0;
+    return left > 0.0 ? left : 0.0;
+}
 
+/* The state, as the panels take it, of what the TV said */
+static cJSON *state_json(Control *ctrl, StateJob *j)
+{
     const cJSON *sound_s = j->sound ? cJSON_GetObjectItemCaseSensitive(j->sound, "settings") : NULL;
     const char *output = sound_s ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(sound_s, "soundOutput")) : NULL;
     const char *earc = sound_s ? cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(sound_s, "eArcSupport")) : NULL;
@@ -1020,7 +1038,7 @@ static void state_finish(StateJob *j)
     /* webOS 4 has no sleep timer of LG's to set */
     int timer_at = -1;
     if (luna_no_service(j->sleep_r) && find_entry(ctrl, "sleepTimer", &timer_at)) j->avail[timer_at] = 0;
-    double left = parse_sleep_left(j->sleep_r);
+    double left = sleep_left(j);
     char sleep_str[32];
     int sleep_ceil = 0;
     if (left > 0.0) {
@@ -1074,7 +1092,7 @@ static void state_finish(StateJob *j)
     cJSON_AddStringToObject(st, "eyeComfort", eye ? eye : "");
 
     /* inputs */
-    cJSON_AddItemToObject(st, "inputs", control_inputs(j->eim, has_live_tv(j->apps)));
+    cJSON_AddItemToObject(st, "inputs", control_inputs(j->eim, j->live_tv));
 
     /* controls (placed) */
     cJSON *ctrls_j = cJSON_CreateArray();
@@ -1174,27 +1192,71 @@ static void state_finish(StateJob *j)
         cJSON_AddItemToArray(cat_j, it);
     }
     cJSON_AddItemToObject(st, "catalog", cat_j);
+    return st;
+}
 
+static void drop_kept(Control *ctrl)
+{
+    state_job_free(ctrl->kept);
+    ctrl->kept = NULL;
+}
+
+/* Keeps what a state was made of, unless a later one is kept, something was changed since it was asked for, or the
+ * TV didn't answer (its services aren't up yet, say): what couldn't be read then isn't shown as the last known. */
+static void keep_or_free(Control *ctrl, StateJob *j)
+{
+    int newer = !ctrl->kept || (int)(j->turn - ctrl->kept->turn) > 0;
+    if (!newer || j->changes != ctrl->changes || !luna_ok(j->net) || !luna_ok(j->sound) || !luna_ok(j->pic) || !luna_ok(j->eim)) {
+        state_job_free(j);
+        return;
+    }
+    drop_kept(ctrl);
+    ctrl->kept = j;
+    j->ctrl = NULL;
+    j->cb = NULL;
+    ctrl_unref(ctrl);
+}
+
+static void state_finish(StateJob *j)
+{
+    Control *ctrl = j->ctrl;
     ControlJsonCb cb = j->cb;
     void *cb_ctx = j->cb_ctx;
-    state_job_free(j);
+    if (!ctrl->alive) {
+        state_job_free(j);
+        if (cb) cb(NULL, "control closed", cb_ctx);
+        return;
+    }
+    if (j->live_tv < 0) j->live_tv = has_live_tv(j->apps);
+    cJSON_Delete(j->apps); /* (hundreds of KB) */
+    j->apps = NULL;
+    cJSON *st = state_json(ctrl, j);
+    keep_or_free(ctrl, j);
     if (cb) cb(st, NULL, cb_ctx);
     else cJSON_Delete(st);
 }
 
+cJSON *control_last(Control *ctrl)
+{
+    if (!ctrl || !ctrl->alive || !ctrl->kept || strcmp(ctrl->kept->lang, lang_tag()) != 0) return NULL;
+    return state_json(ctrl, ctrl->kept);
+}
+
 static void state_step_done(StateJob *j);
 
-static void on_setting_read_finish(StateJob *j, int pidx)
+/* What a placed setting shows, from its description and value */
+static void read_setting(Control *ctrl, StateJob *j, int pidx)
 {
-    if (--j->read_parts[pidx] > 0) return;
     const cJSON *pc = cJSON_GetArrayItem(j->placed, pidx);
     const char *cid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(pc, "id"));
-    const CatEntry *e = find_entry(j->ctrl, cid, NULL);
+    const CatEntry *e = find_entry(ctrl, cid, NULL);
     PlacedReading *rd = &j->readings[pidx];
     const SettingDesc *d = &j->read_descs[pidx];
     const cJSON *s = j->read_vals[pidx] ? cJSON_GetObjectItemCaseSensitive(j->read_vals[pidx], "settings") : NULL;
     const cJSON *v = (e && s) ? cJSON_GetObjectItemCaseSensitive(s, e->key) : NULL;
 
+    free(rd->value);
+    rd->value = NULL;
     if (!e || !d->present || !v) {
         rd->available = 0;
         rd->on = -1;
@@ -1209,14 +1271,13 @@ static void on_setting_read_finish(StateJob *j, int pidx)
         rd->on = e->off_val ? !is_word(v, e->off_val) : -1;
         sb_free(&raw);
     }
-    state_step_done(j);
 }
 
-static void on_setting_read_desc(const cJSON *payload, void *ctx)
+static void on_setting_read_finish(StateJob *j, int pidx)
 {
-    SlotCtx *sc = ctx;
-    parse_setting_desc(payload, &sc->job->read_descs[sc->idx]);
-    on_setting_read_finish(sc->job, sc->idx);
+    if (--j->read_parts[pidx] > 0) return;
+    read_setting(j->ctrl, j, pidx);
+    state_step_done(j);
 }
 
 static void on_setting_read_val(const cJSON *payload, void *ctx)
@@ -1224,6 +1285,16 @@ static void on_setting_read_val(const cJSON *payload, void *ctx)
     SlotCtx *sc = ctx;
     sc->job->read_vals[sc->idx] = payload ? cJSON_Duplicate(payload, 1) : NULL;
     on_setting_read_finish(sc->job, sc->idx);
+}
+
+static void set_reading(PlacedReading *rd, int available, int on, const char *value, const char *title)
+{
+    free(rd->value);
+    free(rd->title);
+    rd->available = available ? 1 : 0;
+    rd->on = on;
+    rd->value = value ? strdup(value) : NULL;
+    rd->title = title ? strdup(title) : NULL;
 }
 
 static void on_extra_read(int available, int on, const char *value,
@@ -1238,58 +1309,14 @@ static void on_extra_read(int available, int on, const char *value,
         rd->available = 0;
         rd->on = -1;
     } else {
-        rd->available = available ? 1 : 0;
-        rd->on = on;
-        rd->value = value ? strdup(value) : NULL;
-        rd->title = title_override ? strdup(title_override) : NULL;
+        set_reading(rd, available, on, value, title_override);
     }
     state_step_done(sc->job);
 }
 
-static void state_start_reads(StateJob *j)
-{
-    j->phase = 1;
-    j->readings = calloc((size_t)(j->nplaced > 0 ? j->nplaced : 1), sizeof *j->readings);
-    j->read_descs = calloc((size_t)(j->nplaced > 0 ? j->nplaced : 1), sizeof *j->read_descs);
-    j->read_vals = calloc((size_t)(j->nplaced > 0 ? j->nplaced : 1), sizeof *j->read_vals);
-    j->read_parts = calloc((size_t)(j->nplaced > 0 ? j->nplaced : 1), sizeof *j->read_parts);
-    j->read_ctxs = calloc((size_t)(j->nplaced > 0 ? j->nplaced : 1), sizeof *j->read_ctxs);
-
-    j->pending = 1; /* guard until all dispatches finish */
-    for (int i = 0; i < j->nplaced; i++) {
-        j->readings[i].available = 1;
-        j->readings[i].on = -1;
-        j->read_ctxs[i].job = j;
-        j->read_ctxs[i].idx = i;
-
-        const cJSON *pc = cJSON_GetArrayItem(j->placed, i);
-        const char *cid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(pc, "id"));
-        const CatEntry *e = find_entry(j->ctrl, cid, NULL);
-        if (!e) continue;
-
-        if (e->source == CAT_SETTING) {
-            j->pending++;
-            j->read_parts[i] = 2;
-            const char *k[1] = { e->key };
-            cJSON *p1 = make_get_settings_params(e->category, k, 1);
-            cJSON *p2 = make_get_settings_params(e->category, k, 1);
-            luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p1, on_setting_read_desc, &j->read_ctxs[i]);
-            luna_ask(LUNA_SETTINGS "/getSystemSettings", p2, on_setting_read_val, &j->read_ctxs[i]);
-            cJSON_Delete(p1);
-            cJSON_Delete(p2);
-        } else if (e->source == CAT_EXTRA && e->extra_read) {
-            j->pending++;
-            e->extra_read(e->extra_ctx, on_extra_read, &j->read_ctxs[i]);
-        }
-    }
-    state_step_done(j);
-}
-
 static void state_step_done(StateJob *j)
 {
-    if (--j->pending > 0) return;
-    if (j->phase == 0) state_start_reads(j);
-    else state_finish(j);
+    if (--j->pending == 0) state_finish(j);
 }
 
 static void on_state_net(const cJSON *p, void *ctx)
@@ -1310,6 +1337,7 @@ static void on_state_sleep(const cJSON *p, void *ctx)
 {
     StateJob *j = ctx;
     j->sleep_r = p ? cJSON_Duplicate(p, 1) : NULL;
+    j->sleep_at = monotonic_ms();
     state_step_done(j);
 }
 
@@ -1344,11 +1372,18 @@ static void on_state_pic_desc(const cJSON *p, void *ctx)
 static void on_setting_avail_desc(const cJSON *p, void *ctx)
 {
     SlotCtx *sc = ctx;
+    StateJob *j = sc->job;
+    int at = j->placed_at[sc->idx];
     SettingDesc d;
     parse_setting_desc(p, &d);
-    sc->job->avail[sc->idx] = d.present ? 1 : 0;
-    desc_free(&d);
-    state_step_done(sc->job);
+    j->avail[sc->idx] = d.present ? 1 : 0;
+    if (at >= 0) { /* (its value's answer needs it too) */
+        j->read_descs[at] = d;
+        on_setting_read_finish(j, at);
+    } else {
+        desc_free(&d);
+        state_step_done(j);
+    }
 }
 
 static void on_extra_avail(int ok, void *ctx)
@@ -1374,12 +1409,31 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx)
     j->ctrl = ctrl;
     j->cb = cb;
     j->cb_ctx = ctx;
+    j->turn = ++ctrl->asked;
+    j->changes = ctrl->changes;
+    snprintf(j->lang, sizeof j->lang, "%s", lang_tag());
     j->placed = control_layout(ctrl);
     j->nplaced = cJSON_GetArraySize(j->placed);
-    j->avail = calloc((size_t)(ctrl->catalog_count > 0 ? ctrl->catalog_count : 1), sizeof *j->avail);
-    j->avail_ctxs = calloc((size_t)(ctrl->catalog_count > 0 ? ctrl->catalog_count : 1), sizeof *j->avail_ctxs);
+    size_t all = (size_t)(ctrl->catalog_count > 0 ? ctrl->catalog_count : 1), on_show = (size_t)(j->nplaced > 0 ? j->nplaced : 1);
+    j->avail = calloc(all, sizeof *j->avail);
+    j->avail_ctxs = calloc(all, sizeof *j->avail_ctxs);
+    j->placed_at = malloc(all * sizeof *j->placed_at);
+    for (size_t i = 0; i < all; i++) j->placed_at[i] = -1;
+    j->readings = calloc(on_show, sizeof *j->readings);
+    j->read_descs = calloc(on_show, sizeof *j->read_descs);
+    j->read_vals = calloc(on_show, sizeof *j->read_vals);
+    j->read_parts = calloc(on_show, sizeof *j->read_parts);
+    j->read_ctxs = calloc(on_show, sizeof *j->read_ctxs);
+    for (int i = 0; i < j->nplaced; i++) {
+        int at = -1;
+        j->readings[i].available = 1;
+        j->readings[i].on = -1;
+        j->read_ctxs[i] = (SlotCtx){ j, i };
+        if (find_entry(ctrl, js_str(cJSON_GetArrayItem(j->placed, i), "id"), &at)) j->placed_at[at] = i;
+    }
 
-    j->pending = 1 + 7; /* guard + 7 core luna calls */
+    j->live_tv = ctrl->live_tv ? ctrl->live_tv(ctrl->config_ctx) : -1;
+    j->pending = 1 + 6; /* a guard, and the calls every state makes */
 
     cJSON *empty = cJSON_CreateObject();
     luna_ask(LUNA_CONN "/getStatus", empty, on_state_net, j);
@@ -1391,7 +1445,10 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx)
 
     luna_ask(LUNA_TIMER "/getRemainTime", empty, on_state_sleep, j);
     luna_ask(LUNA_EIM "/getAllInputStatus", empty, on_state_eim, j);
-    luna_ask(LUNA_APPMGR_C "/listApps", empty, on_state_apps, j);
+    if (j->live_tv < 0) {
+        j->pending++;
+        luna_ask(LUNA_APPMGR_C "/listApps", empty, on_state_apps, j);
+    }
 
     const char *pic_keys[2] = { "pictureMode", "eyeComfortMode" };
     cJSON *pic_p = make_get_settings_params("picture", pic_keys, 2);
@@ -1406,17 +1463,23 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx)
 
     for (int i = 0; i < ctrl->catalog_count; i++) {
         const CatEntry *e = &ctrl->catalog[i];
-        j->avail_ctxs[i].job = j;
-        j->avail_ctxs[i].idx = i;
+        int at = j->placed_at[i];
+        j->avail_ctxs[i] = (SlotCtx){ j, i };
         if (e->source == CAT_BUILTIN) {
             j->avail[i] = 1;
-        } else if (e->source == CAT_SETTING) {
+        } else if (e->source == CAT_SETTING) { /* its description; of one on show, its value too */
             j->pending++;
             const char *k[1] = { e->key };
             cJSON *p = make_get_settings_params(e->category, k, 1);
+            if (at >= 0) j->read_parts[at] = 2;
             luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p, on_setting_avail_desc, &j->avail_ctxs[i]);
+            if (at >= 0) luna_ask(LUNA_SETTINGS "/getSystemSettings", p, on_setting_read_val, &j->read_ctxs[at]);
             cJSON_Delete(p);
         } else if (e->source == CAT_EXTRA) {
+            if (at >= 0 && e->extra_read) {
+                j->pending++;
+                e->extra_read(e->extra_ctx, on_extra_read, &j->read_ctxs[at]);
+            }
             if (!e->extra_avail) {
                 j->avail[i] = 1;
             } else {
@@ -1431,6 +1494,51 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx)
 
 /* ------------------------------------------------------------------ act() */
 
+/* The TV has taken a change: the state kept has it too, and one asked for before it won't be kept. */
+static void kept_setting(Control *ctrl, int picture, const char *key, const cJSON *v)
+{
+    ctrl->changes++;
+    if (!ctrl->kept) return;
+    cJSON *s = cJSON_GetObjectItemCaseSensitive(picture ? ctrl->kept->pic : ctrl->kept->sound, "settings");
+    if (cJSON_IsObject(s)) js_set(s, key, cJSON_Duplicate(v, 1));
+    else drop_kept(ctrl);
+}
+
+static void kept_word(Control *ctrl, int picture, const char *key, const char *word)
+{
+    cJSON *v = cJSON_CreateString(word);
+    kept_setting(ctrl, picture, key, v);
+    cJSON_Delete(v);
+}
+
+static void kept_sleep(Control *ctrl, int minutes)
+{
+    ctrl->changes++;
+    StateJob *k = ctrl->kept;
+    if (!k) return;
+    cJSON_Delete(k->sleep_r);
+    k->sleep_r = cJSON_CreateObject();
+    cJSON_AddTrueToObject(k->sleep_r, "returnValue");
+    cJSON_AddNumberToObject(k->sleep_r, "sleepTimeMinute", minutes);
+    k->sleep_at = monotonic_ms();
+}
+
+/* A setting of the catalogue, by its place there */
+static void kept_control(Control *ctrl, int entry, const cJSON *v)
+{
+    ctrl->changes++;
+    StateJob *k = ctrl->kept;
+    int at = k ? k->placed_at[entry] : -1;
+    if (at < 0) return;
+    cJSON *s = cJSON_GetObjectItemCaseSensitive(k->read_vals[at], "settings");
+    if (!cJSON_IsObject(s)) {
+        drop_kept(ctrl);
+        return;
+    }
+    js_set(s, ctrl->catalog[entry].key, cJSON_Duplicate(v, 1));
+    read_setting(ctrl, k, at);
+}
+
 typedef struct {
     Control *ctrl;
     ControlJsonCb cb;
@@ -1439,8 +1547,11 @@ typedef struct {
     char *chosen;
     int entry_idx;
     SettingDesc desc;
-    /* For input action (2 parallel calls) */
-    int pending;
+    int quick; /* the caller shows the state kept: an extra control's is read again for it */
+    int pending; /* of the calls made at once */
+    cJSON *cur;  /* a setting's value, as the TV gave it */
+    cJSON *next; /* and what it's set to */
+    int live_tv;
     cJSON *eim;
     cJSON *apps;
     char *refused; /* what tvpower said to Screen Off */
@@ -1467,6 +1578,8 @@ static void act_saved(Control *ctrl, cJSON *cfg, ControlJsonCb cb, void *ctx)
 {
     int rc = ctrl_write_config(ctrl, cfg);
     cJSON_Delete(cfg);
+    ctrl->changes++;
+    drop_kept(ctrl); /* (it says nothing of a control that wasn't on show) */
     if (!cb) return;
     if (rc != 0) {
         cb(NULL, CONFIG_NOT_WRITTEN, ctx);
@@ -1487,6 +1600,8 @@ static void act_job_free(ActJob *j)
     free(j->chosen);
     free(j->refused);
     desc_free(&j->desc);
+    cJSON_Delete(j->cur);
+    cJSON_Delete(j->next);
     cJSON_Delete(j->eim);
     cJSON_Delete(j->apps);
     ctrl_unref(j->ctrl);
@@ -1583,6 +1698,7 @@ static void on_sound_set_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
     if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    kept_word(j->ctrl, 0, "soundOutput", j->chosen);
     cJSON *res = cJSON_CreateObject();
     cJSON_AddStringToObject(res, "soundOutput", j->chosen);
     act_ok(j, res);
@@ -1629,6 +1745,7 @@ static void on_sleep_add_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
     if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    kept_sleep(j->ctrl, atoi(j->chosen)); /* ("off": 0) */
     cJSON *res = cJSON_CreateObject();
     cJSON_AddStringToObject(res, "sleepTimer", j->chosen);
     act_ok(j, res);
@@ -1664,6 +1781,7 @@ static void on_pic_set_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
     if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    kept_setting(j->ctrl, 1, "pictureMode", j->value);
     cJSON *res = cJSON_CreateObject();
     cJSON_AddItemToObject(res, "pictureMode", cJSON_Duplicate(j->value, 1));
     act_ok(j, res);
@@ -1698,6 +1816,7 @@ static void on_eye_set_reply(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
     if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
+    kept_word(j->ctrl, 1, "eyeComfortMode", j->chosen);
     cJSON *res = cJSON_CreateObject();
     cJSON_AddStringToObject(res, "eyeComfort", j->chosen);
     act_ok(j, res);
@@ -1727,7 +1846,7 @@ static void on_eye_get_reply(const cJSON *r, void *ctx)
 static void on_input_parts_done(ActJob *j)
 {
     if (--j->pending > 0) return;
-    cJSON *list = control_inputs(j->eim, has_live_tv(j->apps));
+    cJSON *list = control_inputs(j->eim, j->live_tv >= 0 ? j->live_tv : has_live_tv(j->apps));
     int found = 0;
     const cJSON *it = NULL;
     cJSON_ArrayForEach(it, list) {
@@ -1773,14 +1892,35 @@ static void on_run_builtin_done(cJSON *res, const char *err, void *ctx)
     act_ok(j, out);
 }
 
+static void act_ran(ActJob *j)
+{
+    cJSON *out = cJSON_CreateObject();
+    cJSON_AddStringToObject(out, "run", j->ctrl->catalog[j->entry_idx].id);
+    act_ok(j, out);
+}
+
+static void on_ran_extra_read(int available, int on, const char *value, const char *title, const char *err, void *ctx)
+{
+    ActJob *j = ctx;
+    StateJob *k = j->ctrl->kept;
+    int at = k ? k->placed_at[j->entry_idx] : -1;
+    if (err) drop_kept(j->ctrl);
+    else if (at >= 0) set_reading(&k->readings[at], available, on, value, title);
+    act_ran(j);
+}
+
 static void on_run_extra_done(const char *err, void *ctx)
 {
     ActJob *j = ctx;
     if (err) { act_fail(j, err); return; }
     const CatEntry *e = &j->ctrl->catalog[j->entry_idx];
-    cJSON *out = cJSON_CreateObject();
-    cJSON_AddStringToObject(out, "run", e->id);
-    act_ok(j, out);
+    j->ctrl->changes++;
+    if (j->quick && j->ctrl->kept && e->extra_read) {
+        e->extra_read(e->extra_ctx, on_ran_extra_read, j);
+        return;
+    }
+    drop_kept(j->ctrl);
+    act_ran(j);
 }
 
 static void on_run_extra_avail(int ok, void *ctx)
@@ -1811,16 +1951,23 @@ static void on_run_setting_set_reply(const cJSON *r, void *ctx)
     if (!luna_ok(r)) { act_fail(j, luna_err_text(r)); return; }
     const CatEntry *e = &j->ctrl->catalog[j->entry_idx];
     log_msg("control: %s %s", e->key, j->chosen ? j->chosen : "");
-    cJSON *out = cJSON_CreateObject();
-    cJSON_AddStringToObject(out, "run", e->id);
-    act_ok(j, out);
+    kept_control(j->ctrl, j->entry_idx, j->next);
+    act_ran(j);
 }
 
-static void on_run_setting_get_reply(const cJSON *r, void *ctx)
+/* The next value, now that both answers are in: what the setting can be, and what it is */
+static void on_run_setting_known(ActJob *j)
 {
-    ActJob *j = ctx;
+    if (--j->pending > 0) return;
     const CatEntry *e = &j->ctrl->catalog[j->entry_idx];
-    const cJSON *s = r ? cJSON_GetObjectItemCaseSensitive(r, "settings") : NULL;
+    if (!j->desc.present || !j->desc.usable) {
+        char err[256];
+        if (!j->desc.present) snprintf(err, sizeof err, "%s isn't available on this TV", e->title);
+        else snprintf(err, sizeof err, "%s can't be changed now", e->key);
+        act_fail(j, err);
+        return;
+    }
+    const cJSON *s = j->cur ? cJSON_GetObjectItemCaseSensitive(j->cur, "settings") : NULL;
     const cJSON *cur = s ? cJSON_GetObjectItemCaseSensitive(s, e->key) : NULL;
 
     cJSON *next = NULL;
@@ -1853,6 +2000,7 @@ static void on_run_setting_get_reply(const cJSON *r, void *ctx)
         next = cJSON_Duplicate(after ? after : first, 1);
     }
     j->chosen = cJSON_IsString(next) ? strdup(next->valuestring) : cJSON_PrintUnformatted(next);
+    j->next = cJSON_Duplicate(next, 1);
 
     cJSON *p = cJSON_CreateObject();
     cJSON_AddStringToObject(p, "category", e->category);
@@ -1863,41 +2011,18 @@ static void on_run_setting_get_reply(const cJSON *r, void *ctx)
     cJSON_Delete(p);
 }
 
-static void on_run_setting_desc2(const cJSON *r, void *ctx)
+static void on_run_setting_desc(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
-    const CatEntry *e = &j->ctrl->catalog[j->entry_idx];
     parse_setting_desc(r, &j->desc);
-    if (!j->desc.present || !j->desc.usable) {
-        char err[256];
-        snprintf(err, sizeof err, "%s can't be changed now", e->key);
-        act_fail(j, err);
-        return;
-    }
-    const char *k[1] = { e->key };
-    cJSON *p = make_get_settings_params(e->category, k, 1);
-    luna_ask(LUNA_SETTINGS "/getSystemSettings", p, on_run_setting_get_reply, j);
-    cJSON_Delete(p);
+    on_run_setting_known(j);
 }
 
-static void on_run_setting_avail(const cJSON *r, void *ctx)
+static void on_run_setting_value(const cJSON *r, void *ctx)
 {
     ActJob *j = ctx;
-    const CatEntry *e = &j->ctrl->catalog[j->entry_idx];
-    SettingDesc d;
-    parse_setting_desc(r, &d);
-    int present = d.present;
-    desc_free(&d);
-    if (!present) {
-        char err[256];
-        snprintf(err, sizeof err, "%s isn't available on this TV", e->title);
-        act_fail(j, err);
-        return;
-    }
-    const char *k[1] = { e->key };
-    cJSON *p = make_get_settings_params(e->category, k, 1);
-    luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p, on_run_setting_desc2, j);
-    cJSON_Delete(p);
+    j->cur = r ? cJSON_Duplicate(r, 1) : NULL;
+    on_run_setting_known(j);
 }
 
 static void act(Control *ctrl, const char *action, const cJSON *value,
@@ -1970,10 +2095,11 @@ static void act(Control *ctrl, const char *action, const cJSON *value,
     if (strcmp(action, "input") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
         if (!j) return;
-        j->pending = 3; /* guard + 2 calls */
+        j->live_tv = ctrl->live_tv ? ctrl->live_tv(ctrl->config_ctx) : -1;
+        j->pending = j->live_tv < 0 ? 3 : 2; /* a guard, and one or two calls */
         cJSON *empty = cJSON_CreateObject();
         luna_ask(LUNA_EIM "/getAllInputStatus", empty, on_input_eim, j);
-        luna_ask(LUNA_APPMGR_C "/listApps", empty, on_input_apps, j);
+        if (j->live_tv < 0) luna_ask(LUNA_APPMGR_C "/listApps", empty, on_input_apps, j);
         cJSON_Delete(empty);
         on_input_parts_done(j);
         return;
@@ -1993,12 +2119,15 @@ static void act(Control *ctrl, const char *action, const cJSON *value,
             return;
         }
         j->entry_idx = idx;
+        j->quick = cJSON_IsTrue(js_get(body, "quick"));
         if (e->source == CAT_BUILTIN) {
             control_act(ctrl, e->builtin_act, "next", NULL, on_run_builtin_done, j);
         } else if (e->source == CAT_SETTING) {
             const char *k[1] = { e->key };
             cJSON *p = make_get_settings_params(e->category, k, 1);
-            luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p, on_run_setting_avail, j);
+            j->pending = 2;
+            luna_ask(LUNA_SETTINGS "/getSystemSettingDesc", p, on_run_setting_desc, j);
+            luna_ask(LUNA_SETTINGS "/getSystemSettings", p, on_run_setting_value, j);
             cJSON_Delete(p);
         } else {
             if (!e->extra_avail) e->extra_run(e->extra_ctx, on_run_extra_done, j);
