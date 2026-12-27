@@ -742,6 +742,7 @@ void draw_control_center(void)
                   (Uint8)(TEXT_STATIC * ti));
     }
     if (lt > 0.004f) { /* (a list, or the gallery, comes and goes with the panel too) */
+        if (!S.reduce_motion) r_transform(scale, dx, dy - 12 * (1 - lt) * scale); /* it settles in, as over other apps */
         if (S.cc.list_kind == 3) draw_cc_gallery(lt * cc_fade(open));
         else draw_cc_list(lt * cc_fade(open));
     }

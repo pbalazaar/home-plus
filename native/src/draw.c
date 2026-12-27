@@ -255,16 +255,18 @@ static void draw_clock(Uint8 alpha, int backdrop)
         cy += dy * k;
     }
     float x = cx - pw / 2, y = cy - ph / 2, o = fminf(fmaxf(S.cc.t, 0), 1) * (1 - g);
-    if (k > 0.01f && !backdrop) r_shadow(x, y, pw, ph, ph / 2, 16, 6, 0.35f * k * alpha / 255.0f);
-    panel(backdrop, x, y, pw, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
-    if (g > 0.01f) /* focused: an opaque white platter with dark contents, like the sheet buttons */
-        r_shape(x, y, pw, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
-    if (S.strong_focus && S.zone == ZONE_TOP && !S.cc.open && !backdrop)
-        r_shape(x - 9, y - 9, pw + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
-    Uint8 tc = (Uint8)(255 - 227 * g); /* the time stays its own size, so it stays sharp */
+    /* With the Control Center open the time stands at its left edge; on the way there and back the capsule
+     * reaches to it, so the time is never outside it. (With Reduce Motion it's there at once.) */
     float time_x = x + 24 * sc;
-    float progress = S.reduce_motion ? (float)S.cc.open : fminf(fmaxf(S.cc.t, 0), 1);
-    time_x += (cc_grid_x() - time_x) * progress;
+    time_x += (cc_grid_x() - time_x) * (S.reduce_motion ? (float)S.cc.open : fminf(fmaxf(S.cc.t, 0), 1));
+    float px = S.reduce_motion ? x : fminf(x, time_x - 24 * sc), plate = x + pw - px;
+    if (k > 0.01f && !backdrop) r_shadow(px, y, plate, ph, ph / 2, 16, 6, 0.35f * k * alpha / 255.0f);
+    panel(backdrop, px, y, plate, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
+    if (g > 0.01f) /* focused: an opaque white platter with dark contents, like the sheet buttons */
+        r_shape(px, y, plate, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
+    if (S.strong_focus && S.zone == ZONE_TOP && !S.cc.open && !backdrop)
+        r_shape(px - 9, y - 9, plate + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
+    Uint8 tc = (Uint8)(255 - 227 * g); /* the time stays its own size, so it stays sharp */
     r_image(S.clock_tex, time_x, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
             S.high_contrast ? alpha : (Uint8)(alpha * (TEXT_STATIC + (255 - TEXT_STATIC) * g) / 255), 0);
     float dc = x + pw - 5 * sc - TOP_DOT * sc / 2; /* the circle's centre: it grows around it */
