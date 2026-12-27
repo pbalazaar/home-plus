@@ -12,7 +12,8 @@ typedef struct Trakt Trakt;
 
 /* status is borrowed (valid only during cb) or NULL on error; error is NULL on success. */
 typedef void (*TraktStatusCb)(const cJSON *status, const char *error, void *ctx);
-/* items is a borrowed cJSON array of normalized Continue Watching items (NULL on error). */
+/* items is a borrowed cJSON array of normalized Continue Watching items. With an error it's the last list, as Trakt
+ * couldn't be asked for a new one, or NULL if there's none. */
 typedef void (*TraktPlaybackCb)(const cJSON *items, const char *error, void *ctx);
 
 Trakt *trakt_new(Loop *loop, WorkPool *work);

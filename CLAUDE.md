@@ -361,7 +361,10 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   asked again behind; another list then is the event `continue` or `featured`. They're in `top-shelf` beside config.json
   for the next start, each with whose it is (account, language, settings: `whose()`): another's is never given, and signing
   out deletes the file at once (`shelf_forget()`). One made while a server, TMDB or webOS didn't answer is shown for want of a
-  better, never in place of a whole one. So a card can be there before its module has a list: OK on it looks its title up in the
+  better, never in place of a whole one. A module whose server can't be asked gives its last list along with the error: that one is
+  shown as a whole one is (`KEPT_LAST`), and stays old in the module, which asks its server at the next question. Either is asked for
+  again by itself, every 10 s in the first two minutes and after waits that double up to a minute from then on, until it's whole or
+  nobody has wanted it for ten minutes. So a card can be there before its module has a list: OK on it looks its title up in the
   one shown (`shelf_title()`). What changes a list from inside Home+ says so (`shelf_again()`).
 - **A TV that has just come on** may have no network for some seconds yet, nor its clock set (it says 2023), with last time's
   titles on show already. For a title's picture the service answers 503 when it can't be had now (`failed_as()`, `images.c`),
@@ -455,7 +458,8 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   `service/build/<system>/settings-pages` prints Settings' pages for the tests that compare the two panels' words.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
   through a link: `util.c`'s `tmp_open()`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
-  the image proxy's and luna calls' 15 s, `HOMEPLUS_LISTS_WRITE_MS` the wait before the Top Shelf's lists are saved, `HOMEPLUS_PRELOAD_MS`
+  the image proxy's and luna calls' 15 s, `HOMEPLUS_LISTS_WRITE_MS` the wait before the Top Shelf's lists are saved, `HOMEPLUS_LISTS_RETRY_MS` the one before a list
+  that couldn't be had is asked for again (`HOMEPLUS_LISTS_STARTING_MS`: how long that one doesn't grow), `HOMEPLUS_PRELOAD_MS`
   the 20 s before the panel's files are read ahead (in the preview they are only with it). The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
   one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer

@@ -634,12 +634,41 @@ static void test_07_continue_merge_cache_and_known(Loop *loop, WorkPool *work, M
     /* After 60s + Stremio API error -> Stremio keeps stale cache! */
     g_fake_now += 65000;
     m->datastore_err = 1;
+    int failed = stremio_failures(st);
     ItemsRes ir2 = {0};
     stremio_continue_watching(st, trakt, on_items_cb, &ir2);
     spin_until(loop, &ir2.done, 3000);
     CHECK(ir2.done && cJSON_GetArraySize(ir2.items) == 3, "stale Stremio cache kept on error");
     CHECK(m->datastore_hits == 2, "attempted Stremio refresh");
+    CHECK(ir2.error[0] && stremio_failures(st) == failed, "nothing's missing, and it's said that it isn't all of now");
     cJSON_Delete(ir2.items);
+
+    /* That list is still old: the next question goes to Stremio */
+    m->datastore_err = 0;
+    ItemsRes ir2b = {0};
+    stremio_continue_watching(st, trakt, on_items_cb, &ir2b);
+    spin_until(loop, &ir2b.done, 3000);
+    CHECK(ir2b.done && !ir2b.error[0] && m->datastore_hits == 3, "asked again at once");
+    cJSON_Delete(ir2b.items);
+
+    /* Trakt's the same; what's new on Stremio meanwhile is in the list beside it */
+    m->trakt_cut = 1;
+    m->datastore_json =
+        "{\"result\":[{\"_id\":\"tt0000003\",\"type\":\"movie\",\"name\":\"New On Stremio\",\"removed\":false,"
+        "\"state\":{\"duration\":7200000,\"timeOffset\":600000,\"lastWatched\":\"2026-10-22T10:00:00Z\"}}]}";
+    g_fake_now += 65000;
+    int trakt_hits = m->trakt_hits;
+    for (int i = 1; i <= 2; i++) {
+        ItemsRes ir2c = {0};
+        stremio_continue_watching(st, trakt, on_items_cb, &ir2c);
+        spin_until(loop, &ir2c.done, 3000);
+        CHECK(ir2c.done && ir2c.error[0] && cJSON_GetArraySize(ir2c.items) == 3 && m->trakt_hits == trakt_hits + i,
+              "Trakt's last titles stay, and it's asked each time (%d)", i);
+        CHECK(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(ir2c.items, 0), "id")), "tt0000003"),
+              "Stremio's new one is first");
+        cJSON_Delete(ir2c.items);
+    }
+    CHECK(stremio_failures(st) == failed, "still nothing missing");
 
     /* Fresh instances with both servers hanging up mid-reply -> returns [] without hanging */
     Stremio *st2 = stremio_new(loop, work);
@@ -652,6 +681,7 @@ static void test_07_continue_merge_cache_and_known(Loop *loop, WorkPool *work, M
     spin_until(loop, &ir3.done, 3000);
     CHECK(ir3.done && ir3.error[0] == '\0' && cJSON_IsArray(ir3.items) && cJSON_GetArraySize(ir3.items) == 0,
           "cut responses return empty merged list cleanly");
+    CHECK(stremio_failures(st2) == 2, "both missing, and counted");
     cJSON_Delete(ir3.items);
 
     util_set_clock_fn(NULL);
@@ -803,7 +833,7 @@ static void test_11_not_a_list(Loop *loop, WorkPool *work, MockApi *m)
     ItemsRes b = {0};
     stremio_library_continue(st, on_items_cb, &b);
     spin_until(loop, &b.done, 3000);
-    CHECK(b.done && !b.error[0] && cJSON_GetArraySize(b.items) == 1, "the last list stays");
+    CHECK(b.done && b.error[0] && cJSON_GetArraySize(b.items) == 1, "the last list stays, and it's said why ('%s')", b.error);
     cJSON_Delete(b.items);
 
     util_set_clock_fn(NULL);
