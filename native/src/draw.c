@@ -402,14 +402,15 @@ static void draw_scene(int backdrop)
     draw_shelf_content((Uint8)(255 * fmaxf(0, 1 - 2.5f * S.scrolled)), backdrop);
     r_translate(0, 0);
     /* The dock keeps its shape and follows its tiles up the screen. */
-    float dock_y = DOCK_Y + S.scroll, dock_a = 1 - S.scrolled;
+    float dock_y = DOCK_Y + S.scroll, dock_a = 1 - S.scrolled, t = smooth01(0, 1, S.scrolled);
     if (dock_y + DOCK_H > -60 && !S.high_contrast) {
-        if (backdrop || (S.scrolled <= 0.004f && fabsf(S.scroll) < 0.5f)) {
-            if (!backdrop) glass_shadow(DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 40, 14, 0.3f);
-            panel(backdrop, DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 0, 0, 1);
-        } else {
-            /* Frost while moving and sample the same dimmed backdrop as the app tiles. */
-            Glass dock = { DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 1, 1, -0.6f, -0.8f,
+        if (backdrop) panel(1, DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 0, 0, 1);
+        else {
+            if (S.scrolled <= 0.004f && fabsf(S.scroll) < 0.5f) /* only at rest: it'd be a big moving blur */
+                glass_shadow(DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 40, 14, 0.3f);
+            /* Clear at rest, it frosts over as it leaves and clears as it comes back; what's behind it is dimmed as
+             * behind the app tiles. */
+            Glass dock = { DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, smooth01(0, 0.15f, t), 1, -0.6f, -0.8f,
                            0, 1, 0, 0, 0, 0, S.scrolled, S.scrolled * BLUR_DIM / 255.0f };
             glass(&dock);
         }

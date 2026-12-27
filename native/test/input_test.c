@@ -305,6 +305,19 @@ int main(void)
         grid_scroll_tick(0, &anim);
         check(DOCK_Y + S.scroll < GRID_SCROLL_TOP && grid_y(S.focus) + GRID_H + 80 == H - SAFE_Y,
               "a deeper row scrolls only far enough to keep its label visible");
+        S.moving = 1;
+        int under = 0, unseen = 0;
+        for (int names = 0; names < 2; names++)
+            for (S.large_text = 0; S.large_text < 3; S.large_text++)
+                for (int row = 1; row < 8; row++) {
+                    S.show_names = names, S.nitems = 8 * cols, S.focus = row * cols;
+                    grid_scroll_tick(0, &anim);
+                    for (int r = 0; r <= row; r++) under += grid_y(r * cols) < SAFE_Y + BAR && grid_y(r * cols) + GRID_H > SAFE_Y;
+                    unseen += grid_y(S.focus) < SAFE_Y + BAR || grid_y(S.focus) + GRID_H > H - SAFE_Y;
+                }
+        check(!under && !unseen, "while an app is moved, none lies under the hint at the top and the moved one is in view");
+        S.moving = S.large_text = 0;
+        S.show_names = 1;
         S.nitems = cols + 2;
         S.focus = cols + 1;
         move_focus(0, -1);

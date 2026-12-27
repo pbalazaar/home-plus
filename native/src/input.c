@@ -47,7 +47,12 @@ void grid_scroll_tick(float dt, int *anim)
     if (row > 0) {
         /* Bring the dock up with the grid, then scroll farther only to fit the focused row and its label. */
         float bottom = row_y(row) + GRID_H + (S.show_names || S.large_text ? 80 : 60);
-        target = fminf(GRID_SCROLL_TOP - DOCK_Y, H - SAFE_Y - bottom);
+        int hint = S.moving && !S.hide_hints; /* while an app is moved a capsule at the top says how to finish (draw.c) */
+        target = fminf((hint ? SAFE_Y + BAR + 16 : GRID_SCROLL_TOP) - DOCK_Y, H - SAFE_Y - bottom);
+        for (int i = 0; hint && i < row; i++) { /* no app rests under it: the dock stays below, a row that can't goes above */
+            float y = row_y(i) + target;
+            if (y < SAFE_Y + BAR + 4 && y + GRID_H > SAFE_Y - 4) target -= y + GRID_H - (SAFE_Y - 4);
+        }
     }
     if (S.reduce_motion) {
         S.scroll = target;
