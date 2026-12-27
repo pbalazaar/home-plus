@@ -15,12 +15,19 @@ typedef struct Tex {
     unsigned id;
     int w, h;
     unsigned serial; /* unique for the texture's life (a freed one's memory may come back as another) */
+    int alpha;       /* it's only an alpha (r_tex_alpha), drawn in white */
+    int shared;      /* how many have it besides the first (r_tex_share) */
 } Tex;
 
 /* Call before SDL_CreateWindow: asks for an OpenGL ES 2.0 context. */
 void r_gl_attributes(void);
-/* Creates the context, programs and render targets. 0 on failure. */
+/* Creates the context and render targets. 0 on failure. Each program is compiled as it's first drawn with. */
 int r_init(SDL_Window *win, int logical_w, int logical_h);
+/* Compiles one of the programs nothing has drawn with yet (1; 0: there are none), at rest, so none is compiled between
+ * two frames later. */
+int r_warm(void);
+/* How many were compiled so far, and how long that took */
+int r_programs(double *ms);
 void r_shutdown(void);
 
 void r_frame_begin(Uint8 r, Uint8 g, Uint8 b); /* screen target, cleared */
@@ -33,8 +40,15 @@ void r_translate(float dx, float dy);
 
 /* RGBA8, straight alpha. */
 Tex *r_tex(const unsigned char *rgba, int w, int h);
+/* The same a part (about 1 MB) at a time, for between the frames of an animation: t NULL starts it, *rows says how many
+ * are in, and it's not to be drawn before that's h. (NULL with *rows at h: there's no memory for it.) */
+Tex *r_tex_part(Tex *t, const unsigned char *rgba, int w, int h, int *rows);
+/* One byte a pixel, the alpha of something white (text, glyphs): r_image gives it its colour. */
+Tex *r_tex_alpha(const unsigned char *alpha, int w, int h);
+/* The same texture for one more owner: it's let go once each has freed it. */
+Tex *r_tex_share(Tex *t);
 void r_tex_free(Tex **t);
-/* What the textures and the render targets hold (4 bytes a pixel; the driver adds its own), and how
+/* What the textures and the render targets hold (4 bytes a pixel, or 1; the driver adds its own), and how
  * many textures there are. */
 size_t r_texture_bytes(int *count);
 size_t r_target_bytes(void);
@@ -58,6 +72,12 @@ void r_logo(const Tex *t, float x, float y, float w, float h, float radius, cons
 void r_cover(const Tex *t, float x, float y, float w, float h, Uint8 a, float radius);
 /* ...and darkened as it's drawn (shade of 255), with no fill over what's behind it */
 void r_cover_shaded(const Tex *t, float x, float y, float w, float h, Uint8 shade, Uint8 a);
+/* The Top Shelf's picture over the whole target, as r_cover places it (t NULL: a plain colour, r, g, b), as strong as a,
+ * with its scrims (0..1: how strong they are): the gradients of black at the bottom, the left and the top that keep
+ * what's on it readable. They're worked out as the picture is drawn: as layers of their own over it, over a black fill,
+ * they had each of the screen's pixels shaded three times and more. first: nothing is under it but the colour the
+ * target was cleared to, so it's drawn opaque, that colour worked in; else it's blended over another of these. */
+void r_shelf(const Tex *t, Uint8 r, Uint8 g, Uint8 b, Uint8 a, int first, float scrims);
 /* Rounded rect (radius = h/2 for a capsule). stroke > 0 draws only a ring that
  * fades from top_a at the top edge to bottom_a at the bottom (both 0..1). */
 void r_shape(float x, float y, float w, float h, float radius, Uint8 r, Uint8 g, Uint8 b, Uint8 a,
@@ -67,9 +87,6 @@ void r_shadow(float x, float y, float w, float h, float radius, float blur, floa
 /* The same under something opaque of that shape: only what shows around it is drawn (a big panel's
  * shadow is most of a screen to fill). */
 void r_shadow_under(float x, float y, float w, float h, float radius, float blur, float dy, float alpha);
-/* White rim of a rounded rect that catches the light: brightest where it faces
- * the direction the light comes from (light_x, light_y). */
-void r_rim(float x, float y, float w, float h, float radius, float width, Uint8 a, float light_x, float light_y);
 /* Plain fill over the whole target (scrims, dimming). */
 void r_fill(Uint8 r, Uint8 g, Uint8 b, Uint8 a);
 
@@ -125,7 +142,7 @@ int r_gpu_timer(void);
 void r_gpu_begin(void);
 void r_gpu_end(void);
 long r_gpu_result(int wait);
-/* GL_RENDERER (0) or GL_VERSION (1) */
+/* GL_RENDERER (0), GL_VERSION (1), or what the driver can do with shader programs that a quicker start could use (2) */
 const char *r_gl_info(int what);
 /* Waits until the GPU has done everything asked of it so far. */
 void r_finish(void);

@@ -17,6 +17,7 @@ Item {
     property bool live: false      // there's a picture
     property bool solid: false     // Reduce Transparency
     property real dim: 0           // the picture behind stepped back (editing): this much black over it
+    property color veil: "transparent" // over all of it: a sheet is darker (here, as a layer of its own costs as much again)
     property real radius: height / 2
     property real screenX: 0       // where it is on the screen, before any movement
     property real screenY: 0
@@ -31,6 +32,7 @@ Item {
         property variant srcB: glass.sourceB
         property real fade: glass.fade
         property real dim: glass.dim
+        property color veil: glass.veil // (as any colour in a shader: its red, green and blue times its alpha)
         property rect area: Qt.rect(glass.screenX / 1920, glass.screenY / 1080, glass.width / 1920, glass.height / 1080)
         property real radius: Math.min(glass.radius, Math.min(width, height) / 2)
         property size box: Qt.size(width, height)
@@ -40,6 +42,7 @@ Item {
             uniform sampler2D srcB;
             uniform lowp float fade;
             uniform lowp float dim;
+            uniform lowp vec4 veil;
             uniform highp vec4 area;
             uniform highp float radius;
             uniform highp vec2 box;
@@ -62,7 +65,7 @@ Item {
                 highp float depth = -d;
                 highp float band = clamp(min(h.x, h.y) * 0.9, 6.0, 24.0);
                 if (depth >= band) {
-                    gl_FragColor = vec4(dimmed(picture(p)), 1.0) * qt_Opacity;
+                    gl_FragColor = vec4(dimmed(picture(p)) * (1.0 - veil.a) + veil.rgb, 1.0) * qt_Opacity;
                     return;
                 }
                 lowp float mask = clamp(0.5 - d, 0.0, 1.0);
@@ -78,36 +81,40 @@ Item {
                 lit = lit * lit * lit; lit *= lit; back = back * back * back; back *= back;
                 col += rim * (0.10 + 0.40 * lit + 0.15 * back) * 0.85;
                 col *= 1.0 - 0.16 * bevel * max(-facing, 0.0);
-                gl_FragColor = vec4(min(col, vec3(1.0)), 1.0) * mask * qt_Opacity;
+                gl_FragColor = vec4(min(col, vec3(1.0)) * (1.0 - veil.a) + veil.rgb, 1.0) * mask * qt_Opacity;
             }"
     }
 
     // no picture to bend: a clear tint (or, with Reduce Transparency, a solid panel), and the same rim
-    Rectangle {
-        anchors.fill: parent
-        visible: glass.pic < 1
-        radius: glass.radius
-        color: glass.solid ? Qt.rgba(38 / 255, 38 / 255, 44 / 255, 0.96) : Qt.rgba(0.11, 0.11, 0.13, 0.3)
-    }
     ShaderEffect {
         anchors.fill: parent
         visible: glass.pic < 1 && width > 0 && height > 0
+        property color tint: glass.solid ? Qt.rgba(38 / 255, 38 / 255, 44 / 255, 0.96) : Qt.rgba(0.11, 0.11, 0.13, 0.3)
+        property color veil: glass.veil
         property real radius: Math.min(glass.radius, Math.min(width, height) / 2)
         property size box: Qt.size(width, height)
         fragmentShader: "
             varying highp vec2 qt_TexCoord0;
             uniform highp float radius;
             uniform highp vec2 box;
+            uniform lowp vec4 tint;
+            uniform lowp vec4 veil;
             uniform lowp float qt_Opacity;
             void main() {
                 highp vec2 p = qt_TexCoord0 * box - box * 0.5;
                 highp vec2 q = abs(p) - (box * 0.5 - vec2(radius));
                 highp float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
-                lowp float rim = clamp(0.5 - d, 0.0, 1.0) * (1.0 - smoothstep(0.0, 2.5, -d));
+                if (d <= -2.5) {
+                    gl_FragColor = (tint * (1.0 - veil.a) + veil) * qt_Opacity;
+                    return;
+                }
+                lowp float mask = clamp(0.5 - d, 0.0, 1.0);
                 lowp float facing = dot(normalize(p + vec2(0.001)), vec2(-0.6, -0.8));
                 lowp float lit = max(facing, 0.0), back = max(-facing, 0.0);
                 lit = lit * lit * lit; lit *= lit; back = back * back * back; back *= back;
-                gl_FragColor = vec4(1.0) * rim * (0.10 + 0.40 * lit + 0.15 * back) * 0.85 * qt_Opacity;
+                lowp float rim = mask * (1.0 - smoothstep(0.0, 2.5, -d)) * (0.10 + 0.40 * lit + 0.15 * back) * 0.85;
+                lowp vec4 col = tint * mask * (1.0 - rim) + vec4(rim);
+                gl_FragColor = (col * (1.0 - veil.a * mask) + veil * mask) * qt_Opacity;
             }"
     }
 }

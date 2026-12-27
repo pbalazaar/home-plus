@@ -110,7 +110,8 @@ const allPages = (home = {}, language = null) => settingsPages({
   home: Object.assign({ mode: 'watch', noFlashActive: false, noFlashAvailable: true, settingsKey: { available: true, on: true }, inputKey: { available: true, on: true }, piccap: true }, home),
   apps: [{ id: 'stremio', title: 'Stremio' }, { id: 'jellyfin', title: 'Jellyfin' }, { id: 'plex', title: 'Plex' }, { id: 'emby', title: 'Emby' },
     { id: 'youtube.leanback.v4', title: 'YouTube' }, { id: 'tv.stremioorigin.app', title: 'Stremio Origin' }],
-  accounts: { stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }, language
+  accounts: { stremio: {}, trakt: {}, jellyfin: {}, plex: {}, emby: {}, tmdb: {}, youtube: {}, stremioOrigin: {} }, language,
+  wallpaper: true, wallpaperAlbum: true
 }).pages;
 
 /* Home+'s words: one of its texts as it is, or one whose %s holds a name from elsewhere ("Now: %s.") */
@@ -137,7 +138,7 @@ test('copy: Settings over other apps says what Home+ says', { skip: windows }, (
     }
   }
   assert.ok(rows >= 25, `it found the rows: ${rows}`);
-  assert.ok(pages.some((p) => p.rows.some((r) => r.id === 'language')), 'the Language row among them');
+  for (const id of ['language', 'wallpaperEvery']) assert.ok(pages.some((p) => p.rows.some((r) => r.id === id)), `the row ${id} among them`);
 });
 
 test('copy: the keys\' hints and Recents\' words are Home+\'s', () => {

@@ -17,6 +17,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <openssl/err.h>
@@ -84,6 +85,7 @@ static SSL_CTX *acquire_ssl_ctx(char *err_buf, size_t err_cap)
         }
         SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        SSL_CTX_set_mode(ctx, SSL_MODE_RELEASE_BUFFERS); /* (a kept connection holds 34 KB less) */
         /* The certificates shipped beside the program, and no others: as Node's own were, they're the same on every
          * TV. (The system's are for a build that has none beside it.) */
         int loaded = ca_file[0] && SSL_CTX_load_verify_locations(ctx, ca_file, NULL) == 1;
@@ -110,6 +112,7 @@ static SSL_CTX *acquire_ssl_ctx(char *err_buf, size_t err_cap)
 
 void http_client_global_cleanup(void)
 {
+    http_client_quiet();
     pthread_mutex_lock(&g_ssl_mu);
     if (g_ssl_ctx) {
         SSL_CTX_free(g_ssl_ctx);
@@ -215,6 +218,117 @@ static void client_conn_close(ClientConn *c)
         close(c->fd);
         c->fd = -1;
     }
+}
+
+/* ------------------------------------------------------------------ connections kept for the next request */
+
+/* A server asked again within seconds (a page's pictures, one channel after another) is asked over the connection
+ * there is: a new one takes two trips to it and back, and most of the CPU a small request costs. https only: what's
+ * asked without it is in this home, and near. */
+#define KEPT_MOST 6
+#define KEPT_MS   8000
+
+typedef struct {
+    SSL *ssl; /* NULL: a free place */
+    SSL_CTX *ssl_ctx;
+    int fd;
+    int checked; /* its address was looked at: it isn't this TV's (block_local) */
+    int64_t since;
+    char at[URL_HOST_MAX];
+} KeptConn;
+
+static pthread_mutex_t g_kept_mu = PTHREAD_MUTEX_INITIALIZER;
+static KeptConn g_kept[KEPT_MOST];
+static int g_kept_ms = KEPT_MS;
+
+/* ms, those the TV slept through too: no connection outlives that */
+static int64_t kept_clock(void)
+{
+#ifdef CLOCK_BOOTTIME
+    struct timespec ts;
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0) return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+    return monotonic_ms();
+}
+
+static void kept_close(KeptConn *k)
+{
+    SSL_free(k->ssl);
+    SSL_CTX_free(k->ssl_ctx);
+    close(k->fd);
+    memset(k, 0, sizeof *k);
+}
+
+/* Nothing has come on it: had the server closed it, that would be there to read. (A session's ticket may be.) */
+static int kept_is_open(const KeptConn *k)
+{
+    struct pollfd p = { k->fd, POLLIN, 0 };
+    if (poll(&p, 1, 0) == 0) return 1;
+    char c;
+    ERR_clear_error();
+    int n = SSL_peek(k->ssl, &c, 1);
+    return n <= 0 && SSL_get_error(k->ssl, n) == SSL_ERROR_WANT_READ;
+}
+
+/* The connection left last to that server, for c. 0: there's none (any more). */
+static int kept_take(ClientConn *c, const char *at, int checked)
+{
+    char err[256];
+    SSL_CTX *now = acquire_ssl_ctx(err, sizeof err); /* (one made with other certificates won't do) */
+    pthread_mutex_lock(&g_kept_mu);
+    int64_t t = kept_clock();
+    KeptConn *k;
+    do {
+        k = NULL;
+        for (int i = 0; i < KEPT_MOST; i++) {
+            KeptConn *o = &g_kept[i];
+            if (o->ssl && (t - o->since > g_kept_ms || o->ssl_ctx != now)) kept_close(o);
+            if (o->ssl && o->checked >= checked && strcmp(o->at, at) == 0 && (!k || o->since > k->since)) k = o;
+        }
+        if (k && !kept_is_open(k)) kept_close(k);
+        else if (k) {
+            c->fd = k->fd;
+            c->ssl = k->ssl;
+            c->ssl_ctx = k->ssl_ctx;
+            memset(k, 0, sizeof *k);
+        }
+    } while (k && !c->ssl);
+    pthread_mutex_unlock(&g_kept_mu);
+    SSL_CTX_free(now);
+    if (c->ssl && c->task) work_set_fd(c->task, c->fd);
+    return c->ssl != NULL;
+}
+
+/* c's request is done, and its connection is there for the next: in a free place, or the oldest's */
+static void kept_put(ClientConn *c, const char *at, int checked)
+{
+    if (c->task) work_set_fd(c->task, -1);
+    pthread_mutex_lock(&g_kept_mu);
+    KeptConn *k = &g_kept[0];
+    for (int i = 1; i < KEPT_MOST && k->ssl; i++) {
+        if (!g_kept[i].ssl || g_kept[i].since < k->since) k = &g_kept[i];
+    }
+    if (k->ssl) kept_close(k);
+    *k = (KeptConn){ .ssl = c->ssl, .ssl_ctx = c->ssl_ctx, .fd = c->fd, .checked = checked, .since = kept_clock() };
+    snprintf(k->at, sizeof k->at, "%s", at);
+    pthread_mutex_unlock(&g_kept_mu);
+    c->ssl = NULL;
+    c->ssl_ctx = NULL;
+    c->fd = -1;
+}
+
+void http_client_quiet(void)
+{
+    pthread_mutex_lock(&g_kept_mu);
+    for (int i = 0; i < KEPT_MOST; i++) if (g_kept[i].ssl) kept_close(&g_kept[i]);
+    pthread_mutex_unlock(&g_kept_mu);
+}
+
+void http_client_keep_ms(int ms)
+{
+    pthread_mutex_lock(&g_kept_mu);
+    g_kept_ms = ms >= 0 ? ms : KEPT_MS;
+    pthread_mutex_unlock(&g_kept_mu);
 }
 
 static int client_remaining_ms(ClientConn *c, int64_t last_io)
@@ -560,6 +674,7 @@ typedef enum {
 typedef struct {
     RespChunkState state;
     size_t rem;
+    size_t over; /* once it's complete: bytes there were after it */
     StrBuf line;
 } RespChunkDec;
 
@@ -658,6 +773,7 @@ static int chunk_dec_feed(RespChunkDec *cd, const unsigned char *data, size_t le
                 sb_clear(&cd->line);
                 if (ll == 2) {
                     cd->state = RCH_DONE;
+                    cd->over = len - off;
                     return 1;
                 }
             }
@@ -677,6 +793,7 @@ typedef struct {
     int is_chunked;
     int has_content_length;
     int64_t content_length;
+    int closes; /* the connection, after this reply */
 } ParsedRespHead;
 
 static int parse_resp_head(const char *buf, size_t hdr_end, ParsedRespHead *out)
@@ -701,6 +818,7 @@ static int parse_resp_head(const char *buf, size_t hdr_end, ParsedRespHead *out)
     if (sl_end - sp > 3 && sp[3] != ' ') return -1;
     out->status = (sp[0] - '0') * 100 + (sp[1] - '0') * 10 + (sp[2] - '0');
     if (out->status < 100 || out->status > 599) return -1;
+    out->closes = memcmp(buf, "HTTP/1.1 ", 9) != 0;
 
     HttpRespHeader *hdrs = NULL;
     size_t cap = 0, n = 0;
@@ -741,7 +859,9 @@ static int parse_resp_head(const char *buf, size_t hdr_end, ParsedRespHead *out)
                 free_resp_headers(hdrs, n);
                 return -1;
             }
-            if (strcasecmp(hdrs[n].name, "Transfer-Encoding") == 0) {
+            if (strcasecmp(hdrs[n].name, "Connection") == 0) {
+                if (has_token_ci(hdrs[n].value, "close")) out->closes = 1;
+            } else if (strcasecmp(hdrs[n].name, "Transfer-Encoding") == 0) {
                 if (has_token_ci(hdrs[n].value, "chunked")) out->is_chunked = 1;
             } else if (strcasecmp(hdrs[n].name, "Content-Length") == 0) {
                 int64_t cl = -1;
@@ -828,6 +948,8 @@ typedef struct {
     char at[URL_HOST_MAX]; /* the server, for what's said of it */
     StrBuf raw;            /* read so far: the reply's head, then the start of its body */
     StrBuf body;
+    int heard;             /* the server has said something */
+    int whole;             /* the reply came to its end and no further, and the connection stays */
 } Exchange;
 
 /* The connection gave no more: called off, timed out, or else what's given. Returns -1. */
@@ -877,7 +999,7 @@ static int send_request(Exchange *x, const ParsedUrl *u, const ParsedUrl *to)
     sb_printf(&sb, "%s %s%s%s HTTP/1.1\r\n", method, u->path, u->query[0] ? "?" : "", u->query);
     put_header(&sb, req, "Host", host);
     put_header(&sb, req, "User-Agent", "HomePlus (webOS)");
-    put_header(&sb, req, "Connection", "close");
+    put_header(&sb, req, "Connection", x->conn.ssl ? "keep-alive" : "close");
     if (u->userinfo[0] && !header_list_has(req->headers, req->nheaders, "Authorization")) append_basic_auth(&sb, u->userinfo);
     if (req->content_type && req->content_type[0]) put_header(&sb, req, "Content-Type", req->content_type);
     if (req->body_len > 0 || strcasecmp(method, "POST") == 0 || strcasecmp(method, "PUT") == 0) {
@@ -907,6 +1029,7 @@ static int read_head(Exchange *x, ParsedRespHead *head)
             char buf[4096];
             ssize_t n = client_read_some(&x->conn, buf, sizeof buf);
             if (n <= 0) return cut_short(x);
+            x->heard = 1;
             if (sb_append(&x->raw, buf, (size_t)n) != 0) {
                 set_err(x->out, HTTP_ERR_IO, "out of memory");
                 return -1;
@@ -941,17 +1064,23 @@ static int read_body(Exchange *x, const ParsedRespHead *head)
     const unsigned char *data = (const unsigned char *)x->raw.data;
     size_t n = x->raw.len;
     uint64_t left = head->has_content_length ? (uint64_t)head->content_length : UINT64_MAX;
+    size_t over = 0;
     int done = 0; /* -1: failed, as err or out says */
     for (;;) {
         if (head->is_chunked) {
             done = chunk_dec_feed(&chunks, data, n, &sink, &err);
+            over = chunks.over;
         } else {
             size_t take = n > left ? (size_t)left : n;
             if (sink_feed(&sink, data, take) != 0) err = sink.err;
             left -= take;
+            over = n - take;
             done = err != HTTP_OK ? -1 : left == 0;
         }
-        if (done) break;
+        if (done) {
+            x->whole = done == 1 && !over;
+            break;
+        }
         ssize_t got = client_read_some(&x->conn, buf, sizeof buf);
         if (got <= 0) {
             done = got == 0 && !head->is_chunked && !head->has_content_length ? 1 : cut_short(x);
@@ -987,6 +1116,8 @@ static int read_reply(Exchange *x)
         rc = -1;
     }
     if (rc == 0 && !empty) rc = read_body(x, &head);
+    else x->whole = !x->raw.len;
+    if (head.closes) x->whole = 0;
     if (rc != 0) {
         free_resp_headers(head.headers, head.nheaders);
         return -1;
@@ -1034,18 +1165,30 @@ int http_fetch(const HttpClientReq *req, WorkTask *task, HttpClientResp *out)
         to = &stand_in;
     }
 
-    Exchange x = { .req = req, .out = out, .conn = {
-        .fd = -1, .task = task,
-        .idle_timeout_ms = req->timeout_ms > 0 ? req->timeout_ms : DEFAULT_TIMEOUT_MS,
-        .deadline_at = req->deadline_ms > 0 ? monotonic_ms() + req->deadline_ms : 0,
-    } };
-    url_host_port(&u, x.at);
-    int ok = open_conn(&x, to, req->block_local && to == &u) == 0 && send_request(&x, &u, to) == 0 &&
-             read_reply(&x) == 0;
-    client_conn_close(&x.conn);
-    sb_free(&x.raw);
-    sb_free(&x.body);
-    return ok ? 0 : -1;
+    const char *method = req->method && req->method[0] ? req->method : "GET";
+    int64_t deadline_at = req->deadline_ms > 0 ? monotonic_ms() + req->deadline_ms : 0;
+    int check = req->block_local && to == &u;
+    /* what can be asked twice, should the server have closed the connection it's asked over */
+    int again = strcmp(to->scheme, "https") == 0 && (strcasecmp(method, "GET") == 0 || strcasecmp(method, "HEAD") == 0);
+    char at[URL_HOST_MAX];
+    url_host_port(to, at);
+    for (;;) {
+        Exchange x = { .req = req, .out = out, .conn = {
+            .fd = -1, .task = task, .deadline_at = deadline_at,
+            .idle_timeout_ms = req->timeout_ms > 0 ? req->timeout_ms : DEFAULT_TIMEOUT_MS,
+        } };
+        url_host_port(&u, x.at);
+        int kept = again && kept_take(&x.conn, at, check);
+        int ok = (kept || open_conn(&x, to, check) == 0) && send_request(&x, &u, to) == 0 && read_reply(&x) == 0;
+        if (ok && x.whole && x.conn.ssl && !SSL_has_pending(x.conn.ssl)) kept_put(&x.conn, at, check); /* (more than its reply is no reply) */
+        else client_conn_close(&x.conn);
+        sb_free(&x.raw);
+        sb_free(&x.body);
+        if (ok) return 0;
+        if (!kept || x.heard || x.conn.cancelled || x.conn.timed_out) return -1;
+        http_client_resp_free(out); /* closed, without a word: over a connection of its own */
+        again = 0;
+    }
 }
 
 /* ------------------------------------------------------------------ JSON convenience wrapper */
@@ -1067,13 +1210,14 @@ static int json_request(HttpClientReq *req, HttpClientHeader all[HTTP_JSON_HEADE
     return 0;
 }
 
-static void json_response(const HttpClientResp *resp, HttpJsonResp *out)
+/* (no JSON is no error: NULL, beside the status) */
+static void json_response(const HttpClientResp *resp, cJSON *json, HttpJsonResp *out)
 {
     memset(out, 0, sizeof *out);
     out->err = resp->err;
     out->status = resp->status;
     snprintf(out->error, sizeof out->error, "%s", resp->error);
-    out->json = js_parse(resp->body, resp->body_len); /* (no JSON is no error: NULL, beside the status) */
+    out->json = json;
 }
 
 int http_request_json(const char *method, const char *url,
@@ -1091,7 +1235,7 @@ int http_request_json(const char *method, const char *url,
         memset(&resp, 0, sizeof resp);
         set_err(&resp, HTTP_ERR_IO, "too many headers");
     }
-    json_response(&resp, out);
+    json_response(&resp, js_parse(resp.body, resp.body_len), out);
     http_client_resp_free(&resp);
     return rc;
 }
@@ -1111,12 +1255,16 @@ typedef struct {
     HttpClientReq req; /* what it points at is the job's own */
     HttpClientResp resp;
     HttpClientCb cb;
+    HttpJsonCb json_cb; /* in place of cb: the reply's JSON */
+    cJSON *json;
     void *user_ctx;
+    WorkPool *pool;
 } AsyncFetchJob;
 
 static void async_fetch_free(AsyncFetchJob *j)
 {
     http_client_resp_free(&j->resp);
+    cJSON_Delete(j->json);
     free((char *)j->req.method);
     free((char *)j->req.url);
     free((char *)j->req.content_type);
@@ -1129,17 +1277,46 @@ static void async_fetch_free(AsyncFetchJob *j)
     free(j);
 }
 
+/* JSON is read here too, and a big one let go of here: a library of thousands of titles takes a while, in which the
+ * loop would answer nothing else */
 static void async_fetch_work(WorkTask *task, void *ctx)
 {
     AsyncFetchJob *j = ctx;
     http_fetch(&j->req, task, &j->resp);
+    if (!j->json_cb) return;
+    j->json = js_parse(j->resp.body, j->resp.body_len);
+    free(j->resp.body);
+    j->resp.body = NULL;
+}
+
+static void async_drop_work(WorkTask *task, void *ctx)
+{
+    (void)task;
+    AsyncFetchJob *j = ctx;
+    cJSON_Delete(j->json);
+    j->json = NULL;
+}
+
+static void async_drop_done(Loop *loop, void *ctx, int cancelled)
+{
+    (void)loop;
+    (void)cancelled;
+    async_fetch_free(ctx);
 }
 
 static void async_fetch_done(Loop *loop, void *ctx, int cancelled)
 {
     AsyncFetchJob *j = ctx;
     if (cancelled && j->resp.err == HTTP_OK && j->resp.status == 0) set_err(&j->resp, HTTP_ERR_CANCELLED, "request cancelled");
-    j->cb(loop, &j->resp, j->user_ctx);
+    if (j->json_cb) {
+        HttpJsonResp r;
+        json_response(&j->resp, j->json, &r);
+        j->json_cb(loop, &r, j->user_ctx);
+        j->json = r.json; /* (NULL if it was taken) */
+        if (j->json && j->resp.body_len > 65536 && work_submit(j->pool, async_drop_work, async_drop_done, j)) return;
+    } else {
+        j->cb(loop, &j->resp, j->user_ctx);
+    }
     async_fetch_free(j);
 }
 
@@ -1150,15 +1327,15 @@ static char *dup_or_null(const char *s, int *ok)
     return copy;
 }
 
-WorkId http_fetch_async(WorkPool *pool, Loop *loop, const HttpClientReq *req,
-                        HttpClientCb cb, void *ctx)
+static WorkId fetch_async(WorkPool *pool, const HttpClientReq *req, HttpClientCb cb, HttpJsonCb json_cb, void *ctx)
 {
-    (void)loop;
-    if (!pool || !req->url || !cb) return 0;
+    if (!pool || !req->url || (!cb && !json_cb)) return 0;
     AsyncFetchJob *j = calloc(1, sizeof *j);
     if (!j) return 0;
     j->cb = cb;
+    j->json_cb = json_cb;
     j->user_ctx = ctx;
+    j->pool = pool;
 
     int ok = 1;
     HttpClientHeader *headers = req->nheaders ? calloc(req->nheaders, sizeof *headers) : NULL;
@@ -1182,19 +1359,11 @@ WorkId http_fetch_async(WorkPool *pool, Loop *loop, const HttpClientReq *req,
     return id;
 }
 
-typedef struct {
-    HttpJsonCb cb;
-    void *user_ctx;
-} AsyncJsonWrap;
-
-static void async_json_cb(Loop *loop, HttpClientResp *resp, void *ctx)
+WorkId http_fetch_async(WorkPool *pool, Loop *loop, const HttpClientReq *req,
+                        HttpClientCb cb, void *ctx)
 {
-    AsyncJsonWrap *w = ctx;
-    HttpJsonResp jr;
-    json_response(resp, &jr);
-    w->cb(loop, &jr, w->user_ctx);
-    http_json_resp_free(&jr);
-    free(w);
+    (void)loop;
+    return fetch_async(pool, req, cb, NULL, ctx);
 }
 
 WorkId http_request_json_async(WorkPool *pool, Loop *loop,
@@ -1203,14 +1372,9 @@ WorkId http_request_json_async(WorkPool *pool, Loop *loop,
                                const void *body, size_t body_len,
                                int timeout_ms, HttpJsonCb cb, void *ctx)
 {
+    (void)loop;
     HttpClientHeader all[HTTP_JSON_HEADERS + 1];
     HttpClientReq req;
-    AsyncJsonWrap *w = cb ? malloc(sizeof *w) : NULL;
-    if (!w) return 0;
-    w->cb = cb;
-    w->user_ctx = ctx;
-    WorkId id = json_request(&req, all, method, url, headers, nheaders, body, body_len, timeout_ms) == 0
-        ? http_fetch_async(pool, loop, &req, async_json_cb, w) : 0;
-    if (id == 0) free(w);
-    return id;
+    return json_request(&req, all, method, url, headers, nheaders, body, body_len, timeout_ms) == 0
+        ? fetch_async(pool, &req, NULL, cb, ctx) : 0;
 }

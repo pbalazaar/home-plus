@@ -173,15 +173,27 @@ static void updates(HttpReq *req, const cJSON *body)
     else fail(req, err);
 }
 
+/* The picture on show, and the name of the album it's from: "" for one with no name, and no "album" for a picture of a
+ * phone's */
+static cJSON *wallpaper_now(void)
+{
+    cJSON *o = wallpaper_status(S.wallpaper);
+    char *album = immich_album(S.immich);
+    if (album) cJSON_AddStringToObject(o, "album", album);
+    free(album);
+    return o;
+}
+
 static void on_apps(int err, const cJSON *list, const LangProblem *why, void *ctx)
 {
     if (err) {
         later_fail(ctx, why);
         return;
     }
-    cJSON *o = cJSON_CreateObject(), *wall = wallpaper_status(S.wallpaper);
+    cJSON *o = cJSON_CreateObject(), *wall = wallpaper_now();
     cJSON_AddItemToObject(o, "apps", cJSON_Duplicate(list, 1));
     cJSON_AddStringToObject(o, "wallpaper", js_str(wall, "path"));
+    if (js_get(wall, "album")) cJSON_AddStringToObject(o, "wallpaperAlbum", js_str(wall, "album"));
     cJSON_Delete(wall);
     later_json(ctx, 200, o);
 }
@@ -239,14 +251,22 @@ static void on_control_done(cJSON *result, const char *err, void *ctx)
     char *text = cJSON_IsString(value) ? strdup(value->valuestring) : value ? cJSON_PrintUnformatted(value) : NULL;
     log_msg("control: %s %s", js_str(l->body, "action"), text ? text : "");
     free(text);
+    cJSON *now = cJSON_IsTrue(js_get(l->body, "quick")) ? control_last(S.control) : NULL;
+    if (now) { /* the change, at once */
+        cJSON_AddTrueToObject(now, "quick");
+        on_control_state(now, NULL, l);
+        return;
+    }
     control_state(S.control, on_control_state, l);
 }
 
-/* The Control Center: GET its state, POST {action, value} */
+/* The Control Center: GET its state (POST {action: "state"} the same), POST {action, value}, answered with the state
+ * after it; with quick: true, with the last one known and what the action changed ("quick": true in it: what else
+ * changed with it, the caller asks for next) */
 static void control(HttpReq *req, const cJSON *body)
 {
     Later *l = later(req);
-    if (!body) {
+    if (!body || !strcmp(js_str(body, "action"), "state")) {
         control_state(S.control, on_control_state, l);
         return;
     }
@@ -364,6 +384,12 @@ static void later_opened(Later *l, const char *what)
     later_json(l, 200, o);
 }
 
+static void on_home_opened(const cJSON *payload, void *ctx)
+{
+    if (js_yes(js_get(payload, "returnValue"))) later_opened(ctx, "home");
+    else later_fail(ctx, NULL);
+}
+
 static void on_quick_settings(const cJSON *payload, void *ctx)
 {
     later_opened(ctx, "quickSettings");
@@ -396,6 +422,10 @@ static void remote_key(HttpReq *req, const cJSON *body)
 {
     const char *key = js_str(body, "key");
     int input = !strcmp(key, "input");
+    if (!strcmp(key, "home")) { /* (LG Input Hook's bind: the key filter opens Home+ itself) */
+        home_open(S.home, on_home_opened, later(req));
+        return;
+    }
     if (!input && strcmp(key, "settings")) {
         char why[256];
         snprintf(why, sizeof why, "not a key Home+ handles: %s", key);
@@ -417,15 +447,32 @@ static void remote_key(HttpReq *req, const cJSON *body)
 
 /* ------------------------------------------------------------------ the wallpaper, and the page a phone opens */
 
+static void on_next_picture(LangProblem *err, void *ctx)
+{
+    if (err) later_fail(ctx, err);
+    else later_json(ctx, 200, wallpaper_now());
+    problem_free(err);
+}
+
 static void wallpaper(HttpReq *req, const cJSON *body)
 {
-    if (cJSON_IsTrue(js_get(body, "remove")) && wallpaper_remove(S.wallpaper) != 0) {
-        char why[256];
-        snprintf(why, sizeof why, "the wallpaper can't be removed: %s", strerror(errno));
-        fail(req, problem_raw(why));
+    if (cJSON_IsTrue(js_get(body, "next"))) {
+        immich_next(S.immich, on_next_picture, later(req));
         return;
     }
-    reply(req, 200, wallpaper_status(S.wallpaper));
+    if (cJSON_IsTrue(js_get(body, "remove"))) {
+        if (immich_forget(S.immich) != 0) { /* (first: with its picture gone, an album brings another) */
+            fail(req, problem_raw(CONFIG_NOT_WRITTEN));
+            return;
+        }
+        if (wallpaper_remove(S.wallpaper) != 0) {
+            char why[256];
+            snprintf(why, sizeof why, "the wallpaper can't be removed: %s", strerror(errno));
+            fail(req, problem_raw(why));
+            return;
+        }
+    }
+    reply(req, 200, wallpaper_now());
 }
 
 static void keys(HttpReq *req, const cJSON *body)
@@ -552,6 +599,7 @@ static int account(HttpReq *req, const char *who, const char *what, const cJSON 
     } else {
         return 0;
     }
+    if (out) shelf_forget();
     return 1;
 }
 
@@ -569,6 +617,7 @@ static void trakt_out(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
     reply_or_fail(req, trakt_disconnect(S.trakt, &why), &why);
+    shelf_forget();
 }
 
 static void youtube_now(HttpReq *req, const cJSON *body)
@@ -585,6 +634,7 @@ static void youtube_out(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
     reply_or_fail(req, youtube_disconnect(S.youtube, &why), &why);
+    shelf_forget();
 }
 
 /* ------------------------------------------------------------------ opening things */

@@ -312,6 +312,9 @@ static void fixture_free(UpdFixture *f)
     f->cfg = NULL;
 }
 
+static int checks_ended; /* (as the launcher hears of them) */
+static void f_checked(void *ctx) { checks_ended++; }
+
 static UpdatesOpts make_upd_opts(UpdFixture *f)
 {
     UpdatesOpts o;
@@ -323,6 +326,7 @@ static UpdatesOpts make_upd_opts(UpdFixture *f)
     o.write_config = f_write_cfg;
     o.now_ms = f_now;
     o.fetch_release = f_fetch;
+    o.on_checked = f_checked;
     o.ctx = f;
     return o;
 }
@@ -338,6 +342,7 @@ static void step_ms(Loop *loop, int ms)
 
 static cJSON *do_check(Updates *u, Loop *loop)
 {
+    int before = checks_ended;
     cJSON *body = cJSON_CreateObject();
     cJSON_AddStringToObject(body, "action", "check");
     LangProblem *err = NULL;
@@ -351,6 +356,7 @@ static cJSON *do_check(Updates *u, Loop *loop)
         loop_step(loop, 5);
         st = updates_state_json(u);
         int checking = strcmp(cJSON_GetObjectItem(st, "phase")->valuestring, "checking") == 0;
+        CHECK(checks_ended == before + !checking, "its end is said, once");
         if (!checking) return st;
         cJSON_Delete(st);
     }

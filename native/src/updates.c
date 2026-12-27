@@ -11,10 +11,13 @@ typedef struct {
     int prompt, automatic;
 } UpdateState;
 
+#define UPDATES_AGAIN_MS (15 * 60 * 1000) /* (the service says when there's news) */
+
 static UpdateState U;
 /* kept: the release this run shows no more notices for (kept, or the Homebrew Channel opened for it) */
 static char shown_version[48], kept[48];
 static int pending, getting, generation, valid, update_view_dirty, about_view_dirty;
+static int news; /* updates_changed() since the state was last asked for */
 static int busy(void) { return !strcmp(U.phase, "checking"); }
 
 static void text(char *out, size_t size, cJSON *object, const char *key)
@@ -141,10 +144,20 @@ void updates_result(Result *result)
         if (result->tag == TAG_UPDATE_ACTION) { kept[0] = 0; toast(U.message, 5000); }
     }
     cJSON_Delete(object);
-    S.updates_poll = (SDL_GetTicks() + (busy() ? 1000 : 60000)) | 1;
+    S.updates_poll = news ? 0 : (SDL_GetTicks() + (busy() ? 1000 : valid ? UPDATES_AGAIN_MS : 60000)) | 1;
     if (was_pending || memcmp(&old, &U, sizeof U)) update_view_dirty = 1;
     if (old.automatic != U.automatic) about_view_dirty = 1;
     refresh_view();
+}
+
+/* The service's event: a check has ended, or a choice was made over another app. What's asked for already may be from
+ * before that. */
+void updates_changed(void)
+{
+    news = 1;
+    getting = 0;
+    generation++;
+    S.updates_poll = 0;
 }
 
 void updates_tick(void)
@@ -154,6 +167,7 @@ void updates_tick(void)
     Uint32 now = SDL_GetTicks();
     if (!pending && !getting && (!S.updates_poll || (Sint32)(now - S.updates_poll) >= 0)) {
         getting = 1;
+        news = 0;
         S.updates_poll = 0;
         net_get_json("/api/updates", TAG_UPDATES, 0, generation);
     }

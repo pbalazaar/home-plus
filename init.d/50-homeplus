@@ -3,9 +3,10 @@
 # into /var/lib/webosbrew/init.d/50-homeplus: a link, so it goes when Home+ does (run-parts
 # skips the dead link). The name must have no extension: Homebrew Channel runs these with run-parts.
 #
-# 1. Elevates the Home+ service so it can list/launch apps (idempotent).
-# 2. Starts the service. It watches the foreground app and replaces LG's home
+# 1. Starts the service. It watches the foreground app and replaces LG's home
 #    screen with Home+ - including at boot.
+# 2. Has it elevated, so it can list/launch apps (idempotent): before it starts, where
+#    it isn't yet.
 # What it did goes to /var/lib/webosbrew/homeplus-boot.log (this boot's; the one before is
 # homeplus-boot.log.1), and a line when it starts and one when it's done to homeplus-boots.log, the
 # start-ups' history the service keeps too (service/src/boot_history.c): a start-up this script didn't
@@ -15,6 +16,7 @@ APP=com.github.pbalazaar.homeplus
 SVC=$APP.service
 SVC_DIR=/media/developer/apps/usr/palm/services/$SVC
 ELEVATE=/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service
+UNIT=/var/luna-service2-dev/services.d/$SVC.service
 LOG=/var/lib/webosbrew/homeplus-boot.log
 HISTORY=/var/lib/webosbrew/homeplus-boots.log
 RAN=/tmp/homeplus-boot-script
@@ -39,11 +41,18 @@ note() {
   note "boot script started"
   echo "homeplus boot $(date)"
 
-  if [ -x "$ELEVATE" ]; then
-    "$ELEVATE" "$SVC" && echo "elevated $SVC"
-  else
-    echo "elevate-service not found at $ELEVATE"
-  fi
+  elevate() {
+    if [ -x "$ELEVATE" ]; then
+      "$ELEVATE" "$SVC" && echo "elevated $SVC"
+    else
+      echo "elevate-service not found at $ELEVATE"
+    fi
+  }
+
+  # A service stays elevated from one start-up to the next: webOS's own file for it then has the program itself, not the
+  # jail's. So the check of all that's needed for it (a Node program) comes last there, and Home+ is up the sooner.
+  if grep -q "^Exec=$SVC_DIR/" "$UNIT" 2>/dev/null; then elevated=yes; else elevated=no; fi
+  [ $elevated = yes ] || elevate
 
   # Some TV builds only print Luna replies on a terminal, even when the call succeeds.
   request() {
@@ -67,4 +76,5 @@ note() {
   else
     note "boot script done: the service didn't answer for a minute"
   fi
+  [ $elevated = no ] || elevate
 ) >"$LOG" 2>&1 &

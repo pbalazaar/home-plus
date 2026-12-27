@@ -57,6 +57,13 @@ async function until(check, ms = 8000, what = 'condition') {
   }
 }
 
+/* What a log of the harness's (a JSON text a line) has so far; none: nothing. It may be being written to: a line that has no
+ * end yet isn't read (half of one that crosses a page of the file can be seen for a moment). */
+function jsonLines(file) {
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
 function freePort() {
   return new Promise((resolve) => {
     const s = net.createServer().listen(0, '127.0.0.1', () => {
@@ -169,4 +176,40 @@ async function launch(dir, env, logFile) {
   return svc;
 }
 
-module.exports = { mockServer, sleep, until, startService };
+/* A JPEG as far as its header goes: w x h, with a frame header of that marker (0xc0: baseline), so many parts
+ * of so many bits, and some picture data. No decoder would show it: the service has none, and reads no further. */
+function jpeg(w, h, { marker = 0xc0, parts = 3, bits = 8, fill = 64, end = [0xff, 0xd9] } = {}) {
+  const frame = Buffer.alloc(8 + parts * 3);
+  frame.writeUInt16BE(frame.length, 0);
+  frame[2] = bits;
+  frame.writeUInt16BE(h, 3);
+  frame.writeUInt16BE(w, 5);
+  frame[7] = parts;
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0', 'latin1'),
+    Buffer.from([0xff, marker]), frame,
+    Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00]), Buffer.alloc(fill, 0x55),
+    Buffer.from(end)
+  ]);
+}
+
+/* A request as a phone's browser makes it (no token: the page's address is its key) */
+function ask(url, { method = 'GET', body, type, token } = {}) {
+  return new Promise((resolve, reject) => {
+    const headers = Object.assign({}, type ? { 'Content-Type': type } : {}, body ? { 'Content-Length': body.length } : {}, token ? { 'X-Homeplus-Token': token } : {});
+    const req = http.request(url, { method, headers }, (res) => {
+      const parts = [];
+      res.on('data', (c) => parts.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(parts);
+        let json = null;
+        try { json = JSON.parse(raw.toString('utf8')); } catch (e) { /* not JSON */ }
+        resolve({ status: res.statusCode, type: res.headers['content-type'] || '', raw, html: raw.toString('utf8'), json });
+      });
+    });
+    req.on('error', reject);
+    req.end(body || undefined);
+  });
+}
+
+module.exports = { mockServer, sleep, until, jsonLines, startService, jpeg, ask };

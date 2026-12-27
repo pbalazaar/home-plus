@@ -1,6 +1,7 @@
 /* Prints Settings' pages as the panel over other apps gets them, for the checks that need them without a service
  * running: test/qml-sizes.test.js (their words are the launcher's) and tools/qml-check (it draws them).
- *   settings-pages '{"prefs": {...}, "home": {...}, "apps": [...], "tvApps": [...], "accounts": {...}, "language": {...}}'
+ *   settings-pages '{"prefs": {...}, "home": {...}, "apps": [...], "tvApps": [...], "accounts": {...}, "language": {...},
+ *                    "wallpaper": true, "wallpaperAlbum": true}'
  * What isn't given is the least a TV would say. */
 #include "cJSON.h"
 #include "settings.h"
@@ -26,6 +27,8 @@ static cJSON *read_config(void *ctx)
 static cJSON *accounts(void *ctx) { return given(ctx, "accounts", "{}"); }
 static cJSON *language(void *ctx) { return given(ctx, "language", "null"); }
 static int elevated(void *ctx) { return 1; }
+static int wallpaper(void *ctx) { return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ctx, "wallpaper")); }
+static int wallpaper_album(void *ctx) { return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ctx, "wallpaperAlbum")); }
 static LangProblem *set_prefs(const cJSON *patch, void *ctx) { return NULL; }
 static void set_home(const cJSON *body, void *ctx, SettingsDoneCb cb, void *cb_ctx) { cb(NULL, cb_ctx); }
 
@@ -57,7 +60,7 @@ int main(int argc, char **argv)
     int status = 1;
     Settings *st = settings_new(&(SettingsOpts){
         .ctx = tv, .read_config = read_config, .set_prefs = set_prefs, .accounts = accounts, .elevated = elevated,
-        .language = language, .home = home, .set_home = set_home, .apps = apps, .tv_apps = tv_apps, .version = "1.0.0"
+        .language = language, .wallpaper = wallpaper, .wallpaper_album = wallpaper_album, .home = home, .set_home = set_home, .apps = apps, .tv_apps = tv_apps, .version = "1.0.0"
     });
     if (st) settings_state(st, print_state, &status);
     settings_free(st);

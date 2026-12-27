@@ -20,8 +20,12 @@ void emit(const char *event)
 
 static void on_emit(const char *event, void *ctx)
 {
+    if (!strcmp(event, "featured")) shelf_again();
+    if (!strcmp(event, "wake")) apps_look(S.apps);
     emit(event);
 }
+
+static void release_checked(void *ctx) { emit("release"); }
 
 LangProblem *config_save(const cJSON *c)
 {
@@ -54,7 +58,10 @@ static void on_foreground(const char *app_id, void *ctx)
 {
     open_foreground(app_id);
     overlay_close(S.overlay);
+    overlay_in_front(S.overlay, app_id);
     apps_note_foreground(S.apps, app_id);
+    if (!strcmp(app_id, NATIVE_ID)) apps_look(S.apps);
+    if (home_on_screen(S.home)) immich_seen(S.immich);
 }
 
 static void on_app_life(const char *app_id, const char *event, void *ctx)
@@ -209,14 +216,42 @@ static void keys_sign_in_emby(const char *url, const char *user, const char *pas
     }
 }
 
+/* A picture of its own takes the place of an album's. (Looked at first: an album that can't be forgotten would bring
+ * another of its own, with this one on the TV already.) */
 static LangProblem *keys_save_wallpaper(const void *data, size_t len, void *ctx)
 {
-    return wallpaper_save(S.wallpaper, data, len);
+    if (!config_writable()) return problem_raw(CONFIG_NOT_WRITTEN);
+    LangProblem *err = wallpaper_save(S.wallpaper, data, len);
+    return err || immich_forget(S.immich) == 0 ? err : problem_raw(CONFIG_NOT_WRITTEN);
+}
+
+static void on_album(LangProblem *err, void *ctx)
+{
+    KeysDone k = *(KeysDone *)ctx;
+    free(ctx);
+    k.done(!err, err, k.ctx);
+}
+
+static void keys_use_album(const char *link, KeysStillOpenFn still_open, void *still_open_ctx, KeysDoneCb done, void *done_ctx, void *ctx)
+{
+    KeysDone *k = malloc(sizeof *k);
+    *k = (KeysDone){ done, done_ctx };
+    immich_use(S.immich, link, still_open, still_open_ctx, on_album, k);
 }
 
 static void on_wallpaper(void *ctx)
 {
     emit("wallpaper");
+}
+
+static int home_shown(void *ctx)
+{
+    return home_on_screen(S.home);
+}
+
+static int phone_page_open(void *ctx)
+{
+    return keys_wallpaper_open(S.keys);
 }
 
 /* ------------------------------------------------------------------ the Control Center over other apps */
@@ -328,6 +363,11 @@ static void clear_wake(void *ctx)
     home_clear_wake(S.home);
 }
 
+static int has_live_tv(void *ctx)
+{
+    return apps_has(S.apps, CONTROL_LIVE_TV);
+}
+
 static const char *in_front(void *ctx)
 {
     return home_last_foreground(S.home);
@@ -395,6 +435,13 @@ static int settings_wallpaper(void *ctx)
     return wallpaper_is_set(S.wallpaper);
 }
 
+static int settings_wallpaper_album(void *ctx)
+{
+    char *album = immich_album(S.immich);
+    free(album);
+    return album != NULL;
+}
+
 static void on_settings_home(int ok, cJSON *state, const LangProblem *err, void *ctx)
 {
     Asked a = *(Asked *)ctx;
@@ -439,7 +486,7 @@ static void on_settings_apps(int err, const cJSON *result, const LangProblem *wh
 
 static void settings_apps(void *ctx, SettingsJsonCb cb, void *cb_ctx)
 {
-    apps_list(S.apps, on_settings_apps, asked(cb, NULL, cb_ctx));
+    apps_list_known(S.apps, on_settings_apps, asked(cb, NULL, cb_ctx));
 }
 
 static void settings_tv_apps(void *ctx, SettingsJsonCb cb, void *cb_ctx)
@@ -451,6 +498,7 @@ static void settings_updates_act(const cJSON *body, void *ctx, SettingsDoneCb cb
 {
     LangProblem *err = NULL;
     cJSON_Delete(updates_act(S.updates, body, &err));
+    emit("release"); /* (from the panel over another app: the launcher shows it too) */
     cb(err, cb_ctx);
     problem_free(err);
 }
@@ -484,15 +532,19 @@ void parts_new(void)
     S.plex = plex_new(S.loop, S.work, NULL);
     S.emby = emby_new(S.loop, S.work, NULL);
     S.wallpaper = wallpaper_new(&(WallpaperOpts){ .changed = on_wallpaper });
+    S.immich = immich_new(&(ImmichOpts){
+        .loop = S.loop, .work = S.work, .wallpaper = S.wallpaper, .in_front = home_shown, .busy = phone_page_open,
+    });
     S.keys = keys_new(&(KeysOpts){
         .loop = S.loop, .tmdb_configured = keys_tmdb, .trakt_configured = keys_trakt, .youtube_configured = keys_youtube,
         .jellyfin_server_url = keys_jellyfin_url, .emby_connected = keys_emby, .tmdb_set_key = keys_set_tmdb,
         .trakt_setup = keys_set_trakt, .youtube_setup = keys_set_youtube, .jellyfin_set_server = keys_set_jellyfin,
-        .emby_suggest = keys_find_emby, .emby_sign_in = keys_sign_in_emby, .wallpaper_save = keys_save_wallpaper, .emit = on_emit,
+        .emby_suggest = keys_find_emby, .emby_sign_in = keys_sign_in_emby, .wallpaper_save = keys_save_wallpaper,
+        .wallpaper_album = keys_use_album, .emit = on_emit,
     });
     int extras = 0;
     const ControlExtra *extra = ambient_controls(S.ambient, &extras);
-    S.control = control_new(&(ControlOpts){ .extra = extra, .extra_count = extras }); /* the TV's controls, and ambient light (HyperHDR, PicCap) */
+    S.control = control_new(&(ControlOpts){ .live_tv = has_live_tv, .extra = extra, .extra_count = extras }); /* the TV's controls, and ambient light (HyperHDR, PicCap) */
     S.overlay = overlay_new(&(OverlayOpts){
         .loop = S.loop, .control = S.control, .app_dir = S.app_dir, .port = S.port, .token = S.token,
         .settings_apps = SETTINGS_APPS, .settings_apps_count = COUNT(SETTINGS_APPS),
@@ -503,16 +555,18 @@ void parts_new(void)
         .emit = on_emit, .clear_wake = clear_wake, .is_uninstalling = is_uninstalling, .get_last_foreground = in_front,
         .quick_settings = lg_quick_settings, .input_picker = lg_input_picker,
     });
-    S.updates = updates_new(&(UpdatesOpts){ .loop = S.loop, .work = S.work, .startup_delay_ms = -1 });
+    S.updates = updates_new(&(UpdatesOpts){ .loop = S.loop, .work = S.work, .startup_delay_ms = -1, .on_checked = release_checked });
     S.settings = settings_new(&(SettingsOpts){
         .read_config = settings_config, .set_prefs = settings_set_prefs, .accounts = settings_accounts, .elevated = settings_elevated,
-        .language = settings_language, .updates_state = settings_updates, .wallpaper = settings_wallpaper, .home = settings_home,
+        .language = settings_language, .updates_state = settings_updates, .wallpaper = settings_wallpaper,
+        .wallpaper_album = settings_wallpaper_album, .home = settings_home,
         .set_home = settings_set_home, .apps = settings_apps, .tv_apps = settings_tv_apps, .updates_act = settings_updates_act,
     });
 }
 
 void parts_start(void)
 {
+    apps_look(S.apps); /* (the launcher, which asks next, needn't wait for it) */
     home_start(S.home);
     inputs_start(S.inputs);
     language_watch();
@@ -520,4 +574,5 @@ void parts_start(void)
     youtube_start(S.youtube);
     overlay_start_preload(S.overlay);
     updates_start(S.updates);
+    immich_start(S.immich);
 }

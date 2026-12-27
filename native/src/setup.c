@@ -7,7 +7,19 @@
 /* Control Center: TV settings + accounts */
 /* ------------------------------------------------------------------ first run */
 
-void setup_check(void) { net_get_json("/api/status", TAG_STATUS, 0, 0); }
+/* ms gone by since `since`, which is now if it wasn't set */
+Uint32 waited(Uint32 *since)
+{
+    if (!*since) *since = SDL_GetTicks() | 1;
+    Sint32 ms = (Sint32)(SDL_GetTicks() - *since);
+    return ms > 0 ? (Uint32)ms : 0;
+}
+
+void setup_check(void)
+{
+    waited(&S.setup_since); /* (from the first look on, however long an answer takes) */
+    net_get_json("/api/status", TAG_STATUS, 0, 0);
+}
 
 /* The screen for the current setup step: plain words, no SSH or service names. */
 static void setup_screen(void)
@@ -75,10 +87,11 @@ void on_status(Result *r)
     cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
     if (!o) {
         /* nothing answered: start the service (luna starts it on demand) and look again */
-        if (S.setup_tries++ < 12) {
-            net_wake_service();
-            S.setup_retry = (SDL_GetTicks() + 2000) | 1;
-            if (S.setup != SETUP_RESTARTING) setup_set(SETUP_STARTING);
+        Uint32 looked = waited(&S.setup_since);
+        if (looked < 24000) {
+            net_wake_service(TAG_WAKE);
+            S.setup_retry = (SDL_GetTicks() + LOOK_MS) | 1;
+            if (S.setup != SETUP_RESTARTING && looked > 1000) setup_set(SETUP_STARTING); /* (no screen for a moment) */
         } else {
             setup_set(SETUP_FAILED);
         }
@@ -110,8 +123,8 @@ void on_status(Result *r)
         }
         return;
     }
-    if (S.setup == SETUP_RESTARTING && S.setup_tries++ < 6) {
-        S.setup_retry = (SDL_GetTicks() + 1500) | 1; /* still the old, unelevated process: give it a moment */
+    if (S.setup == SETUP_RESTARTING && waited(&S.setup_since) < 9000) {
+        S.setup_retry = (SDL_GetTicks() + LOOK_MS) | 1; /* still the old, unelevated process: give it a moment */
         return;
     }
     if (S.elevate_tries++ < 2) {
@@ -122,14 +135,22 @@ void on_status(Result *r)
     }
 }
 
+/* The service answered a call on the bus, which waits there until it's up: no need to wait for the next look */
+void on_awake(void)
+{
+    if (!S.setup_retry) return;
+    S.setup_retry = 0;
+    setup_check();
+}
+
 void on_elevate(Result *r)
 {
     if (r->status == 200) {
         /* elevated: the running process is still unprivileged, so restart it */
-        S.setup_tries = 0;
+        S.setup_since = 0;
         setup_set(SETUP_RESTARTING);
         net_post("/api/restart", "{}", TAG_RESTART);
-        S.setup_retry = (SDL_GetTicks() + 1500) | 1;
+        S.setup_retry = (SDL_GetTicks() + LOOK_MS) | 1;
         return;
     }
     const char *out = r->body ? r->body : "";
@@ -149,7 +170,8 @@ void setup_again(void)
 
 void setup_retry_now(void)
 {
-    S.setup_tries = S.elevate_tries = S.wake_tries = 0;
+    S.setup_since = S.none_since = 0;
+    S.elevate_tries = 0;
     S.setup = SETUP_CHECK;
     setup_screen();
     setup_check();

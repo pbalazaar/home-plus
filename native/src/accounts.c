@@ -232,7 +232,7 @@ int source_installed(int src)
 
 int stremio_installed(void) { return source_installed(SRC_STREMIO); }
 
-/* TMDB's, Trakt's and YouTube's keys, Emby's sign-in, or a wallpaper's picture: the service's page for them is open, on the local network.
+/* TMDB's, Trakt's and YouTube's keys, Emby's sign-in, or a wallpaper: the service's page for them is open, on the local network.
  * Its link, as a QR code (only: the address itself is long and unreadable):
  * the phone enters them there, and the service says when they're in (the "keys" event). */
 void on_keys(Result *r)
@@ -252,12 +252,12 @@ void on_keys(Result *r)
     cJSON_Delete(o);
     int parent, parent_index;
     signin_parent(&parent, &parent_index);
-    if (S.keys_for == KEYS_WALLPAPER) { /* a picture, for the wallpaper (wallpaper.c): Cancel and Back go back to its row */
+    if (S.keys_for == KEYS_WALLPAPER) { /* a picture for the wallpaper, or an album (wallpaper.c): Cancel and Back go back to its row */
         parent = PAGE_DISPLAY;
         parent_index = S.at_page == PAGE_CONFIRM ? S.at_parent_index : S.at_index;
         sheet_open(T("Send a Picture from Your Phone"));
         sheet_body(T("Scan this with your phone, on the same network as the TV,\n"
-                     "and choose a picture. It stays on this TV."));
+                     "and choose a picture, or paste an Immich album\xE2\x80\x99s share link."));
     } else if (S.keys_for == SRC_EMBY) {
         char title[64];
         text_fmt(title, sizeof title, T("Connect %s"), SRC_NAME[SRC_EMBY]);

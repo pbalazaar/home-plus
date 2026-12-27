@@ -17,6 +17,9 @@ Tex *r_tex(const unsigned char *rgba, int w, int h) /* (no screen here: the text
     (void)rgba, (void)w, (void)h;
     return NULL;
 }
+Tex *r_tex_alpha(const unsigned char *alpha, int w, int h) { return r_tex(alpha, w, h); }
+Tex *r_tex_share(Tex *t) { return t; }
+void r_tex_free(Tex **t) { *t = NULL; }
 
 /* The font of that name in the folder, loaded once. */
 static Font *font_named(const char *dir, const char *name)
