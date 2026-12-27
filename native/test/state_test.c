@@ -1331,6 +1331,13 @@ static void test_keys_below_the_first_row(void)
     cc_close();
     check(S.zone == ZONE_TOP && S.focus == 2, "and closed, the clock has the focus, as it had before");
 
+    /* The Settings key has the same destination when focus was on Accounts. */
+    S.top_index = TOP_ACCOUNTS;
+    settings_key();
+    check(S.cc.open && S.top_index == TOP_SETTINGS, "Settings from Accounts opens Control Center from the clock");
+    cc_close();
+    check(S.zone == ZONE_TOP && S.top_index == TOP_SETTINGS, "closing Control Center returns focus to the clock");
+
     /* ...and from the clock itself, after one opened below the first row */
     S.zone = ZONE_GRID;
     S.focus = 7;

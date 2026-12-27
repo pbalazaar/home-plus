@@ -337,6 +337,7 @@ void cc_answered(int number)
 
 void cc_open(void)
 {
+    if (S.zone == ZONE_TOP) S.top_index = TOP_SETTINGS; /* the panel comes from the clock, not Accounts */
     S.cc.open = 1;
     S.cc.editing = S.cc.list = S.cc.list_only = 0;
     cc_problem(NULL);

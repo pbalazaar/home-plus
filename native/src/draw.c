@@ -42,7 +42,7 @@ void home_texts(void)
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, words, RAIL_TEXT_MAX_W, &S.rail_hint_w, &S.rail_hint_h);
     }
-    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps") };
+    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps"), TN("Accounts") };
     for (int i = 0; i < TOP_COUNT; i++) {
         tex_free(&S.top_hint[i]);
         S.top_hint[i] = text_render(S.f_medium, HINT_PX, T(top_hints[i]), RAIL_TEXT_MAX_W, &S.top_hw[i], &S.top_hh[i]);
@@ -238,11 +238,7 @@ void preview_tile(int index, int look, float x, float y, float w, float h, Uint8
     else tile_face(a, x, y, w, h, radius, alpha, 0, 0, 1, look);
 }
 
-/* The clock capsule, like tvOS 26's: the time, and at its end a circle (the Control
- * Center's glyph, where tvOS shows the profile picture). The whole capsule is the
- * button: focused, it lifts and turns into a white platter. With the Control Center
- * open, it's tvOS's header: the capsule's glass goes, the time stays on its own, and
- * the circle grows into the selected tab, solid white with the glyph dark. */
+/* The clock and Accounts share one capsule. The circle at the end opens Accounts. */
 static void draw_clock(Uint8 alpha, int backdrop)
 {
     if (!alpha) return;
@@ -255,16 +251,18 @@ static void draw_clock(Uint8 alpha, int backdrop)
         cy += dy * k;
     }
     float x = cx - pw / 2, y = cy - ph / 2, o = fminf(fmaxf(S.cc.t, 0), 1) * (1 - g);
-    /* With the Control Center open the time stands at its left edge; on the way there and back the capsule
-     * reaches to it, so the time is never outside it. (With Reduce Motion it's there at once.) */
+    /* Accounts shares the normal capsule, then disappears as the Control Center grows from the clock.
+     * The time travels to the panel's left edge and the plate stretches to keep it inside, as on main. */
+    float extra = account_width(), account = fminf(1, fmaxf(0, S.top_s[TOP_ACCOUNTS]));
+    float right = top_x() + w0 + extra;
     float time_x = x + 24 * sc;
     time_x += (cc_grid_x() - time_x) * (S.reduce_motion ? (float)S.cc.open : fminf(fmaxf(S.cc.t, 0), 1));
     float px = S.reduce_motion ? x : fminf(x, time_x - 24 * sc), plate = x + pw - px;
     if (k > 0.01f && !backdrop) r_shadow(px, y, plate, ph, ph / 2, 16, 6, 0.35f * k * alpha / 255.0f);
-    panel(backdrop, px, y, plate, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
+    panel(backdrop, px, y, extra > 0 ? fmaxf(plate, right - px) : plate, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
     if (g > 0.01f) /* focused: an opaque white platter with dark contents, like the sheet buttons */
         r_shape(px, y, plate, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
-    if (S.strong_focus && S.zone == ZONE_TOP && !S.cc.open && !backdrop)
+    if (S.strong_focus && S.zone == ZONE_TOP && S.top_index == TOP_SETTINGS && !S.cc.open && !backdrop)
         r_shape(px - 9, y - 9, plate + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
     Uint8 tc = (Uint8)(255 - 227 * g); /* the time stays its own size, so it stays sharp */
     r_image(S.clock_tex, time_x, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
@@ -278,6 +276,17 @@ static void draw_clock(Uint8 alpha, int backdrop)
     Uint8 gc = (Uint8)(255 - 227 * gk);
     r_image(S.top_tex[TOP_SETTINGS], ox + (d - is) / 2, oy + (d - is) / 2, is, is, gc, gc, (Uint8)(255 - 225 * gk),
             (Uint8)(alpha * (0.85f + 0.15f * gk)), 0);
+
+    if (extra < 1) return;
+    float size = TOP_DOT + 8 * account, ax = right - 5 - TOP_DOT / 2.0f;
+    float ay = cy - size / 2;
+    Uint8 aa = (Uint8)(alpha * smooth01(0.5f, 1, extra / (TOP_DOT + 6)));
+    r_shape(ax - size / 2, ay, size, size, size / 2, 255, 255, 255, (Uint8)(aa * (0.2f + 0.8f * account)), 0, 1, 1);
+    if (S.strong_focus && S.zone == ZONE_TOP && S.top_index == TOP_ACCOUNTS && !S.cc.open && !backdrop)
+        r_shape(ax - size / 2 - 9, ay - 9, size + 18, size + 18, size / 2 + 9, 255, 255, 255, aa, 5, 1, 1);
+    float icon = size * 0.62f;
+    Uint8 ink = (Uint8)(255 - 227 * account);
+    r_image(cc_glyph(ICON_PERSON, 0), ax - icon / 2, cy - icon / 2, icon, icon, ink, ink, ink, aa, 0);
 }
 
 /* item i's tile is on screen (draw_tile draws it) */
