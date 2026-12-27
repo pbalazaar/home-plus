@@ -376,7 +376,8 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   pool's last thread closes them and gives the memory back (`on_quiet()`, `main.c`).
 - **Waiting** is by events, not by asking again: the launcher's long poll is 55 s, and `release` says the check for
   updates has an answer. With nothing on screen moving, the launcher wakes for the clock (each second until it's set) and
-  little else.
+  little else, whichever row the focus is in: a spring is at rest as near its target as a float of that size gets (`spring()`,
+  `home.h`). Up to 0.33.0 the home screen, scrolled 512 px or more, never was, and drew every frame there (a third of the C3's GPU).
 - `config.json` is saved, and synced to the disk, on the service's one thread. A save that took 50 ms or more is in the log: move it
   only if a TV's log says so, and never by renaming before the data is on the disk, as sign-ins are in it.
 - **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N)"; with

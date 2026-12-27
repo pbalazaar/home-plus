@@ -514,9 +514,12 @@ export HOMEPLUS_TARGETS_KEPT_MS=300
 shot back-later "......RR......O.X......Y" 5800
 unset HOMEPLUS_TARGETS_KEPT_MS
 # at rest, the loop sleeps (the TV's CPU and GPU are PicCap's and HyperHDR's too), also with Stremio's
-# Continue Watching turning its pages
+# Continue Watching turning its pages, and with the home screen scrolled more than 512 px (from there on a float's steps
+# are coarse: once, it never came to rest there; four columns, for the rows that takes)
 service HOMEPLUS_PREVIEW=1
 rest stremio "RR"
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"columns":4}'
+rest scrolled "D"
 # no app list (webOS lists none): after its tries the launcher says it couldn't start, and rests
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_NO_APPS=1
 shot no-apps "" 28000

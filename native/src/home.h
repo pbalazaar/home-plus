@@ -651,7 +651,10 @@ static inline void spring(float *x, float *v, float target, float response, floa
         *v += (-k * (*x - target) - c * *v) * h;
         *x += *v * h;
     }
-    if (fabsf(*x - target) < 0.0005f && fabsf(*v) < 0.005f) {
+    /* there, or as near as a float so large gets: with the home screen scrolled 500 px its steps are too coarse for half a
+     * thousandth, and it would move, and Home+ draw, for good */
+    float near = fmaxf(0.0005f, 4e-6f * fabsf(target));
+    if (fabsf(*x - target) < near && fabsf(*v) < 10 * near) {
         *x = target;
         *v = 0;
         return;
