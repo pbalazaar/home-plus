@@ -289,13 +289,41 @@ int main(void)
         check(pointer_at(x + w/2, y + h + 45, 1) && S.focus == cols - 1, "clicking a visible app name targets that tile");
         move_focus(0, 1);
         check(S.focus == cols + 1, "Down clamps to the last item on a short row");
-        S.scrolled = 1;
-        S.scroll = 380 - GRID_TOP - ROW_H;
+        float dock_gap = grid_y(cols) - grid_y(0);
+        int anim = 0;
+        grid_scroll_tick(1.0f / 60, &anim);
+        check(anim && S.scroll < 0 && fabsf(grid_y(cols) - grid_y(0) - dock_gap) < 0.01f,
+              "the dock and the other rows keep their spacing during the scroll");
+        S.reduce_motion = 1;
+        grid_scroll_tick(0, &anim);
+        check(DOCK_Y + S.scroll == GRID_SCROLL_TOP && S.scroll_v == 0, "the dock settles near the top even with only two rows");
         focus_rect(&x, &y, &w, &h);
-        check(y == 380 && pointer_at(x + w/2, y + h/2, 1) && S.focus == cols + 1, "scrolled drawing and pointer geometry agree");
-        S.scrolled = S.scroll = 0;
+        check(pointer_at(x + w/2, y + h/2, 1) && S.focus == cols + 1, "scrolled drawing and pointer geometry agree");
+
+        S.nitems = 5 * cols;
+        S.focus = 4 * cols;
+        grid_scroll_tick(0, &anim);
+        check(DOCK_Y + S.scroll < GRID_SCROLL_TOP && grid_y(S.focus) + GRID_H + 80 == H - SAFE_Y,
+              "a deeper row scrolls only far enough to keep its label visible");
+        S.moving = 1;
+        int under = 0, unseen = 0;
+        for (int names = 0; names < 2; names++)
+            for (S.large_text = 0; S.large_text < 3; S.large_text++)
+                for (int row = 1; row < 8; row++) {
+                    S.show_names = names, S.nitems = 8 * cols, S.focus = row * cols;
+                    grid_scroll_tick(0, &anim);
+                    for (int r = 0; r <= row; r++) under += grid_y(r * cols) < SAFE_Y + BAR && grid_y(r * cols) + GRID_H > SAFE_Y;
+                    unseen += grid_y(S.focus) < SAFE_Y + BAR || grid_y(S.focus) + GRID_H > H - SAFE_Y;
+                }
+        check(!under && !unseen, "while an app is moved, none lies under the hint at the top and the moved one is in view");
+        S.moving = S.large_text = 0;
+        S.show_names = 1;
+        S.nitems = cols + 2;
+        S.focus = cols + 1;
         move_focus(0, -1);
-        check(S.focus == 1, "Up preserves the column");
+        grid_scroll_tick(0, &anim);
+        check(S.focus == 1 && S.scroll == 0 && S.scrolled == 0, "Up preserves the column and restores the Top Shelf");
+        S.reduce_motion = 0;
     }
     has_titles = 1;
     move_focus(0, -1);
