@@ -1113,18 +1113,14 @@ static void items_ctx_free(ItemsFetchCtx *fc)
     free(fc);
 }
 
+/* The last list, if there is one, with why it isn't a new one. (It gets no younger: the next question goes to the server.) */
 static void items_fail_or_keep(Loop *loop, ItemsFetchCtx *fc, const char *err_msg)
 {
     MediaServer *ms = fc->ms;
-    if (ms->cache_items) {
-        media_server_log(ms, "%s: refresh failed, keeping the last list: %s", ms->id, err_msg);
-        ms->cache_at = clock_now_ms();
-        cJSON *clone = cJSON_Duplicate(ms->cache_items, 1);
-        if (fc->cb) fc->cb(loop, clone, NULL, fc->user_ctx);
-        else cJSON_Delete(clone);
-    } else {
-        if (fc->cb) fc->cb(loop, NULL, err_msg, fc->user_ctx);
-    }
+    cJSON *last = ms->cache_items ? cJSON_Duplicate(ms->cache_items, 1) : NULL;
+    if (last) media_server_log(ms, "%s: refresh failed, keeping the last list: %s", ms->id, err_msg);
+    if (fc->cb) fc->cb(loop, last, err_msg, fc->user_ctx);
+    else cJSON_Delete(last);
     items_ctx_free(fc);
 }
 
@@ -1384,7 +1380,7 @@ static void on_known_items(Loop *loop, cJSON *items, const char *err, void *ctx)
     if (kc->cb) {
         if (kc->ms->destroyed) {
             kc->cb(loop, NULL, "cancelled", kc->user_ctx);
-        } else if (err) {
+        } else if (!items) {
             kc->cb(loop, NULL, err, kc->user_ctx);
         } else {
             cJSON *found = find_item_by_id_dup(items, kc->title_id);

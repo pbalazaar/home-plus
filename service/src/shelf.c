@@ -179,8 +179,8 @@ static void on_media_items(Loop *loop, cJSON *items, const char *err, void *ctx)
 {
     (void)loop;
     Media *w = ctx;
-    if (err) log_msg("%s continue failed %s", w->source, err);
-    kept_answer(shelf, w->source, w->number, items, !err);
+    if (err && !items) log_msg("%s continue failed %s", w->source, err);
+    kept_answer(shelf, w->source, w->number, items, err && items ? KEPT_LAST : !err);
     free(w);
 }
 
@@ -293,8 +293,8 @@ static void on_titles(const cJSON *items, const char *error, void *ctx)
     cJSON *cfg = config_read(), *it;
     int details = strcmp(js_str(js_get(cfg, "prefs"), "topShelfDetails"), "off") != 0;
     cJSON_Delete(cfg);
-    if (error) log_msg("continue failed %s", error);
-    w->whole = !error && stremio_failures(S.stremio) == w->failures;
+    if (error && !items) log_msg("continue failed %s", error);
+    if (items && stremio_failures(S.stremio) == w->failures) w->whole = error ? KEPT_LAST : 1;
     w->items = cJSON_IsArray(items) ? cJSON_Duplicate(items, 1) : cJSON_CreateArray();
     w->waiting = 1;
     if (details) {
@@ -377,7 +377,10 @@ static void kept_changed(const char *key, void *ctx) { emit(!strncmp(key, "app:"
 static Kept *shelf_kept(void)
 {
     if (!shelf) shelf = kept_new(&(KeptOpts){ .loop = S.loop, .work = S.work, .ask = kept_ask, .whose = kept_whose, .changed = kept_changed,
-                                              .write_ms = env_int("HOMEPLUS_LISTS_WRITE_MS", 0) }); /* (the tests don't wait a minute) */
+                                              /* (the tests don't wait a minute) */
+                                              .write_ms = env_int("HOMEPLUS_LISTS_WRITE_MS", 0),
+                                              .retry_ms = env_int("HOMEPLUS_LISTS_RETRY_MS", 0),
+                                              .starting_ms = env_int("HOMEPLUS_LISTS_STARTING_MS", 0) });
     return shelf;
 }
 

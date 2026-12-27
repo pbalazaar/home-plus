@@ -1,6 +1,7 @@
 /* Home+'s service: the last answers of servers elsewhere (what the Top Shelf shows), given at once while they're asked
  * again behind. A list comes in a few tenths of a second or in many, and as the TV starts, its network may not be up
- * yet; the one from last time is right more often than not, and one that isn't is put right as soon as the new one is in. They're
+ * yet; the one from last time is right more often than not, and one that isn't is put right as soon as the new one is in. One that
+ * couldn't be had is asked for again by itself, less and less often, until nobody has wanted it for ten minutes. They're
  * kept in one file beside config.json as well, for the next start. Only the loop's thread touches any of this. */
 #ifndef HOMEPLUS_SVC_KEPT_H
 #define HOMEPLUS_SVC_KEPT_H
@@ -24,7 +25,7 @@ typedef struct {
     void (*changed)(const char *key, void *ctx);
     void *ctx;
     /* for the tests, in ms (0: as kept.c has them) */
-    int again_ms, retry_ms, failing_ms, write_ms;
+    int again_ms, retry_ms, starting_ms, failing_ms, write_ms;
 } KeptOpts;
 
 Kept *kept_new(const KeptOpts *opts);
@@ -39,7 +40,9 @@ void kept_get(Kept *k, const char *key, KeptCb cb, void *ctx);
 cJSON *kept_look(Kept *k, const char *key);
 
 /* An answer (taken over). whole: 0 if something it's made of couldn't be had: it's given to those who wait for one, and
- * doesn't take the place of one that was whole. */
+ * doesn't take the place of one that was whole. KEPT_LAST if nothing is missing, but a server that couldn't be asked is in it
+ * with its last list: that one does. Either is asked for again by itself. */
+#define KEPT_LAST 2
 void kept_answer(Kept *k, const char *key, unsigned number, cJSON *answer, int whole);
 
 /* There's news of every answer whose key begins so: the next one who wants it has it asked for first, however lately it was. */

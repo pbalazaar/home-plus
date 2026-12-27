@@ -599,7 +599,7 @@ cJSON *trakt_to_item(const cJSON *p)
     return it;
 }
 
-/* Everyone who asked hears the same: the list, or why there's none. items and err are borrowed. The job is gone by
+/* Everyone who asked hears the same: the list, or why there's no new one. items and err are borrowed. The job is gone by
  * then, and the list a copy: an answer may lead to another question, or to a sign-out. */
 static void list_answer(TraktJob *j, const cJSON *items, const char *err)
 {
@@ -609,21 +609,18 @@ static void list_answer(TraktJob *j, const cJSON *items, const char *err)
     free(j);
     while (w) {
         Waiter *next = w->next;
-        if (w->cb) w->cb(list, list ? NULL : err ? err : "out of memory", w->ctx);
+        if (w->cb) w->cb(list, err ? err : list ? NULL : "out of memory", w->ctx);
         free(w);
         w = next;
     }
     cJSON_Delete(list);
 }
 
-/* An outage doesn't empty the shelf: the last list stays */
+/* An outage doesn't empty the shelf: the last list stays. (It gets no younger: the next question goes to Trakt.) */
 static void list_failed(TraktJob *j, const char *err)
 {
     Trakt *t = j->t;
-    if (t->cache_items) {
-        log_msg("trakt: refresh failed, keeping the last list: %s", err);
-        t->cache_at = clock_now_ms();
-    }
+    if (t->cache_items) log_msg("trakt: refresh failed, keeping the last list: %s", err);
     list_answer(j, t->cache_items, err);
 }
 

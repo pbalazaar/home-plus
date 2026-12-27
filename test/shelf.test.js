@@ -138,6 +138,42 @@ test('shelf: OK on a card plays its title while its server still sleeps', { skip
   }
 });
 
+/* After a power cut the TV is up minutes before the router, and nobody goes back to Home+ once it is */
+test('shelf: the network is up late: each list is asked for again by itself, and the launcher hears of it', { skip: windows }, async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-shelf-'));
+  let up = true, late = false, tries = 0;
+  const server = await mockServer(async (req, url) => {
+    if (!up) { tries++; return { status: 503, body: 'no' }; }
+    if (url.pathname.endsWith('datastoreGet')) return { json: { result: [film(0, late ? 'Northbound' : 'The Long Orbit')] } };
+    if (!/Resume/.test(url.pathname)) return { json: { Items: [] } };
+    return { json: late ? { Items: [Object.assign({}, watching.Items[0], { Name: 'Harbour Lights' })] } : watching };
+  });
+  const again = await before(d, 'org.jellyfin.webos|Jellyfin', Object.assign({ stremioAuthKey: 'k' }, jellyfin(server.base)),
+    { HOMEPLUS_PREVIEW_HTTPS: server.base }, [['/api/continue?source=jellyfin', 'Glass City'], ['/api/continue', 'The Long Orbit']]);
+  const s = await again(null, { HOMEPLUS_LISTS_RETRY_MS: '60', HOMEPLUS_LISTS_STARTING_MS: '1' }); /* (the start's two minutes are over) */
+  const names = (r) => r.json.items.map((it) => it.name);
+  try {
+    late = true;
+    for (const [url, last, next] of [['/api/continue?source=jellyfin', 'Glass City', 'Harbour Lights'], ['/api/continue', 'The Long Orbit', 'Northbound']]) {
+      up = false;
+      tries = 0;
+      assert.deepEqual(names(await s.call('GET', url)), [last], 'last time\'s');
+      let news = null;
+      s.call('GET', '/api/events').then((r) => { news = r.json; }, () => {});
+      await until(() => tries > 3, 3000, `${url} to be asked for again, and again`);
+      assert.equal(news, null, 'which is no news while nobody answers');
+      up = true;
+      await until(() => news, 3000, `the launcher to be told of ${url}`);
+      assert.deepEqual(news, { events: ['continue'] });
+      assert.deepEqual(names(await s.call('GET', url)), [next]);
+    }
+  } finally {
+    await s.stop();
+    server.close();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('shelf: its server has signed the account out: its titles go from the screen', { skip: windows }, async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-shelf-'));
   let out = false;

@@ -17,9 +17,10 @@
 #define MOST_BYTES (512 * 1024)          /* of them all */
 #define TOO_OLD_S  (30LL * 24 * 3600)    /* in the file */
 #define AGAIN_MS   10000                 /* a return to Home+ asks for the same list two or three times */
-#define RETRY_MS   10000                 /* as the TV starts, before its network is up */
-#define STARTING_MS (2 * 60 * 1000)
-#define FAILING_MS (10 * 60 * 1000)      /* one that can't be had again is given for so long */
+#define RETRY_MS   10000                 /* one that couldn't be had is asked for again after so long, as the TV starts; */
+#define STARTING_MS (2 * 60 * 1000)      /* once it has been on for so long, after twice as long each time, */
+#define RETRY_MOST 6                     /* so many times as long at most, */
+#define FAILING_MS (10 * 60 * 1000)      /* until nobody has wanted it for so long. The last one is given for so long as well */
 #define SOON_MS    5000                  /* the file is written so long after a change, */
 #define WRITE_MS   (60 * 1000)           /* and so long after it was last written at least */
 
@@ -37,11 +38,14 @@ typedef struct List {
     char *text;             /* NULL: none */
     int64_t at;             /* when it came, by the clock, s */
     int64_t asked, failing; /* when it was last asked for, and since when that has failed (monotonic; 0: it hasn't been, in this run) */
+    int64_t wanted;         /* when someone last wanted it (monotonic) */
+    int alone;              /* it was last asked for by itself (on_retry), and nobody has wanted it since */
     unsigned number;        /* the question under way (0: none) */
     int giving;             /* it's asked for as it's given: an answer that comes at once is the one given */
     int gave_part;          /* the last one given wasn't whole, or was none */
     int again;              /* asked anew since whose it is changed under way */
     LoopTimerId retry;
+    int wait;               /* its last wait, ms (0: the last answer was whole) */
     Waiter *waiters;
 } List;
 
@@ -72,9 +76,14 @@ static void drop_text(List *l)
     write_later(l->kept);
 }
 
+static void no_retry(List *l)
+{
+    if (l->retry) loop_timer_cancel(l->kept->o.loop, l->retry), l->retry = 0;
+}
+
 static void list_free(List *l)
 {
-    if (l->retry) loop_timer_cancel(l->kept->o.loop, l->retry);
+    no_retry(l);
     free(l->key);
     free(l->text);
     free(l);
@@ -269,13 +278,26 @@ static void on_retry(Loop *loop, void *ctx)
     List *l = ctx;
     (void)loop;
     l->retry = 0;
-    if (!l->number) ask(l);
+    if (l->number) return;
+    l->alone = 1;
+    ask(l);
+}
+
+/* It couldn't be had, or not a new one: again after a while, with nobody asking. The TV's network may not be up yet, minutes after a
+ * power cut or a wake from standby, and nobody has to come back to Home+ once it is. Someone who does begins the waits anew. */
+static void retry_later(List *l)
+{
+    Kept *k = l->kept;
+    int first = k->o.retry_ms, starting = monotonic_ms() - k->started < k->o.starting_ms;
+    l->wait = !l->alone || starting ? first : l->wait < RETRY_MOST / 2 * first ? 2 * l->wait : RETRY_MOST * first;
+    no_retry(l);
+    l->retry = loop_timer_add(k->o.loop, l->wait, 0, on_retry, l);
 }
 
 static void ask(List *l)
 {
     Kept *k = l->kept;
-    if (l->retry) loop_timer_cancel(k->o.loop, l->retry), l->retry = 0;
+    no_retry(l);
     if (!++k->numbers) ++k->numbers;
     l->number = k->numbers;
     l->asked = monotonic_ms();
@@ -301,6 +323,8 @@ void kept_get(Kept *k, const char *key, KeptCb cb, void *ctx)
         cb(NULL, ctx);
         return;
     }
+    l->wanted = monotonic_ms();
+    l->alone = 0;
     char whose[41] = "";
     k->o.whose(key, whose, k->o.ctx);
     if (strcmp(l->whose, whose)) { /* another account's, or in another language: its answer isn't this one's */
@@ -325,6 +349,8 @@ void kept_get(Kept *k, const char *key, KeptCb cb, void *ctx)
             l->giving = 1;
             ask(l);
             l->giving = 0;
+        } else if (!l->number && l->wait) { /* (asked for just now, in vain) */
+            retry_later(l);
         }
         cJSON *answer = l->text ? cJSON_Parse(l->text) : NULL;
         if (!answer) drop_text(l); /* (a file someone changed) */
@@ -376,6 +402,7 @@ void kept_answer(Kept *k, const char *key, unsigned number, cJSON *answer, int w
         int other = !l->text || strcmp(l->text, text) != 0;
         int64_t now = clock_now_ms() / 1000;
         l->failing = 0;
+        if (whole != KEPT_LAST) l->wait = 0;
         if (other) {
             free(l->text);
             l->text = strdup(text);
@@ -390,14 +417,14 @@ void kept_answer(Kept *k, const char *key, unsigned number, cJSON *answer, int w
         if (!l->failing) l->failing = now;
         if (waited) l->gave_part = 1;
         tell_waiters(l, text);
-        if (now - k->started < STARTING_MS && !l->retry && !l->number) {
-            l->retry = loop_timer_add(k->o.loop, k->o.retry_ms, 0, on_retry, l);
-        } else if (l->text && now - l->failing >= k->o.failing_ms) { /* its server is off, or gone */
+        /* its server is off, or gone. (Only as someone wants it: none leaves the screen because it was asked for by itself.) */
+        if (l->text && !l->alone && now - l->failing >= k->o.failing_ms) {
             drop_text(l);
             l->gave_part = 1;
             if (!l->giving) k->o.changed(key, k->o.ctx);
         }
     }
+    if (whole != 1 && !l->number && monotonic_ms() - l->wanted < k->o.failing_ms) retry_later(l);
     free(text);
 }
 
@@ -412,6 +439,7 @@ void kept_forget(Kept *k)
     k->loaded = 1; /* (what's in the file goes with it) */
     for (List *l = k->lists; l; l = l->next) {
         drop_text(l);
+        no_retry(l);
         l->gave_part = 0;
         l->asked = 0;
         l->number = 0;
@@ -433,6 +461,7 @@ Kept *kept_new(const KeptOpts *o)
     k->o = *o;
     if (!k->o.again_ms) k->o.again_ms = AGAIN_MS;
     if (!k->o.retry_ms) k->o.retry_ms = RETRY_MS;
+    if (!k->o.starting_ms) k->o.starting_ms = STARTING_MS;
     if (!k->o.failing_ms) k->o.failing_ms = FAILING_MS;
     if (!k->o.write_ms) k->o.write_ms = WRITE_MS;
     k->started = monotonic_ms();

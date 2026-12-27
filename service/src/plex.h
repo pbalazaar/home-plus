@@ -12,6 +12,7 @@ typedef struct Plex Plex;
 /* Async callbacks (always invoked on the Loop thread, never re-entrantly).
  * Returned cJSON * objects are owned by the callback (caller frees with cJSON_Delete). */
 typedef void (*PlexStatusCb)(Loop *loop, cJSON *status, const char *err, void *ctx);
+/* With err, items are the last list, as the server couldn't be asked for a new one, or NULL if there's none. */
 typedef void (*PlexItemsCb)(Loop *loop, cJSON *items, const char *err, void *ctx);
 
 Plex *plex_new(Loop *loop, WorkPool *work, const MediaHooks *hooks);

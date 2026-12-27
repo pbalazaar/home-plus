@@ -41,14 +41,15 @@ void stremio_login(Stremio *st, const char *email, const char *password,
  * calls back with the status once it has answered. */
 void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx);
 
-/* Fetches Stremio's own Continue Watching list (60 s cache, stale kept on error). */
+/* Fetches Stremio's own Continue Watching list (60 s cache; with an error, the last one, or NULL if there's none). */
 void stremio_library_continue(Stremio *st, StremioItemsCb cb, void *ctx);
 
 /* Fetches Stremio + Trakt (if trakt != NULL) in parallel, merges & dedupes newest-first
- * (top 16), updates the known-items table for /api/resume, and passes the merged array to cb. */
+ * (top 16), updates the known-items table for /api/resume, and passes the merged array to cb. With an error, one of the
+ * two couldn't be asked, and is in it with its last list. */
 void stremio_continue_watching(Stremio *st, Trakt *trakt, StremioItemsCb cb, void *ctx);
 
-/* How many times one of the two couldn't be asked: if there are more since, the list isn't whole. */
+/* How many times one of the two couldn't be asked, with no last list either: if there are more since, the list isn't whole. */
 int stremio_failures(const Stremio *st);
 
 /* Looks up a raw (unproxied) Continue Watching item by id from the last merged list.

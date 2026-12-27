@@ -1023,9 +1023,8 @@ static void play_on_items(Loop *loop, cJSON *items, const char *err, void *ctx)
         play_finish(loop, pr, 0);
         return;
     }
-    if (err) {
-        cJSON_Delete(items);
-        play_say(pr, "failed: %s", err);
+    if (!items) { /* (the last list does: where the title was then) */
+        play_say(pr, "failed: %s", err ? err : "no list");
         play_finish(loop, pr, 0);
         return;
     }
