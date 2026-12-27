@@ -121,6 +121,17 @@ static void test_events_unheard_and_cap(void)
     CHECK(dt >= 200 && dt < 1500, "poll timeout took %lld ms", (long long)dt);
     http_json_resp_free(&jr);
 
+    /* one that says how long it waits; what's no number of seconds leaves it as it was */
+    const struct { const char *wait; int least, most; } waits[] = { { "1", 950, 2500 }, { "0", 200, 900 }, { "-5", 200, 900 }, { "x", 200, 900 } };
+    for (size_t i = 0; i < sizeof waits / sizeof *waits; i++) {
+        snprintf(url, sizeof url, "http://127.0.0.1:%d/api/events?wait=%s", port, waits[i].wait);
+        t0 = monotonic_ms();
+        CHECK(http_request_json("GET", url, NULL, 0, NULL, 0, 4000, NULL, &jr) == 0 && jr.status == 200, "wait=%s", waits[i].wait);
+        dt = monotonic_ms() - t0;
+        CHECK(dt >= waits[i].least && dt < waits[i].most, "wait=%s took %lld ms", waits[i].wait, (long long)dt);
+        http_json_resp_free(&jr);
+    }
+
     loop_stop(loop);
     pthread_join(tid, NULL);
     http_server_stop(srv);

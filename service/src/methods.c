@@ -125,6 +125,7 @@ static void trakt_disconnect_method(LunaReq *req, const cJSON *p, void *ctx)
 {
     LangProblem *err = NULL;
     answer_or_refuse(req, trakt_disconnect(S.trakt, &err), &err);
+    shelf_forget();
 }
 
 /* ------------------------------------------------------------------ Stremio and Jellyfin */
@@ -166,6 +167,7 @@ static void on_stremio_logout(const cJSON *status, const char *error, void *ctx)
 static void stremio_logout(LunaReq *req, const cJSON *p, void *ctx)
 {
     stremio_sign_out(S.stremio, on_stremio_logout, req);
+    shelf_forget();
 }
 
 /* A Jellyfin server Home+ can't find by itself (another network, a reverse proxy); "" forgets it. */

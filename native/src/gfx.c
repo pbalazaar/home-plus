@@ -1,4 +1,4 @@
-/* Home+ native: start-up textures and text. See gfx.h. */
+/* Home+ native: glyphs and text. See gfx.h. */
 #include "gfx.h"
 
 #include <fcntl.h>
@@ -13,8 +13,6 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
 
-static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
-
 /* Signed distance from p to a rounded box with half-extents (bx, by) and corner radius rad. */
 static float sd_round_box(float px, float py, float bx, float by, float rad)
 {
@@ -22,26 +20,6 @@ static float sd_round_box(float px, float py, float bx, float by, float rad)
     float ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
     float inside = qx > qy ? qx : qy;
     return sqrtf(ox * ox + oy * oy) + (inside < 0 ? inside : 0) - rad;
-}
-
-Tex *gfx_glow(int w, int h)
-{
-    unsigned char *px = malloc((size_t)w * h * 4);
-    if (!px) return NULL;
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            float dx = (x + 0.5f) / w * 2 - 1, dy = (y + 0.5f) / h * 2 - 1;
-            float d = clampf(sqrtf(dx * dx + dy * dy), 0, 1);
-            float a = 1 - d;
-            a = a * a * (3 - 2 * a); /* smoothstep falloff */
-            unsigned char *p = px + ((size_t)y * w + x) * 4;
-            p[0] = p[1] = p[2] = 255;
-            p[3] = (unsigned char)(a * 255.0f);
-        }
-    }
-    Tex *t = r_tex(px, w, h);
-    free(px);
-    return t;
 }
 
 Tex *gfx_gradient(int vertical, float a0, float a1)
@@ -286,23 +264,34 @@ static int icon_inside(int kind, float x, float y)
     return 0;
 }
 
+/* A pixel is as strong as the share of its 4 x 4 points that are inside. Most have no edge near them: one whose middle
+ * is like the middles of all the pixels around it is taken as all in or all out, and its points aren't asked. That's a
+ * quarter of the work, and wrong only at a tip or a notch smaller than a pixel (three pixels of one glyph at most:
+ * test/gfx_test.c holds every glyph to asking them all). */
 Tex *gfx_icon(int kind, int size)
 {
     enum { SS = 4 };
-    unsigned char *px = malloc((size_t)size * size * 4);
+    unsigned char *px = malloc((size_t)size * size * 2);
     if (!px) return NULL;
+    unsigned char *mid = px + (size_t)size * size;
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) mid[y * size + x] = (unsigned char)icon_inside(kind, (x + 0.5f) / size - 0.5f, (y + 0.5f) / size - 0.5f);
     for (int y = 0; y < size; y++) {
         for (int x = 0; x < size; x++) {
-            int n = 0;
-            for (int sy = 0; sy < SS; sy++)
-                for (int sx = 0; sx < SS; sx++)
-                    n += icon_inside(kind, (x + (sx + 0.5f) / SS) / size - 0.5f, (y + (sy + 0.5f) / SS) / size - 0.5f);
-            unsigned char *p = px + ((size_t)y * size + x) * 4;
-            p[0] = p[1] = p[2] = 255;
-            p[3] = (unsigned char)(255 * n / (SS * SS));
+            int in = mid[y * size + x], edge = 0;
+            for (int ny = y > 0 ? y - 1 : 0; ny <= y + 1 && ny < size; ny++)
+                for (int nx = x > 0 ? x - 1 : 0; nx <= x + 1 && nx < size; nx++) edge |= mid[ny * size + nx] != in;
+            int n = in ? SS * SS : 0;
+            if (edge) {
+                n = 0;
+                for (int sy = 0; sy < SS; sy++)
+                    for (int sx = 0; sx < SS; sx++)
+                        n += icon_inside(kind, (x + (sx + 0.5f) / SS) / size - 0.5f, (y + (sy + 0.5f) / SS) / size - 0.5f);
+            }
+            px[y * size + x] = (unsigned char)(255 * n / (SS * SS));
         }
     }
-    Tex *t = r_tex(px, size, size);
+    Tex *t = r_tex_alpha(px, size, size);
     free(px);
     return t;
 }
@@ -338,9 +327,12 @@ Font *font_load(const char *path)
     return f;
 }
 
+static void kept_forget(const Font *f); /* the texts kept, of one font or (NULL) all */
+
 void font_free(Font *f)
 {
     if (!f) return;
+    kept_forget(f);
     munmap(f->data, f->size);
     free(f);
 }
@@ -386,6 +378,7 @@ static int fallback_tc;
 
 void font_prefer_tc(int prefer_tc)
 {
+    if (fallback_tc != !!prefer_tc) kept_forget(NULL); /* (their Chinese is in the other's forms) */
     fallback_tc = !!prefer_tc;
 }
 
@@ -767,10 +760,94 @@ Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, in
     return t;
 }
 
-Tex *text_render(Font *f, float px, const char *utf8, int max_w,
-                 int *out_w, int *out_h)
+/* ---- texts kept (text_render): the main thread's */
+
+enum { KEPT_TEXTS = 512, KEPT_BYTES = 2 << 20 }; /* at most so many, and those nobody shows hold so much */
+
+typedef struct {
+    Uint32 hash;
+    const Font *f;
+    float px;
+    int max_w, cut; /* (cut: it didn't fit, for note_place) */
+    char *words;
+    Tex *tex;      /* (its own share of it: tex->shared is how many show it) */
+    unsigned used; /* when it was last asked for */
+} Kept;
+
+static struct {
+    Kept t[KEPT_TEXTS];
+    int n;
+    unsigned clock;
+} K;
+
+static void kept_drop(int i)
+{
+    r_tex_free(&K.t[i].tex);
+    free(K.t[i].words);
+    K.t[i] = K.t[--K.n];
+}
+
+/* Of those nobody shows, the last used ones stay, as many as hold `most` bytes, and with them all at most `count`. */
+static void kept_trim(size_t most, int count)
+{
+    size_t idle = 0;
+    for (int i = 0; i < K.n; i++)
+        if (!K.t[i].tex->shared) idle += (size_t)K.t[i].tex->w * K.t[i].tex->h;
+    while (idle > most || K.n > count) {
+        int old = -1;
+        for (int i = 0; i < K.n; i++)
+            if (!K.t[i].tex->shared && (old < 0 || (int)(K.t[i].used - K.t[old].used) < 0)) old = i;
+        if (old < 0) return;
+        idle -= (size_t)K.t[old].tex->w * K.t[old].tex->h;
+        kept_drop(old);
+    }
+}
+
+void text_forget(void) { kept_trim(0, KEPT_TEXTS); }
+
+static void kept_forget(const Font *f)
+{
+    for (int i = K.n; i-- > 0;)
+        if (!f || K.t[i].f == f) kept_drop(i); /* (one on show stays its owners') */
+}
+
+static Uint32 words_hash(const char *s)
+{
+    Uint32 h = 2166136261u;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+    return h;
+}
+
+static Tex *render_words(Font *f, float px, const char *utf8, int max_w, int *was_cut);
+
+Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int *out_h)
 {
     if (!f || !utf8 || !*utf8) return NULL;
+    Uint32 hash = words_hash(utf8);
+    Tex *t = NULL;
+    int cut = 0;
+    for (int i = 0; i < K.n && !t; i++) {
+        Kept *k = &K.t[i];
+        if (k->hash != hash || k->f != f || k->px != px || k->max_w != max_w || strcmp(k->words, utf8)) continue;
+        k->used = ++K.clock;
+        cut = k->cut;
+        t = r_tex_share(k->tex);
+    }
+    if (!t) {
+        t = render_words(f, px, utf8, max_w, &cut);
+        if (!t) return NULL;
+        kept_trim(KEPT_BYTES, KEPT_TEXTS - 1);
+        char *words = K.n < KEPT_TEXTS ? strdup(utf8) : NULL;
+        if (words) K.t[K.n++] = (Kept){ hash, f, px, max_w, cut, words, r_tex_share(t), ++K.clock };
+    }
+    if (max_w > 0 && !note_held) note_place(f, px, max_w, 0, cut, utf8);
+    if (out_w) *out_w = t->w;
+    if (out_h) *out_h = t->h;
+    return t;
+}
+
+static Tex *render_words(Font *f, float px, const char *utf8, int max_w, int *was_cut)
+{
     int src[MAX_CPS + 1], n = 0;
     for (const char *s = utf8; *s && n < MAX_CPS;) {
         int c = utf8_next(&s);
@@ -788,6 +865,10 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
     if (max_w > 0) {
         cut = layout_line(f, px, cps, m, gl, pos) > max_w;
         if (cut) {
+            /* A letter more than an em past the room can't make way for an ellipsis that fits: those needn't be laid
+             * out again (unless letters change shape with their neighbours, and move the ones before). */
+            if (m == n && !memcmp(cps, src, (size_t)n * sizeof *cps))
+                while (n > 2 && pos[n - 2] > max_w + px) n--;
             while (n > 1) {
                 n--;
                 src[n - 1] = 0x2026;
@@ -795,7 +876,6 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
                 if (layout_line(f, px, cps, m, gl, pos) <= max_w) break;
             }
         }
-        if (!note_held) note_place(f, px, max_w, 0, cut, utf8);
         if (visual_order(cps, m)) layout_line(f, px, cps, m, gl, pos);
     } else {
         visual_order(cps, m);
@@ -816,12 +896,7 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
     int h = (int)ceilf(top - bottom) + 4;
     int baseline = (int)roundf(top) + 2;
     unsigned char *cov = calloc((size_t)w * h, 1);
-    unsigned char *rgba = cov ? malloc((size_t)w * h * 4) : NULL;
-    if (!cov || !rgba) {
-        free(cov);
-        free(rgba);
-        return NULL;
-    }
+    if (!cov) return NULL;
     unsigned char stack_g[4096], *heap_g = NULL;
     size_t heap_cap = 0;
     for (int i = 0; i < m; i++) {
@@ -857,14 +932,8 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w,
     }
     free(heap_g);
 
-    for (int i = 0; i < w * h; i++) {
-        rgba[i * 4 + 0] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = 255;
-        rgba[i * 4 + 3] = cov[i];
-    }
-    Tex *t = r_tex(rgba, w, h);
+    Tex *t = r_tex_alpha(cov, w, h);
     free(cov);
-    free(rgba);
-    if (out_w) *out_w = w;
-    if (out_h) *out_h = h;
+    *was_cut = cut;
     return t;
 }

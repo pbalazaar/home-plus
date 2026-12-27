@@ -1,7 +1,8 @@
 /* Home+ native service: the owner's own picture, behind apps that have no artwork. One file,
- * wallpaper.jpg beside config.json, sent by a phone through the keys page, which has already cut it to the screen's
- * shape and no larger than it: a JPEG, since the service has nothing to shrink a picture with and the launcher gives
- * a picture 1920x1080 to decode into. Its address carries its version, so a new picture is a new address. */
+ * wallpaper.jpg beside config.json: a JPEG, since the service has nothing to make one from another picture with. A phone
+ * sends it through the keys page, already cut to the screen's shape and no larger than it; or it comes from an Immich
+ * album (immich.c) as that server makes it, for the launcher to shrink. Its address carries its version, so a new
+ * picture is a new address. */
 #ifndef HOMEPLUS_SVC_WALLPAPER_H
 #define HOMEPLUS_SVC_WALLPAPER_H
 
@@ -11,8 +12,9 @@
 #include "cJSON.h"
 #include "lang.h"
 
-/* The largest file taken (a 1920x1080 picture at quality 0.9 is a few hundred KB). */
-#define WALLPAPER_MAX_BYTES (4 * 1024 * 1024)
+/* The largest file taken: a phone's (a 1920x1080 picture at quality 0.9 is a few hundred KB), and an album's. */
+#define WALLPAPER_MAX_BYTES   (4 * 1024 * 1024)
+#define WALLPAPER_ALBUM_BYTES (8 * 1024 * 1024)
 
 typedef struct Wallpaper Wallpaper;
 
@@ -29,6 +31,10 @@ void wallpaper_free(Wallpaper *w);
 int wallpaper_is_set(Wallpaper *w);
 cJSON *wallpaper_status(Wallpaper *w);                             /* {"set":bool,"path":"/wallpaper/<version>" or ""}; caller frees */
 LangProblem *wallpaper_save(Wallpaper *w, const void *data, size_t len); /* NULL: kept; else why not (caller frees) */
+/* The same for one from an album, if it fits: a JPEG the launcher opens, large enough for a TV once it's cut */
+LangProblem *wallpaper_save_album(Wallpaper *w, const void *data, size_t len);
+typedef enum { WALLPAPER_FITS, WALLPAPER_NOT_JPEG, WALLPAPER_TOO_LARGE, WALLPAPER_TOO_SMALL } WallpaperFit;
+WallpaperFit wallpaper_album_fit(const void *data, size_t len);    /* (on any thread) */
 int wallpaper_remove(Wallpaper *w);                                /* 0, or -1 when the file can't be removed */
 uint8_t *wallpaper_read(Wallpaper *w, const char *version, size_t *len); /* only the one there is now; caller frees */
 int wallpaper_jpeg_size(const uint8_t *buf, size_t len, int *w, int *h); /* 1 if it's a JPEG the launcher opens */

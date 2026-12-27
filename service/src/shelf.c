@@ -1,12 +1,21 @@
 /* What the Top Shelf shows: what's on an app, and Continue Watching. Each picture's address goes through the service
- * (/img/): the launcher does no TLS, and a media server's address has its token. */
+ * (/img/): the launcher does no TLS, and a media server's address has its token.
+ *
+ * Each list is kept (kept.c), so it's there at once, as the TV starts too, and asked for again behind: the launcher hears
+ * of one that has changed ("continue", "featured") and asks again. What's kept is a list as it came, its pictures at their
+ * own addresses; whose accounts are signed in is said as it is when the launcher asks. */
 #include "state.h"
 
 #include "js.h"
+#include "kept.h"
 #include "util.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static Kept *shelf;
+static Kept *shelf_kept(void);
 
 void shelf_proxy(cJSON *item, const char *key, const char *fallback)
 {
@@ -24,14 +33,27 @@ void shelf_proxy(cJSON *item, const char *key, const char *fallback)
  * Shelf has the owner's subscriptions instead. */
 typedef struct {
     char *id;
-    int details, own, has_art;
-    ShelfCb cb;
-    void *ctx;
+    unsigned number; /* the question's (kept.h) */
+    int details, own, has_art, failures, own_failures;
+    int late; /* YouTube's subscriptions aren't in yet: what's shown meanwhile isn't its list */
 } Featured;
 
+/* a list with nothing in it is no news while something couldn't be asked, nor is TMDB's if webOS never said whether the
+ * app has its own */
 static void featured_done(cJSON *f, void *ctx)
 {
     Featured *w = ctx;
+    char key[256];
+    int whole = !w->late && recommendations_failures(S.recommendations) == w->own_failures &&
+                (cJSON_GetArraySize(js_get(f, "items")) > 0 || tmdb_failures(S.tmdb) == w->failures);
+    snprintf(key, sizeof key, "app:%s", w->id);
+    kept_answer(shelf, key, w->number, f, whole);
+    free(w->id);
+    free(w);
+}
+
+static cJSON *featured_answer(cJSON *f) /* takes f */
+{
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "kind", js_str(f, "kind"));
     cJSON_AddStringToObject(o, "provider", js_str(f, "provider"));
@@ -49,9 +71,7 @@ static void featured_done(cJSON *f, void *ctx)
         cJSON_Delete(fallback);
     }
     cJSON_Delete(f);
-    w->cb(o, w->ctx);
-    free(w->id);
-    free(w);
+    return o;
 }
 
 static void on_recommendations(cJSON *f, void *ctx)
@@ -64,51 +84,84 @@ static void on_recommendations(cJSON *f, void *ctx)
 static void on_subscriptions(cJSON *f, void *ctx)
 {
     Featured *w = ctx;
+    w->late = !f && youtube_expected(S.youtube, w->id);
     if (f) featured_done(f, w);
     else if (w->own) recommendations_featured(S.recommendations, w->id, apps_title(S.apps, w->id), w->details, on_recommendations, w);
     else on_recommendations(NULL, w);
 }
 
-static void featured(Featured *w)
+static void featured_settings(const char *app_id, const cJSON *cfg, int *details, int *own, int *has_art)
 {
-    cJSON *cfg = config_read();
     const cJSON *prefs = js_get(cfg, "prefs"), *hidden = js_get(prefs, "hiddenRecommendations"), *id;
     /* an app with no artwork of its own: what's trending, unless there's a wallpaper to show behind it instead
      * (Settings -> Display & OLED -> Apps Without Artwork says which) */
-    w->has_art = apps_has_art(S.apps, w->id) ||
-                 (wallpaper_is_set(S.wallpaper) && strcmp(js_str(prefs, "appsWithoutArtwork"), "trending") != 0);
-    w->details = strcmp(js_str(prefs, "topShelfDetails"), "off") != 0;
-    w->own = 1;
+    *has_art = apps_has_art(S.apps, app_id) ||
+               (wallpaper_is_set(S.wallpaper) && strcmp(js_str(prefs, "appsWithoutArtwork"), "trending") != 0);
+    *details = strcmp(js_str(prefs, "topShelfDetails"), "off") != 0;
+    *own = 1;
     if (cJSON_IsArray(hidden)) {
         cJSON_ArrayForEach(id, hidden) {
-            if (cJSON_IsString(id) && !strcmp(id->valuestring, w->id)) w->own = 0;
+            if (cJSON_IsString(id) && !strcmp(id->valuestring, app_id)) *own = 0;
         }
     }
+}
+
+static void featured_ask(const char *app_id, unsigned number)
+{
+    Featured *w = calloc(1, sizeof *w);
+    w->id = strdup(app_id);
+    w->number = number;
+    w->failures = tmdb_failures(S.tmdb);
+    w->own_failures = recommendations_failures(S.recommendations);
+    cJSON *cfg = config_read();
+    featured_settings(app_id, cfg, &w->details, &w->own, &w->has_art);
     cJSON_Delete(cfg);
     youtube_featured(S.youtube, w->id, on_subscriptions, w);
 }
 
+typedef struct {
+    char *key;
+    ShelfCb cb;
+    void *ctx;
+} Asked;
+
+static void on_kept(cJSON *answer, void *ctx);
+
+static void get(const char *key, ShelfCb cb, void *ctx)
+{
+    Asked *a = calloc(1, sizeof *a);
+    a->key = strdup(key);
+    a->cb = cb;
+    a->ctx = ctx;
+    kept_get(shelf_kept(), key, on_kept, a);
+}
+
 static void on_featured_apps(int err, const cJSON *result, const LangProblem *prob, void *ctx)
 {
-    featured(ctx);
+    Asked *a = ctx;
+    kept_get(shelf_kept(), a->key, on_kept, a);
 }
 
 void shelf_featured(const char *app_id, ShelfCb cb, void *ctx)
 {
-    Featured *w = calloc(1, sizeof *w);
-    w->id = strdup(app_id);
-    w->cb = cb;
-    w->ctx = ctx;
-    if (apps_title(S.apps, app_id)) featured(w);
-    else apps_list(S.apps, on_featured_apps, w);
+    char key[256];
+    snprintf(key, sizeof key, "app:%s", app_id);
+    if (apps_title(S.apps, app_id)) {
+        get(key, cb, ctx);
+        return;
+    }
+    Asked *a = calloc(1, sizeof *a); /* the app's name and artwork come with webOS's list of apps */
+    a->key = strdup(key);
+    a->cb = cb;
+    a->ctx = ctx;
+    apps_list(S.apps, on_featured_apps, a);
 }
 
 /* ------------------------------------------------------------------ a media server's row, in its own app's Top Shelf */
 
 typedef struct {
     const char *source;
-    ShelfCb cb;
-    void *ctx;
+    unsigned number;
 } Media;
 
 int shelf_is_media(const char *source)
@@ -127,6 +180,12 @@ static void on_media_items(Loop *loop, cJSON *items, const char *err, void *ctx)
     (void)loop;
     Media *w = ctx;
     if (err) log_msg("%s continue failed %s", w->source, err);
+    kept_answer(shelf, w->source, w->number, items, !err);
+    free(w);
+}
+
+static cJSON *media_answer(const char *source, cJSON *items) /* takes items */
+{
     if (!cJSON_IsArray(items)) {
         cJSON_Delete(items);
         items = cJSON_CreateArray();
@@ -137,21 +196,21 @@ static void on_media_items(Loop *loop, cJSON *items, const char *err, void *ctx)
         shelf_proxy(it, "thumbnail", NULL);
         shelf_proxy(it, "logo", NULL);
     }
-    cJSON *o = cJSON_CreateObject(), *st = media_status(w->source);
-    cJSON_AddStringToObject(o, "source", w->source);
+    cJSON *o = cJSON_CreateObject(), *st = media_status(source);
+    cJSON_AddStringToObject(o, "source", source);
     cJSON_AddBoolToObject(o, "connected", js_yes(js_get(st, "connected")));
     cJSON_AddItemToObject(o, "items", items);
     cJSON_Delete(st);
-    w->cb(o, w->ctx);
-    free(w);
+    return o;
 }
 
-void shelf_media(const char *source, ShelfCb cb, void *ctx)
+void shelf_media(const char *source, ShelfCb cb, void *ctx) { get(source, cb, ctx); }
+
+static void media_ask(const char *source, unsigned number)
 {
     Media *w = calloc(1, sizeof *w);
     w->source = !strcmp(source, "plex") ? "plex" : !strcmp(source, "emby") ? "emby" : "jellyfin";
-    w->cb = cb;
-    w->ctx = ctx;
+    w->number = number;
     int asked = w->source[0] == 'p'   ? plex_items(S.plex, on_media_items, w)
                 : w->source[0] == 'e' ? emby_items(S.emby, 0, on_media_items, w)
                                       : jellyfin_items(S.jellyfin, 0, on_media_items, w);
@@ -162,11 +221,13 @@ void shelf_media(const char *source, ShelfCb cb, void *ctx)
 
 /* Stremio's library and Trakt's paused playback, newest first (stremio.c merges the two), each title with what TMDB says
  * about it */
+#define CONTINUE "continue"
+
 typedef struct {
     cJSON *items;
     int waiting; /* titles whose details are on their way, and 1 while they're being asked for */
-    ShelfCb cb;
-    void *ctx;
+    int failures, whole;
+    unsigned number;
 } Continue;
 
 typedef struct {
@@ -177,8 +238,18 @@ typedef struct {
 static void continue_done(Continue *w)
 {
     if (--w->waiting) return;
+    kept_answer(shelf, CONTINUE, w->number, w->items, w->whole);
+    free(w);
+}
+
+static cJSON *continue_answer(cJSON *items) /* takes items */
+{
+    if (!cJSON_IsArray(items)) {
+        cJSON_Delete(items);
+        items = cJSON_CreateArray();
+    }
     cJSON *it;
-    cJSON_ArrayForEach(it, w->items) {
+    cJSON_ArrayForEach(it, items) {
         shelf_proxy(it, "background", NULL);
         shelf_proxy(it, "thumbnail", NULL);
         shelf_proxy(it, "logo", NULL);
@@ -192,14 +263,13 @@ static void continue_done(Continue *w)
     cJSON_AddBoolToObject(all, "connected", stremio || js_yes(js_get(trakt, "connected")));
     cJSON_AddBoolToObject(all, "stremio", stremio);
     cJSON_AddItemToObject(all, "trakt", trakt);
-    cJSON_AddItemToObject(all, "items", w->items);
+    cJSON_AddItemToObject(all, "items", items);
     while (cJSON_GetArraySize(o)) { /* the others, for Settings -> Accounts */
         cJSON *a = cJSON_DetachItemFromArray(o, 0);
         cJSON_AddItemToObject(all, a->string, a);
     }
     cJSON_Delete(o);
-    w->cb(all, w->ctx);
-    free(w);
+    return all;
 }
 
 static void on_details(cJSON *details, void *ctx)
@@ -224,6 +294,7 @@ static void on_titles(const cJSON *items, const char *error, void *ctx)
     int details = strcmp(js_str(js_get(cfg, "prefs"), "topShelfDetails"), "off") != 0;
     cJSON_Delete(cfg);
     if (error) log_msg("continue failed %s", error);
+    w->whole = !error && stremio_failures(S.stremio) == w->failures;
     w->items = cJSON_IsArray(items) ? cJSON_Duplicate(items, 1) : cJSON_CreateArray();
     w->waiting = 1;
     if (details) {
@@ -238,10 +309,89 @@ static void on_titles(const cJSON *items, const char *error, void *ctx)
     continue_done(w);
 }
 
-void shelf_continue(ShelfCb cb, void *ctx)
+void shelf_continue(ShelfCb cb, void *ctx) { get(CONTINUE, cb, ctx); }
+
+static void continue_ask(unsigned number)
 {
     Continue *w = calloc(1, sizeof *w);
-    w->cb = cb;
-    w->ctx = ctx;
+    w->number = number;
+    w->failures = stremio_failures(S.stremio);
     stremio_continue_watching(S.stremio, S.trakt, on_titles, w);
 }
+
+/* ------------------------------------------------------------------ the lists kept */
+
+static void on_kept(cJSON *answer, void *ctx) /* takes answer: NULL if there's none */
+{
+    Asked *a = ctx;
+    a->cb(!strcmp(a->key, CONTINUE) ? continue_answer(answer) : !strncmp(a->key, "app:", 4) ? featured_answer(answer) : media_answer(a->key, answer), a->ctx);
+    free(a->key);
+    free(a);
+}
+
+static void kept_ask(const char *key, unsigned number, void *ctx)
+{
+    if (!strcmp(key, CONTINUE)) continue_ask(number);
+    else if (!strncmp(key, "app:", 4)) featured_ask(key + 4, number);
+    else media_ask(key, number);
+}
+
+static void add(cJSON *on, const cJSON *value) { cJSON_AddItemToArray(on, value ? cJSON_Duplicate(value, 1) : cJSON_CreateNull()); }
+
+/* The accounts and settings a list is made with. A Trakt account is known by its client and by being signed in, as both its
+ * tokens are renewed all the time; YouTube's second one stays for as long as the sign-in does. */
+static void kept_whose(const char *key, char sha1[41], void *ctx)
+{
+    cJSON *cfg = config_read(), *on = cJSON_CreateArray();
+    cJSON_AddItemToArray(on, cJSON_CreateString(lang_tag()));
+    if (shelf_is_media(key)) {
+        add(on, js_get(cfg, key));
+    } else {
+        add(on, js_get(cfg, "tmdbKey"));
+        add(on, js_get(cfg, "tmdbRegion"));
+        add(on, js_get(js_get(cfg, "prefs"), "topShelfDetails"));
+    }
+    if (!strcmp(key, CONTINUE)) {
+        add(on, js_get(cfg, "stremioAuthKey"));
+        add(on, js_get(cfg, "traktClientId"));
+        cJSON_AddItemToArray(on, cJSON_CreateBool(*js_str(cfg, "traktAccess") != 0));
+    } else if (!strncmp(key, "app:", 4)) {
+        int details, own, has_art;
+        const char *title = apps_title(S.apps, key + 4);
+        featured_settings(key + 4, cfg, &details, &own, &has_art);
+        cJSON_AddItemToArray(on, cJSON_CreateNumber(own * 2 + has_art));
+        cJSON_AddItemToArray(on, cJSON_CreateString(title ? title : ""));
+        add(on, js_get(cfg, "youtubeClientId"));
+        add(on, js_get(cfg, "youtubeRefresh"));
+        cJSON_AddItemToArray(on, cJSON_CreateBool(*js_str(cfg, "youtubeAccess") != 0));
+    }
+    char *text = cJSON_PrintUnformatted(on);
+    sha1_hex(text ? text : "", text ? strlen(text) : 0, sha1);
+    free(text);
+    cJSON_Delete(on);
+    cJSON_Delete(cfg);
+}
+
+static void kept_changed(const char *key, void *ctx) { emit(!strncmp(key, "app:", 4) ? "featured" : "continue"); }
+
+static Kept *shelf_kept(void)
+{
+    if (!shelf) shelf = kept_new(&(KeptOpts){ .loop = S.loop, .work = S.work, .ask = kept_ask, .whose = kept_whose, .changed = kept_changed,
+                                              .write_ms = env_int("HOMEPLUS_LISTS_WRITE_MS", 0) }); /* (the tests don't wait a minute) */
+    return shelf;
+}
+
+cJSON *shelf_title(const char *source, const char *id)
+{
+    cJSON *list = kept_look(shelf_kept(), shelf_is_media(source) ? source : CONTINUE), *it, *title = NULL;
+    cJSON_ArrayForEach(it, list) {
+        if (strcmp(js_str(it, "id"), id)) continue;
+        title = cJSON_DetachItemViaPointer(list, it);
+        break;
+    }
+    cJSON_Delete(list);
+    return title;
+}
+
+void shelf_again(void) { kept_again(shelf_kept(), "app:"); }
+void shelf_forget(void) { kept_forget(shelf_kept()); }

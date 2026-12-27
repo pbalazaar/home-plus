@@ -18,6 +18,7 @@
 #include <strings.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <openssl/bn.h>
@@ -791,6 +792,21 @@ static const char *find_ci(const char *haystack, const char *needle)
     return NULL;
 }
 
+/* A library of 2,000 titles, as Stremio gives it: some 2 MB */
+static char *library_json(void)
+{
+    StrBuf sb;
+    sb_init(&sb);
+    sb_puts(&sb, "{\"result\":[");
+    for (int i = 0; i < 2000; i++) {
+        sb_printf(&sb, "%s{\"_id\":\"tt%07d\",\"name\":\"Title %d\",\"state\":{\"timeOffset\":%d,\"duration\":7200000", i ? "," : "", i, i, i * 1000);
+        for (int k = 0; k < 24; k++) sb_printf(&sb, ",\"field%d\":\"value %d of %d\"", k, k, i);
+        sb_puts(&sb, "}}");
+    }
+    sb_puts(&sb, "]}");
+    return sb_take(&sb);
+}
+
 static void *raw_mock_client(void *arg)
 {
     /* arg packs RawMock* and fd via heap struct */
@@ -897,6 +913,13 @@ static void *raw_mock_client(void *arg)
         snprintf(hdr, sizeof hdr, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n", n);
         send_all_raw(fd, hdr, strlen(hdr));
         send_all_raw(fd, req, n);
+    } else if (strcmp(path, "/library") == 0) {
+        char *js = library_json();
+        char hdr[128];
+        snprintf(hdr, sizeof hdr, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n", strlen(js));
+        send_all_raw(fd, hdr, strlen(hdr));
+        send_all_raw(fd, js, strlen(js));
+        free(js);
     } else if (strcmp(path, "/junk-after") == 0) {
         const char *r = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"a\":1} x\r\n";
         send_all_raw(fd, r, strlen(r));
@@ -1026,6 +1049,14 @@ static void async_json_done_cb(Loop *l, HttpJsonResp *jr, void *ctx)
     ar->status = jr->status;
     ar->has_json = (jr->json != NULL);
     if (++(*ar->total_done) >= 2) loop_stop(l);
+}
+
+/* ms of CPU this thread has used */
+static double thread_cpu_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 
 static void async_cancel_done_cb(Loop *l, HttpClientResp *resp, void *ctx)
@@ -1360,6 +1391,31 @@ static void test_http_client(void)
         CHECK(r2.done && r2.err == HTTP_ERR_CANCELLED && dt < 1500,
               "http_fetch_async cancelled promptly in %lld ms (done=%d err=%d)", (long long)dt, r2.done, r2.err);
 
+        work_pool_free(pool);
+        loop_free(loop);
+    }
+
+    /* A big answer: read on the worker, so that the loop has next to nothing to do for it */
+    {
+        char *js = library_json();
+        double t0 = thread_cpu_ms();
+        cJSON_Delete(cJSON_Parse(js));
+        double whole = thread_cpu_ms() - t0;
+        free(js);
+
+        Loop *loop = loop_new();
+        WorkPool *pool = work_pool_new(loop, 4);
+        int total_done = 1;
+        AsyncTestRes r = { .total_done = &total_done };
+        char url[128];
+        snprintf(url, sizeof url, "%s/library", base);
+        t0 = thread_cpu_ms();
+        CHECK(http_request_json_async(pool, loop, "GET", url, NULL, 0, NULL, 0, 5000, async_json_done_cb, &r) > 0, "asked for a library");
+        int64_t from = monotonic_ms();
+        while (!loop_is_stopped(loop) && monotonic_ms() - from < 10000) loop_step(loop, 100);
+        double took = thread_cpu_ms() - t0;
+        CHECK(r.done && r.status == 200 && r.has_json, "and it came (done=%d status=%d)", r.done, r.status);
+        CHECK(took < whole / 3, "the loop was busy with it for %.1f ms, where reading it takes %.1f", took, whole);
         work_pool_free(pool);
         loop_free(loop);
     }
@@ -1740,6 +1796,213 @@ static void test_https_tls(void)
     rm_rf(dir);
 }
 
+/* A server that answers several requests over a connection, each with the connection's number and the request's on it;
+ * what it does otherwise is the path's. */
+typedef struct {
+    int listen_fd, port;
+    SSL_CTX *ctx;
+    pthread_t tid;
+    atomic_int running, conns, open, hangs, cuts;
+} KeepMock;
+
+typedef struct {
+    KeepMock *m;
+    int fd, conn;
+} KeepClient;
+
+static void tls_say(SSL *ssl, const char *s) { SSL_write(ssl, s, (int)strlen(s)); }
+
+static void *keep_client(void *arg)
+{
+    KeepClient c = *(KeepClient *)arg;
+    free(arg);
+    SSL *ssl = SSL_new(c.m->ctx);
+    SSL_set_fd(ssl, c.fd);
+    int drop = 0;
+    for (int n = 1, up = SSL_accept(ssl) == 1; up; n++) {
+        char req[4096] = "", path[64] = "", json[64], reply[512];
+        int len = 0;
+        while (!strstr(req, "\r\n\r\n")) {
+            int k = SSL_read(ssl, req + len, (int)sizeof req - 1 - len);
+            if (k <= 0) break;
+            len += k;
+            req[len] = '\0';
+        }
+        if (!strstr(req, "\r\n\r\n") || drop) break;
+        sscanf(req, "%*s %63s", path);
+        snprintf(json, sizeof json, "{\"conn\":%d,\"n\":%d,\"stay\":%s}", c.conn, n, find_ci(req, "Connection: keep-alive") ? "true" : "false");
+        const char *extra = "", *version = "1.1";
+        if (!strcmp(path, "/empty")) {
+            tls_say(ssl, "HTTP/1.1 204 No Content\r\n\r\n");
+            continue;
+        }
+        if (!strcmp(path, "/chunked")) {
+            snprintf(reply, sizeof reply, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%zx\r\n%s\r\n0\r\n\r\n", strlen(json), json);
+            tls_say(ssl, reply);
+            continue;
+        }
+        if (!strcmp(path, "/full")) { /* as long as what's read at once, and more behind it in the same record */
+            char full[4096 + 5];
+            int head = snprintf(NULL, 0, "HTTP/1.1 200 OK\r\nContent-Length: 4000\r\n\r\n");
+            snprintf(full, sizeof full, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%*smore", 4096 - head, 4096 - head, json);
+            tls_say(ssl, full);
+            continue;
+        }
+        if (!strcmp(path, "/hang")) {
+            atomic_fetch_add(&c.m->hangs, 1);
+            continue;
+        }
+        if (!strcmp(path, "/cut")) {
+            atomic_fetch_add(&c.m->cuts, 1);
+            tls_say(ssl, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{");
+            break;
+        }
+        if (!strcmp(path, "/bye")) extra = "Connection: Close\r\n";
+        if (!strcmp(path, "/old")) version = "1.0";
+        snprintf(reply, sizeof reply, "HTTP/%s 200 OK\r\n%sContent-Length: %zu\r\n\r\n%s%s", version, extra, strlen(json), json,
+                 strcmp(path, "/more") ? "" : "more");
+        tls_say(ssl, reply);
+        if (!strcmp(path, "/quiet-bye")) break;
+        drop = !strcmp(path, "/drop-next");
+    }
+    SSL_free(ssl);
+    close(c.fd);
+    atomic_fetch_sub(&c.m->open, 1);
+    return NULL;
+}
+
+static void *keep_accept(void *arg)
+{
+    KeepMock *m = arg;
+    while (atomic_load(&m->running)) {
+        int fd = accept(m->listen_fd, NULL, NULL);
+        if (fd < 0) break;
+        KeepClient *c = malloc(sizeof *c);
+        *c = (KeepClient){ m, fd, atomic_fetch_add(&m->conns, 1) + 1 };
+        atomic_fetch_add(&m->open, 1);
+        pthread_t t;
+        if (pthread_create(&t, NULL, keep_client, c) == 0) pthread_detach(t);
+    }
+    return NULL;
+}
+
+/* conn * 100 + n of the reply, 0 if it failed */
+static int asked_over(KeepMock *m, const char *method, const char *path)
+{
+    char url[128];
+    snprintf(url, sizeof url, "https://127.0.0.1:%d%s", m->port, path);
+    HttpJsonResp jr;
+    int got = http_request_json(method, url, NULL, 0, NULL, 0, 2000, NULL, &jr) == 0
+        ? cJSON_GetObjectItem(jr.json, "conn") ? cJSON_GetObjectItem(jr.json, "conn")->valueint * 100 + cJSON_GetObjectItem(jr.json, "n")->valueint : 1 : 0;
+    if (!got) printf("  %s %s: %s\n", method, path, jr.error);
+    http_json_resp_free(&jr);
+    return got;
+}
+
+static void test_kept_connections(void)
+{
+    puts("http_client: a connection is there for the next request");
+    char dir[] = "/tmp/homeplus-http-keep-XXXXXX", ca[128], other[128];
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+    snprintf(ca, sizeof ca, "%s/ca.pem", dir);
+    snprintf(other, sizeof other, "%s/other.pem", dir);
+    EVP_PKEY *key = NULL, *okey = NULL;
+    X509 *cert = NULL, *ocert = NULL;
+    CHECK(make_self_signed_cert(ca, "IP:127.0.0.1", &key, &cert) == 0 && make_self_signed_cert(other, "IP:127.0.0.1", &okey, &ocert) == 0, "certificates");
+    KeepMock m;
+    memset(&m, 0, sizeof m);
+    m.ctx = SSL_CTX_new(TLS_server_method());
+    SSL_CTX_use_certificate(m.ctx, cert);
+    SSL_CTX_use_PrivateKey(m.ctx, key);
+    m.listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = { .sin_family = AF_INET };
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t al = sizeof a;
+    CHECK(bind(m.listen_fd, (struct sockaddr *)&a, sizeof a) == 0 && listen(m.listen_fd, 16) == 0 &&
+          getsockname(m.listen_fd, (struct sockaddr *)&a, &al) == 0, "a server");
+    m.port = ntohs(a.sin_port);
+    atomic_store(&m.running, 1);
+    pthread_create(&m.tid, NULL, keep_accept, &m);
+    setenv("HOMEPLUS_CA_FILE", ca, 1);
+#define OVER(method, path, want, ...) do { int got = asked_over(&m, method, path); \
+        CHECK(got == (want), "%s %s: over %d, not %d: " __VA_ARGS__, method, path, got, want); } while (0)
+
+    OVER("GET", "/n", 101, "the first");
+    OVER("GET", "/n", 102, "the same again");
+    OVER("GET", "/chunked", 103, "a reply in chunks");
+    OVER("GET", "/empty", 1, "one with nothing in it");
+    OVER("GET", "/n", 105, "still the same");
+    OVER("GET", "/bye", 106, "the server says it closes");
+    OVER("GET", "/n", 201, "so another");
+    OVER("GET", "/quiet-bye", 202, "the server closes without saying so");
+    usleep(50000);
+    OVER("GET", "/n", 301, "another, as it's seen");
+    OVER("GET", "/drop-next", 302, "it closes as it's asked again");
+    OVER("GET", "/n", 401, "asked anew");
+    OVER("GET", "/drop-next", 402, "again");
+    OVER("POST", "/n", 501, "a POST is never asked twice, so it has a connection of its own");
+    OVER("GET", "/n", 502, "which stays as well");
+    OVER("GET", "/more", 503, "a reply longer than it says");
+    OVER("GET", "/n", 601, "is the last on its connection (the one that drops the next is tried, and gone)");
+    OVER("GET", "/old", 602, "HTTP/1.0");
+    OVER("GET", "/n", 701, "closes too");
+    http_client_keep_ms(20);
+    usleep(60000);
+    OVER("GET", "/n", 801, "not after a while");
+    http_client_keep_ms(-1);
+
+    /* one that's cut short has been heard: it isn't asked again */
+    CHECK(asked_over(&m, "GET", "/cut") == 0 && atomic_load(&m.cuts) == 1, "a reply cut short is that (%d)", atomic_load(&m.cuts));
+    OVER("GET", "/n", 901, "and its connection gone");
+
+    /* called off while it waits on a kept one */
+    {
+        Loop *loop = loop_new();
+        WorkPool *pool = work_pool_new(loop, 2);
+        int total_done = 1;
+        AsyncTestRes r = { .total_done = &total_done };
+        char url[128];
+        snprintf(url, sizeof url, "https://127.0.0.1:%d/hang", m.port);
+        HttpClientReq req = { .url = url, .timeout_ms = 10000 };
+        AsyncCancelCtx cc = { pool, http_fetch_async(pool, loop, &req, async_cancel_done_cb, &r) };
+        loop_timer_add(loop, 60, 0, async_cancel_timer_cb, &cc);
+        int64_t t0 = monotonic_ms();
+        while (!loop_is_stopped(loop) && monotonic_ms() - t0 < 3000) loop_step(loop, 100);
+        CHECK(r.done && r.err == HTTP_ERR_CANCELLED && monotonic_ms() - t0 < 1500, "called off (err=%d)", r.err);
+        CHECK(atomic_load(&m.hangs) == 1 && atomic_load(&m.conns) == 9, "asked once, over the one there was (%d, %d)", atomic_load(&m.hangs), atomic_load(&m.conns));
+        work_pool_free(pool);
+        loop_free(loop);
+    }
+
+    OVER("GET", "/n", 1001, "another");
+    http_client_quiet();
+    for (int i = 0; i < 200 && atomic_load(&m.open); i++) usleep(5000);
+    CHECK(!atomic_load(&m.open), "with nothing to ask, none stays open: %d", atomic_load(&m.open));
+    OVER("GET", "/n", 1101, "and there's a new one when there is");
+    OVER("GET", "/full", 1102, "a reply that ends where a read does, with more behind it");
+    OVER("GET", "/n", 1201, "is the last on its connection too: that isn't the next one's");
+
+    /* one made when other certificates were trusted isn't used */
+    setenv("HOMEPLUS_CA_FILE", other, 1);
+    puts("  (refused, as it should be:)");
+    CHECK(asked_over(&m, "GET", "/n") == 0, "the certificates are looked at");
+    unsetenv("HOMEPLUS_CA_FILE");
+#undef OVER
+
+    http_client_quiet();
+    atomic_store(&m.running, 0);
+    shutdown(m.listen_fd, SHUT_RDWR);
+    close(m.listen_fd);
+    pthread_join(m.tid, NULL);
+    for (int i = 0; i < 200 && atomic_load(&m.open); i++) usleep(5000);
+    SSL_CTX_free(m.ctx);
+    X509_free(cert);
+    X509_free(ocert);
+    EVP_PKEY_free(key);
+    EVP_PKEY_free(okey);
+    rm_rf(dir);
+}
+
 /* A firmware's /etc/ssl/openssl.cnf that asks for FIPS's algorithms, which aren't linked in: read, it would leave no TLS
  * at all (test_https_tls()). OPENSSL_CONF stands in for its place. */
 static void firmware_wants_fips(char *file, size_t size)
@@ -1763,6 +2026,7 @@ int main(void)
     test_http_client();
     test_addresses();
     test_https_tls();
+    test_kept_connections();
     http_client_global_cleanup();
     remove(cnf);
     printf(failures ? "http_test: %d failed\n" : "http_test: all passed\n", failures);

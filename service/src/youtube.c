@@ -1987,6 +1987,16 @@ static void on_featured_first_timeout(Loop *loop, void *ctx)
     featured_wait_finish(fw);
 }
 
+int youtube_expected(YouTube *yt, const char *app_id)
+{
+    if (!yt || yt->destroyed || yt->feed_valid || !app_id || strcmp(app_id, YT_APP)) return 0;
+    cJSON *cfg = yt_read_cfg(yt);
+    const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
+    int signed_in = acc && acc[0];
+    cJSON_Delete(cfg);
+    return signed_in;
+}
+
 void youtube_featured(YouTube *yt, const char *app_id, YouTubeJsonCb cb, void *ctx)
 {
     if (!yt || yt->destroyed || !cb) return;

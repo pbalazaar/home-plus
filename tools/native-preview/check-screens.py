@@ -7,12 +7,12 @@ import re
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageFilter, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 out = Path(sys.argv[1])
 run = (Path(__file__).parent / 'run.sh').read_text()
-# those of a whole run: at the start of a line, or in the function it calls for the inputs' row (the others that are
-# further in are of one workflow alone)
+# those of a whole run: at the start of a line, or in the functions it calls for the inputs' row and for an album's
+# wallpaper (the others that are further in are of one workflow alone)
 scenes = re.findall(r'^shot ([\w-]+) ', run, re.M)
 scenes += re.findall(r'^  shot ([\w-]+) ', run[run.index('\ninputs_row() {'):run.index('\ncase "${HOMEPLUS_PREVIEW_SCENE')], re.M)
 problems, home = [], None
@@ -31,11 +31,12 @@ SUN_RIM = (1470, 270, 1650, 340)
 GLASS = [(103 + 298 * col, 364 + 230 * row, 151 + 298 * col, 486 + 230 * row) for col, row in ((0, 0), (2, 0), (4, 0), (0, 1), (5, 1))]
 
 
-def off_wallpaper(shot, box=CLEAR, strength=0.8):
-    """The share of that part of the shot that isn't the wallpaper (None: no wallpaper to compare with)."""
-    if not WALLPAPER.exists():
+def off_wallpaper(shot, box=CLEAR, strength=0.8, picture=WALLPAPER):
+    """The share of that part of the shot that isn't the wallpaper (None: no wallpaper to compare with). One of another
+    size or shape than the screen's covers it, cut around its middle."""
+    if not picture.exists():
         return None
-    want = Image.open(WALLPAPER).convert('RGB').crop(box).point(lambda v: v * strength)
+    want = ImageOps.fit(Image.open(picture).convert('RGB'), (1920, 1080)).crop(box).point(lambda v: v * strength)
     diff = ImageChops.difference(shot.crop(box), want).convert('L').histogram()
     return sum(diff[17:]) / sum(diff)
 
@@ -105,7 +106,7 @@ for name in scenes:
         diff = ImageChops.difference(img.crop(rows), Image.open(out / 'native-wallpaper-row.png').convert('RGB').crop(rows)).convert('L').histogram()
         if sum(diff[17:]) / sum(diff) > 0.01:
             problems.append(f'{name}: Settings isn\'t open on its Wallpaper row ({sum(diff[17:]) / sum(diff):.1%} of the rows differ from wallpaper-row)')
-    if name == 'wallpaper-saved':
+    if name in ('wallpaper-saved', 'wallpaper-album-saved'):
         # a phone sent the picture while its QR code was on show: the sheet has gone (where the code's white card
         # was, Settings' rows on their dark glass). Only the card's top: with the Inputs Row below it, the list scrolls
         # and the Wallpaper row in focus, white, is under the card's lower part
@@ -122,6 +123,12 @@ for name in scenes:
             problems.append(f'{name}: the wallpaper is behind the app, not what\'s trending')
         elif name != 'wallpaper-trending' and off > 0.02:
             problems.append(f'{name}: {off:.0%} of the Top Shelf\'s picture isn\'t the wallpaper')
+    if name == 'wallpaper-album':
+        # Next Picture brought another photo of the album: a 4:3 one, cut to the screen, and light enough to show the
+        # shade behind the clock (so from below that)
+        off = off_wallpaper(img, box=(1200, 280, 1850, 570), picture=WALLPAPER.with_name('album-coast.jpg'))
+        if off is None or off > 0.02:
+            problems.append(f'{name}: the wallpaper isn\'t the album\'s next photo ({"no picture" if off is None else f"{off:.0%} is off"})')
     if name in ('wallpaper-grid', 'wallpaper-grid-clear', 'scrolled'):
         # below the first row, the wallpaper behind the apps, dimmed and sharp (its tiles opaque, or in Clear);
         # with no wallpaper (scrolled), the Top Shelf's picture, blurred, as before
@@ -157,6 +164,11 @@ for name in scenes:
         code, cancel = lit.crop((0, 540, 1920, 600)).getbbox(), lit.crop((0, 690, 1920, 700)).getbbox()
         if not code or not cancel or min(code[0] - cancel[0], cancel[2] - code[2]) < 24:
             problems.append(f'{name}: the code has no room around it (code {code}, Cancel {cancel})')
+    if name in ('wallpaper-album-next', 'wallpaper-album-away'):
+        # Next Picture says how it went, in a toast at the bottom: white words, over tiles the sheet has dimmed
+        words = img.convert('L').crop((800, 950, 1120, 1015)).histogram()
+        if sum(words[200:]) / sum(words) < 0.02:
+            problems.append(f'{name}: no toast says how it went ({sum(words[200:]) / sum(words):.1%} of its place is white)')
     if name == 'trakt-expired' and (out / 'native-topbar.png').exists():
         # the code ran out: where its sheet was (trakt-signin), the home screen is as it was before Settings was opened
         # (topbar, with the focus on the clock), and a toast at the bottom says why

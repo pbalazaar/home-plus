@@ -215,6 +215,7 @@ void featured_request(App *a)
 
 void rail_request(int src)
 {
+    if (src <= SRC_NONE || src >= SRC_COUNT) return; /* (an app's popular titles, SRC_FEATURED, are featured_request()'s) */
     char path[64];
     snprintf(path, sizeof path, "/api/continue?source=%s", SRC_ID[src]);
     S.rail_req = src;
@@ -546,7 +547,7 @@ static int page_wall(const App *a, int rail)
     if (!wall_for(a) || rail < -1) return 0;
     if (rail == -1) return 1;
     if (!rail_for(a)) return 0;
-    return rail >= S.nrail || !S.rail[rail].bg[0] || S.rail[rail].bg_state == 3;
+    return rail >= S.nrail || !S.rail[rail].bg[0] || S.rail[rail].bg_state >= 3;
 }
 
 /* The page on show, or the one the Top Shelf wants next, has the wallpaper for its picture: one of the two that
@@ -597,6 +598,26 @@ static Pic page_pic(int item, int rail)
     return (Pic){ a->art_tex ? PIC_ART : rail == -1 ? PIC_GLOW : PIC_COVER, (int)(a - S.apps) };
 }
 
+/* A title's picture couldn't be had: its server is asleep, or the TV has just come on and its network isn't up yet. Those that
+ * couldn't are asked for again 2 s later, and twice as long after that each time (64 s at most) until one comes. */
+void pics_wait(void)
+{
+    if (S.pics_again) return; /* (along with another's) */
+    S.pics_again = (SDL_GetTicks() + (2000u << S.pics_tries)) | 1;
+    if (S.pics_tries < 5) S.pics_tries++;
+}
+
+/* A picture to ask for: 1 (its state is now that it has been). One that couldn't be had stays so till it's in: what stands in
+ * for it stays, and its page isn't waited for. */
+static int pic_ask(const char *path, int *state, int again)
+{
+    if (!path[0] || (*state != 0 && !(*state == 4 && again))) return 0;
+    *state = *state ? 5 : 1;
+    return 1;
+}
+
+static int pic_asked(int state) { return state == 1 || state == 5; }
+
 /* What the Top Shelf needs from the service: the carousel of the app it's for, and its pictures. On screen,
  * the selected title's first, then both of its neighbours, loaded ahead so turning or stepping through never
  * waits; and those still on show. The rest are let go (~8 MB each on this GPU), with their requests, waiting
@@ -604,6 +625,8 @@ static Pic page_pic(int item, int rail)
  * its neighbours go too. */
 void shelf_load(void)
 {
+    int again = !S.pics_again || (Sint32)(SDL_GetTicks() - S.pics_again) >= 0;
+    if (again) S.pics_again = 0;
     if (wall_wanted()) wall_load();
     int want = want_source();
     if (want && want != SRC_FEATURED && want != S.rail_source && want != S.rail_req && S.service_ok) rail_request(want);
@@ -615,26 +638,20 @@ void shelf_load(void)
         int nx = (S.rail_index + 1) % S.nrail, pv = (S.rail_index + S.nrail - 1) % S.nrail;
         int order[3] = { S.rail_index, nx, pv }, n = S.offscreen ? 1 : 3;
         RailItem *sel = &S.rail[S.rail_index];
-        if (sel->logo_state == 1) net_bump(TAG_RAIL_LOGO, S.rail_index, S.rail_generation); /* asked for as a neighbour */
-        if (sel->bg_state == 1) net_bump(TAG_RAIL_BG, S.rail_index, S.rail_generation);
+        if (pic_asked(sel->logo_state)) net_bump(TAG_RAIL_LOGO, S.rail_index, S.rail_generation); /* asked for as a neighbour */
+        if (pic_asked(sel->bg_state)) net_bump(TAG_RAIL_BG, S.rail_index, S.rail_generation);
         for (int k = 0; k < n; k++) {
             RailItem *it = &S.rail[order[k]];
             int prio = k ? PRIO_SOON : PRIO_NOW; /* (the selected title's, then its neighbours') */
-            if (it->bg[0] && it->bg_state == 0) {
-                it->bg_state = 1;
-                net_get_image(it->bg, TAG_RAIL_BG, order[k], S.rail_generation, 0, W, H, prio);
-            }
-            if (it->logo[0] && it->logo_state == 0) {
-                it->logo_state = 1;
-                net_get_image(it->logo, TAG_RAIL_LOGO, order[k], S.rail_generation, 0, 640, 240, prio);
-            }
+            if (pic_ask(it->bg, &it->bg_state, again)) net_get_image(it->bg, TAG_RAIL_BG, order[k], S.rail_generation, 0, W, H, prio);
+            if (pic_ask(it->logo, &it->logo_state, again)) net_get_image(it->logo, TAG_RAIL_LOGO, order[k], S.rail_generation, 0, 640, 240, prio);
         }
         for (int i = 0; i < S.nrail; i++) {
             int near = !S.offscreen && (i == nx || i == pv);
             if (i == S.rail_index || near || i == S.page_rail || i == S.prev_rail || pic_rail(i)) continue;
             RailItem *it = &S.rail[i];
-            if (it->bg_state == 1 && net_drop(TAG_RAIL_BG, i, S.rail_generation)) it->bg_state = 0;
-            if (it->logo_state == 1 && net_drop(TAG_RAIL_LOGO, i, S.rail_generation)) it->logo_state = 0;
+            if (pic_asked(it->bg_state) && net_drop(TAG_RAIL_BG, i, S.rail_generation)) it->bg_state = 0;
+            if (pic_asked(it->logo_state) && net_drop(TAG_RAIL_LOGO, i, S.rail_generation)) it->logo_state = 0;
             if (it->bg_tex) tex_free(&it->bg_tex), it->bg_state = 0;
             if (it->logo_tex) tex_free(&it->logo_tex), it->logo_state = 0;
             rail_texts_free(it);
@@ -776,20 +793,27 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
                     (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255 * (1 - fminf(fmaxf(S.cc.t, 0), 1)))); /* the Control Center says what OK does */
 }
 
-static void draw_pic(Pic p, Uint8 alpha)
+/* what a picture of the Top Shelf's is drawn as: a texture, or (NULL) a plain colour; a 0: nothing */
+typedef struct {
+    const Tex *t;
+    Uint8 r, g, b, a;
+} Layer;
+
+static Layer pic_layer(Pic p, Uint8 alpha)
 {
-    if (!alpha) return;
     App *a = (p.kind == PIC_ART || p.kind == PIC_GLOW || p.kind == PIC_COVER) && p.i >= 0 && p.i < S.napps ? &S.apps[p.i] : NULL;
-    Uint8 image_alpha = (Uint8)(alpha * BACKDROP_IMAGE_OPACITY);
-    if (p.kind == PIC_ART && a) r_cover(a->art_tex, 0, 0, W, H, image_alpha, 0);
-    else if (a && a->cover_tex) r_cover(a->cover_tex, 0, 0, W, H, image_alpha, 0);
+    Layer l = { NULL, 255, 255, 255, (Uint8)(alpha * BACKDROP_IMAGE_OPACITY) };
+    if (p.kind == PIC_ART && a) l.t = a->art_tex;
+    else if (a && a->cover_tex) l.t = a->cover_tex;
     else if (a) {
-        Uint8 r, g, b;
-        app_color(a, &r, &g, &b);
-        r_shape(0, 0, W, H, 0, r, g, b, (Uint8)(alpha * 0.25f), 0, 1, 1);
-    } else if (p.kind == PIC_RAIL && p.i >= 0 && p.i < S.nrail) r_cover(S.rail[p.i].bg_tex, 0, 0, W, H, image_alpha, 0);
-    else if (p.kind == PIC_HELD && p.i >= 0 && p.i < 2) r_cover(S.pic_held[p.i], 0, 0, W, H, image_alpha, 0);
-    else if (p.kind == PIC_WALL) r_cover(S.wall_tex, 0, 0, W, H, image_alpha, 0);
+        app_color(a, &l.r, &l.g, &l.b);
+        l.a = (Uint8)(alpha * 0.25f);
+        return l;
+    } else if (p.kind == PIC_RAIL && p.i >= 0 && p.i < S.nrail) l.t = S.rail[p.i].bg_tex;
+    else if (p.kind == PIC_HELD && p.i >= 0 && p.i < 2) l.t = S.pic_held[p.i];
+    else if (p.kind == PIC_WALL) l.t = S.wall_tex;
+    if (!l.t) l.a = 0;
+    return l;
 }
 
 /* A picture, rather than an app's plain colour glow. */
@@ -961,20 +985,33 @@ static void draw_rail_content(App *a, RailItem *cur, Uint8 alpha, float title, f
 }
 
 /* Pictures sit at 80% opacity on black. During a crossfade, their combined opacity
- * stays at 80% too, so the old picture disappears without a dark dip or a ghost. */
+ * stays at 80% too, so the old picture disappears without a dark dip or a ghost.
+ * It's the first thing drawn on a target (render() clears the screen to black for it), so its first picture is
+ * drawn opaque, the black under it and the scrims over it worked in (r_shelf). */
 void draw_shelf_art(Uint8 alpha, int backdrop)
 {
     if (!alpha) return;
     float t = S.pic_a;
-    r_fill(0, 0, 0, alpha);
+    Layer l[2] = { { 0 } };
     if (t < 1) {
         float under = 1 - t;
         if (pic_has_image(S.pic_under) && pic_has_image(S.pic_top))
             under /= 1 - BACKDROP_IMAGE_OPACITY * t;
-        draw_pic(S.pic_under, (Uint8)(alpha * under));
+        l[0] = pic_layer(S.pic_under, (Uint8)(alpha * under));
     }
-    draw_pic(S.pic_top, (Uint8)(alpha * t));
-    draw_scrims(alpha);
+    l[1] = pic_layer(S.pic_top, (Uint8)(alpha * t));
+    if (S.high_contrast) { /* its scrims are its own, and they cover most of the picture */
+        r_fill(0, 0, 0, alpha);
+        for (int i = 0; i < 2; i++) {
+            if (l[i].t) r_cover(l[i].t, 0, 0, W, H, l[i].a, 0);
+            else r_shape(0, 0, W, H, 0, l[i].r, l[i].g, l[i].b, l[i].a, 0, 1, 1);
+        }
+        draw_scrims(alpha);
+    } else {
+        int one = !l[0].a || !l[1].a, i = one && l[1].a ? 1 : 0; /* (with nothing to show, black under the scrims) */
+        r_shelf(l[i].t, l[i].r, l[i].g, l[i].b, l[i].a, 1, alpha / 255.0f);
+        if (!one) r_shelf(l[1].t, l[1].r, l[1].g, l[1].b, l[1].a, 0, alpha / 255.0f);
+    }
     if (t < 1 && S.pic_under.kind == PIC_GLOW) draw_app_bigtile(&S.apps[S.pic_under.i], (Uint8)(alpha * (1 - smooth01(0, 0.5f, t))), backdrop);
     if (S.pic_top.kind == PIC_GLOW) draw_app_bigtile(&S.apps[S.pic_top.i], (Uint8)(alpha * smooth01(0.3f, 1, t)), backdrop);
 }
