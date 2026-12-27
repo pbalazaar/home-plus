@@ -462,6 +462,7 @@ struct YouTube {
     int feed_cost;
 
     FeedJob *fetching;
+    int answered; /* by Google, since that began */
     int64_t failed_at;
 
     FeaturedWait *featured_waits;
@@ -631,6 +632,7 @@ static void on_yt_http_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     YtHttpCall *hc = ctx;
     YouTube *yt = hc->yt;
     yt_untrack_work(yt, hc->wid);
+    if (resp->status) yt->answered = 1;
     HttpJsonCb cb = hc->cb;
     void *uctx = hc->ctx;
     free(hc);
@@ -1156,7 +1158,7 @@ static void refresh_complete(FeedJob *fj, YtVideo *videos, size_t nvideos, int o
         if (changed) yt_emit(yt, "featured");
     } else {
         videos_free(videos, nvideos);
-        yt->failed_at = clock_now_ms();
+        if (yt->answered) yt->failed_at = clock_now_ms(); /* (nobody there, the network's not up yet: that cost no units) */
         yt_log(yt, "youtube: list not updated: %s",
                ok ? "YouTube isn\xE2\x80\x99t signed in" : err_msg && err_msg[0] ? err_msg : "failed");
     }
@@ -1478,6 +1480,7 @@ static void start_refresh(YouTube *yt)
     fj->yt = yt;
     fj->was_sign_in = yt->sign_in;
     yt->fetching = fj;
+    yt->answered = 0;
     yt->refs++;
 
     if (yt->subs_at && clock_now_ms() - yt->subs_at < YT_SUBS_MS) {
@@ -1985,6 +1988,16 @@ static void on_featured_first_timeout(Loop *loop, void *ctx)
     FeaturedWait *fw = ctx;
     fw->timer = 0;
     featured_wait_finish(fw);
+}
+
+int youtube_expected(YouTube *yt, const char *app_id)
+{
+    if (!yt || yt->destroyed || yt->feed_valid || !app_id || strcmp(app_id, YT_APP)) return 0;
+    cJSON *cfg = yt_read_cfg(yt);
+    const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeAccess"));
+    int signed_in = acc && acc[0];
+    cJSON_Delete(cfg);
+    return signed_in;
 }
 
 void youtube_featured(YouTube *yt, const char *app_id, YouTubeJsonCb cb, void *ctx)

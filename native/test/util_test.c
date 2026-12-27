@@ -41,6 +41,26 @@ static void fmt(size_t cap, const char *text, const char *want)
     }
 }
 
+/* A spring comes to rest however far it goes. Scrolled 500 px and more, as the home screen is below its first row, a float's
+ * steps are too coarse to come within half a thousandth of a pixel: it stayed short of its target, and Home+ drew on for good */
+static void rests(float from, float to, float response, float damping)
+{
+    static const float REFRESH[] = { 1 / 60.0f, 0.0163f, 0.0171f, 0.02f, 0.0083f }; /* (a frame's time is measured, so it's seldom 1/60) */
+    for (size_t r = 0; r < sizeof REFRESH / sizeof *REFRESH; r++) {
+        float x = from, v = 0, t = 0;
+        int moving = 1;
+        while (moving && t < 5) {
+            moving = 0;
+            spring(&x, &v, to, response, damping, REFRESH[r], &moving);
+            t += REFRESH[r];
+        }
+        if (moving || x != to || v != 0) {
+            failures++;
+            printf("  FAIL: from %g to %g, %.1f ms a frame, a spring still moves after %.1f s, %g short of it\n", from, to, REFRESH[r] * 1000, t, fabsf(x - to));
+        }
+    }
+}
+
 /* text_truncate_chars into cap bytes with max_chars gives want */
 static void trunc_check(size_t cap, int max_chars, const char *text, const char *want)
 {
@@ -137,6 +157,13 @@ int main(void)
         printf("  FAIL: active spring did not advance\n");
         failures++;
     }
+
+    for (int row = 1; row <= 24; row++) { /* the home screen's scroll, to each row and back up one, then a tile's size */
+        rests(0, 380 - (825 + row * 230), 0.5f, 1);
+        rests(380 - (825 + row * 230), 380 - (825 + (row - 1) * 230), 0.5f, 1);
+    }
+    rests(0, 1, 0.35f, 0.7f);
+    rests(1, 0, 0.35f, 0.7f);
 
     printf(failures ? "util: %d failed\n" : "util: all passed\n", failures);
     return failures != 0;

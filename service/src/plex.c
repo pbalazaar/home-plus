@@ -961,18 +961,14 @@ static void plex_items_ctx_free(PlexItemsCtx *ic)
     free(ic);
 }
 
+/* The last list, if there is one, with why it isn't a new one. (It gets no younger: the next question goes to the server.) */
 static void plex_items_fail_or_keep(Loop *loop, PlexItemsCtx *ic, const char *err_msg)
 {
     Plex *p = ic->p;
-    if (p->cache_items) {
-        plex_log(p, "plex: refresh failed, keeping the last list: %s", err_msg);
-        p->cache_at = clock_now_ms();
-        cJSON *clone = cJSON_Duplicate(p->cache_items, 1);
-        if (ic->cb) ic->cb(loop, clone, NULL, ic->user_ctx);
-        else cJSON_Delete(clone);
-    } else {
-        if (ic->cb) ic->cb(loop, NULL, err_msg, ic->user_ctx);
-    }
+    cJSON *last = p->cache_items ? cJSON_Duplicate(p->cache_items, 1) : NULL;
+    if (last) plex_log(p, "plex: refresh failed, keeping the last list: %s", err_msg);
+    if (ic->cb) ic->cb(loop, last, err_msg, ic->user_ctx);
+    else cJSON_Delete(last);
     plex_items_ctx_free(ic);
 }
 

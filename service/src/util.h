@@ -80,7 +80,7 @@ int base64_decode(const char *in, unsigned char *out, size_t cap, size_t *out_le
 /* Lowercase hex; out must hold at least 2*len + 1 bytes. */
 void hex_encode(const unsigned char *in, size_t len, char *out);
 /* OpenSSL goes by its own defaults, never by the TV's /etc/ssl/openssl.cnf, which it would read when it's first used: a
- * firmware's could ask for algorithms that aren't linked in here. The first thing in main(). */
+ * firmware's could ask for algorithms that aren't linked in here. Before anything in main() that uses it. */
 void openssl_start(void);
 /* CSPRNG via OpenSSL RAND_bytes with /dev/urandom fallback. Returns 0 on ok, -1 on error. */
 int random_bytes(unsigned char *out, size_t len);
@@ -139,7 +139,7 @@ int write_file_atomic(const char *path, const void *data, size_t len, mode_t mod
 /* Durable atomic write: O_EXCL temp file, fsync file, rename, fsync parent dir. */
 int write_file_durable(const char *path, const void *data, size_t len, mode_t mode);
 /* Atomic write that never follows a symlink at <path>.<pid>.part (writeForLauncher). */
-int write_file_nofollow(const char *path, const void *data, size_t len, mode_t mode);
+int write_file_nofollow(const char *path, const void *data, size_t len, mode_t mode); /* (nor waits for the disk) */
 
 /* Safe /tmp operations: O_NOFOLLOW|O_NONBLOCK, regular file
  * owned by geteuid(), chmod 0600, unlink+O_EXCL replacement on symlink/FIFO/foreign file. */

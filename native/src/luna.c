@@ -81,10 +81,9 @@ static int luna_init(void)
     if (L.tried) return L.ok;
     L.tried = 1;
     void *ls = dlopen("libluna-service2.so.3", RTLD_NOW | RTLD_GLOBAL);
-    const char *why = ls ? NULL : dlerror();
-    void *gl = dlopen("libglib-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
-    if (!why && !gl) why = dlerror();
+    void *gl = ls ? dlopen("libglib-2.0.so.0", RTLD_NOW | RTLD_GLOBAL) : NULL;
     if (!ls || !gl) {
+        const char *why = dlerror(); /* (of the one that failed: good until the next dlopen) */
         luna_diag("luna: libraries not available (%s)", why ? why : "?");
         return 0;
     }

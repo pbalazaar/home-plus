@@ -196,24 +196,18 @@ void draw_skeleton(float x, float y, float w, float h, float radius, float alpha
     r_shape(x, y, w, h, radius, 255, 255, 255, (Uint8)(255 * alpha * (0.08f + 0.08f * wave)), 0, 1, 1);
 }
 
-/* darkens where text sits: the bottom (dock), the left (titles), the top (top bar) */
+/* High Contrast's scrims: the title and dock on near-black, fading into the artwork to the right. (Without it,
+ * the picture is drawn with its own, r_shelf: darker at the bottom, the left and the top.) */
 void draw_scrims(Uint8 alpha)
 {
-    if (S.high_contrast) {
-        /* Keep the title and dock on near-black, fading into the artwork to the right. */
-        static Tex *side, *bottom;
-        if (!side) side = gfx_gradient(0, 1, 0);
-        if (!bottom) bottom = gfx_gradient(1, 0, 1);
-        float edge = GRID_TOP - 6;
-        r_shape(0, 0, 710, H, 0, 3, 6, 9, alpha, 0, 1, 1);
-        r_image(side, 710, 0, 560, H, 255, 255, 255, alpha, 0);
-        r_image(bottom, 0, edge - 220, W, 220, 255, 255, 255, alpha, 0);
-        r_shape(0, edge, W, H - edge, 0, 3, 6, 9, alpha, 0, 1, 1);
-        return;
-    }
-    r_image(S.scrim_v, 0, H * 0.55f, W, H * 0.45f, 255, 255, 255, alpha, 0);
-    r_image(S.scrim_h, 0, 0, 1150, H, 255, 255, 255, alpha, 0);
-    r_image(S.scrim_top, 0, 0, W, 280, 255, 255, 255, alpha, 0);
+    static Tex *side, *bottom;
+    if (!side) side = gfx_gradient(0, 1, 0);
+    if (!bottom) bottom = gfx_gradient(1, 0, 1);
+    float edge = GRID_TOP - 6;
+    r_shape(0, 0, 710, H, 0, 3, 6, 9, alpha, 0, 1, 1);
+    r_image(side, 710, 0, 560, H, 255, 255, 255, alpha, 0);
+    r_image(bottom, 0, edge - 220, W, 220, 255, 255, 255, alpha, 0);
+    r_shape(0, edge, W, H - edge, 0, 3, 6, 9, alpha, 0, 1, 1);
 }
 
 /* An app's tile drawn large: the Top Shelf's big tile and the App Switcher's
@@ -257,16 +251,21 @@ static void draw_clock(Uint8 alpha, int backdrop)
         cy += dy * k;
     }
     float x = cx - pw / 2, y = cy - ph / 2, o = fminf(fmaxf(S.cc.t, 0), 1) * (1 - g);
+    /* Accounts shares the normal capsule, then disappears as the Control Center grows from the clock.
+     * The time travels to the panel's left edge and the plate stretches to keep it inside, as on main. */
     float extra = account_width(), account = fminf(1, fmaxf(0, S.top_s[TOP_ACCOUNTS]));
     float right = top_x() + w0 + extra;
-    if (k > 0.01f && !backdrop) r_shadow(x, y, pw, ph, ph / 2, 16, 6, 0.35f * k * alpha / 255.0f);
-    panel(backdrop, x, y, right - x, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
+    float time_x = x + 24 * sc;
+    time_x += (cc_grid_x() - time_x) * (S.reduce_motion ? (float)S.cc.open : fminf(fmaxf(S.cc.t, 0), 1));
+    float px = S.reduce_motion ? x : fminf(x, time_x - 24 * sc), plate = x + pw - px;
+    if (k > 0.01f && !backdrop) r_shadow(px, y, plate, ph, ph / 2, 16, 6, 0.35f * k * alpha / 255.0f);
+    panel(backdrop, px, y, extra > 0 ? fmaxf(plate, right - px) : plate, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
     if (g > 0.01f) /* focused: an opaque white platter with dark contents, like the sheet buttons */
-        r_shape(x, y, pw, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
+        r_shape(px, y, plate, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
     if (S.strong_focus && S.zone == ZONE_TOP && S.top_index == TOP_SETTINGS && !S.cc.open && !backdrop)
-        r_shape(x - 9, y - 9, pw + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
+        r_shape(px - 9, y - 9, plate + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
     Uint8 tc = (Uint8)(255 - 227 * g); /* the time stays its own size, so it stays sharp */
-    r_image(S.clock_tex, x + 24 * sc, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
+    r_image(S.clock_tex, time_x, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
             S.high_contrast ? alpha : (Uint8)(alpha * (TEXT_STATIC + (255 - TEXT_STATIC) * g) / 255), 0);
     float dc = x + pw - 5 * sc - TOP_DOT * sc / 2; /* the circle's centre: it grows around it */
     float d = (TOP_DOT + (BAR + 2 - TOP_DOT) * o) * sc, ox = dc - d / 2, oy = cy - d / 2;
@@ -412,22 +411,23 @@ static void draw_scene(int backdrop)
         else r_backdrop_image(1, (Uint8)(255 * S.scrolled), (Uint8)(BLUR_DIM * S.scrolled));
     }
     draw_wall_grid(backdrop); /* ...or, with a wallpaper, that: sharp, and dimmed as much */
-    /* the shelf's content leaves faster than the grid arrives, drifting up behind it */
-    r_translate(0, 0.35f * S.scroll);
+    /* The Top Shelf content and the app rows move by the same amount. */
+    r_translate(0, S.scroll);
     draw_shelf_content((Uint8)(255 * fmaxf(0, 1 - 2.5f * S.scrolled)), backdrop);
     r_translate(0, 0);
-    /* Scrolling down, the dock's glass grows to the screen's edges and frosts over: it
-     * becomes the blurred background the grid sits on, crossfading into it at the end.
-     * (Its stand-in in the backdrop stays out meanwhile: blurred, it made a white band.) */
+    /* The dock keeps its shape and follows its tiles up the screen. */
     float dock_y = DOCK_Y + S.scroll, dock_a = 1 - S.scrolled, t = smooth01(0, 1, S.scrolled);
-    if (t < 0.999f && !S.high_contrast) {
-        float gx = DOCK_X * (1 - t), gy = dock_y * (1 - t), gw = W - 2 * gx, gh = dock_y + DOCK_H + (H - dock_y - DOCK_H) * t - gy;
-        float rad = (TILE_R + PAD) * (1 - t), ga = t < 0.75f ? 1 : 1 - (t - 0.75f) / 0.25f;
-        if (!backdrop && t <= 0.004f) glass_shadow(gx, gy, gw, gh, rad, 40, 14, 0.3f); /* only at rest: it'd be a big moving blur */
-        /* clear while it's the dock (its icons are opaque), frosted as soon as it moves: growing
-         * towards the whole screen, the clear glass's sharp, colour-split edge (four texture
-         * reads a pixel against one) dropped frames on the TV */
-        if (!backdrop || t <= 0.004f) panel(backdrop, gx, gy, gw, gh, rad, smooth01(0, 0.15f, t), 0, ga);
+    if (dock_y + DOCK_H > -60 && !S.high_contrast) {
+        if (backdrop) panel(1, DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 0, 0, 1);
+        else {
+            if (S.scrolled <= 0.004f && fabsf(S.scroll) < 0.5f) /* only at rest: it'd be a big moving blur */
+                glass_shadow(DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, 40, 14, 0.3f);
+            /* Clear at rest, it frosts over as it leaves and clears as it comes back; what's behind it is dimmed as
+             * behind the app tiles. */
+            Glass dock = { DOCK_X, dock_y, DOCK_W, DOCK_H, TILE_R + PAD, smooth01(0, 0.15f, t), 1, -0.6f, -0.8f,
+                           0, 1, 0, 0, 0, 0, S.scrolled, S.scrolled * BLUR_DIM / 255.0f };
+            glass(&dock);
+        }
     }
     if (!backdrop && S.chevron_a > 0.004f && dock_a > 0.004f) { /* tvOS's chevron, 30 px above the dock */
         float cs = 56, cx = (W - cs) / 2, cy = dock_y - 30 - cs / 2;
@@ -566,7 +566,10 @@ int render(float dt, const char *shot)
         perf_probe(PROBE_BACKDROP);
     }
 
-    r_frame_begin(8, 8, 11);
+    /* The Top Shelf's picture is the first layer, on black; as it goes, below the first row, what's behind it shows.
+     * (It's drawn opaque, that colour worked in: draw_shelf_art.) */
+    float bare = S.recents.t < 1 && !S.high_contrast ? S.scrolled : 1;
+    r_frame_begin((Uint8)(8 * bare), (Uint8)(8 * bare), (Uint8)(11 * bare));
     perf_probe(PROBE_SCREEN);
     r_use_backdrop(0);
     if (S.recents.t < 1) draw_scene(0); /* (open, Recents covers it) */

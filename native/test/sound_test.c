@@ -158,6 +158,7 @@ static void device(void)
 {
     sdl.patch = 5; /* webOS 4's */
     sdl.refuse = 1;
+    snd_driver();
     snd_init();
     check(!strcmp(sdl.driver, "pulseaudio"), "webOS 4's SDL uses PulseAudio (LG's own driver crashes there)");
     snd_play(SND_SELECT, 0.5f);
@@ -165,6 +166,7 @@ static void device(void)
     sdl.patch = 10; /* webOS 5's */
     sdl.refuse = 0;
     sdl.asked[0] = 0;
+    snd_driver();
     snd_init();
     check(!sdl.driver[0], "a later SDL picks its own driver");
     check(!snd_active() && !dev.opened, "no device before the first sound");

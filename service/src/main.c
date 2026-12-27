@@ -47,12 +47,22 @@ static int launcher_dir(char *out, size_t cap, const char *service_dir)
     return snprintf(out, cap, "%.*sapplications/" NATIVE_ID, (int)n, service_dir) < (int)cap;
 }
 
+/* Nothing asked of anyone for a while: no connection stays open, and the memory the last answers took goes back to the
+ * TV (a library of thousands of titles leaves megabytes of it) */
+static void on_quiet(void)
+{
+    http_client_quiet();
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+
 int main(int argc, char **argv)
 {
-    openssl_start();
     signal(SIGCHLD, SIG_DFL); /* (whoever starts it may have it ignored: how a command ended couldn't be known then) */
     if (argc > 1 && !strcmp(argv[1], "--default-home-guard")) return default_home_guard_main(argc, argv);
 
+    openssl_start();
     signal(SIGPIPE, SIG_IGN); /* (whoever hung up is found out by the write) */
 #ifdef __GLIBC__
     mallopt(M_ARENA_MAX, 2); /* (each thread's own memory would add up to megabytes) */
@@ -73,18 +83,21 @@ int main(int argc, char **argv)
     S.loop = loop_new();
     S.work = work_pool_new(S.loop, THREADS);
     if (!S.loop || !S.work || luna_init(S.loop, S.service_id) != 0) return give_up("not enough memory to start");
+    work_pool_on_quiet(S.work, on_quiet);
 
+    /* The port first: whoever comes while the rest is made ready waits for the loop, and needn't try again. */
     token_write();
+    const HttpServerOpts limits = { .max_body_bytes = 64 * 1024, .headers_timeout_ms = 10000, .request_timeout_ms = 30000 };
+    S.http = http_server_start_opts(S.loop, "127.0.0.1", S.port, &limits, api_handle, NULL);
+    int taken = errno;
     language_use();
     parts_new();
     methods_register();
     if (luna_start() != 0) return give_up("webOS's bus didn't take the service"); /* (webOS starts it again when it's asked for) */
     parts_start();
 
-    const HttpServerOpts limits = { .max_body_bytes = 64 * 1024, .headers_timeout_ms = 10000, .request_timeout_ms = 30000 };
-    S.http = http_server_start_opts(S.loop, "127.0.0.1", S.port, &limits, api_handle, NULL);
     if (S.http) log_msg("image server listening on %d", S.port);
-    else log_msg("image server error listen: %s 127.0.0.1:%d", strerror(errno), S.port);
+    else log_msg("image server error listen: %s 127.0.0.1:%d", strerror(taken), S.port);
 
     loop_timer_add(S.loop, SETTLED_MS, 0, on_settled, NULL);
     luna_ready();

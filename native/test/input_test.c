@@ -1,10 +1,19 @@
 /* Input handoff on return: real input.c/idle.c, with the service and perf calls stood in. */
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "home.h"
 
+static time_t clock_at = 1798000000; /* (40 s into a minute, in December 2026) */
+time_t time(time_t *t)
+{
+    if (t) *t = clock_at;
+    return clock_at;
+}
+
 State S;
-void request_data(void) {}
+static int asked_all;
+void request_data(void) { S.asked_all_at = SDL_GetTicks() | 1; asked_all++; }
 void setup_retry_now(void) {}
 void perf_check(void) {}
 void perf_back(void) {}
@@ -20,6 +29,7 @@ int pic_rail(int i) { (void)i; return 0; }
 static int wall_is_wanted, wall_kept = -1; /* what wallpaper.c would say, and what idle.c told it */
 int wall_wanted(void) { return wall_is_wanted; }
 void wall_release(int keep) { wall_kept = keep; }
+void text_forget(void) {}
 App *item_app(int item) { (void)item; return NULL; }
 void sw_key(SDL_Keycode k) { (void)k; }
 int origin_key(SDL_Keycode k, int digit) { (void)k; (void)digit; return 0; }
@@ -36,8 +46,8 @@ int settings_pointer(int mx, int my, int apply) { (void)mx; (void)my; (void)appl
 int sheet_rows(int nfoot) { (void)nfoot; return 0; }
 float sheet_head(void) { return 0; }
 int sheet_footer(void) { return 0; }
-int cc_list_pointer(int mx, int my, int apply) { (void)mx; (void)my; (void)apply; return 0; }
-float cc_shift(int i) { (void)i; return 0; }
+int cc_list_pointer(float mx, float my, int apply) { (void)mx; (void)my; (void)apply; return 0; }
+void cc_pointer_coords(float *x, float *y) { (void)x; (void)y; }
 void cc_problem(const char *text) { (void)text; }
 int keypad_at(float mx) { (void)mx; return -1; }
 int settings_keydown(SDL_Keycode k) { (void)k; return 0; }
@@ -63,6 +73,14 @@ static int has_titles;
 int rail_active(void) { return has_titles; }
 void rail_focus(int i) { (void)i; }
 void log_remote(const char *fmt, ...) { (void)fmt; }
+static int told; /* how often the service was told that nobody's at the remote, and with what */
+static char told_with[96];
+void net_post(const char *path, const char *body, int tag)
+{
+    (void)tag;
+    snprintf(told_with, sizeof told_with, "%s %s", path, body);
+    told++;
+}
 /* the inputs' row (inputs.c): capsules 200 px wide from the dock's left, as many as S.ninputs */
 int input_rect(int i, float *x, float *y, float *w, float *h)
 {
@@ -120,6 +138,17 @@ int main(void)
     check(!cursor_hidden(), "deliberate motion restores cursor visibility");
     come_back();
     check(S.ptr_mode, "duplicate foreground notifications do not reset an active pointer");
+    check(asked_all == 1, "nor ask for everything again");
+    S.offscreen = 1;
+    come_back();
+    check(asked_all == 2, "another return does");
+    S.asked_all_at = (SDL_GetTicks() - 1500) | 1;
+    come_back();
+    check(asked_all == 3, "and so does one webOS never said it had left for");
+    S.asked_all_at = SDL_GetTicks() + 1; /* (its last bit is set, so it can be a moment ahead) */
+    come_back();
+    check(asked_all == 3, "but not one of the same moment");
+    pointer_moved(1500, 900), pointer_moved(1700, 900);
     pointer_moved(200, 800);
     keys_take_over();
     cursor_set(0); S.cursor_up = 0; /* the arrow hid it; movement must show it again */
@@ -260,13 +289,41 @@ int main(void)
         check(pointer_at(x + w/2, y + h + 45, 1) && S.focus == cols - 1, "clicking a visible app name targets that tile");
         move_focus(0, 1);
         check(S.focus == cols + 1, "Down clamps to the last item on a short row");
-        S.scrolled = 1;
-        S.scroll = 380 - GRID_TOP - ROW_H;
+        float dock_gap = grid_y(cols) - grid_y(0);
+        int anim = 0;
+        grid_scroll_tick(1.0f / 60, &anim);
+        check(anim && S.scroll < 0 && fabsf(grid_y(cols) - grid_y(0) - dock_gap) < 0.01f,
+              "the dock and the other rows keep their spacing during the scroll");
+        S.reduce_motion = 1;
+        grid_scroll_tick(0, &anim);
+        check(DOCK_Y + S.scroll == GRID_SCROLL_TOP && S.scroll_v == 0, "the dock settles near the top even with only two rows");
         focus_rect(&x, &y, &w, &h);
-        check(y == 380 && pointer_at(x + w/2, y + h/2, 1) && S.focus == cols + 1, "scrolled drawing and pointer geometry agree");
-        S.scrolled = S.scroll = 0;
+        check(pointer_at(x + w/2, y + h/2, 1) && S.focus == cols + 1, "scrolled drawing and pointer geometry agree");
+
+        S.nitems = 5 * cols;
+        S.focus = 4 * cols;
+        grid_scroll_tick(0, &anim);
+        check(DOCK_Y + S.scroll < GRID_SCROLL_TOP && grid_y(S.focus) + GRID_H + 80 == H - SAFE_Y,
+              "a deeper row scrolls only far enough to keep its label visible");
+        S.moving = 1;
+        int under = 0, unseen = 0;
+        for (int names = 0; names < 2; names++)
+            for (S.large_text = 0; S.large_text < 3; S.large_text++)
+                for (int row = 1; row < 8; row++) {
+                    S.show_names = names, S.nitems = 8 * cols, S.focus = row * cols;
+                    grid_scroll_tick(0, &anim);
+                    for (int r = 0; r <= row; r++) under += grid_y(r * cols) < SAFE_Y + BAR && grid_y(r * cols) + GRID_H > SAFE_Y;
+                    unseen += grid_y(S.focus) < SAFE_Y + BAR || grid_y(S.focus) + GRID_H > H - SAFE_Y;
+                }
+        check(!under && !unseen, "while an app is moved, none lies under the hint at the top and the moved one is in view");
+        S.moving = S.large_text = 0;
+        S.show_names = 1;
+        S.nitems = cols + 2;
+        S.focus = cols + 1;
         move_focus(0, -1);
-        check(S.focus == 1, "Up preserves the column");
+        grid_scroll_tick(0, &anim);
+        check(S.focus == 1 && S.scroll == 0 && S.scrolled == 0, "Up preserves the column and restores the Top Shelf");
+        S.reduce_motion = 0;
     }
     has_titles = 1;
     move_focus(0, -1);
@@ -279,6 +336,14 @@ int main(void)
     check(S.zone == ZONE_TOP, "without titles, one Up reaches the clock");
     move_focus(1, 0);
     check(S.top_index == TOP_ACCOUNTS, "Right from the clock reaches Accounts");
+    float account_x, account_y, account_w, account_h;
+    focus_rect(&account_x, &account_y, &account_w, &account_h);
+    check(account_x == top_x() + top_w() && account_w == account_width() && account_h == BAR,
+          "Accounts owns the right-hand focus rectangle");
+    S.cc.t = 1;
+    check(account_width() == 0 && top_x() + top_w() == RIGHT,
+          "the fully open Control Center restores the old clock geometry");
+    S.cc.t = 0;
     move_focus(-1, 0);
     check(S.top_index == TOP_SETTINGS, "Left from Accounts returns to the clock");
     check(pointer_at(top_x() + top_w() + account_width() / 2, TOP_Y + BAR / 2, 1) &&
@@ -370,6 +435,54 @@ int main(void)
     S.updates_poll = SDL_GetTicks() - 1000;
     int w_unonboarded = next_wake_ms();
     check(w_unonboarded > 0, "next_wake_ms ignores updates_poll before onboarding");
+
+    /* the clock on screen: its next minute. As the TV starts its own may not be set yet, so it's looked at often */
+    memset(&S, 0, sizeof S);
+    S.orbit_off = 1;
+    S.last_input = SDL_GetTicks();
+    int w_minute = next_wake_ms();
+    check(w_minute == 20005, "the clock's next minute");
+    clock_at = 1672531223; /* 2023-01-01 00:00:23 */
+    check(next_wake_ms() == 1000, "a clock that isn't set yet is looked at each second");
+    S.pics_again = SDL_GetTicks() + 500;
+    int w_pics = next_wake_ms();
+    check(w_pics > 300 && w_pics <= 500, "and the pictures that couldn't be had are asked for again at their time");
+    S.offscreen = 1;
+    S.pics_again = SDL_GetTicks() | 1;
+    check(next_wake_ms() == 100, "neither while hidden: only the pump, as ever");
+
+    /* nobody at the remote: the service is told once it has asked, 5 s after the last press */
+    memset(&S, 0, sizeof S);
+    clock_at = 1798000000;
+    S.orbit_off = 1;
+    S.last_input = SDL_GetTicks() - 60000;
+    rest_tell();
+    check(!told, "it's told nothing unasked");
+    S.rest_asked = 1;
+    S.last_input = SDL_GetTicks() - 4000;
+    rest_tell();
+    int w_rest = next_wake_ms();
+    check(!told && w_rest > 800 && w_rest <= 1001, "4 s after a press it isn't yet, and the launcher wakes for it");
+    S.last_input = SDL_GetTicks() - 5000;
+    check(next_wake_ms() == 20005, "from then on nothing is to be waited for");
+    S.offscreen = 1;
+    rest_tell();
+    S.offscreen = 0;
+    S.launching = 1;
+    rest_tell();
+    S.launching = 0;
+    S.rail_next = SDL_GetTicks() + 1000;
+    rest_tell();
+    check(!told && S.rest_asked, "nor while hidden, with an app on its way, or right before the Top Shelf turns");
+    S.rail_next = SDL_GetTicks() + 9000;
+    rest_tell();
+    check(told == 1 && !strcmp(told_with, "/api/overlay {\"event\":\"rest\"}"), "between two turns it is");
+    rest_tell();
+    check(told == 1, "once");
+    S.rest_asked = 1;
+    S.rail_next = SDL_GetTicks() - 3000;
+    rest_tell();
+    check(told == 2, "a turn that waits for its picture doesn't hold it up");
 
     SDL_Quit();
     printf(failures ? "input: %d failed\n" : "input: all passed\n", failures);

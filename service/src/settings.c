@@ -1094,7 +1094,8 @@ static void start_fetch(Settings *st, FetchJob *j)
 {
     const char *cur_lang = lang_tag();
     int64_t now = clock_now_ms();
-    j->need_apps = !st->cache_valid || strcmp(st->cache_lang, cur_lang) != 0 || (now - st->cache_at) > APPS_MS;
+    /* (what a press changes doesn't hang on which apps there are) */
+    j->need_apps = !j->is_act && (!st->cache_valid || strcmp(st->cache_lang, cur_lang) != 0 || (now - st->cache_at) > APPS_MS);
     snprintf(j->req_lang, sizeof j->req_lang, "%s", cur_lang);
 
     j->pending = 1; /* guard */

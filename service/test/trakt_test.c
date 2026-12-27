@@ -518,15 +518,23 @@ static void test_04_cache_stale_401_and_cut(Loop *loop, WorkPool *work, MockTrak
     CHECK(r2.done && cJSON_GetArraySize(r2.items) == 1 && m->nhits == 1, "served from 60s cache");
     cJSON_Delete(r2.items);
 
-    /* After 60s + server 500 -> stale cache kept! */
+    /* After 60s + server 500 -> the last list, and why it isn't a new one */
     g_fake_now += 40000;
     m->playback_status = 500;
     PlayRes r3 = {0};
     trakt_playback(t, on_playback_cb, &r3);
     spin_until(loop, &r3.done, 3000);
-    CHECK(r3.done && r3.error[0] == '\0' && cJSON_GetArraySize(r3.items) == 1, "stale cache kept on 500");
+    CHECK(r3.done && strstr(r3.error, "500") && cJSON_GetArraySize(r3.items) == 1, "the last list on 500, and why ('%s')", r3.error);
     CHECK(m->nhits == 2, "attempted refresh");
     cJSON_Delete(r3.items);
+
+    /* Which is still old: the next question goes to Trakt */
+    m->playback_status = 200;
+    PlayRes r3b = {0};
+    trakt_playback(t, on_playback_cb, &r3b);
+    spin_until(loop, &r3b.done, 3000);
+    CHECK(r3b.done && r3b.error[0] == '\0' && cJSON_GetArraySize(r3b.items) == 1 && m->nhits == 3, "asked again at once");
+    cJSON_Delete(r3b.items);
 
     /* After 60s + 401 -> auto-disconnects & returns [] */
     g_fake_now += 65000;

@@ -60,14 +60,21 @@ static int cc_icon(const char *name)
 }
 
 /* the Control Center's state, from the service (also its answer to every action): the
- * controls on show, the catalogue, the picture modes and the inputs. asked: S.cc.edits as the request
- * was made (its answer's generation). The list on show has changed here since, if that's another: the
- * service's is older than it, so it isn't taken (the save that followed the change answers with the new one). */
-void parse_control(const char *json, int asked)
+ * controls on show, the catalogue, the picture modes and the inputs. asked: the request's number (its
+ * answer's generation). One older than the newest answered changes nothing; one from before the list on show
+ * was last saved has an older list than that, which isn't taken (the save answers with the new one).
+ * 1: it's on show, and the TV's own, not the state known so far with a change in it ("quick"). */
+int parse_control(const char *json, int asked)
 {
     cJSON *o = cJSON_Parse(json), *v;
-    if (!o) return;
-    if (S.cc.picked < 0 && asked == S.cc.edits) { /* (while one is being moved, the list on screen is the one that counts) */
+    if (!o) return 0;
+    int quick = cJSON_IsTrue(cJSON_GetObjectItem(o, "quick"));
+    if (asked <= S.cc.shown) { /* (one asked for later has been answered already) */
+        cJSON_Delete(o);
+        return 0;
+    }
+    S.cc.shown = asked;
+    if (S.cc.picked < 0 && asked > S.cc.edited) { /* (while one is being moved, the list on screen is the one that counts) */
         static CCItem old[MAX_CC];
         int nold = S.cc.n;
         memcpy(old, S.cc.it, sizeof old);
@@ -150,6 +157,7 @@ void parse_control(const char *json, int asked)
     }
     if (S.cc.list == 1 || S.cc.list == 2) cc_list_texts(); /* the tick follows the picture mode; the inputs come in */
     cJSON_Delete(o);
+    return !quick;
 }
 
 void parse_system(const char *json)
@@ -171,21 +179,24 @@ void parse_system(const char *json)
 float cc_grid_x(void) { return RIGHT - 4 * CC_U - 3 * CC_G; } /* its right edge: the clock's */
 float cc_grid_y(void) { return TOP_Y + BAR + 26; }
 
-/* Opening, the Control Center comes in from past the screen's right edge as one panel, each row a moment after
- * the one above; closing, it goes back out there, the bottom row first. With Reduce Motion it fades in and out
- * where it is. How far in row r is, 0..1 (under the grid, the hints and Reset are the row after the last): a row
- * sets off a little after the one above and gets there with it, so none stops short. */
-static float cc_in(int r)
+/* The controls expand around the header's right edge, dropping a little as they settle. */
+static void cc_transform(float *scale, float *x, float *y)
 {
-    float open = fminf(fmaxf(S.cc.t, 0), 1), lag = 0.03f * (r > 0 ? r : 0);
-    return fminf(fmaxf((open - lag) / (1 - lag), 0), 1);
+    float closed = S.reduce_motion ? 0 : 1 - fminf(fmaxf(S.cc.t, 0), 1);
+    *scale = 1 - 0.24f * closed;
+    *x = (1 - *scale) * RIGHT;
+    *y = (1 - *scale) * (TOP_Y + BAR / 2.0f) - 18 * closed;
 }
 
-/* how far right of its place the Control Center draws something whose left edge is `left`, `in` of the way in */
-float cc_slide(float in, float left) { return S.reduce_motion ? 0 : (1 - in) * (W + 40 - left); }
+void cc_pointer_coords(float *x, float *y)
+{
+    float scale, dx, dy;
+    cc_transform(&scale, &dx, &dy);
+    *x = (*x - dx) / scale;
+    *y = (*y - dy) / scale;
+}
 
-/* ...and how strongly: coming in from off the screen, it's all there by half way */
-static float cc_fade(float in) { return S.reduce_motion ? in : smooth01(0, 0.5f, in); }
+static float cc_fade(float in) { return S.reduce_motion ? in : smooth01(0.04f, 0.92f, in); }
 
 /* Places the controls in order on the four-unit grid, each in the first space it fits (reading
  * order), in the rows that fit under the clock; the + slot (while editing) takes the first free
@@ -279,14 +290,6 @@ int cc_rect(int i, float *x, float *y, float *w, float *h)
     return 1;
 }
 
-/* ...and how far right of that it's drawn while the panel comes in (cc_in): the pointer finds it there, not in
- * the place it's on its way to */
-float cc_shift(int i)
-{
-    int r = i >= 0 && i < S.cc.n ? S.cc.it[i].row : i == S.cc.n ? S.cc.plus_row : cc_rows();
-    return cc_slide(cc_in(r), cc_grid_x());
-}
-
 int cc_find(const char *id)
 {
     for (int i = 0; i < S.cc.n; i++)
@@ -301,19 +304,40 @@ void cc_problem(const char *text)
     if (text) S.cc.problem = text_fit(S.f_medium, HINT_BIG, HINT_PX, text, 4 * CC_U + 3 * CC_G, &S.cc.prw, &S.cc.prh);
 }
 
-/* asks the service to do something (the overlay's run()): what went wrong before is let go. Its answer
- * comes back with the edits made here so far (parse_control) */
+/* asks the service to do something (the overlay's run()): what went wrong before is let go. body: a JSON object, to
+ * which "quick" is added: the answer is then the last state known with the change in it, as soon as the TV has done it,
+ * and what else changed with it is asked for after that (cc_answered) */
 void cc_post(const char *body)
 {
+    static const char QUICK[] = "{\"quick\":true,";
+    size_t n = strlen(body);
+    char *b = malloc(sizeof QUICK + n);
+    if (!b) return;
+    memcpy(b, QUICK, sizeof QUICK - 1);
+    memcpy(b + sizeof QUICK - 1, body + 1, n); /* (its { is QUICK's, and its end comes along) */
     cc_problem(NULL);
-    net_post_for("/api/control", body, TAG_CONTROL, 0, S.cc.edits);
+    S.cc.posted = ++S.cc.asked;
+    net_post_for("/api/control", b, TAG_CONTROL, CC_DO, S.cc.posted);
+    free(b);
 }
 
-/* ...and for its state as it is. quiet: nothing on screen asked for it, so a failure isn't said */
-void cc_ask(int quiet) { net_get_json("/api/control", TAG_CONTROL, quiet, S.cc.edits); }
+/* ...and for its state as it is: CC_LOOK or CC_QUIET */
+void cc_ask(int why) { net_get_json("/api/control", TAG_CONTROL, why, ++S.cc.asked); }
+
+/* What the TV was asked to do (that request's number) is answered, but not with the TV's own state: with the one known
+ * so far, a refusal, or too late to be shown. So that's asked for: once the last thing asked is answered, and again if
+ * one before it is answered after that. A state asked for already may be from before the change: it isn't taken. */
+void cc_answered(int number)
+{
+    if (number > S.cc.shown) S.cc.shown = number;
+    if (S.cc.shown < S.cc.posted) return;
+    S.cc.shown = S.cc.asked;
+    cc_ask(CC_QUIET);
+}
 
 void cc_open(void)
 {
+    if (S.zone == ZONE_TOP) S.top_index = TOP_SETTINGS; /* the panel comes from the clock, not Accounts */
     S.cc.open = 1;
     S.cc.editing = S.cc.list = S.cc.list_only = 0;
     cc_problem(NULL);
@@ -322,7 +346,7 @@ void cc_open(void)
     S.cc.index = net >= 0 ? net : 0;
     S.cc.to_network = net < 0; /* the first time, the list is on its way */
     S.cc.focus_at = SDL_GetTicks();
-    cc_ask(0);
+    cc_ask(CC_LOOK);
 }
 
 void cc_close(void)
@@ -338,9 +362,11 @@ void cc_close(void)
     }
 }
 
-/* saves the list as it is on screen (the service answers with the whole state) */
+/* saves the list as it is on screen (the service answers with the whole state; what's been asked for already has the
+ * list from before) */
 void cc_save(void)
 {
+    S.cc.edited = S.cc.asked;
     cJSON *o = cJSON_CreateObject(), *arr;
     cJSON_AddStringToObject(o, "action", "layout");
     arr = cJSON_AddArrayToObject(o, "controls");
@@ -382,7 +408,6 @@ static void cc_move_picked(int dx, int dy)
     else memmove(&S.cc.it[to + 1], &S.cc.it[to], (size_t)(i - to) * sizeof t);
     S.cc.it[to] = t;
     S.cc.picked = S.cc.index = to;
-    S.cc.edits++;
     cc_pack();
 }
 
@@ -427,8 +452,7 @@ static void cc_edit_ok(void)
         S.cc.picked = -1;
         cc_save();
     } else if (S.cc.index < S.cc.n) {
-        S.cc.picked = S.cc.index;
-        S.cc.edits++; /* (the list is in the owner's hands from here) */
+        S.cc.picked = S.cc.index; /* (the list is in the owner's hands from here: parse_control) */
     } else if (S.cc.index == S.cc.n) {
         if (S.cc.plus_row >= 0) cc_list_open(3);
     } else {
@@ -500,7 +524,6 @@ void cc_add(int cat)
     }
     cc_texts(c, S.cc.cat[cat].title, ""); /* its value comes with the service's answer */
     S.cc.index = S.cc.n - 1;
-    S.cc.edits++;
     cc_save();
 }
 
@@ -518,7 +541,6 @@ void cc_resize(int units)
     text_fmt(title, sizeof title, "%s", c->title_s);
     c->title_s[0] = 0; /* Large has a bigger name */
     cc_texts(c, title, "");
-    S.cc.edits++;
     cc_save();
 }
 
@@ -533,7 +555,6 @@ void cc_remove(void)
     S.cc.n--;
     cc_pack();
     if (S.cc.index >= S.cc.n) S.cc.index = S.cc.n ? S.cc.n - 1 : 0;
-    S.cc.edits++;
     cc_save();
 }
 
@@ -580,6 +601,7 @@ void cc_activate(void)
         snprintf(body, sizeof body, "{\"action\":\"run\",\"value\":\"%s\"}", c->id);
         cc_post(body);
         S.cc.ran = S.cc.index;
+        S.cc.ran_by = S.cc.asked;
         if (c->units == 1 && !strcmp(c->kind, "stepper")) c->flash = SDL_GetTicks(); /* its new value shows under it */
     }
 }
@@ -599,11 +621,16 @@ Tex *cc_glyph(int icon, int big)
     return *t;
 }
 
-/* Makes the glyphs of the controls on show while nothing moves: made as they were first drawn, they held
- * up the Control Center's first frames (74 ms on the C3, four refreshes; request_data() loads the list). */
-void cc_warm(void)
+/* Makes a glyph of the controls on show (1; 0: they all are) while nothing moves: made as they were first drawn, they
+ * held up the Control Center's first frames (74 ms on the C3, four refreshes; request_data() loads the list). */
+int cc_warm(void)
 {
-    for (int i = 0; i < S.cc.n; i++) cc_glyph(S.cc.it[i].icon, S.cc.it[i].units == 4);
+    for (int i = 0; i < S.cc.n; i++) {
+        int icon = S.cc.it[i].icon, big = S.cc.it[i].units == 4;
+        if (icon < 0 || icon >= ICON_COUNT) icon = ICON_CONTROLS;
+        if (!(big ? S.cc.glyph_big : S.cc.glyph)[icon]) return cc_glyph(icon, big) != NULL;
+    }
+    return 0;
 }
 
 void draw_control_center(void)
@@ -614,15 +641,18 @@ void draw_control_center(void)
     Uint32 now = SDL_GetTicks();
     float dim = cc_dim(); /* (also behind the gallery: still editing) */
     if (dim > 0.002f) r_fill(0, 0, 0, (Uint8)(255 * dim)); /* editing, or a row over the dock: the home screen steps back */
+    float scale, dx, dy;
+    cc_transform(&scale, &dx, &dy);
+    r_transform(scale, dx, dy);
+    float ti = cc_fade(open) * (1 - lt); /* a list takes the controls' place */
     for (int i = 0; i < S.cc.n; i++) {
         CCItem *c = &S.cc.it[i];
         float x, y, w, h;
         if (!cc_rect(i, &x, &y, &w, &h)) continue; /* no room for it */
-        float in = cc_in(c->row), ti = cc_fade(in) * (1 - lt); /* a list takes their place */
         if (ti <= 0.004f) continue;
         float k = c->s, g = fminf(fmaxf(k, 0), 1);
         float sc = (1 + 0.06f * k) * (i == S.cc.picked ? 1.08f : 1);
-        float cx = x + w / 2 + cc_slide(in, cc_grid_x()), cy = y + h / 2;
+        float cx = x + w / 2, cy = y + h / 2;
         if (k > 0.01f) {
             float dx, dy;
             sway(&dx, &dy);
@@ -679,10 +709,9 @@ void draw_control_center(void)
         }
     }
     if (S.cc.editing && lt < 0.99f) {
-        float x, y, w, h, in = cc_in(S.cc.plus_row), a = cc_fade(in) * (1 - lt);
+        float x, y, w, h, a = ti;
         if (cc_rect(S.cc.n, &x, &y, &w, &h)) { /* the + slot: a ring with a plus */
             float g = fminf(fmaxf(S.cc.plus_s, 0), 1);
-            x += cc_slide(in, cc_grid_x());
             r_shape(x, y, w, h, h / 2, 255, 255, 255, (Uint8)(110 * a * (1 - g)), 2.0f, 1, 1);
             if (g > 0.01f) r_shape(x, y, w, h, h / 2, 245, 245, 247, (Uint8)(255 * a * g), 0, 1, 1);
             Uint8 col = (Uint8)(255 - 227 * g);
@@ -698,13 +727,10 @@ void draw_control_center(void)
         Tex *ht = S.cc.picked >= 0 ? S.cc.move_hint : S.cc.plus_row < 0 ? S.cc.no_room : S.cc.edit_hint;
         int hw = ht == S.cc.move_hint ? S.cc.mhw : ht == S.cc.no_room ? S.cc.nrw : S.cc.ehw;
         int hh = ht == S.cc.move_hint ? S.cc.mhh : ht == S.cc.no_room ? S.cc.nrh : S.cc.ehh;
-        in = cc_in(cc_rows()), a = cc_fade(in) * (1 - lt); /* under the grid: what OK does, and Reset */
-        float dx = cc_slide(in, cc_grid_x());
-        if (!S.cc.problem && !S.hide_hints) draw_text(ht, hw, hh, RIGHT - hw + dx, cc_grid_y() + cc_rows() * (CC_U + CC_G) + 4, (Uint8)(TEXT_SECONDARY * a));
+        if (!S.cc.problem && !S.hide_hints) draw_text(ht, hw, hh, RIGHT - hw, cc_grid_y() + cc_rows() * (CC_U + CC_G) + 4, (Uint8)(TEXT_SECONDARY * a));
         if (cc_rect(S.cc.n + 1, &x, &y, &w, &h)) { /* Reset: red, like sheets' destructive buttons */
             static const Uint8 G[3] = { RED_ON_GLASS }, F[3] = { RED_ON_WHITE };
             float g = fminf(fmaxf(S.cc.reset_s, 0), 1);
-            x += dx;
             panel(0, x, y, w, h, h / 2, 1, g, a);
             if (g > 0.01f) r_shape(x, y, w, h, h / 2, 245, 245, 247, (Uint8)(255 * a * g), 0, 1, 1);
             r_image(S.cc.reset, x + (w - S.cc.rsw) / 2, y + (h - S.cc.rsh) / 2, S.cc.rsw, S.cc.rsh, (Uint8)(G[0] + (F[0] - G[0]) * g),
@@ -713,14 +739,15 @@ void draw_control_center(void)
     }
     if (S.cc.problem && lt < 0.99f) { /* what went wrong, in the hint's place under the grid */
         int rows = cc_rows() > 1 ? cc_rows() : 1;
-        float in = cc_in(rows);
-        draw_text(S.cc.problem, S.cc.prw, S.cc.prh, RIGHT - S.cc.prw + cc_slide(in, cc_grid_x()), cc_grid_y() + rows * (CC_U + CC_G) + 4,
-                  (Uint8)(TEXT_STATIC * cc_fade(in) * (1 - lt)));
+        draw_text(S.cc.problem, S.cc.prw, S.cc.prh, RIGHT - S.cc.prw, cc_grid_y() + rows * (CC_U + CC_G) + 4,
+                  (Uint8)(TEXT_STATIC * ti));
     }
     if (lt > 0.004f) { /* (a list, or the gallery, comes and goes with the panel too) */
-        if (S.cc.list_kind == 3) draw_cc_gallery(lt * cc_fade(open), open);
-        else draw_cc_list(lt * cc_fade(open), open);
+        if (!S.reduce_motion) r_transform(scale, dx, dy - 12 * (1 - lt) * scale); /* it settles in, as over other apps */
+        if (S.cc.list_kind == 3) draw_cc_gallery(lt * cc_fade(open));
+        else draw_cc_list(lt * cc_fade(open));
     }
+    r_transform(1, 0, 0);
 }
 
 /* The remote's Settings key while Home+ is in front (Home+'s key filter, or LG Input Hook's script, asks the

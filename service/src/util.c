@@ -855,6 +855,43 @@ int rm_rf(const char *path)
     return rm_at(AT_FDCWD, path);
 }
 
+/* All of fd, which it closes: in one read, into room for all of it (and for a byte more, to see its end by), when its
+ * size is true. /proc's files say 0, and one may be growing. */
+static char *read_whole(int fd, size_t max_bytes, size_t *out_len)
+{
+    struct stat st = { 0 };
+    size_t cap = fstat(fd, &st) == 0 && st.st_size > 0 && st.st_size < (1 << 26) ? (size_t)st.st_size + 1 : 4096, len = 0;
+    if (max_bytes && cap > max_bytes + 1) cap = max_bytes + 1;
+    char *buf = malloc(cap + 1);
+    int why = buf ? 0 : ENOMEM;
+    while (!why) {
+        if (len == cap) {
+            char *more = cap < (1u << 30) ? realloc(buf, cap * 2 + 1) : NULL;
+            if (!more) {
+                why = ENOMEM;
+                break;
+            }
+            buf = more;
+            cap *= 2;
+        }
+        ssize_t r = read(fd, buf + len, cap - len);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) why = errno;
+        if (r <= 0) break;
+        len += (size_t)r;
+        if (max_bytes && len > max_bytes) why = EFBIG;
+    }
+    close(fd);
+    if (why) {
+        free(buf);
+        errno = why;
+        return NULL;
+    }
+    buf[len] = '\0';
+    if (out_len) *out_len = len;
+    return buf;
+}
+
 char *read_file_all(const char *path, size_t max_bytes, size_t *out_len)
 {
     if (out_len) *out_len = 0;
@@ -867,25 +904,7 @@ char *read_file_all(const char *path, size_t max_bytes, size_t *out_len)
         errno = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
         return NULL;
     }
-    StrBuf sb;
-    sb_init(&sb);
-    char chunk[8192];
-    for (;;) {
-        ssize_t r = read(fd, chunk, sizeof chunk);
-        if (r < 0 && errno == EINTR) continue;
-        if (r < 0) { close(fd); sb_free(&sb); return NULL; }
-        if (r == 0) break;
-        if (max_bytes && sb.len + (size_t)r > max_bytes) {
-            close(fd);
-            sb_free(&sb);
-            errno = EFBIG;
-            return NULL;
-        }
-        if (sb_append(&sb, chunk, (size_t)r) < 0) { close(fd); sb_free(&sb); return NULL; }
-    }
-    close(fd);
-    if (out_len) *out_len = sb.len;
-    return sb_take(&sb);
+    return read_whole(fd, max_bytes, out_len);
 }
 
 static void sync_parent_dir(const char *path)
@@ -910,7 +929,7 @@ static void sync_parent_dir(const char *path)
 }
 
 static int write_atomic_impl(const char *path, const void *data, size_t len,
-                             mode_t mode, const char *suffix, int excl_nofollow, int sync_dir)
+                             mode_t mode, const char *suffix, int excl_nofollow, int sync, int sync_dir)
 {
     if (!path) return -1;
     char tmp[2048];
@@ -926,7 +945,7 @@ static int write_atomic_impl(const char *path, const void *data, size_t len,
     }
     int fd = open(tmp, flags, mode);
     if (fd < 0) return -1;
-    if ((len > 0 && write_all_fd(fd, data, len) < 0) || fchmod(fd, mode) < 0 || fsync(fd) < 0) {
+    if ((len > 0 && write_all_fd(fd, data, len) < 0) || fchmod(fd, mode) < 0 || (sync && fsync(fd) < 0)) {
         int saved = errno;
         close(fd);
         unlink(tmp);
@@ -951,17 +970,17 @@ static int write_atomic_impl(const char *path, const void *data, size_t len,
 
 int write_file_atomic(const char *path, const void *data, size_t len, mode_t mode)
 {
-    return write_atomic_impl(path, data, len, mode, "tmp", 0, 0);
+    return write_atomic_impl(path, data, len, mode, "tmp", 0, 1, 0);
 }
 
 int write_file_durable(const char *path, const void *data, size_t len, mode_t mode)
 {
-    return write_atomic_impl(path, data, len, mode, "tmp", 1, 1);
+    return write_atomic_impl(path, data, len, mode, "tmp", 1, 1, 1);
 }
 
 int write_file_nofollow(const char *path, const void *data, size_t len, mode_t mode)
 {
-    return write_atomic_impl(path, data, len, mode, "part", 1, 0);
+    return write_atomic_impl(path, data, len, mode, "part", 1, 0, 0);
 }
 
 /* ------------------------------------------------------------------ safe /tmp */
@@ -1000,25 +1019,7 @@ char *tmp_read(const char *path, size_t max_bytes, size_t *out_len)
     if (out_len) *out_len = 0;
     int fd = tmp_open(path, O_RDONLY);
     if (fd < 0) return NULL;
-    StrBuf sb;
-    sb_init(&sb);
-    char chunk[8192];
-    for (;;) {
-        ssize_t r = read(fd, chunk, sizeof chunk);
-        if (r < 0 && errno == EINTR) continue;
-        if (r < 0) { close(fd); sb_free(&sb); return NULL; }
-        if (r == 0) break;
-        if (max_bytes && sb.len + (size_t)r > max_bytes) {
-            close(fd);
-            sb_free(&sb);
-            errno = EFBIG;
-            return NULL;
-        }
-        if (sb_append(&sb, chunk, (size_t)r) < 0) { close(fd); sb_free(&sb); return NULL; }
-    }
-    close(fd);
-    if (out_len) *out_len = sb.len;
-    return sb_take(&sb);
+    return read_whole(fd, max_bytes, out_len);
 }
 
 int tmp_write(const char *path, const void *data, size_t len)
@@ -1271,6 +1272,8 @@ int config_unread(const cJSON *cfg)
     return cfg ? cfg->valueint : 0;
 }
 
+#define SLOW_SAVE_MS 50 /* worth a line in the log */
+
 int config_write(const cJSON *cfg)
 {
     const char *p = config_file_path();
@@ -1278,8 +1281,11 @@ int config_write(const cJSON *cfg)
     char *json = cJSON_Print(cfg);
     if (!json) return -1;
     int unread = config_unread(cfg); /* (why, too) */
+    int64_t since = monotonic_ms();
     int rc = unread ? -1 : write_file_atomic(p, json, strlen(json), 0600), why = unread ? unread : errno;
+    int64_t took = monotonic_ms() - since; /* (nobody is answered meanwhile) */
     free(json);
+    if (took >= SLOW_SAVE_MS) log_msg("config.json: the disk took %lld ms to save it", (long long)took);
     if (rc != 0) {
         log_msg("%s: %s%s", CONFIG_NOT_WRITTEN, unread ? "it can't be read: " : "", strerror(why));
         errno = why;

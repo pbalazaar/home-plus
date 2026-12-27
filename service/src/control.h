@@ -37,7 +37,9 @@ typedef struct {
 typedef struct {
     cJSON *(*read_config)(void *ctx);                 /* NULL -> config_read() */
     int (*write_config)(const cJSON *cfg, void *ctx); /* NULL -> config_write() */
-    void *config_ctx;
+    int (*live_tv)(void *ctx);                        /* whether webOS has Live TV (CONTROL_LIVE_TV); -1: not known yet. NULL
+                                                       * or -1: webOS is asked for all its apps, for that alone */
+    void *config_ctx;                                 /* the three's */
     const ControlExtra *extra;                        /* optional array (deep-copied) */
     int extra_count;
 } ControlOpts;
@@ -68,6 +70,11 @@ cJSON *control_layout(const Control *ctrl);
  * Invokes cb on the loop thread with the state JSON object (caller owns). */
 void control_state(Control *ctrl, ControlJsonCb cb, void *ctx);
 
+/* The last such state, with the changes made since, at once: nothing is asked of the TV, so what was changed with LG's
+ * remote or its menus isn't in it yet. NULL when there's none (none read yet, the controls on show or the language
+ * changed since). Caller owns. */
+cJSON *control_last(Control *ctrl);
+
 /* Executes a Control Center action ("powerOff", "screenOff", "sound", "sleepTimer",
  * "pictureMode", "eyeComfort", "input", "run", "layout", "reset").
  * value may be NULL; body may be NULL (used by "layout" for body.controls).
@@ -75,7 +82,8 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx);
 void control_act(Control *ctrl, const char *action, const char *value,
                  const cJSON *body, ControlJsonCb cb, void *ctx);
 
-/* The same, with the action and the value (of any type) taken from a JSON request body. */
+/* The same, with the action and the value (of any type) taken from a JSON request body. With "quick": true, control_last()
+ * then has the control's new value. */
 void control_act_body(Control *ctrl, const cJSON *body, ControlJsonCb cb, void *ctx);
 
 #endif /* HOMEPLUS_SVC_CONTROL_H */

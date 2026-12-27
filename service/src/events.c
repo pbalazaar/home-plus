@@ -216,7 +216,11 @@ void events_handle_poll(Events *ev, HttpReq *req)
     ev->waiters = w;
     ev->nwaiters++;
 
-    w->timer = loop_timer_add(ev->loop, ev->poll_timeout_ms, 0, on_waiter_timeout, w);
+    char *asked = http_req_query_param(req, "wait");
+    int wait = asked ? atoi(asked) : 0;
+    free(asked);
+    if (wait > EVENTS_WAIT_MAX) wait = EVENTS_WAIT_MAX;
+    w->timer = loop_timer_add(ev->loop, wait > 0 ? wait * 1000 : ev->poll_timeout_ms, 0, on_waiter_timeout, w);
     http_req_hold(req, on_waiter_close, w);
 }
 

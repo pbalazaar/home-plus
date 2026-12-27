@@ -116,7 +116,7 @@ int wall_picture(Result *r)
 {
     if (r->generation != S.wall_gen) return 0;
     tex_free(&S.wall_tex);
-    S.wall_tex = r->rgba ? r_tex(r->rgba, r->w, r->h) : NULL;
+    S.wall_tex = result_tex(r);
     S.wall_state = S.wall_tex ? 2 : 3;
     if (S.offscreen && S.wall_tex) {
         shelf_jump();

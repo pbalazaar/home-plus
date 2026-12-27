@@ -52,6 +52,9 @@ void youtube_start_device(YouTube *yt, YouTubeJsonCb cb, void *ctx);
  * signed in. */
 cJSON *youtube_disconnect(YouTube *yt, LangProblem **err);
 
+/* 1 while its list is still to come: signed in, and none is in yet in this run. */
+int youtube_expected(YouTube *yt, const char *app_id);
+
 /* Returns YouTube's Top Shelf {"kind":"subscriptions","provider":"","items":[...]} or NULL via cb. */
 void youtube_featured(YouTube *yt, const char *app_id, YouTubeJsonCb cb, void *ctx);
 

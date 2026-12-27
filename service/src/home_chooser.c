@@ -37,6 +37,8 @@ struct HomeChooser {
     char *folder;       /* its own there, and its appinfo.json: what counts, as an app's folders can outlive it */
     char *appinfo;
     char *release_file;
+    char *choice;       /* the app it opens for the Home button, by its id, */
+    char *redirect;     /* and a file that's there while it does */
     int check_ms;
     void (*on_change)(int installed, void *ctx);
     void *ctx;
@@ -89,6 +91,10 @@ HomeChooser *home_chooser_new(const HomeChooserOpts *opts)
     hc->appinfo = lang_fmt_dup("%s/" HOME_CHOOSER_ID "/appinfo.json", opts->apps_dir);
     hc->release_file = strdup(opts->release_file ? opts->release_file
                                                  : env_str("HOMEPLUS_STARFISH_RELEASE", "/etc/starfish-release"));
+    const char *state = opts->state_dir ? opts->state_dir
+                                        : env_str("HOMEPLUS_HOME_CHOOSER_DIR", "/var/lib/webosbrew/homechooser");
+    hc->choice = lang_fmt_dup("%s/home", state);
+    hc->redirect = lang_fmt_dup("%s/homekey", state);
     hc->check_ms = opts->check_ms > 0 ? opts->check_ms
                                       : env_int("HOMEPLUS_HOME_CHOOSER_CHECK_MS", 60000);
     hc->on_change = opts->on_change;
@@ -97,7 +103,7 @@ HomeChooser *home_chooser_new(const HomeChooserOpts *opts)
 #ifdef __APPLE__
     hc->dir_fd = -1;
 #endif
-    if (!hc->apps_dir || !hc->folder || !hc->appinfo || !hc->release_file) {
+    if (!hc->apps_dir || !hc->folder || !hc->appinfo || !hc->release_file || !hc->choice || !hc->redirect) {
         home_chooser_free(hc);
         return NULL;
     }
@@ -126,6 +132,18 @@ int home_chooser_owns_key_filters(HomeChooser *hc)
     if (!home_chooser_installed(hc)) return 0;
     int rel = home_chooser_release(hc);
     return !(rel == 5 || rel >= 10);
+}
+
+int home_chooser_opens_at_start(HomeChooser *hc, const char *app_id)
+{
+    if (!home_chooser_installed(hc) || access(hc->redirect, F_OK) != 0) return 0;
+    int rel = home_chooser_release(hc);
+    if (rel < 6 || rel > 9) return 0;
+    char *choice = read_file_all(hc->choice, 1024, NULL);
+    if (choice) js_trim(choice);
+    int chosen = choice && !strcmp(choice, app_id);
+    free(choice);
+    return chosen;
 }
 
 static void on_change_timer(Loop *loop, void *ctx)
@@ -290,6 +308,8 @@ void home_chooser_free(HomeChooser *hc)
     free(hc->folder);
     free(hc->appinfo);
     free(hc->release_file);
+    free(hc->choice);
+    free(hc->redirect);
     free(hc);
 }
 
