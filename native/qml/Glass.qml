@@ -21,6 +21,7 @@ Item {
     property real radius: height / 2
     property real screenX: 0       // where it is on the screen, before any movement
     property real screenY: 0
+    property real screenScale: 1
     property real pic: live && !solid ? 1 : 0 // the picture, over the tint
     Behavior on pic { NumberAnimation { duration: glass.solid ? 0 : 120; easing.type: Easing.OutQuad } }
 
@@ -33,7 +34,7 @@ Item {
         property real fade: glass.fade
         property real dim: glass.dim
         property color veil: glass.veil // (as any colour in a shader: its red, green and blue times its alpha)
-        property rect area: Qt.rect(glass.screenX / 1920, glass.screenY / 1080, glass.width / 1920, glass.height / 1080)
+        property rect area: Qt.rect(glass.screenX / 1920, glass.screenY / 1080, glass.width * glass.screenScale / 1920, glass.height * glass.screenScale / 1080)
         property real radius: Math.min(glass.radius, Math.min(width, height) / 2)
         property size box: Qt.size(width, height)
         fragmentShader: "
