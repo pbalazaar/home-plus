@@ -383,7 +383,8 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
 - **Shader programs** are kept compiled for the next start (`programs.c`; `shaders.bin` beside `api-token`, written by the service, `POST /api/shaders`),
   and compiled whenever the file or the driver isn't right. A mark in the jail's /tmp (`homeplus-shaders.trying`) tells a start that didn't get past
   them; after three failures they're left alone until the shaders or the driver change. To have them compiled again, delete `shaders.bin`.
-  `HOMEPLUS_SHADERS_FILE` stands in for it. Tests: `native/test/programs_test.c` (a stand-in driver), `test/shaders.test.js`. Not yet tried on a TV.
+  `HOMEPLUS_SHADERS_FILE` stands in for it. Tests: `native/test/programs_test.c` (a stand-in driver), `test/shaders.test.js`. On the C3 (2026-12-28, five starts each) the
+  apps were on screen 174 ms after the start with them kept, 424 compiled.
 - **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N, N of them kept from before)"; with
   perf logging on, "perf: on" says what the driver could do for a quicker one, and "perf: sound" how long opening the sound device took.
   The boot script starts the service first and has its elevation checked after, but where webOS's file for it still has the jail. Where a

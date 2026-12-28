@@ -228,13 +228,21 @@ Still to say: how long the TV takes to save config.json (nothing was changed in 
 ## The shader programs, kept (2026-12-28)
 
 What was the next step for the launcher's own start: on the C3, 180 to 240 of its 330 to 450 ms are the driver compiling
-seven or eight programs. The C3's driver can hand out their compiled form. What that saves there **isn't measured yet**.
+seven or eight programs. The C3's driver can hand out their compiled form. Measured there on 2026-12-28, ten starts from closed, in
+turn with the file deleted and with it (medians, and the range; from the start of Home+'s own program):
+
+| | Compiled | Kept |
+|---|---|---|
+| Apps on screen | 424 ms (336 to 484) | 174 ms (162 to 202) |
+| Making the programs | 261 ms (201 to 315) | 3 ms (2 to 6) |
+
+Not measured: webOS's own time to launch it, which comes on top, and a start after power-on.
 
 - At rest, once every program is made and the apps are there, the launcher asks the driver for them, one at a time between
   frames, and posts one file to the service (`POST /api/shaders`), which puts it beside the API token (`shaders.bin`), as the
   launcher can't write there. No waiting for the disk: a file that's cut short is found out and made again. An update of Home+ may
   replace the folder: then the first start after it compiles, as every start did.
-- The next start reads it (1 MB at most; nine programs are 74 KB with Mesa, the Mali's size isn't known) and lets go of it once
+- The next start reads it (1 MB at most; nine programs are 49 KB on the C3, 74 with Mesa) and lets go of it once
   all of them are made. A start with nothing to save asks the driver for nothing and writes nothing.
 - They're compiled from their source, as before, when: the driver has no `GL_OES_get_program_binary` (or OpenGL ES 3) or
   no format for it; there's no file; it's for another source or driver (vendor, renderer and version are in its key); its sum is
