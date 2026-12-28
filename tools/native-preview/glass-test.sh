@@ -9,5 +9,5 @@ SDL=$(ls /usr/lib/*/libSDL2-2.0.so.0 /usr/lib/libSDL2-2.0.so.0 2>/dev/null | hea
 mkdir -p "$ROOT/native/build/host"
 cc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
   -I"$ROOT/native/src" -I"$ROOT/native/third_party" -I"$ROOT/native/third_party/SDL2" -D_REENTRANT \
-  -o "$ROOT/native/build/host/glass-test" "$HERE/glass-test.c" "$ROOT/native/src/render.c" "$SDL" -lm
+  -o "$ROOT/native/build/host/glass-test" "$HERE/glass-test.c" "$ROOT/native/src/render.c" "$ROOT/native/src/programs.c" "$SDL" -lm
 xvfb-run -a -s '-screen 0 1920x1080x24' env SDL_VIDEODRIVER=x11 "$ROOT/native/build/host/glass-test" "$@"

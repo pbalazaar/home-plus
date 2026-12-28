@@ -137,10 +137,10 @@ if (!problems.length) {
   for (const f of wanted) check(file(f), `missing: ${f}`);
 
   // nothing that mustn't ship: more in the service's folder than that (its source; a local config, which can hold
-  // sign-ins), the API token and the language in use (the service's to write), tests
+  // sign-ins), the API token, the language in use and the shader programs (the service's to write), tests
   for (const [p, e] of data) {
     const known = e.type !== '0' || !p.startsWith(`${SVC}/`) || service.includes(p);
-    check(known && !/(^|\/)(config\.json|api-token|language)$/.test(p) && !p.endsWith('.test.js'), `mustn't ship: ${p}`);
+    check(known && !/(^|\/)(config\.json|api-token|language|shaders\.bin)$/.test(p) && !p.endsWith('.test.js'), `mustn't ship: ${p}`);
   }
 
   // modes: programs 0755, nothing writable by anyone but root (the service runs as root)

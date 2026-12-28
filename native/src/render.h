@@ -21,13 +21,18 @@ typedef struct Tex {
 
 /* Call before SDL_CreateWindow: asks for an OpenGL ES 2.0 context. */
 void r_gl_attributes(void);
-/* Creates the context and render targets. 0 on failure. Each program is compiled as it's first drawn with. */
+/* Creates the context and render targets. 0 on failure. Each program is made as it's first drawn with. */
 int r_init(SDL_Window *win, int logical_w, int logical_h);
-/* Compiles one of the programs nothing has drawn with yet (1; 0: there are none), at rest, so none is compiled between
+/* Makes one of the programs nothing has drawn with yet (1; 0: there are none), at rest, so none is made between
  * two frames later. */
 int r_warm(void);
-/* How many were compiled so far, and how long that took */
-int r_programs(double *ms);
+/* How many there are so far, how many of them came compiled from the file (programs.h), and how long they all took */
+int r_programs(double *ms, int *loaded);
+/* The start went well as far as the programs go: what was read of the file is let go */
+void r_programs_settled(void);
+/* Once r_warm has nothing left: puts the programs together for the next start, one step a call (0: there's nothing to do).
+ * *file, malloc'd, is set on the last one, if there's something to save. */
+int r_programs_file(unsigned char **file, size_t *len);
 void r_shutdown(void);
 
 void r_frame_begin(Uint8 r, Uint8 g, Uint8 b); /* screen target, cleared */

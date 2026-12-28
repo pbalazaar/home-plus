@@ -17,6 +17,7 @@
  *   origin.c    Stremio Origin: pairing, for its titles from their start
  *   wallpaper.c a picture of your own, behind apps with no artwork and behind the apps below the first row
  *   inputs.c    the inputs' row: Live TV and the inputs in use, above the dock
+ *   shaders.c   the shader programs' compiled form, on its way to the service for the next start
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -1022,6 +1023,9 @@ void go_offscreen(void);
 void come_back(void);
 void hidden_idle(Uint32 now);
 int wake(int key);
+
+/* shaders.c */
+int shaders_save(void); /* 0: there's nothing to save */
 
 /* results.c */
 int handle_result(Result *r); /* 1 when it may change what's on screen */

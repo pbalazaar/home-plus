@@ -36,6 +36,7 @@ The launcher talks to the service over a local HTTP API on `127.0.0.1:47823`. It
 | `POST /api/speak` | Optional spoken guidance (`{"text": "..."}`): forwards settled focus announcements to webOS `com.webos.service.tts/speak` when `spoken` is enabled |
 | `GET` / `POST /api/language` | The language in use (`language`), what's picked (`choice`: `"auto"` or a tag), the TV's menu language (`tv`), the languages available (`languages`), and an optional one-time draft `offer` (`{tag, name}`); `POST {"language": ...}` sets the pick, `POST {"offered": true}` marks the draft offer answered |
 | `POST /api/log` | A line from the launcher for the service's log (`/tmp/homeplus-service.log`) |
+| `POST /api/shaders` | The launcher's shader programs as the TV's driver compiled them (not JSON: `native/src/programs.c`'s file, 1 MB at most), kept as `shaders.bin` beside the API token for its next start |
 | `POST /api/uninstall` | Remove Home+ |
 | `GET /icon/<id>`, `/art/<id>`, `/img/<key>`, `/wallpaper/<version>` | App icons, app artwork, artwork and QR codes from the accounts, and the wallpaper (under its current version only: another picture is another address) |
 
