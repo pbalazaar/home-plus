@@ -31,15 +31,14 @@ static const char *locales_dir(void)
 
 /* Whether a file is that text already, as it was left here: the launcher's start asks for them each time, and needn't
  * wait for the TV's disk */
-static int is_already(const char *file, const char *text)
+static int is_already(const char *file, const void *data, size_t len)
 {
     int fd = open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return 0;
     struct stat st = { 0 };
     char has[512];
-    size_t len = strlen(text);
     int same = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && (st.st_mode & 0777) == 0644 &&
-               st.st_size == (off_t)len && len <= sizeof has && read(fd, has, len) == (ssize_t)len && !memcmp(has, text, len);
+               st.st_size == (off_t)len && len <= sizeof has && read(fd, has, len) == (ssize_t)len && !memcmp(has, data, len);
     close(fd);
     return same;
 }
@@ -47,16 +46,21 @@ static int is_already(const char *file, const char *text)
 /* A file the launcher reads, in its folder (stand_in: where the preview and the tests have it instead). Written beside
  * it, then renamed over it: a link put in its place is replaced, never followed. It's made again at each start, so it
  * needn't outlast a power cut. */
-int launcher_file(const char *name, const char *stand_in, const char *text)
+int launcher_file_data(const char *name, const char *stand_in, const void *data, size_t len)
 {
     char installed[1200];
     snprintf(installed, sizeof installed, "%s/%s", S.installed, name);
     const char *files[] = { installed, stand_in };
     int there = 0;
     for (int i = 0; i < 2; i++) {
-        if (files[i] && *files[i]) there |= is_already(files[i], text) || write_file_nofollow(files[i], text, strlen(text), 0644) == 0;
+        if (files[i] && *files[i]) there |= is_already(files[i], data, len) || write_file_nofollow(files[i], data, len, 0644) == 0;
     }
     return there;
+}
+
+int launcher_file(const char *name, const char *stand_in, const char *text)
+{
+    return launcher_file_data(name, stand_in, text, strlen(text));
 }
 
 int token_write(void)

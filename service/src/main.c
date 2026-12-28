@@ -87,7 +87,8 @@ int main(int argc, char **argv)
 
     /* The port first: whoever comes while the rest is made ready waits for the loop, and needn't try again. */
     token_write();
-    const HttpServerOpts limits = { .max_body_bytes = 64 * 1024, .headers_timeout_ms = 10000, .request_timeout_ms = 30000 };
+    const HttpServerOpts limits = { .max_body_bytes = 64 * 1024, .headers_timeout_ms = 10000, .request_timeout_ms = 30000,
+                                    .on_headers = api_headers };
     S.http = http_server_start_opts(S.loop, "127.0.0.1", S.port, &limits, api_handle, NULL);
     int taken = errno;
     language_use();

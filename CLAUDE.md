@@ -380,7 +380,11 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   `home.h`). Up to 0.33.0 the home screen, scrolled 512 px or more, never was, and drew every frame there (a third of the C3's GPU).
 - `config.json` is saved, and synced to the disk, on the service's one thread. A save that took 50 ms or more is in the log: move it
   only if a TV's log says so, and never by renaming before the data is on the disk, as sign-ins are in it.
-- **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N)"; with
+- **Shader programs** are kept compiled for the next start (`programs.c`; `shaders.bin` beside `api-token`, written by the service, `POST /api/shaders`),
+  and compiled whenever the file or the driver isn't right. A mark in the jail's /tmp (`homeplus-shaders.trying`) tells a start that didn't get past
+  them; after three failures they're left alone until the shaders or the driver change. To have them compiled again, delete `shaders.bin`.
+  `HOMEPLUS_SHADERS_FILE` stands in for it. Tests: `native/test/programs_test.c` (a stand-in driver), `test/shaders.test.js`. Not yet tried on a TV.
+- **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N, N of them kept from before)"; with
   perf logging on, "perf: on" says what the driver could do for a quicker one, and "perf: sound" how long opening the sound device took.
   The boot script starts the service first and has its elevation checked after, but where webOS's file for it still has the jail. Where a
   power-on's time goes, with Home Chooser: "Starting up" in the plan above.
