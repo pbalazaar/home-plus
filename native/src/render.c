@@ -1,5 +1,6 @@
 /* Home+ native: GLES2 renderer. See render.h. */
 #include "render.h"
+#include "programs.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -304,7 +305,7 @@ typedef struct {
     GLint sharp, soft, lens, legible, light, focus, tint, alpha, mono, behind, under, white;
     float off_x, off_y, uv_cur[4];
     float scale, dx, dy;
-    int off_set, white_cur;
+    int off_set, white_cur, n; /* n: its place in ALL_PROGS */
 } Prog;
 
 typedef struct {
@@ -326,7 +327,7 @@ static struct {
     float bare[3];      /* the colour it was cleared to */
     Prog tex, logo, shape, shadow, shelf, down, up, glass, sheen;
     Prog *cur;
-    int made;           /* how many programs there are, and the ms they took */
+    int made, loaded;   /* how many programs there are, those of them that came from the file, and the ms they all took */
     double made_ms;
     int active_unit, vp_w, vp_h;
     GLuint bound_tex[2], cur_fbo;
@@ -385,11 +386,35 @@ static GLuint compile(GLenum kind, const char *src1, const char *src2)
     return s;
 }
 
-static int program(Prog *p)
+/* The driver's own functions for a program's compiled form, where it has them (programs.h) */
+static struct {
+    void (GL_APIENTRYP get)(GLuint, GLsizei, GLsizei *, GLenum *, void *);
+    void (GL_APIENTRYP load)(GLuint, GLenum, const void *, GLint);
+    unsigned char *got[PROGRAMS_N]; /* what's to be saved, one after another (r_programs_file) */
+    SavedProgram save[PROGRAMS_N];
+    int next, settled, done;
+} K;
+
+/* p from the file: 1 if it's there and the driver takes it */
+static int load_program(Prog *p)
 {
-    Uint64 t0 = SDL_GetPerformanceCounter();
+    SavedProgram s;
+    if (!K.load || !programs_get(p->n, &s)) return 0;
+    GLint ok = 0;
+    p->id = gl.CreateProgram();
+    K.load(p->id, s.format, s.data, (GLint)s.len);
+    gl.GetProgramiv(p->id, GL_LINK_STATUS, &ok);
+    if (ok) return 1;
+    gl.DeleteProgram(p->id);
+    p->id = 0;
+    programs_refused();
+    return 0;
+}
+
+/* p from its source */
+static int build_program(Prog *p)
+{
     GLuint v = compile(GL_VERTEX_SHADER, VS, NULL), f = compile(GL_FRAGMENT_SHADER, FS_HEAD, p->fs);
-    p->fs = NULL;
     if (!v || !f) {
         if (v) gl.DeleteShader(v);
         if (f) gl.DeleteShader(f);
@@ -412,6 +437,15 @@ static int program(Prog *p)
         p->id = 0;
         return 0;
     }
+    return 1;
+}
+
+static int program(Prog *p)
+{
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    int loaded = load_program(p), made = loaded || build_program(p);
+    p->fs = NULL;
+    if (!made) return 0;
 #define U(field, name) p->field = gl.GetUniformLocation(p->id, name);
     U(rect, "u_rect") U(view, "u_view") U(uv, "u_uv") U(offset, "u_offset") U(color, "u_color") U(radius, "u_radius")
     U(transform, "u_transform")
@@ -430,12 +464,14 @@ static int program(Prog *p)
     gl.Uniform1i(p->sharp, 0);
     gl.Uniform1i(p->soft, 1);
     R.made++;
+    R.loaded += loaded;
     R.made_ms += (SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency();
     return 1;
 }
 
-int r_programs(double *ms)
+int r_programs(double *ms, int *loaded)
 {
+    *loaded = R.loaded;
     *ms = R.made_ms;
     return R.made;
 }
@@ -518,6 +554,77 @@ int r_warm(void)
         return 1;
     }
     return 0;
+}
+
+/* Whether the driver can hand its programs out and take them back, and if so opens the file of those it did. They're good for
+ * the same source and the same driver (one that changed and says nothing of it refuses them itself). */
+static void find_programs(void)
+{
+    memset(&K, 0, sizeof K);
+    GLint formats = 0;
+    const char *ext = (const char *)gl.GetString(GL_EXTENSIONS), *version = (const char *)gl.GetString(GL_VERSION);
+    int oes = ext && strstr(ext, "GL_OES_get_program_binary"), es3 = version && !strncmp(version, "OpenGL ES 3", 11);
+    if (oes || es3) gl.GetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS_OES, &formats);
+    if (formats > 0) {
+        K.get = SDL_GL_GetProcAddress(oes ? "glGetProgramBinaryOES" : "glGetProgramBinary");
+        K.load = SDL_GL_GetProcAddress(oes ? "glProgramBinaryOES" : "glProgramBinary");
+    }
+    if (!K.get || !K.load) {
+        K.load = NULL;
+        K.settled = K.done = 1;
+        return;
+    }
+    static const GLenum DRIVER[] = { GL_VENDOR, GL_RENDERER, GL_VERSION, GL_SHADING_LANGUAGE_VERSION };
+    uint64_t key = programs_hash(0, VS, strlen(VS) + 1);
+    key = programs_hash(key, FS_HEAD, strlen(FS_HEAD) + 1);
+    for (int i = 0; i < NPROGS; i++) key = programs_hash(key, ALL_PROGS[i]->fs, strlen(ALL_PROGS[i]->fs) + 1);
+    for (int i = 0; i < 4; i++) {
+        const char *s = (const char *)gl.GetString(DRIVER[i]);
+        if (s) key = programs_hash(key, s, strlen(s) + 1);
+    }
+    programs_open(key, NPROGS);
+}
+
+void r_programs_settled(void)
+{
+    if (K.settled) return;
+    K.settled = 1;
+    programs_settled();
+}
+
+static void drop_saves(void)
+{
+    for (int i = 0; i < NPROGS; i++) free(K.got[i]);
+    memset(K.got, 0, sizeof K.got);
+    memset(K.save, 0, sizeof K.save);
+    K.done = 1;
+}
+
+int r_programs_file(unsigned char **file, size_t *len)
+{
+    *file = NULL;
+    if (K.done) return 0;
+    r_programs_settled(); /* (they're all made, and drawn with) */
+    if (!programs_wanted()) {
+        K.done = 1;
+        return 0;
+    }
+    if (K.next < NPROGS) { /* one a call: the driver may take a while over each */
+        int i = K.next++;
+        GLint size = 0;
+        if (ALL_PROGS[i]->id) gl.GetProgramiv(ALL_PROGS[i]->id, GL_PROGRAM_BINARY_LENGTH_OES, &size);
+        if (size <= 0 || size > PROGRAMS_MAX || !(K.got[i] = malloc((size_t)size))) return 1;
+        GLsizei n = 0;
+        GLenum format = 0;
+        K.get(ALL_PROGS[i]->id, size, &n, &format, K.got[i]);
+        if (n > 0 && n <= size) K.save[i] = (SavedProgram){ format, (uint32_t)n, K.got[i] };
+        return 1;
+    }
+    int some = 0;
+    for (int i = 0; i < NPROGS; i++) some |= K.save[i].len > 0;
+    if (some) *file = programs_pack(K.save, NPROGS, len);
+    drop_saves();
+    return 1;
 }
 
 /* every render target, for making them and letting them go */
@@ -662,7 +769,9 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
     for (int i = 0; i < NPROGS; i++) {
         memset(ALL_PROGS[i], 0, sizeof *ALL_PROGS[i]);
         ALL_PROGS[i]->fs = *FS[i];
+        ALL_PROGS[i]->n = i;
     }
+    find_programs();
     if (!use(&R.tex)) { /* (no shader works here, then) */
         r_shutdown();
         return 0;
@@ -692,6 +801,8 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
 void r_shutdown(void)
 {
     if (R.ctx) {
+        r_programs_settled();
+        drop_saves();
         if (R.targets) drop_targets();
         if (R.white.id) {
             forget_tex(R.white.id);

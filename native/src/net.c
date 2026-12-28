@@ -68,6 +68,7 @@ typedef struct Job {
     int tag, index, generation, sample, fit_w, fit_h, prio;
     char path[MAX_PATH_LEN];
     char *post;
+    size_t post_len;
     Uint32 queued_at;
     int fd;             /* its connection while it downloads, else -1 (under lock) */
     SDL_atomic_t cancel; /* dropped on its way (net_drop): it stops, and never answers */
@@ -139,7 +140,7 @@ static int send_all(int fd, const char *buf, size_t n)
 }
 
 /* j: the job it's for (its deadline, and net_drop can stop it), or NULL */
-static int http_once(const char *path, const char *post_body, const char *tok, size_t max, char **body, size_t *len, Job *j)
+static int http_once(const char *path, const char *post_body, size_t blen, const char *tok, size_t max, char **body, size_t *len, Job *j)
 {
     *body = NULL;
     if (len) *len = 0;
@@ -160,7 +161,6 @@ static int http_once(const char *path, const char *post_body, const char *tok, s
     Uint32 start = SDL_GetTicks(), heard = start, deadline = held ? EVENTS_MS : j && j->kind == JOB_IMAGE ? image_deadline_ms : deadline_ms;
 
     char head[MAX_PATH_LEN + 384];
-    size_t blen = post_body ? strlen(post_body) : 0;
     int hn = snprintf(head, sizeof head,
                       "%s %s HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Homeplus-Token: %s\r\n%s%s%zu\r\n\r\n",
                       post_body ? "POST" : "GET", path, tok,
@@ -223,26 +223,26 @@ static int http_once(const char *path, const char *post_body, const char *tok, s
     return status;
 }
 
-static int http_job(const char *path, const char *post_body, size_t max, char **body, size_t *len, Job *j)
+static int http_job(const char *path, const char *post_body, size_t blen, size_t max, char **body, size_t *len, Job *j)
 {
     char tok[128];
     current_token(tok, sizeof tok);
-    int status = http_once(path, post_body, tok, max, body, len, j);
+    int status = http_once(path, post_body, blen, tok, max, body, len, j);
     if (status == 403) { /* a new token: the service restarted, or our folder was reinstalled */
         free(*body);
         char *st = NULL;
-        http_once("/api/status", NULL, "", MAX_JSON_BODY, &st, NULL, NULL); /* makes the service write it again */
+        http_once("/api/status", NULL, 0, "", MAX_JSON_BODY, &st, NULL, NULL); /* makes the service write it again */
         free(st);
         load_token();
         current_token(tok, sizeof tok);
-        status = http_once(path, post_body, tok, max, body, len, j);
+        status = http_once(path, post_body, blen, tok, max, body, len, j);
     }
     return status;
 }
 
 int http_request(const char *path, const char *post_body, size_t max, char **body, size_t *len)
 {
-    return http_job(path, post_body, max, body, len, NULL);
+    return http_job(path, post_body, post_body ? strlen(post_body) : 0, max, body, len, NULL);
 }
 
 /* ------------------------------------------------------------------ icon colour */
@@ -807,7 +807,7 @@ static void run_job(Job *j, Result *res)
     char *body = NULL;
     size_t len = 0;
     int image = j->kind == JOB_IMAGE;
-    r.status = http_job(j->path, j->kind == JOB_POST ? (j->post ? j->post : "{}") : NULL, image ? MAX_IMAGE_BODY : MAX_JSON_BODY, &body, &len, j);
+    r.status = http_job(j->path, j->kind == JOB_POST ? (j->post ? j->post : "{}") : NULL, j->post ? j->post_len : j->kind == JOB_POST ? 2 : 0, image ? MAX_IMAGE_BODY : MAX_JSON_BODY, &body, &len, j);
     if (image) {
         if (r.status == 200 && body && len && !SDL_AtomicGet(&j->cancel)) decode_image(j, &r, (unsigned char *)body, len);
         free(body);
@@ -894,7 +894,7 @@ static int events_loop(void *arg)
         Result r = { 0 };
         r.kind = JOB_JSON;
         r.tag = events_tag;
-        r.status = http_job("/api/events?wait=" EVENTS_WAIT, NULL, MAX_JSON_BODY, &r.body, NULL, &events_job);
+        r.status = http_job("/api/events?wait=" EVENTS_WAIT, NULL, 0, MAX_JSON_BODY, &r.body, NULL, &events_job);
         if (!SDL_AtomicGet(&running)) {
             free(r.body);
             break;
@@ -976,10 +976,23 @@ void net_post_for(const char *path, const char *body, int tag, int index, int ge
     Job *j = new_job(JOB_POST, path, tag, index, generation);
     if (!j) return;
     j->post = body ? strdup(body) : NULL;
+    j->post_len = j->post ? strlen(j->post) : 0;
     push_job(j);
 }
 
 void net_post(const char *path, const char *body, int tag) { net_post_for(path, body, tag, 0, 0); }
+
+void net_post_data(const char *path, unsigned char *data, size_t len)
+{
+    Job *j = new_job(JOB_POST, path, 0, 0, 0);
+    if (!j) {
+        free(data);
+        return;
+    }
+    j->post = (char *)data;
+    j->post_len = len;
+    push_job(j);
+}
 
 void net_get_image(const char *path, int tag, int index, int generation, int sample, int fit_w, int fit_h, int prio)
 {

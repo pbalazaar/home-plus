@@ -769,6 +769,28 @@ static void prefs(HttpReq *req, const cJSON *body)
     else reply(req, 200, prefs_now());
 }
 
+/* The launcher's shader programs as the TV's driver compiled them, kept beside the token for its next start: it can't write
+ * there itself. Only it knows what's in the file (native/src/programs.c), and it checks it as it reads it. */
+#define SHADERS_MAX (1024 * 1024)
+
+static void shaders(HttpReq *req, const cJSON *body)
+{
+    (void)body;
+    size_t len = 0;
+    const char *data = http_req_body(req, &len);
+    if (http_req_body_large(req)) {
+        refuse(req, 413, "too large");
+        return;
+    }
+    if (len < 4 || memcmp(data, "HPSP", 4)) {
+        refuse(req, 400, "not shader programs");
+        return;
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "returnValue", launcher_file_data("shaders.bin", env_str("HOMEPLUS_SHADERS_FILE", NULL), data, len));
+    reply(req, 200, o);
+}
+
 static void native_log(HttpReq *req, const cJSON *body)
 {
     char *line = js_first(js_str(body, "message"), 500);
@@ -822,6 +844,7 @@ static const Route ROUTES[] = {
     { "/api/speak", 1, speak },
     { "/api/prefs", 0, prefs },
     { "/api/log", 1, native_log },
+    { "/api/shaders", 1, shaders },
 };
 
 static const char *after(const char *s, const char *start)
@@ -918,6 +941,12 @@ static int allowed(HttpReq *req)
     if (!http_req_is_local(req)) return 0;
     if (http_req_token_eq(req, S.token)) return 1;
     return !strcmp(http_req_method(req), "POST") && !strcmp(http_req_raw_path(req), "/api/key") && http_req_token_eq(req, home_key_token(S.home)); /* (the key filter's) */
+}
+
+void api_headers(HttpReq *req, void *ctx)
+{
+    (void)ctx;
+    if (!strcmp(http_req_raw_path(req), "/api/shaders") && allowed(req)) http_req_set_max_body(req, SHADERS_MAX);
 }
 
 void api_handle(HttpReq *req, void *ctx)

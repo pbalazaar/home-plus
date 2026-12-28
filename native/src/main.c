@@ -273,7 +273,7 @@ static int load_assets(void)
 static int chore(void)
 {
     if (r_warm()) return 1;
-    return S.nitems && (cc_warm() || settings_warm() || snd_warm()); /* (once the apps are there) */
+    return S.nitems && (cc_warm() || settings_warm() || snd_warm() || shaders_save()); /* (once the apps are there) */
 }
 
 /* A big picture on its way to the GPU while something moves, a few strips a frame: 1920 x 1080 takes 2.5 to 8.5 ms on
@@ -307,6 +307,7 @@ static int upload_part(Uint64 until)
 static void leave(void)
 {
     if (upload.r.rgba) upload_part(0);
+    r_programs_settled(); /* (hidden, Home+ may be ended any time: that says nothing about the programs) */
     go_offscreen();
 }
 
@@ -610,9 +611,9 @@ int main(int argc, char **argv)
             }
             if (S.nitems && !apps_up) {
                 double ms;
-                int n = r_programs(&ms);
+                int loaded, n = r_programs(&ms, &loaded);
                 apps_up = 1;
-                log_remote("native: the apps on screen %.0f ms after the start (%d shader programs made in %.0f)", SINCE(), n, ms);
+                log_remote("native: the apps on screen %.0f ms after the start (%d shader programs made in %.0f, %d of them kept from before)", SINCE(), n, ms, loaded);
             }
             drew = 1;
             S.drawn_at = now;

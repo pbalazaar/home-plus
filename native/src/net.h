@@ -54,6 +54,8 @@ void net_stop(void);
 
 void net_get_json(const char *path, int tag, int index, int generation);
 void net_post(const char *path, const char *body, int tag);
+/* ...len bytes that aren't text, whose answer nobody waits for. Takes data (malloc'd). */
+void net_post_data(const char *path, unsigned char *data, size_t len);
 /* ...one whose answer comes back with index and generation, as net_get_json's: which request it's to */
 void net_post_for(const char *path, const char *body, int tag, int index, int generation);
 /* fit_w x fit_h: the largest the image is ever drawn (scaled to cover it). Bigger images are

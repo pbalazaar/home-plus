@@ -86,7 +86,8 @@ struct HttpReq {
     size_t ch_rem;
     StrBuf body;
     size_t body_read; /* its bytes so far, kept or not */
-    int body_large;   /* over max_body_bytes: read to its end, and none of it kept */
+    size_t max_body;  /* the server's max_body_bytes, or this request's own */
+    int body_large;   /* over max_body: read to its end, and none of it kept */
     int mark;
 
     /* response & hold */
@@ -421,8 +422,14 @@ static int parse_request_headers(HttpReq *req, size_t hdr_end)
     }
 
     if (req->chunked_in && req->has_content_length) return 400;
-    if (!req->chunked_in && req->content_length > req->srv->opts.max_body_bytes) req->body_large = 1;
+    http_req_set_max_body(req, req->srv->opts.max_body_bytes);
     return 0;
+}
+
+void http_req_set_max_body(HttpReq *req, size_t max_body_bytes)
+{
+    req->max_body = max_body_bytes;
+    req->body_large = !req->chunked_in && req->content_length > max_body_bytes;
 }
 
 /* Some clients (curl) ask before they send a body */
@@ -439,7 +446,7 @@ static void say_continue(HttpReq *req)
  * Returns: 1 = body complete, 0 = need more bytes, >1 = HTTP error status (400/500). */
 static int feed_chunked_body(HttpReq *req)
 {
-    size_t max_body = req->srv->opts.max_body_bytes;
+    size_t max_body = req->max_body;
     while (req->read_off < req->read_buf.len) {
         const char *buf = req->read_buf.data;
         size_t len = req->read_buf.len;
