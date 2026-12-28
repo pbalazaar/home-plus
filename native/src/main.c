@@ -268,25 +268,12 @@ static int load_assets(void)
     return 1;
 }
 
-/* The shader programs' compiled form goes to the service, which keeps it for the next start (programs.h) */
-static int save_programs(void)
-{
-    unsigned char *file;
-    size_t len;
-    if (!r_programs_file(&file, &len)) return 0;
-    if (file) {
-        log_remote("native: the shader programs are kept for the next start (%u KB)", (unsigned)(len / 1024));
-        net_post_data("/api/shaders", file, len);
-    }
-    return 1;
-}
-
 /* What's made ahead, so it isn't made when it's wanted: one thing at a time, while nothing moves and nothing waits, as
  * some take 20 ms on the C3. 0: there's nothing left */
 static int chore(void)
 {
     if (r_warm()) return 1;
-    return S.nitems && (cc_warm() || settings_warm() || snd_warm() || save_programs()); /* (once the apps are there) */
+    return S.nitems && (cc_warm() || settings_warm() || snd_warm() || shaders_save()); /* (once the apps are there) */
 }
 
 /* A big picture on its way to the GPU while something moves, a few strips a frame: 1920 x 1080 takes 2.5 to 8.5 ms on
