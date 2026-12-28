@@ -366,6 +366,8 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   again by itself, every 10 s in the first two minutes and after waits that double up to a minute from then on, until it's whole or
   nobody has wanted it for ten minutes. So a card can be there before its module has a list: OK on it looks its title up in the
   one shown (`shelf_title()`). What changes a list from inside Home+ says so (`shelf_again()`).
+- **Who's signed in** is `GET /api/accounts`, from config.json alone. `/api/continue` says it too, but with no list kept (after a sign-out, an
+  update) that waits for the servers. Until the launcher knows (`S.accounts_known`, `accounts.c`), no account is "Not Signed In" and nothing offers a sign-in.
 - **A TV that has just come on** may have no network for some seconds yet, nor its clock set (it says 2023), with last time's
   titles on show already. For a title's picture the service answers 503 when it can't be had now (`failed_as()`, `images.c`),
   404 when its server has none and 502 when it never can be; after a 503 the launcher asks again by itself, 2 s later, then after

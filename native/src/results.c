@@ -320,6 +320,9 @@ int handle_result(Result *r)
             net_get_json("/api/prefs", TAG_PREFS, 0, 0);
         }
         break;
+    case TAG_ACCOUNTS:
+        on_accounts(r);
+        break;
     case TAG_MEDIA_LINK:
     case TAG_MEDIA_STATUS: /* Stremio, Jellyfin and Plex sign-in */
         on_media_signin(r);

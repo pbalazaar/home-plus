@@ -1485,6 +1485,132 @@ static void test_signin_code_expired(void)
     reset();
 }
 
+/* Settings' Accounts has a row that says so of that account, and OK on it does act */
+static int account_says(const char *name, const char *value, Action act)
+{
+    char row[96];
+    snprintf(row, sizeof row, "%s, %s", name, value);
+    for (int i = 0; i < S.sheet.n; i++)
+        if (!strcmp(S.sheet.it[i].spoken, row)) return S.sheet.it[i].act == act;
+    return 0;
+}
+
+static int sheet_has(Action act)
+{
+    for (int i = 0; i < S.sheet.n; i++) if (S.sheet.it[i].act == act) return 1;
+    return 0;
+}
+
+/* Home+ has just started: Stremio's app and Plex's are installed, and nobody has said yet who's signed in */
+static void just_started(void)
+{
+    reset();
+    S.napps = S.nitems = 2;
+    snprintf(S.apps[0].id, sizeof S.apps[0].id, "io.strem.tv");
+    snprintf(S.apps[0].title, sizeof S.apps[0].title, "Stremio");
+    snprintf(S.apps[1].id, sizeof S.apps[1].id, "cdp-30");
+    snprintf(S.apps[1].title, sizeof S.apps[1].title, "Plex");
+    S.items[1] = 1;
+    S.tmdb_configured = 1; /* (/api/status has said this one) */
+}
+
+/* As the TV starts, Stremio's Continue Watching can wait for as long as the TV's network does. The service says who's signed
+ * in without waiting, and until it has, nobody is "Not Signed In": an account's row says "…" and OK does nothing, an app's
+ * menu has no Sign In, and the Top Shelf doesn't ask for one. */
+static void test_accounts_at_the_start(void)
+{
+    static const char ACCOUNTS[] = "{\"stremio\":{\"connected\":true,\"user\":\"Ann\"},\"trakt\":{\"configured\":true,\"connected\":false},"
+        "\"jellyfin\":{\"connected\":true},\"plex\":{\"connected\":false},\"emby\":{\"connected\":false},\"tmdb\":{\"configured\":true},"
+        "\"youtube\":{\"configured\":true,\"connected\":false},\"stremioOrigin\":{\"paired\":true}}";
+    static const char LIST[] = "{\"source\":\"stremio\",\"connected\":true,\"stremio\":true,\"trakt\":{\"configured\":true,\"connected\":true},"
+        "\"plex\":{\"connected\":true},\"tmdb\":{\"configured\":true},\"items\":[]}";
+    static const char SOON[] = "\xE2\x80\xA6";
+
+    just_started();
+    accounts_ask();
+    check(!strcmp(asked.path, "/api/accounts") && asked.tag == TAG_ACCOUNTS, "it asks who's signed in, apart from any list");
+    settings_page(PAGE_ACCOUNTS, 1);
+    check(account_says("Stremio", SOON, ACT_NONE) && account_says("Trakt", SOON, ACT_NONE) && account_says("Plex", SOON, ACT_NONE),
+          "not known yet: no account is said to be signed out, and OK starts no sign-in");
+    check(account_says("TMDB", "Set Up", ACT_KEYS), "TMDB's key is known already");
+    answer(TAG_STREMIO, SRC_STREMIO, 0, 0, NULL);
+    answer(TAG_ACCOUNTS, 0, 0, 0, NULL);
+    check(account_says("Stremio", SOON, ACT_NONE), "no answer says nothing about it");
+    memset(&asked, 0, sizeof asked);
+    accounts_ask();
+    check(!strcmp(asked.path, "/api/accounts"), "...and it's asked again");
+
+    /* the answer, with Accounts open and the focus on Trakt: signed in without their apps, two more have rows now */
+    check(S.sheet.it[S.sheet.index].arg == SRC_COUNT, "the focus is on Trakt");
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(account_says("Stremio", "Signed In", ACT_ACCOUNT_ASK) && account_says("Stremio Origin", "Paired", ACT_ACCOUNT_ASK) &&
+          account_says("Trakt", "Not Connected", ACT_TRAKT_LINK) && account_says("Jellyfin", "Connected", ACT_ACCOUNT_ASK) &&
+          account_says("Plex", "Not Connected", ACT_MEDIA_LINK), "the page on show says how each one is");
+    check(S.sheet.page == PAGE_ACCOUNTS && S.sheet.index == 2 && S.sheet.it[2].arg == SRC_COUNT, "...with the focus on Trakt still, a row further down");
+    memset(&asked, 0, sizeof asked);
+    accounts_ask();
+    check(!asked.path[0], "known, it isn't asked again");
+    S.src_connected[SRC_JELLYFIN] = 0;
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(!S.src_connected[SRC_JELLYFIN], "asked twice: the second answer doesn't undo a sign-out made after the first");
+
+    /* beside the list of pages; and any other page stays as it is */
+    just_started();
+    settings_page(PAGE_MAIN, 0);
+    int cat = 0;
+    while (cat < S.sheet.ncat && S.sheet.cat_page[cat] != PAGE_ACCOUNTS) cat++;
+    settings_page(PAGE_MAIN, cat);
+    check(account_says("Stremio", SOON, ACT_NONE), "not known yet, beside the list of pages");
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(S.sheet.page == PAGE_MAIN && S.sheet.side && S.sheet.cat == cat && account_says("Stremio", "Signed In", ACT_ACCOUNT_ASK), "...then it says so there");
+    just_started();
+    settings_page(PAGE_GENERAL, 1);
+    int made = tex_created;
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(S.sheet.page == PAGE_GENERAL && S.sheet.index == 1 && tex_created == made, "another page isn't made again");
+    just_started();
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(!S.sheet.open && S.accounts_known, "nor is anything opened");
+
+    /* Continue Watching's answer says it too: all there is from a service that doesn't know the question */
+    just_started();
+    settings_page(PAGE_ACCOUNTS, 0);
+    answer(TAG_ACCOUNTS, 0, 0, 404, "{}");
+    check(account_says("Stremio", SOON, ACT_NONE), "an older service: not known yet");
+    answer(TAG_STREMIO, SRC_STREMIO, 0, 200, LIST);
+    check(account_says("Stremio", "Signed In", ACT_ACCOUNT_ASK) && account_says("Trakt", "Connected", ACT_ACCOUNT_ASK) &&
+          account_says("Plex", "Connected", ACT_ACCOUNT_ASK), "...until its Continue Watching says so");
+
+    /* Plex's menu, and its page in the Top Shelf */
+    just_started();
+    S.focus = S.page_app = 1;
+    S.page_rail = -1;
+    S.page_a = 1;
+    open_app_sheet();
+    draw_shelf_content(255, 0);
+    check(S.sheet.open && !sheet_has(ACT_MEDIA_LINK) && !S.connect_tex[SRC_PLEX], "not known yet: neither offers a sign-in");
+    sheet_close();
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    open_app_sheet();
+    draw_shelf_content(255, 0);
+    check(sheet_has(ACT_MEDIA_LINK) && S.connect_tex[SRC_PLEX], "signed out: both do");
+    tex_free(&S.connect_tex[SRC_PLEX]);
+    S.focus = 0;
+    open_app_sheet();
+    check(!sheet_has(ACT_MEDIA_LINK), "signed in to Stremio: its menu doesn't");
+
+    /* a sign-in made here */
+    just_started();
+    answer(TAG_ACCOUNTS, 0, 0, 200, "{\"stremio\":{\"connected\":false}}");
+    settings_page(PAGE_ACCOUNTS, 0);
+    check(account_says("Stremio", "Not Signed In", ACT_MEDIA_LINK), "signed out, it says so");
+    signin_start("/api/stremio/link", TAG_MEDIA_LINK, SRC_STREMIO);
+    answer(TAG_MEDIA_STATUS, SRC_STREMIO, asked.generation, 200, "{\"connected\":true}");
+    settings_page(PAGE_ACCOUNTS, 0);
+    check(account_says("Stremio", "Signed In", ACT_ACCOUNT_ASK), "just signed in to, it doesn't any more");
+    reset();
+}
+
 /* Large Text reaches the Control Center's words, its lists' and a toast's, by the overlay's steps (names and values
  * 2 px a step, hints and toasts 3, a list's rows 4), and a change of size makes them again. (The stand-in text is as
  * tall as its size and 4 px.) */
@@ -2304,6 +2430,7 @@ int main(void)
     test_keys_below_the_first_row();
     test_signin_older_answers();
     test_signin_code_expired();
+    test_accounts_at_the_start();
     test_large_text_control_center();
     test_rail_switch_to_empty();
     test_picture_had_later();

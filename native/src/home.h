@@ -139,7 +139,7 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_SYSTEM, TAG_TRAKT_LINK, TAG_TRAKT_STATUS, TAG_RUNNING, TAG_CLOSED, TAG_HOME, TAG_HOME_SET, TAG_KEY_SET,
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
-       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE,
+       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE, TAG_ACCOUNTS,
        TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */ };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
@@ -361,6 +361,7 @@ typedef struct {
     struct { char id[ID_LEN], label[96]; } settings[MAX_SYS];
     int nsettings;
 
+    int accounts_known;               /* the service has said who's signed in (accounts_read): till then nobody is "Not Signed In" */
     int rail_stremio, trakt_configured, trakt_connected;
     int rail_source, rail_req;        /* whose items the rail holds; the source asked for */
     int src_connected[SRC_COUNT];     /* signed in (Stremio counts Trakt too) */
@@ -906,6 +907,9 @@ void welcome_next(void);
 void welcome_finish(void);
 
 /* accounts.c */
+void accounts_ask(void);
+void accounts_read(const cJSON *o);
+void on_accounts(Result *r);
 void signin_start(const char *path, int tag, int src);
 void signin_poll(Uint32 now);
 void on_media_signin(Result *r);
