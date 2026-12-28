@@ -51,6 +51,8 @@ void control_free(Control *ctrl);
  * followed by the devices behind another on it: [{"appId","label","device","plugged"}]. Caller owns. */
 #define CONTROL_LIVE_TV "com.webos.app.livetv"
 cJSON *control_inputs(const cJSON *eim, int live_tv);
+/* Whether the TV has Live TV: yes if it's listed, else as webOS says of the app itself, asked once and kept. When it
+ * doesn't answer (2 s at most) cb gets 0, and the next call asks again. */
 void control_check_live_tv(int listed, ControlBoolCb cb, void *ctx);
 
 /* What applicationManager/launch takes to open an app by its id, or an input as the state's inputs name it:

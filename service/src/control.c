@@ -611,7 +611,8 @@ cJSON *control_input_launch(const char *id)
 }
 
 /* If listApps omits the tuner, share one lookup across both views on the service loop.
- * The built-in tuner stays the same for the service lifetime. Retry transport failures. */
+ * The built-in tuner stays the same for the service lifetime, so webOS's yes or no is kept. A timeout or an error of the
+ * bus's also has returnValue false, but it's no answer about the tuner: the next one who wants to know asks again. */
 typedef struct LiveCheck {
     ControlBoolCb cb;
     void *ctx;
@@ -621,12 +622,19 @@ typedef struct LiveCheck {
 static int tuner_present = -1;
 static LiveCheck *tuner_waiters;
 
+/* webOS says no by naming the app ("Invalid appId specified OR Unsupported Application Type: <id>"). The other failures
+ * name the call or the service at most. */
+static int says_no_tuner(const cJSON *reply)
+{
+    return cJSON_IsFalse(js_get(reply, "returnValue")) && strstr(luna_error(reply, ""), CONTROL_LIVE_TV) != NULL;
+}
+
 static void on_live_info(const cJSON *reply, void *ctx)
 {
     (void)ctx;
     const cJSON *ok = js_get(reply, "returnValue");
     const char *id = js_str(js_get(reply, "appInfo"), "id");
-    if (cJSON_IsFalse(ok)) tuner_present = 0;
+    if (says_no_tuner(reply)) tuner_present = 0;
     if (cJSON_IsTrue(ok) && !strcmp(id, CONTROL_LIVE_TV)) tuner_present = 1;
 
     LiveCheck *check = tuner_waiters;
@@ -652,13 +660,22 @@ void control_check_live_tv(int listed, ControlBoolCb cb, void *ctx)
         on_live_info(NULL, NULL);
 }
 
+/* From listApps's answer: 1 if it has Live TV, 0 if it hasn't, -1 if it lists no apps (webOS isn't up yet, or didn't answer) */
 static int has_live_tv(const cJSON *apps_resp)
 {
     const cJSON *a = NULL;
     cJSON_ArrayForEach(a, js_get(apps_resp, "apps")) {
         if (strcmp(js_str(a, "id"), CONTROL_LIVE_TV) == 0) return 1;
     }
-    return 0;
+    return cJSON_GetArraySize(js_get(apps_resp, "apps")) ? 0 : -1;
+}
+
+/* With no list there's nothing the tuner is missing from: webOS isn't asked about it, and it isn't shown this time */
+static void check_live_tv_in(const cJSON *apps_resp, ControlBoolCb cb, void *ctx)
+{
+    int listed = has_live_tv(apps_resp);
+    if (listed < 0) cb(0, ctx);
+    else control_check_live_tv(listed, cb, ctx);
 }
 
 cJSON *control_inputs(const cJSON *eim, int live_tv)
@@ -1394,7 +1411,7 @@ static void on_state_live(int live_tv, void *ctx)
 
 static void on_state_apps(const cJSON *p, void *ctx)
 {
-    control_check_live_tv(has_live_tv(p), on_state_live, ctx);
+    check_live_tv_in(p, on_state_live, ctx);
 }
 
 static void on_state_pic(const cJSON *p, void *ctx)
@@ -1920,7 +1937,7 @@ static void on_input_live(int live_tv, void *ctx)
 
 static void on_input_apps(const cJSON *r, void *ctx)
 {
-    control_check_live_tv(has_live_tv(r), on_input_live, ctx);
+    check_live_tv_in(r, on_input_live, ctx);
 }
 
 /* run */

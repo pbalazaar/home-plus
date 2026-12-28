@@ -571,7 +571,7 @@ const tvAnswer = (uri, params) => {
   // HOMEPLUS_PREVIEW_APP_VERSIONS (tests): {"<app id>": "<version>"}, as getAppInfo gives an app's
   if (uri.endsWith('/getAppInfo') && versions[params.id]) return { returnValue: true, appInfo: { id: params.id, version: versions[params.id] } };
   if (process.env.HOMEPLUS_PREVIEW_UNLISTED_LIVE_TV && uri.endsWith('/getAppInfo') && params.id === 'com.webos.app.livetv')
-    return { returnValue: false, errorText: 'App not found' };
+    return { returnValue: false, errorCode: -1, errorText: `Invalid appId specified OR Unsupported Application Type: ${params.id}` }; // (webOS OSE's words)
   // Recents: Netflix, YouTube and Spotify were opened; webOS also runs Disney+ in the background.
   // HOMEPLUS_PREVIEW_RUNNING (tests): the apps it runs instead, and one of them closed stops, HOMEPLUS_PREVIEW_QUIT_MS
   // later (as an app takes a moment to quit), or never ("never": one that won't)
@@ -734,7 +734,8 @@ function startPreviewHttpServer() {
 // "register" (its methods), "subscribe", "call", "cancel" and "reply", and "ready" once it has made the subscriptions it
 // starts with; it gets "response" and "invoke" (someone called a method of its own). For tests:
 // - HOMEPLUS_PREVIEW_LUNA_LOG: a file for every call, and every scripted answer, a JSON line each;
-// - HOMEPLUS_PREVIEW_LUNA_SILENT: calls that match this regular expression are never answered.
+// - HOMEPLUS_PREVIEW_LUNA_SILENT: calls that match this regular expression are never answered
+//   (HOMEPLUS_PREVIEW_LUNA_SILENT_TIMES: only so many of them, then they are).
 //   HOMEPLUS_PREVIEW_LUNA_REFUSED: those are refused at once. HOMEPLUS_PREVIEW_LUNA_SLOW: "<regular expression>=<ms>", those
 //   are answered that much later, with what was so when they came;
 // - HOMEPLUS_PREVIEW_FOREGROUND: the app in front, said as soon as the service asks. HOMEPLUS_PREVIEW_LAUNCH_FRONT: an app
@@ -748,6 +749,7 @@ function startPreviewHttpServer() {
 // - HOMEPLUS_PREVIEW_AUDIO_GUIDANCE: LG's own Audio Guidance, "on" or "off" ("off" refuses to speak, as
 //   HOMEPLUS_PREVIEW_TTS_OFF does); HOMEPLUS_PREVIEW_AUDIO_GUIDANCE_FAIL: it can't be changed.
 function startMockLunaServer() {
+  let silentLeft = Number(process.env.HOMEPLUS_PREVIEW_LUNA_SILENT_TIMES || Infinity);
   let audioGuidance = process.env.HOMEPLUS_PREVIEW_AUDIO_GUIDANCE || '';
   const subs = new Map();
   const pendingInvokes = new Map();
@@ -870,7 +872,10 @@ function startMockLunaServer() {
       if (process.env.HOMEPLUS_PREVIEW_LUNA_LOG) {
         fs.appendFileSync(process.env.HOMEPLUS_PREVIEW_LUNA_LOG, JSON.stringify({ uri, params, t: Date.now() }) + '\n');
       }
-      if (process.env.HOMEPLUS_PREVIEW_LUNA_SILENT && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_SILENT).test(uri)) return;
+      if (silentLeft > 0 && process.env.HOMEPLUS_PREVIEW_LUNA_SILENT && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_SILENT).test(uri)) {
+        silentLeft--;
+        return;
+      }
       if (process.env.HOMEPLUS_PREVIEW_LUNA_REFUSED && new RegExp(process.env.HOMEPLUS_PREVIEW_LUNA_REFUSED).test(uri))
         return reply({ returnValue: false, errorText: 'refused' });
       const no = webos4Refusal(uri);

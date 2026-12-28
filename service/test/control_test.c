@@ -1604,6 +1604,55 @@ static void test_29_what_is_asked(void)
     fake_tv_free(&tv);
 }
 
+static int shows_live_tv(Control *c)
+{
+    SyncRes s = sync_state(c);
+    const cJSON *first = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(s.res, "inputs"), 0);
+    const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(first, "appId"));
+    int shown = id && !strcmp(id, "com.webos.app.livetv");
+    cJSON_Delete(s.res);
+    return shown;
+}
+
+static int lookups(const FakeTv *tv)
+{
+    int n = 0;
+    for (int i = 0; i < tv->ncalls; i++) n += ends_with(tv->calls[i].uri, "/getAppInfo");
+    return n;
+}
+
+/* Live TV missing from the apps: what isn't webOS's own word on it isn't kept, nor asked for without a list of apps */
+static void test_30_live_tv_not_listed(void)
+{
+    static const char *const NO_ANSWER[] = {
+        "{\"returnValue\":false,\"errorText\":\"no answer from luna://com.webos.service.applicationmanager/getAppInfo\"}",
+        "{\"returnValue\":false,\"errorCode\":-1,\"errorText\":\"com.webos.service.applicationmanager is not running.\"}",
+        "{\"returnValue\":false}",
+    };
+    static const char *const YES = "{\"returnValue\":true,\"appInfo\":{\"id\":\"com.webos.app.livetv\"}}";
+    static const char *const NO_APPS[] = { "{\"returnValue\":true,\"apps\":[]}", "{\"returnValue\":false,\"errorText\":\"no answer\"}" };
+    FakeTv tv; fake_tv_init(&tv);
+    MemCfg mem = { cJSON_CreateObject() };
+    Control *c = make_ctrl(&tv, &mem, NULL, 0);
+    own_reply(&tv, "/getAppInfo", NULL, YES);
+    own_reply(&tv, "/listApps", NULL, NO_APPS[0]);
+    for (int i = 0; i < 2; i++) {
+        tv.own[1].json = NO_APPS[i];
+        CHECK(!shows_live_tv(c) && !lookups(&tv), "t30 no list of apps (%d): not asked about", i);
+    }
+    tv.own[1].json = "{\"returnValue\":true,\"apps\":[{\"id\":\"netflix\"}]}";
+    for (int i = 0; i < 3; i++) {
+        tv.own[0].json = NO_ANSWER[i];
+        CHECK(!shows_live_tv(c) && lookups(&tv) == i + 1, "t30 no answer about it: %s", NO_ANSWER[i]);
+    }
+    tv.own[0].json = YES;
+    CHECK(shows_live_tv(c) && lookups(&tv) == 4, "t30 asked again, and there");
+    CHECK(shows_live_tv(c) && lookups(&tv) == 4, "t30 and the answer is kept");
+    control_free(c);
+    cJSON_Delete(mem.cfg);
+    fake_tv_free(&tv);
+}
+
 int main(void)
 {
     char logdir[] = "/tmp/homeplus-ctrl-test-XXXXXX";
@@ -1646,6 +1695,7 @@ int main(void)
     test_27_webos_4();
     test_28_last_state();
     test_29_what_is_asked();
+    test_30_live_tv_not_listed();
 
     luna_set_test_hooks(NULL);
     luna_shutdown();
@@ -1656,6 +1706,6 @@ int main(void)
         printf("control_test: %d failure(s)\n", failures);
         return 1;
     }
-    printf("control_test: ok (28 cases)\n");
+    printf("control_test: ok (30 cases)\n");
     return 0;
 }
