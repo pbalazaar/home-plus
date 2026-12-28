@@ -177,6 +177,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   turning it on changes `subList`, not `hdmiPlugIn`. Tried there on 2026-12-20: the capsule came and went with the
   player at the same moment as in LG's Source list, and OK on it switched the receiver to it. Preview:
   `HOMEPLUS_PREVIEW_SCENE=inputs` (`HOMEPLUS_PREVIEW_INPUTS` turns it on).
+  Sort by Name (hold OK on an app; `ACT_SORT`, `sort_apps()`, `apps.c`) sorts once, after asking, and saves the result as the
+  layout, as Move does: nothing is sorted at start or when the app list changes, so an app installed later comes last.
+  `name_cmp()` (`util.c`) takes a letter for the same in either case, with or without its accent.
   Settings is two panes (`settings.c`, drawn by `draw_split()` in `sheet.c`): `CATS[]` is the sidebar (a page, a line
   about it, a glyph), `PAGE_MAIN` means the sidebar has focus and its pane shows that section's rows; rows have a
   description, and those in `settings_steps()` change with Left/Right (`settings_keydown()`, `arg` -1 steps back).

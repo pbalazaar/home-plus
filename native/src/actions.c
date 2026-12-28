@@ -76,6 +76,14 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_MOVE: S.moving = 1; break;
     case ACT_FRONT: move_item_to(0); save_layout(); break;
+    case ACT_SORT: /* asks first: the order it replaces can't be had back */
+        if (arg) { sort_apps(); break; }
+        sheet_open(T("Sort Apps by Name?"));
+        sheet_body(T("This replaces the order your apps are in now. You can still move them afterwards."));
+        sheet_add(T("Sort by Name"), ACT_SORT, 1, 0);
+        sheet_add(T("Cancel"), ACT_CANCEL, 0, 0);
+        S.sheet.index = 1; /* Cancel first, so a stray OK keeps your order */
+        break;
     case ACT_DELETE_ASK: { /* tvOS's question */
         char t[ID_LEN + 32];
         text_fmt(t, sizeof t, T("Delete \xE2\x80\x9C%s\xE2\x80\x9D?"), chosen->title);

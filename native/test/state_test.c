@@ -427,6 +427,39 @@ static void test_inputs_row(void)
     reset();
 }
 
+static void test_sort_by_name(void)
+{
+    static const char list[] = "{\"apps\":["
+        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"input\":true,\"listed\":true,\"place\":0},"
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"y\",\"title\":\"YouTube\"},{\"id\":\"n\",\"title\":\"netflix\"},{\"id\":\"g\",\"title\":\"Gallery\"},"
+        "{\"id\":\"n2\",\"title\":\"Netflix\"},{\"id\":\"a\",\"title\":\"Apple TV\"},{\"id\":\"b\",\"title\":\"Browser\"}]}";
+    static const char *const sorted[] = { "a", "g", "com.webos.app.hdmi1", "n", "n2", "y", "b" };
+    reset();
+    parse_layout("{\"order\":[\"y\",\"n2\",\"g\"],\"hidden\":[\"b\"]}");
+    S.inputs_off = 0;
+    parse_apps(list, 0);
+    check(S.nitems == 6 && !strcmp(item_app(0)->id, "y") && !strcmp(item_app(1)->id, "n2"), "before: the saved order, then webOS's");
+    S.focus = 1;
+    int sent = posts_sent;
+    sort_apps();
+    check(posts_sent == sent + 1 && !strcmp(asked.path, "/api/layout"), "sorting saves the layout, once");
+    int same = S.norder == 7;
+    for (int i = 0; same && i < 7; i++) same = !strcmp(S.order[i], sorted[i]);
+    check(same, "sorted whatever the case, the same names in webOS's order, the row's HDMI input in its place, hidden apps last");
+    check(S.nitems == 6 && !strcmp(item_app(0)->id, "a") && !strcmp(item_app(4)->id, "y") && S.items[5] == -1, "the tiles too, Hidden at the end");
+    check(item_app(S.focus) && !strcmp(item_app(S.focus)->id, "n2"), "the focus stays on its app");
+    S.focus = 4;
+    move_item_to(0);
+    save_layout();
+    check(!strcmp(S.order[0], "y") && !strcmp(S.order[1], "a"), "an app can still be moved afterwards");
+    S.inputs_off = 1;
+    inputs_rebuild();
+    rebuild_items();
+    check(!strcmp(item_app(3)->id, "com.webos.app.hdmi1"), "the row off: the HDMI input's tile is after Gallery");
+    reset();
+}
+
 static void test_sheet_zero_and_empty_split(void)
 {
     reset();
@@ -2287,6 +2320,7 @@ int main(void)
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();
     test_inputs_row();
+    test_sort_by_name();
     test_sheet_zero_and_empty_split();
     test_access_preferences();
     test_access_actions();

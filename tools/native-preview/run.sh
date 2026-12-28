@@ -375,6 +375,10 @@ shot move-hint "H.O" 3800
 shot pointer-settings "MCM" 4200 "1790,80 960,600"
 shot crossfade "R" 1590
 shot pointer-then-keys "MUC" 4200 "1660,850"
+# hold OK on an app, Sort by Name: it asks first, on Cancel; and the apps sorted (the focus stays on its app). Last
+# with this service: the next one starts with no saved order
+shot sort-ask "H.DDO" 4200
+shot sort-done "H.DDO.UO" 4800
 service HOMEPLUS_PREVIEW_PREFS='{"reduceTransparency":true}'
 shot reduce-transparency "UODDDDRO" 4400
 # app tiles: dark tiles; glass over the grid's background; Settings -> App Tiles, Tinted's
@@ -411,7 +415,7 @@ shot signout-ask "UUODDDDRODDDDDOO" 6400
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_EMBY=1
 shot emby "" 4500
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin HOMEPLUS_PREVIEW_EMBY=1 HOMEPLUS_KEYS_HOST=192.168.1.23
-shot signin-emby "......H......DDO" 6000
+shot signin-emby "......H......DDDO" 6000
 # Stremio's Continue Watching enriched by TMDB, through the real service and launcher together.
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_TMDB=1
 shot stremio-details "RRUR" 5500
@@ -427,7 +431,7 @@ shot provider-details-enabled "UUODDDDRODODDDDDRRBB" 10000
 # popular on it (TMDB's), as for an app that publishes none; then its menu has Show Recommendations
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATIONS=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
 shot recommendations-sheet "......H" 4000
-shot recommendations-hidden "......H.DDO" 7000
+shot recommendations-hidden "......H.DDDO" 7000
 shot recommendations-show-sheet "......H" 4000
 # YouTube signed in (a stand-in Google), its own recommendations hidden, as on the C3: new videos from your
 # subscriptions in its Top Shelf (the keys wait for the app list), the second one, and its menu, with no Show

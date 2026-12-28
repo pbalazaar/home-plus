@@ -395,6 +395,8 @@ Inter-Medium.ttf	31	600	Skip Setup
 Inter-Medium.ttf	40	600	Skip Setup
 Inter-SemiBold.ttf	24	502	Skip Setup
 Inter-SemiBold.ttf	24	690	Skip Setup
+Inter-SemiBold.ttf	30	900	Sort Apps by Name?
+Inter-Medium.ttf	31	600	Sort by Name
 Inter-Medium.ttf	20	142	Sound Mode
 Inter-Medium.ttf	31	600	Sounds
 Inter-Medium.ttf	24	300	Sports
@@ -434,6 +436,7 @@ Inter-Medium.ttf	26	900x8	This TV can’t show the Control Center over other app
 Inter-Medium.ttf	26	900x6	This TV has not reported support for a default Home app
 Inter-Medium.ttf	26	900x8	This TV has not reported support for a default Home app
 Inter-Medium.ttf	26	900x8	This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.
+Inter-Medium.ttf	26	900x8	This replaces the order your apps are in now. You can still move them afterwards.
 Inter-Medium.ttf	26	900x8	This translation is a draft: no native speaker has read it yet.
 Inter-Medium.ttf	31	600	Tinted
 Inter-Medium.ttf	40	600	Tinted
