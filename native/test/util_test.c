@@ -128,6 +128,22 @@ int main(void)
         failures++;
     }
 
+    /* name_cmp: whatever the case and accents; other scripts after Latin, broken UTF-8 read no further than its end */
+    static const char *const names[] = { "", "3sat", "Apple TV", "arte", "\xC3\x89toile", "Eurosport", "\xC5\x81\xC3\xB3" "dka", "Netflix",
+        "Netflix Kids", "\xE1\xBB\xA8ng d\xE1\xBB\xA5ng", "YouTube", "\xC5\xBD" "elva", "\xD0\x81\xD0\xBB\xD0\xBA\xD0\xB0", "\xD0\x96\xD1\x83\xD0\xBA" };
+    for (int i = 0; i < (int)(sizeof names / sizeof *names); i++)
+        for (int k = 0; k < (int)(sizeof names / sizeof *names); k++) {
+            int d = name_cmp(names[i], names[k]);
+            if ((d > 0) - (d < 0) != (i > k) - (i < k)) { printf("  FAIL: name_cmp \"%s\", \"%s\": %d\n", names[i], names[k], d); failures++; }
+        }
+    if (name_cmp("NETFLIX", "netflix") || name_cmp("\xC3\x89toile", "etoile") || name_cmp("\xD0\x96", "\xD0\xB6")) {
+        printf("  FAIL: name_cmp tells cases or accents apart\n");
+        failures++;
+    }
+    char *broken = strdup("a\xE2\x82"); /* on the heap: the sanitizer sees a read past its end */
+    if (!name_cmp(broken, "a") || name_cmp(broken, broken)) { printf("  FAIL: name_cmp on broken UTF-8\n"); failures++; }
+    free(broken);
+
     /* toast_on: wraparound-safe across 2^32 ms uptime */
     Tex dummy_tex = { 1, 10, 10, 1 };
     S.toast_tex = &dummy_tex;

@@ -261,7 +261,7 @@ typedef struct {
 enum { PIC_NONE, PIC_ART, PIC_GLOW, PIC_COVER, PIC_RAIL, PIC_HELD, PIC_WALL };
 typedef struct { int kind, i; } Pic;
 
-typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELETE, ACT_UNHIDE, ACT_UNHIDE_ALL, ACT_CANCEL,
+typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_SORT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELETE, ACT_UNHIDE, ACT_UNHIDE_ALL, ACT_CANCEL,
                ACT_LAUNCH_ID, ACT_PLAY_START, ACT_TRAKT_LINK, ACT_TRAKT_UNLINK, ACT_MEDIA_LINK, ACT_MEDIA_UNLINK, ACT_ACCOUNT_ASK, ACT_UP, ACT_KEYS, ACT_SHELF,
                ACT_HOME_MODE, ACT_DEFAULT_HOME, ACT_STARTUP, ACT_SOUNDS, ACT_SHELF_DETAILS,
                ACT_SETUP_RETRY, ACT_HOME_YES, ACT_HOME_NO, ACT_WELCOME_NEXT, ACT_WELCOME_SKIP, ACT_HOME_TOGGLE, ACT_REMOVE_ASK, ACT_REMOVE,
@@ -686,6 +686,7 @@ int text_fmt(char *buf, size_t cap, const char *fmt, ...) __attribute__((format(
 void text_truncate_chars(const char *src, char *dst, size_t cap, int max_chars);
 void append(char *dst, size_t cap, const char *src);
 void copy_id(char *dst, const char *src);
+int name_cmp(const char *a, const char *b); /* names in alphabetical order, whatever their case and accents */
 int parse_hex(const char *s, Uint8 out[3]);
 const char *jstr(cJSON *o, const char *k);
 double jnum(cJSON *o, const char *k);
@@ -875,6 +876,7 @@ void draw_shelf_content(Uint8 alpha, int backdrop);
 void rebuild_items(void);
 void rebuild_items_keep(void);
 void save_layout(void);
+void sort_apps(void); /* by name, once: Move and what's installed later change the order as before */
 void parse_layout(const char *json);
 void apps_ask(void);
 int parse_apps(const char *json, int asked);

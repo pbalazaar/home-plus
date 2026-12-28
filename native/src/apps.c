@@ -77,6 +77,25 @@ void save_layout(void)
     cJSON_Delete(o);
 }
 
+static int by_name(const void *a, const void *b)
+{
+    int i = *(const int *)a, k = *(const int *)b, d = name_cmp(S.apps[i].title, S.apps[k].title);
+    return d ? d : i - k; /* the same name: webOS's order */
+}
+
+/* The order becomes the apps' names', saved as one made with Move is. An HDMI input in the inputs' row is sorted with
+ * them, so its tile is in its place once the row is off. */
+void sort_apps(void)
+{
+    int all[MAX_APPS], n = 0;
+    for (int i = 0; i < S.napps; i++) if (!S.apps[i].input || S.apps[i].listed) all[n++] = i;
+    qsort(all, (size_t)n, sizeof *all, by_name);
+    for (int i = 0; i < n; i++) copy_id(S.order[i], S.apps[all[i]].id);
+    S.norder = n;
+    rebuild_items_keep();
+    save_layout();
+}
+
 void parse_layout(const char *json)
 {
     cJSON *o = cJSON_Parse(json);
@@ -390,6 +409,7 @@ void open_app_sheet(void)
     sheet_open(a->title);
     sheet_add(T("Move"), ACT_MOVE, 0, 0);
     sheet_add(T("Move to Front"), ACT_FRONT, 0, 0);
+    sheet_add(T("Sort by Name"), ACT_SORT, 0, 0); /* every app, not this one alone: it asks first */
     int src = media_source(a);
     if (src && !(src == SRC_STREMIO ? S.rail_stremio : S.src_connected[src])) {
         char t[96];
