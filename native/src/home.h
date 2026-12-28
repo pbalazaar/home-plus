@@ -564,6 +564,7 @@ typedef struct {
         Uint32 focus_at;             /* when the focused control got focus: its long value scrolls from then */
         int asked, shown;            /* requests to /api/control so far, each with its number, and the newest one answered: an older answer is dropped */
         int posted;                  /* the last of them that asked the TV to do something (cc_post) */
+        int owed;                    /* one before it was answered while it's on its way: its answer may be from before that one was done (cc_answered) */
         int ran, ran_by;             /* the control whose `run` is on its way (-1 none), and that request's number */
         int to_network;              /* just opened: the focus goes to Wi-Fi once the list is in */
         int from_row;                /* a key opened it with the focus below the first row, where the clock isn't on screen: closed, that tile has it again */
@@ -804,7 +805,7 @@ int cc_find(const char *id);
 void cc_problem(const char *text);
 void cc_post(const char *body);
 void cc_ask(int why);
-void cc_answered(int number);
+void cc_answered(int number, int own);
 void cc_open(void);
 void cc_close(void);
 void cc_save(void);
