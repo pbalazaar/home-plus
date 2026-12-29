@@ -423,11 +423,78 @@ static void test_inputs_row(void)
     rebuild_items();
     check(S.nitems == 4 && item_app(1) && !strcmp(item_app(1)->id, "com.webos.app.hdmi1"), "the row off: its tile is back in its place");
 
-    /* an input hidden while it was a tile isn't in the row */
-    snprintf(S.hidden[S.nhidden++], ID_LEN, "%s", "com.webos.app.hdmi1");
+    /* The saved layout can arrive after the apps. */
     S.inputs_off = 0;
     inputs_rebuild();
-    check(S.ninputs == 0, "a hidden input stays out of the row");
+    parse_layout("{\"hidden\":[\"com.webos.app.hdmi1\"]}");
+    check(S.ninputs == 0 && S.nitems == 4 && !item_app(3), "a hidden port leaves the row but can be restored from Hidden");
+    reset();
+    const char *both = "{\"apps\":[{\"id\":\"com.webos.app.hdmi2\",\"title\":\"PS5\",\"input\":true,\"hdmiGrid\":true},"
+                       "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"hdmiGrid\":true},{\"id\":\"a\"}]}";
+    parse_layout("{\"order\":[\"a\",\"com.webos.app.hdmi2\",\"com.webos.app.hdmi1\"]}");
+    parse_apps(both, 0);
+    S.focus = 1;
+    move_item_to(0);
+    save_layout();
+    check(S.norder == 3 && !strcmp(S.order[0], "com.webos.app.hdmi2"), "move port to front without duplicating it");
+    check(S.ninputs == 1 && S.nitems == 3 && item_app(0) == &S.apps[S.inputs[0]], "Both shares a port, unplugged is grid only");
+    int anim = 0;
+    item_app(0)->s = 1;
+    inputs_update(0.016f, &anim, 1, 0.35f, 0.7f);
+    check(item_app(0)->s == 1, "a capsule's focus animation leaves the tile alone");
+    copy_id(S.hidden[S.nhidden++], "com.webos.app.hdmi2");
+    save_layout(); /* ACT_HIDE saves before rebuilding */
+    check(S.norder == 3, "hiding a port saves its ID just once");
+    rebuild_items();
+    inputs_rebuild();
+    check(S.ninputs == 0 && S.nitems == 3 && !item_app(2), "Hide removes both the tile and capsule");
+    parse_apps("{\"apps\":[{\"id\":\"a\"}]}", 0);
+    save_layout();
+    parse_apps(both, 0);
+    check(S.nhidden == 1 && S.ninputs == 0 && !item_app(2), "hidden port stays hidden after Off");
+    S.nhidden = 0;
+    rebuild_items();
+    inputs_rebuild();
+    check(S.ninputs == 1 && item_app(0) == &S.apps[S.inputs[0]] && !strcmp(item_app(0)->title, "PS5"), "restore HDMI tile and capsule");
+    parse_apps("{\"apps\":[{\"id\":\"a\"}]}", 0);
+    save_layout();
+    parse_apps(both, 0);
+    check(S.nitems == 3 && item_app(1) && !strcmp(item_app(1)->id, "a"), "saving while Off keeps HDMI positions");
+
+    reset();
+    const char *devices = "{\"apps\":[{\"id\":\"com.webos.app.livetv\",\"input\":true,\"hdmiGrid\":true},"
+        "{\"id\":\"com.webos.app.hdmi3#11#2300\",\"input\":true,\"hdmiGrid\":true},{\"id\":\"a\"}]}";
+    parse_layout("{\"order\":[\"com.webos.app.hdmi3#11#2300\",\"com.webos.app.livetv\",\"a\"]}");
+    parse_apps(devices, 0);
+    parse_apps("{\"apps\":[{\"id\":\"com.webos.app.livetv\",\"input\":true,\"hdmiGrid\":true},{\"id\":\"a\"}]}", 0);
+    check(S.nitems == 2 && S.ninputs == 1, "disconnected player leaves both locations");
+    save_layout();
+    parse_apps("{\"apps\":[{\"id\":\"a\"}]}", 0);
+    save_layout();
+    parse_apps(devices, 0);
+    check(S.nitems == 3 && S.ninputs == 2 && !strcmp(item_app(0)->id, "com.webos.app.hdmi3#11#2300")
+          && !strcmp(item_app(1)->id, "com.webos.app.livetv"), "player and Live TV retain their positions after Off");
+    reset();
+}
+
+static void test_input_icon_replacement(void)
+{
+    reset();
+    parse_apps("{\"apps\":[{\"id\":\"a\",\"icon\":\"/icon/a\"},"
+               "{\"id\":\"com.webos.app.livetv\",\"hdmiGrid\":true,\"icon\":\"/icon/tv\"},"
+               "{\"id\":\"com.webos.app.hdmi3#11#2300\",\"hdmiGrid\":true,\"icon\":\"/icon/old\"}]}", 0);
+    check(pictured.tag == TAG_ICON && pictured.index == 2 && !strcmp(pictured.path, "/icon/old"), "old device icon is pending");
+    Result old = { .tag = TAG_ICON, .index = pictured.index, .generation = pictured.generation };
+    int requests = pictured.n;
+    parse_apps("{\"apps\":[{\"id\":\"a\",\"icon\":\"/icon/a\"},"
+               "{\"id\":\"com.webos.app.livetv\",\"hdmiGrid\":true,\"icon\":\"/icon/tv\"},"
+               "{\"id\":\"com.webos.app.hdmi3#12#2400\",\"hdmiGrid\":true,\"icon\":\"/icon/new\"}]}", 0);
+    check(pictured.n == requests + 1 && pictured.tag == TAG_ICON && pictured.index == 2 && !strcmp(pictured.path, "/icon/new"),
+          "only the replacement device requests an icon");
+    check(handle_result(&old) == 0 && S.apps[2].icon_state == 1, "old device result cannot affect the replacement");
+    unsigned char px[4] = { 255, 255, 255, 255 };
+    Result current = { .tag = TAG_ICON, .index = pictured.index, .generation = pictured.generation, .rgba = px, .w = 1, .h = 1 };
+    check(handle_result(&current) == 1 && S.apps[2].icon_state == 2, "replacement device accepts its icon result");
     reset();
 }
 
@@ -461,6 +528,23 @@ static void test_sort_by_name(void)
     inputs_rebuild();
     rebuild_items();
     check(!strcmp(item_app(3)->id, "com.webos.app.hdmi1"), "the row off: the HDMI input's tile is after Gallery");
+    reset();
+}
+
+static void test_sort_inputs_in_both(void)
+{
+    reset();
+    S.inputs_off = 0;
+    S.inputs_grid = 1;
+    parse_apps("{\"apps\":[{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"hdmiGrid\":true},"
+               "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"hdmiGrid\":true},"
+               "{\"id\":\"com.webos.app.hdmi2#4#2100\",\"title\":\"PlayStation\",\"input\":true,\"hdmiGrid\":true},"
+               "{\"id\":\"y\",\"title\":\"YouTube\"}]}", 0);
+    sort_apps();
+    check(S.nitems == 4 && !strcmp(item_app(0)->title, "HDMI 1") && !strcmp(item_app(1)->title, "Live TV") &&
+          !strcmp(item_app(2)->title, "PlayStation") && !strcmp(item_app(3)->title, "YouTube"),
+          "Both sorts unplugged ports, Live TV and downstream devices in the grid");
+    check(S.ninputs == 2 && !strcmp(S.apps[S.inputs[0]].title, "Live TV"), "sorting the grid leaves the inputs row alone");
     reset();
 }
 
@@ -2521,7 +2605,9 @@ int main(void)
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();
     test_inputs_row();
+    test_input_icon_replacement();
     test_sort_by_name();
+    test_sort_inputs_in_both();
     test_sheet_zero_and_empty_split();
     test_access_preferences();
     test_access_actions();

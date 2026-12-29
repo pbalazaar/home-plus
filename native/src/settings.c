@@ -225,7 +225,13 @@ void settings_page(int page, int index)
         if (S.wall_path[0] && S.tmdb_configured)
             row(T("Apps Without Artwork"), S.artless_trending ? T("Trending Now") : T("Wallpaper"), ACT_ARTLESS, 0, 0,
                 T("Your wallpaper, or what\xE2\x80\x99s trending now from TMDB."));
-        row(T("Inputs Row"), S.inputs_off ? T("Off") : T("On"), ACT_INPUTS_ROW, 0, 0, T("Live TV and the inputs in use, above your apps."));
+        static const char *const modes[] = { TN("Off"), TN("Row"), TN("Tiles"), TN("Both") };
+        static const char *const descriptions[] = { TN("No inputs row or extra input tiles."),
+            TN("Show Live TV and connected inputs above your apps."),
+            TN("Put Live TV and HDMI inputs in the app grid."),
+            TN("Show the inputs row and add input tiles to the grid.") };
+        int mode = !S.inputs_off + 2 * S.inputs_grid;
+        row(T("Inputs"), T(modes[mode]), ACT_INPUTS_ROW, 0, 0, T(descriptions[mode]));
         break;
     case PAGE_ICONS: {
         static const char *const about[] = { TN("Each app\xE2\x80\x99s own colours."), TN("Each logo on a dark tile."),
