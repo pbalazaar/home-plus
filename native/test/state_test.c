@@ -215,6 +215,10 @@ static void reset(void)
         tex_free(&S.cc.it[i].title);
         tex_free(&S.cc.it[i].value);
     }
+    for (int i = 0; i < ICON_COUNT; i++) {
+        tex_free(&S.cc.glyph[i]);
+        tex_free(&S.cc.glyph_big[i]);
+    }
     tex_free(&S.cc.problem);
     tex_free(&S.cc.list_title);
     for (int i = 0; i < 24; i++) {
