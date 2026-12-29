@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -215,6 +215,28 @@ assert(!acts.some(a => a.action === 'install'), 'release notices must never requ
 JS
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_KEEP_CONFIG=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_STARTUP=20
     shot updates-suppressed "" 3200
+    # The same release, this time an automatic notice with both stores installed.
+    node - "$ASSETS/apps.txt" "$HOMEPLUS_CONFIG_DIR/config.json" <<'JS'
+const fs = require('fs');
+fs.writeFileSync(process.argv[2], fs.readFileSync(process.argv[2], 'utf8').trim() +
+  ',org.webosbrew.hbchannel|Homebrew Channel,io.github.mbenitez343.homecraft|Homecraft');
+const cfg = require(process.argv[3]);
+cfg.updates.automatic = true;
+delete cfg.updates.ignoredVersion;
+fs.writeFileSync(process.argv[3], JSON.stringify(cfg));
+JS
+    : > "$UPDATE_LOG"
+    : > "$LUNA_LOG"
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_KEEP_CONFIG=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG" HOMEPLUS_PREVIEW_LUNA_LOG="$LUNA_LOG"
+    shot updates-homecraft "" 3200
+    shot updates-homecraft-open ".......O" 4300
+    node - "$UPDATE_LOG" "$LUNA_LOG" <<'JS'
+const fs = require('fs'), assert = require('assert');
+const calls = fs.readFileSync(process.argv[3], 'utf8').trim().split('\n').map(JSON.parse);
+const opened = calls.filter(l => l.uri === 'luna://com.webos.applicationManager/launch').map(l => l.params.id);
+assert.deepStrictEqual(opened, ['io.github.mbenitez343.homecraft'], 'OK must prefer Homecraft');
+assert.strictEqual(fs.readFileSync(process.argv[2], 'utf8'), '', 'opening the store must not keep or install a release');
+JS
     exit 0 ;;
   language) # another language while Home+ runs: the stand-in TV's turns to the test language (marked checked here, so
             # Automatic follows it), on the home screen and with Settings open on General. Home+ isn't started again.

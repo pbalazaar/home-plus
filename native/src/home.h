@@ -940,7 +940,7 @@ void updates_open(int check);
 void updates_result(Result *r);
 void updates_action(Action act, int arg);
 void updates_keep(void);
-void updates_channel(void);
+void updates_channel(const char *id);
 
 /* language.c */
 void language_ask(void);

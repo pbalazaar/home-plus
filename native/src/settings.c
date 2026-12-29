@@ -314,7 +314,7 @@ void settings_page(int page, int index)
         settings_row(T("Check for Updates"), S.svc_version, ACT_UPDATE_CHECK, 0, 1, 0);
         settings_desc(T("Check for a newer Home+ release."));
         settings_row(T("Automatic Update Checks"), S.updates_automatic ? T("On") : T("Off"), ACT_UPDATE_AUTO, 0, 0, 0);
-        settings_desc(T("Check daily. Updates are installed in the Homebrew Channel."));
+        settings_desc(T("Check daily and show a notice when an update is available."));
         /* for a phone: a QR code each (actions.c), Home+'s page and the form for a report from this TV */
         row(T("Home+ on GitHub"), "", ACT_ABOUT_CODE, 0, 1, T("The guide, the source and new releases, on your phone."));
         row(T("Compatibility Report"), "", ACT_ABOUT_CODE, 1, 1, T("Say how Home+ runs on this TV, from your phone."));

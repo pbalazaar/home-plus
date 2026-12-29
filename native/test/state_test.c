@@ -1293,6 +1293,30 @@ static void test_release_news(void)
     reset();
 }
 
+static void test_update_store(void)
+{
+    static const char ready[] = "{\"returnValue\":true,\"phase\":\"ready\",\"upstreamVersion\":\"99.0.0\",\"prompt\":true}";
+    static const char both[] = "{\"apps\":[{\"id\":\"org.webosbrew.hbchannel\"},{\"id\":\"io.github.mbenitez343.homecraft\"}]}";
+    static const char channel[] = "{\"apps\":[{\"id\":\"org.webosbrew.hbchannel\"},{\"id\":\"other\",\"title\":\"Homecraft\"}]}";
+    reset();
+    S.setup = SETUP_DONE;
+    S.onboarded = 1;
+    updates_tick();
+    answer(TAG_UPDATES, 0, asked.generation, 200, ready);
+    updates_tick();
+    check(!S.sheet.open, "a cached release waits for the app list");
+    parse_layout("{\"hidden\":[\"io.github.mbenitez343.homecraft\"]}");
+    parse_apps(both, 0);
+    updates_tick();
+    check(S.sheet.open && S.sheet.it[0].act == ACT_UPDATE_OPEN && !strcmp(S.sheet.it[0].spoken, "Open Homecraft") &&
+          !strcmp(S.sheet.it[0].id, "io.github.mbenitez343.homecraft"), "Homecraft even when its tile is hidden");
+    parse_apps(channel, 0);
+    updates_tick();
+    check(!strcmp(S.sheet.it[0].spoken, "Open Homebrew Channel") && !strcmp(S.sheet.it[0].id, HBC_APP),
+          "back to the Homebrew Channel when Homecraft is gone, even with a namesake");
+    reset();
+}
+
 /* The remote's Settings key with the focus below the first row. The Control Center opens from the clock, and the
  * home screen has scrolled the clock away there: left on it, the focus was on nothing on screen once the Control
  * Center had closed (Up did nothing, and Down went to the first row). So however it's closed there (Back, the key
@@ -2334,6 +2358,7 @@ int main(void)
     test_cc_random_answers();
     test_another_list();
     test_release_news();
+    test_update_store();
     test_waiting_for_the_service();
     test_keys_below_the_first_row();
     test_signin_older_answers();

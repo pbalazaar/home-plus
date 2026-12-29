@@ -1,5 +1,5 @@
 /* Home+ native service: Homebrew Channel release checks and notices.
- * Never downloads or installs packages: notices direct the owner to Homebrew Channel. */
+ * The launcher opens the owner's store. Home+ never downloads or installs packages. */
 #ifndef HOMEPLUS_SVC_UPDATES_H
 #define HOMEPLUS_SVC_UPDATES_H
 

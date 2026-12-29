@@ -655,7 +655,7 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
                                                      "updates", NULL, 0));
             cJSON_AddItemToArray(rows, make_row_step("automaticUpdates", tr("Automatic Update Checks"),
                                                      automatic ? tr("On") : tr("Off"),
-                                                     tr("Check daily. Updates are installed in the Homebrew Channel."),
+                                                     tr("Check daily and show a notice when an update is available."),
                                                      NULL));
         }
         cJSON_AddItemToArray(rows, make_row_home("github", tr("Home+ on GitHub"), "",
