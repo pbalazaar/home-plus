@@ -117,6 +117,12 @@ int handle_result(Result *r)
         if (r->status == 200) sw_fill(r->body);
         else if (S.recents.loading) S.recents.loading = 0, S.recents.failed = 1;
         break;
+    case TAG_WATCHING:
+        watch_answer(r);
+        break;
+    case TAG_WATCH_PIC:
+        watch_picture(r);
+        break;
     case TAG_DELETED: /* its tile went when you chose Delete: if the TV said no, it comes back */
         if (r->status != 200) {
             cJSON *o = r->body ? cJSON_Parse(r->body) : NULL;
@@ -149,6 +155,7 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"continue\"")) { /* what it gave at once was from before: there's another list */
             rail_request(SRC_STREMIO);
             if (want_source() > SRC_STREMIO) rail_request(want_source());
+            watch_again();
         }
         if (r->body && strstr(r->body, "\"apps\"")) apps_ask(); /* an input plugged in or out: the inputs' row follows */
         if (r->body && strstr(r->body, "\"wallpaper\"")) wall_ask(); /* a picture sent from a phone, an album's next one, or none any more */

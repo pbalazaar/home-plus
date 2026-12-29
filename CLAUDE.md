@@ -273,6 +273,11 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (reported, not refused); four scenes differ between two runs of one build and say nothing about a change:
   `back-focus` (taken 10 ms after the return), `first-run-add-keys`, `signin-emby` and `wallpaper-phone` (their QR
   code's link is random).
+- Continue Watching from every account (`watching.c`, `shelf_watching()` in `service/src/shelf.c`, `GET /api/watching`):
+  the button beside the clock (`TOP_WATCHING`; it opened Settings' Accounts up to 0.35.0). Its cards lie in Recents'
+  place: `S.recents` has their springs and whether it's open, so what waits for Recents waits for it too, and
+  `S.watch.on` tells the two apart. Only the cards near the focus have words and pictures. OK does what it does on a
+  title's card in its app's Top Shelf. Preview: `HOMEPLUS_PREVIEW_SCENE=watching`. Not tried on a TV yet.
 - Wallpaper (`service/src/wallpaper.c`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):
   one picture of the owner's own, which the Top Shelf shows where the glow was: on the page of an app with no
   artwork, and behind a title of such an app that has no picture (`PIC_WALL`, `page_wall()` in `shelf.c`), drawn as

@@ -170,11 +170,9 @@ void draw_scrims(Uint8 a) { (void)a; }
 void draw_big_tile(App *a, float x, float y, float w, float h, float radius, Uint8 alpha, int shadow, int backdrop, float on_blur)
 { (void)a; (void)x; (void)y; (void)w; (void)h; (void)radius; (void)alpha; (void)shadow; (void)backdrop; (void)on_blur; }
 void ensure_big(App *a) { (void)a; }
-int is_stremio_origin(const App *a) { (void)a; return 0; }
+int is_stremio_origin(const App *a) { return a && !strcmp(a->id, STREMIO_ORIGIN_APP); }
 void net_bump(int tag, int index, int generation) { (void)tag; (void)index; (void)generation; }
-void sw_open(void) {}
-void sw_reset(void) { S.recents.open = 0; }
-void sw_fill(const char *json) { (void)json; }
+void r_backdrop_image(int blur, Uint8 a, Uint8 dim) { (void)blur; (void)a; (void)dim; }
 void on_language(Result *r) { (void)r; }
 void on_origin(Result *r) { (void)r; }
 void design_clear(void) {}
@@ -1439,10 +1437,10 @@ static void test_keys_below_the_first_row(void)
     cc_close();
     check(S.zone == ZONE_TOP && S.focus == 2, "and closed, the clock has the focus, as it had before");
 
-    /* The Settings key has the same destination when focus was on Accounts. */
-    S.top_index = TOP_ACCOUNTS;
+    /* The Settings key has the same destination when focus was on Continue Watching. */
+    S.top_index = TOP_WATCHING;
     settings_key();
-    check(S.cc.open && S.top_index == TOP_SETTINGS, "Settings from Accounts opens Control Center from the clock");
+    check(S.cc.open && S.top_index == TOP_SETTINGS, "Settings from Continue Watching opens Control Center from the clock");
     cc_close();
     check(S.zone == ZONE_TOP && S.top_index == TOP_SETTINGS, "closing Control Center returns focus to the clock");
 
@@ -2516,8 +2514,130 @@ static void test_wallpaper_album(void)
     check(live_tex == 0, "nothing of it is left");
 }
 
+/* ------------------------------------------------------------------ every account's Continue Watching (watching.c) */
+
+static void watch_frames(int n)
+{
+    for (int i = 0; i < n; i++) {
+        int anim = 0;
+        sw_update(0.016f, &anim);
+    }
+}
+
+static int watch_anim(void)
+{
+    int anim = 0;
+    sw_update(0.016f, &anim);
+    return anim;
+}
+
+static void watch_app(const char *id, const char *title)
+{
+    App *a = &S.apps[S.napps++];
+    copy_id(a->id, id);
+    snprintf(a->title, sizeof a->title, "%s", title);
+}
+
+#define TITLE(source, id, extra) "{\"source\":\"" source "\",\"id\":\"" id "\",\"name\":\"Name " id "\",\"type\":\"movie\",\"progress\":0.4,\"picture\":\"/img/" id "\"" extra "}"
+#define TITLES(list) "{\"connected\":true,\"items\":[" list "]}"
+
+static void test_watching(void)
+{
+    reset();
+    int before = live_tex;
+    watch_app("io.strem.tv", "Stremio");
+    watch_app("org.jellyfin.webos", "Jellyfin");
+    watch_app("cdp-30", "Plex");
+
+    watch_open();
+    check(S.recents.open && S.recents.loading && asked.tag == TAG_WATCHING && !strcmp(asked.path, "/api/watching"), "the button asks for the list");
+    check(watch_anim(), "placeholders shimmer meanwhile");
+    sw_fill("{\"apps\":[{\"id\":\"cdp-30\",\"title\":\"Plex\"}]}");
+    check(!S.recents.n && S.recents.loading, "an answer about running apps isn't its own");
+    int first = asked.generation;
+    answer(TAG_WATCHING, 0, first, 200,
+           TITLES(TITLE("jellyfin", "j1", "") "," TITLE("emby", "e1", "") "," TITLE("stremio", "s1", "") "," TITLE("plex", "p1", "") ","
+                  TITLE("plex", "p2", "") "," TITLE("plex", "p3", "") "," TITLE("plex", "p4", "")));
+    check(S.recents.n == 6 && !S.recents.loading, "a title of an app that isn't here is left out");
+    check(!strcmp(S.watch.it[1].id, "s1") && !strcmp(S.recents.c[1].id, "io.strem.tv"), "the others in the service's order, each with its app");
+
+    pictured.n = 0;
+    watch_frames(1);
+    check(pictured.n == 3 && S.watch.it[2].pic_state == 1 && !S.watch.it[3].pic_state, "only the pictures near the focus are asked for");
+    for (int i = 0; i < 3; i++) answer(TAG_WATCH_PIC, i, S.watch.pics, 200, NULL);
+    check(S.watch.it[0].pic_state != 1, "a picture's answer is taken");
+    watch_frames(200);
+    check(!watch_anim(), "and then nothing moves");
+
+    for (int i = 0; i < 4; i++) sw_key(SDLK_RIGHT);
+    watch_frames(1);
+    check(S.recents.index == 4 && !S.watch.it[0].pic_state && !S.recents.c[0].name && !S.watch.it[1].pic_state, "what's far from the focus is let go");
+    check(!strcmp(watch_says(), "Name p3"), "the one in focus is said");
+    sw_key(SDLK_DOWN), sw_key(SDLK_UP);
+    check(S.recents.index == 4 && !S.recents.close_all && !S.recents.c[4].flying, "Up and Down do nothing: nothing here closes");
+
+    /* another list, while it's open */
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"continue\"]}");
+    check(S.watch.asked == first + 1, "at the event it asks again");
+    answer(TAG_WATCHING, 0, first, 200, TITLES(""));
+    check(S.recents.n == 6, "an older answer isn't taken");
+    int pics = S.watch.pics;
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, TITLES(TITLE("plex", "p3", "") "," TITLE("jellyfin", "j1", "")));
+    check(S.recents.n == 2 && S.recents.index == 0 && !strcmp(S.watch.it[0].id, "p3"), "the title in focus keeps it");
+    answer(TAG_WATCH_PIC, 1, pics, 200, NULL);
+    check(!S.watch.it[1].pic_state, "a picture for the list before isn't taken");
+    watch_again();
+    answer(TAG_WATCHING, 0, S.watch.asked, 0, NULL);
+    check(S.recents.n == 2 && !S.recents.failed, "one that fails leaves the list");
+
+    /* OK */
+    sw_ok();
+    check(strstr(posted, "\"id\":\"cdp-30\"") && strstr(posted, "Name p3"), "OK opens Plex with a word on the title");
+    int sent = posts_sent;
+    sw_ok();
+    check(posts_sent == sent, "once");
+    fake_ticks += 10001;
+    watch_frames(1);
+    check(!S.recents.open && !S.watch.on, "it gives up after 10 s");
+
+    watch_open();
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, TITLES(TITLE("jellyfin", "j1", "") "," TITLE("stremio", "s1", "")));
+    sw_ok();
+    check(strstr(posted, "\"source\":\"jellyfin\"") && strstr(posted, "\"id\":\"j1\"") && strstr(posted, "\"fromStart\":false"), "Jellyfin plays the title itself");
+    check(strstr(S.resume_hint, "Name j1") != NULL, "with its name, should Jellyfin not know it");
+    sw_reset();
+    watch_app(STREMIO_ORIGIN_APP, "Stremio Origin");
+    watch_open();
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, TITLES(TITLE("stremio", "s1", "")));
+    sw_ok();
+    check(strstr(posted, "\"app\":\"" STREMIO_ORIGIN_APP "\""), "Stremio's titles go to Stremio Origin where it is");
+    sw_reset();
+
+    /* closed before its answer; nothing to show; no answer */
+    watch_open();
+    int closed = S.watch.asked;
+    sw_key(SDLK_ESCAPE);
+    answer(TAG_WATCHING, 0, closed, 200, TITLES(TITLE("plex", "p1", "")));
+    check(!S.recents.n, "an answer after Back isn't taken");
+    watch_frames(200);
+    check(!S.watch.on, "closed, it's gone");
+    watch_open();
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, "{\"connected\":false,\"items\":[]}");
+    check(!S.recents.n && !S.recents.loading && !S.watch.connected && !S.recents.failed, "nobody signed in");
+    sw_open();
+    check(!S.watch.on && asked.tag == TAG_RUNNING, "Recents after it is of apps again");
+    sw_reset();
+    watch_open();
+    answer(TAG_WATCHING, 0, S.watch.asked, 0, NULL);
+    check(S.recents.failed && !S.recents.loading, "it says that it couldn't be loaded");
+    sw_reset();
+    reset();
+    check(live_tex == before, "nothing of it is left");
+}
+
 int main(void)
 {
+    test_watching();
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();
     test_inputs_row();

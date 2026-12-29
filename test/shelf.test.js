@@ -274,3 +274,62 @@ test('shelf: webOS too busy to say what an app publishes: its last list stays', 
     fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+/* The button beside the clock: every account's list as one (GET /api/watching). */
+test('shelf: every account\'s titles are one list, last watched first, and a slow server doesn\'t hold it back', { skip: windows }, async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-shelf-'));
+  fs.mkdirSync(path.join(d, 'config'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  const file = path.join(d, 'config', 'config.json');
+  const hold = gate('/UserItems/Resume');
+  let asked = 0, down = false;
+  const jf = (id, name, when) => ({ Id: id, Type: 'Movie', Name: name, RunTimeTicks: 60e9, UserData: { PlaybackPositionTicks: 6e9, LastPlayedDate: when } });
+  const server = await mockServer(async (req, url) => {
+    if (url.pathname.endsWith('datastoreGet')) return { json: { result: [film(0, 'The Long Orbit'), film(5, 'Northbound')] } };
+    if (!/Resume|NextUp/.test(url.pathname)) return { json: { result: {} } };
+    asked++;
+    await hold.at(url.pathname);
+    if (down) return { status: 500, body: 'no' };
+    return { json: { Items: /Resume/.test(url.pathname) ? [jf('i1', 'Glass City', '2026-10-17T10:00:00.1234567Z'), jf('i2', 'Undated')] : [] } };
+  });
+  const env = { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1', HOMEPLUS_PREVIEW_HTTPS: server.base };
+  const start = (config) => {
+    fs.writeFileSync(file, JSON.stringify(Object.assign({ homeAsked: true }, config)));
+    fs.rmSync(path.join(d, 'config', 'top-shelf'), { force: true });
+    return startService(d, env);
+  };
+  const names = (r) => r.json.items.map((it) => it.name);
+  let s = await start(Object.assign({ stremioAuthKey: 'k' }, jellyfin(server.base)));
+  try {
+    const at = Date.now();
+    assert.deepEqual(names(await s.call('GET', '/api/watching')), ['The Long Orbit', 'Northbound'], 'Stremio\'s, with Jellyfin still to answer');
+    assert.ok(Date.now() - at < 5000, 'after a moment');
+    const news = s.call('GET', '/api/events');
+    await sleep(50);
+    hold.open();
+    assert.deepEqual((await news).json, { events: ['continue'] }, 'the launcher is told once Jellyfin\'s are in');
+    const r = await s.call('GET', '/api/watching');
+    assert.deepEqual(names(r), ['The Long Orbit', 'Glass City', 'Northbound', 'Undated'], 'in the order they were watched, one without a date last');
+    assert.deepEqual([r.json.connected, r.json.items.map((it) => it.source)], [true, ['stremio', 'jellyfin', 'stremio', 'jellyfin']]);
+    assert.ok(r.json.items[0].picture.startsWith('/img/'), 'a picture through the service');
+    assert.equal(r.json.items[0].background, undefined, 'and only what a card needs');
+    assert.equal((await s.call('GET', '/api/watching', { auth: false })).status, 403, 'for the launcher alone');
+    await s.stop();
+
+    /* a server that can't be asked: the others' titles, and no event that would have the launcher ask again and again */
+    down = true;
+    s = await start(Object.assign({ stremioAuthKey: 'k' }, jellyfin(server.base)));
+    assert.deepEqual(names(await s.call('GET', '/api/watching')), ['The Long Orbit', 'Northbound']);
+    await s.stop();
+
+    asked = 0;
+    s = await start({});
+    const none = await s.call('GET', '/api/watching');
+    assert.deepEqual([none.json, asked], [{ connected: false, items: [] }, 0], 'nobody signed in: at once, and nobody is asked');
+  } finally {
+    hold.open();
+    await s.stop();
+    server.close();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

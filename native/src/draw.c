@@ -42,7 +42,7 @@ void home_texts(void)
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, words, RAIL_TEXT_MAX_W, &S.rail_hint_w, &S.rail_hint_h);
     }
-    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps"), TN("Accounts") };
+    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps"), TN("Continue Watching") };
     for (int i = 0; i < TOP_COUNT; i++) {
         tex_free(&S.top_hint[i]);
         S.top_hint[i] = text_render(S.f_medium, HINT_PX, T(top_hints[i]), RAIL_TEXT_MAX_W, &S.top_hw[i], &S.top_hh[i]);
@@ -238,7 +238,7 @@ void preview_tile(int index, int look, float x, float y, float w, float h, Uint8
     else tile_face(a, x, y, w, h, radius, alpha, 0, 0, 1, look);
 }
 
-/* The clock and Accounts share one capsule. The circle at the end opens Accounts. */
+/* The clock and Continue Watching share one capsule: the circle at its end opens every account's (watching.c). */
 static void draw_clock(Uint8 alpha, int backdrop)
 {
     if (!alpha) return;
@@ -251,9 +251,9 @@ static void draw_clock(Uint8 alpha, int backdrop)
         cy += dy * k;
     }
     float x = cx - pw / 2, y = cy - ph / 2, o = fminf(fmaxf(S.cc.t, 0), 1) * (1 - g);
-    /* Accounts shares the normal capsule, then disappears as the Control Center grows from the clock.
+    /* Its circle shares the normal capsule, then disappears as the Control Center grows from the clock.
      * The time travels to the panel's left edge and the plate stretches to keep it inside, as on main. */
-    float extra = account_width(), account = fminf(1, fmaxf(0, S.top_s[TOP_ACCOUNTS]));
+    float extra = watch_width(), lit = fminf(1, fmaxf(0, S.top_s[TOP_WATCHING]));
     float right = top_x() + w0 + extra;
     float time_x = x + 24 * sc;
     time_x += (cc_grid_x() - time_x) * (S.reduce_motion ? (float)S.cc.open : fminf(fmaxf(S.cc.t, 0), 1));
@@ -278,15 +278,15 @@ static void draw_clock(Uint8 alpha, int backdrop)
             (Uint8)(alpha * (0.85f + 0.15f * gk)), 0);
 
     if (extra < 1) return;
-    float size = TOP_DOT + 8 * account, ax = right - 5 - TOP_DOT / 2.0f;
+    float size = TOP_DOT + 8 * lit, ax = right - 5 - TOP_DOT / 2.0f;
     float ay = cy - size / 2;
     Uint8 aa = (Uint8)(alpha * smooth01(0.5f, 1, extra / (TOP_DOT + 6)));
-    r_shape(ax - size / 2, ay, size, size, size / 2, 255, 255, 255, (Uint8)(aa * (0.2f + 0.8f * account)), 0, 1, 1);
-    if (S.strong_focus && S.zone == ZONE_TOP && S.top_index == TOP_ACCOUNTS && !S.cc.open && !backdrop)
+    r_shape(ax - size / 2, ay, size, size, size / 2, 255, 255, 255, (Uint8)(aa * (0.2f + 0.8f * lit)), 0, 1, 1);
+    if (S.strong_focus && S.zone == ZONE_TOP && S.top_index == TOP_WATCHING && !S.cc.open && !backdrop)
         r_shape(ax - size / 2 - 9, ay - 9, size + 18, size + 18, size / 2 + 9, 255, 255, 255, aa, 5, 1, 1);
     float icon = size * 0.62f;
-    Uint8 ink = (Uint8)(255 - 227 * account);
-    r_image(cc_glyph(ICON_PERSON, 0), ax - icon / 2, cy - icon / 2, icon, icon, ink, ink, ink, aa, 0);
+    Uint8 ink = (Uint8)(255 - 227 * lit);
+    r_image(cc_glyph(ICON_PLAY, 0), ax - icon / 2, cy - icon / 2, icon, icon, ink, ink, ink, aa, 0);
 }
 
 /* item i's tile is on screen (draw_tile draws it) */

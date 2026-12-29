@@ -65,6 +65,7 @@ void cc_pack(void) {}
 void cc_close(void) {}
 int cc_rect(int i, float *x, float *y, float *w, float *h) { (void)i; (void)x; (void)y; (void)w; (void)h; return 0; }
 void sw_open(void) {}
+void watch_open(void) {}
 void open_settings_sheet(void) {}
 void open_app_sheet(void) {}
 void save_layout(void) {}
@@ -335,19 +336,19 @@ int main(void)
     move_focus(0, -1);
     check(S.zone == ZONE_TOP, "without titles, one Up reaches the clock");
     move_focus(1, 0);
-    check(S.top_index == TOP_ACCOUNTS, "Right from the clock reaches Accounts");
-    float account_x, account_y, account_w, account_h;
-    focus_rect(&account_x, &account_y, &account_w, &account_h);
-    check(account_x == top_x() + top_w() && account_w == account_width() && account_h == BAR,
+    check(S.top_index == TOP_WATCHING, "Right from the clock reaches Continue Watching");
+    float circle_x, circle_y, circle_w, circle_h;
+    focus_rect(&circle_x, &circle_y, &circle_w, &circle_h);
+    check(circle_x == top_x() + top_w() && circle_w == watch_width() && circle_h == BAR,
           "Accounts owns the right-hand focus rectangle");
     S.cc.t = 1;
-    check(account_width() == 0 && top_x() + top_w() == RIGHT,
+    check(watch_width() == 0 && top_x() + top_w() == RIGHT,
           "the fully open Control Center restores the old clock geometry");
     S.cc.t = 0;
     move_focus(-1, 0);
     check(S.top_index == TOP_SETTINGS, "Left from Accounts returns to the clock");
-    check(pointer_at(top_x() + top_w() + account_width() / 2, TOP_Y + BAR / 2, 1) &&
-          S.top_index == TOP_ACCOUNTS, "the account circle has its own pointer target");
+    check(pointer_at(top_x() + top_w() + watch_width() / 2, TOP_Y + BAR / 2, 1) &&
+          S.top_index == TOP_WATCHING, "its circle has its own pointer target");
     check(pointer_at(top_x() + 24, TOP_Y + BAR / 2, 1) && S.top_index == TOP_SETTINGS, "the clock opens Control Center");
     /* the inputs' row (Settings -> Display & OLED -> Inputs Row): between the dock and the carousel */
     move_focus(0, 1);

@@ -109,6 +109,7 @@ void open_foreground(const char *app_id);                      /* another app is
 typedef void (*ShelfCb)(cJSON *answer, void *ctx);
 void shelf_featured(const char *app_id, ShelfCb cb, void *ctx); /* what's on an app, for its page */
 void shelf_continue(ShelfCb cb, void *ctx);                     /* Continue Watching: Stremio's and Trakt's */
+void shelf_watching(ShelfCb cb, void *ctx);                     /* every account's, as one list */
 int shelf_is_media(const char *source);                         /* "jellyfin", "plex" or "emby" */
 void shelf_media(const char *source, ShelfCb cb, void *ctx);    /* a media server's own */
 void shelf_proxy(cJSON *item, const char *key, const char *fallback); /* item[key], a picture's address, through /img/ */

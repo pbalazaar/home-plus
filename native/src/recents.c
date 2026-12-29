@@ -7,6 +7,7 @@
 
 static void sw_clear(void)
 {
+    watch_clear();
     for (int i = 0; i < S.recents.n; i++) tex_free(&S.recents.c[i].name);
     S.recents.n = S.recents.index = S.recents.close_all = S.recents.zooming = 0;
     S.recents.zoom = S.recents.zoomv = 0;
@@ -23,18 +24,23 @@ void sw_reset(void)
 
 /* Recents opens at once over the blurred home screen; the running apps arrive a
  * moment later, so keys pressed meanwhile never reach the grid behind. */
-void sw_open(void)
+void sw_open_empty(void)
 {
     sheet_close();
     sw_clear();
     S.recents.open = S.recents.loading = 1;
     S.recents.failed = 0;
+}
+
+void sw_open(void)
+{
+    sw_open_empty();
     net_get_json("/api/running", TAG_RUNNING, 0, 0);
 }
 
 void sw_fill(const char *json)
 {
-    if (!S.recents.open || !S.recents.loading) return; /* closed meanwhile */
+    if (!S.recents.open || !S.recents.loading || S.watch.on) return; /* closed meanwhile */
     S.recents.loading = 0;
     cJSON *o = cJSON_Parse(json), *v;
     cJSON *list = o ? cJSON_GetObjectItem(o, "apps") : NULL;
@@ -51,6 +57,10 @@ void sw_fill(const char *json)
 
 void sw_ok(void)
 {
+    if (S.watch.on) {
+        watch_ok();
+        return;
+    }
     if (S.recents.zooming || !S.recents.n) return;
     if (S.recents.close_all) {
         close_apps(NULL);
@@ -71,7 +81,7 @@ void sw_update(float dt, int *anim)
 {
     spring(&S.recents.t, &S.recents.tv, S.recents.open ? 1.0f : 0.0f, S.recents.open ? 0.42f : 0.3f, S.recents.open ? 0.86f : 1.0f, dt, anim);
     if (!S.recents.open && S.recents.t < 0.004f) {
-        if (S.recents.n) sw_clear();
+        if (S.recents.n || S.watch.on) sw_clear();
         return;
     }
     for (int i = 0; i < S.recents.n; i++) {
@@ -100,6 +110,7 @@ void sw_update(float dt, int *anim)
             toast(T("That app is taking a while to open"), 3500);
         }
     }
+    watch_update(dt, anim);
     if (S.recents.loading) *anim = 1; /* its placeholders shimmer */
 }
 
@@ -112,6 +123,10 @@ void sw_key(SDL_Keycode k)
         return;
     }
     if (!S.recents.n) return;
+    if (S.watch.on) {
+        watch_key(k);
+        return;
+    }
     if (S.recents.close_all) {
         if (k == SDLK_UP) S.recents.close_all = 0;
         return;
@@ -162,6 +177,10 @@ void draw_switcher(void)
     float t = fminf(fmaxf(S.recents.t, 0), 1);
     if (t < 0.004f) return;
     r_backdrop_image(1, (Uint8)(255 * t), (Uint8)(BLUR_DIM * t)); /* the home screen behind, blurred and dimmed */
+    if (S.watch.on) {
+        draw_watching(t);
+        return;
+    }
     Uint8 ca = (Uint8)(255 * t);
     if (!S.recents.n && S.recents.loading) { /* placeholders where the cards go */
         for (int k = -1; k <= 1; k++) {

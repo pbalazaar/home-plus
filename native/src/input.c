@@ -6,10 +6,10 @@
 
 #include "home.h"
 
-/* The account circle leaves as the Control Center opens. */
-float account_width(void) { return (TOP_DOT + 6) * (1 - fminf(1, fmaxf(0, S.cc.t))); }
+/* Continue Watching's circle leaves as the Control Center opens. */
+float watch_width(void) { return (TOP_DOT + 6) * (1 - fminf(1, fmaxf(0, S.cc.t))); }
 float top_w(void) { return S.clock_w + 24 + 14 + TOP_DOT + 5; }
-float top_x(void) { return RIGHT - top_w() - account_width() - (S.large_text ? PAD_X * (1 - fminf(1, S.cc.t)) : 0); }
+float top_x(void) { return RIGHT - top_w() - watch_width() - (S.large_text ? PAD_X * (1 - fminf(1, S.cc.t)) : 0); }
 
 /* Up into the top bar remembers the column it came from, for Down */
 void enter_top(int col)
@@ -72,7 +72,7 @@ void focus_rect(float *x, float *y, float *w, float *h)
         *x = top_x();
         *y = TOP_Y;
         *w = top_w();
-        if (S.top_index == TOP_ACCOUNTS) { *x += *w; *w = account_width(); }
+        if (S.top_index == TOP_WATCHING) { *x += *w; *w = watch_width(); }
         *h = BAR;
     } else if (S.zone == ZONE_INPUTS && input_rect(S.input_index, x, y, w, h)) {
     } else if (S.zone == ZONE_GRID && S.focus < S.nitems) {
@@ -112,7 +112,7 @@ float focus_x(void)
 static void activate(void)
 {
     if (S.zone == ZONE_TOP) {
-        if (S.top_index == TOP_ACCOUNTS) settings_page(PAGE_ACCOUNTS, 0);
+        if (S.top_index == TOP_WATCHING) watch_open();
         else cc_open();
         return;
     }
@@ -176,7 +176,7 @@ static void activate(void)
 void move_focus(int dx, int dy)
 {
     if (S.zone == ZONE_TOP) {
-        if (dx) S.top_index = dx > 0 ? TOP_ACCOUNTS : TOP_SETTINGS;
+        if (dx) S.top_index = dx > 0 ? TOP_WATCHING : TOP_SETTINGS;
         if (dy > 0) { /* down: back to the app it came from */
             S.zone = ZONE_GRID;
             S.focus = top_down_tile();
@@ -558,14 +558,15 @@ int pointer_at(int mx, int my, int apply)
     if (S.recents.open) {
         if (S.recents.zooming || !S.recents.n) return 0;
         float bx = (W - 360) / 2.0f, by = H - SAFE_Y - SHEET_BH; /* Close All */
-        if (mx >= bx && mx < bx + 360 && my >= by && my < by + SHEET_BH) {
+        if (!S.watch.on && mx >= bx && mx < bx + 360 && my >= by && my < by + SHEET_BH) {
             if (apply) S.recents.close_all = 1;
             return 1;
         }
         for (int i = 0; i < S.recents.n; i++) {
             float cx = W / 2.0f + S.recents.c[i].x * SW_PITCH;
             if (fabsf(mx - cx) < SW_W * 0.42f && fabsf((float)(my - SW_CY)) < SW_H * 0.42f) {
-                if (apply) S.recents.index = i, S.recents.close_all = 0;
+                if (apply && S.recents.index != i) S.recents.index = i, S.watch.moved = 1;
+                if (apply) S.recents.close_all = 0;
                 return 1;
             }
         }
@@ -602,10 +603,10 @@ int pointer_at(int mx, int my, int apply)
     }
     if (S.moving) return 1; /* OK anywhere puts the moved app down */
     if (S.scrolled < 0.5f) { /* the top bar and Continue Watching are only there at the top */
-        if (mx >= top_x() && mx < top_x() + top_w() + account_width() && my >= TOP_Y && my < TOP_Y + BAR) {
+        if (mx >= top_x() && mx < top_x() + top_w() + watch_width() && my >= TOP_Y && my < TOP_Y + BAR) {
             if (apply) {
                 if (S.zone != ZONE_TOP) enter_top(S.focus % COLS);
-                S.top_index = mx >= top_x() + top_w() ? TOP_ACCOUNTS : TOP_SETTINGS;
+                S.top_index = mx >= top_x() + top_w() ? TOP_WATCHING : TOP_SETTINGS;
             }
             return 1;
         }

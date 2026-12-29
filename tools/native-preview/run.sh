@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key|watching
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -186,7 +186,20 @@ album_wallpaper() { # the wallpaper from an Immich album: a phone sends its shar
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_IMMICH=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
   shot wallpaper-album-xl "UODDDDRODODDDDDDO" 6400
 }
+watching() { # every account's Continue Watching as one row, from the button beside the clock; with nobody signed in; Extra Large
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1
+  shot watching-button "......UUR" 4200
+  shot watching "......UURO" 5200
+  shot watching-next "......UURO....RR" 6200
+  shot watching-ok "......UURO....O" 5000
+  shot watching-back "......UURO....B" 5400
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
+  shot watching-xl "......UURO" 5200
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin
+  shot watching-nobody "......URO" 5200
+}
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
+  watching) watching; exit 0 ;;
   inputs) inputs_row; exit 0 ;;
   updates)
     UPDATE_LOG="$OUT/update-actions.jsonl"
@@ -370,7 +383,6 @@ shot input-key-row "DRI" 3600
 shot input-key-back "DRI....B" 4200
 shot sheet "H" 3500
 shot topbar "U" 3000
-shot topbar-accounts "URO" 3500
 shot control-center "UO" 3600
 shot cc-picture "UODDLDO" 4400
 shot cc-editing "UOHO" 4800
@@ -434,6 +446,7 @@ shot jellyfin-card-ok "......UO" 3400
 # Continue Watching, then the clock)
 shot signout-ask "UUODDDDRODDDDDOO" 6400
 # Emby's Continue Watching; and signing in to it, from its app's menu: on a phone, from a QR code
+watching
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_EMBY=1
 shot emby "" 4500
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin HOMEPLUS_PREVIEW_EMBY=1 HOMEPLUS_KEYS_HOST=192.168.1.23

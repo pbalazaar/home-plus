@@ -260,6 +260,11 @@ static int icon_inside(int kind, float x, float y)
         float el = sqrtf((x * 1.95f) * (x * 1.95f) + y * y);
         return fabsf(el - 0.40f) < T * 0.55f || fabsf(fabsf(y) - 0.20f) < T * 0.38f;
     }
+    case ICON_PLAY: { /* a triangle with round corners, its weight in the middle */
+        const float l = -0.17f, r = 0.30f, h = 0.27f, round = 0.07f; /* its corners' centres */
+        if (x >= l && x <= r && fabsf(y) <= h * (r - x) / (r - l)) return 1;
+        return sd_segment(x, y, l, -h, r, 0) < round || sd_segment(x, y, l, h, r, 0) < round || sd_segment(x, y, l, -h, l, h) < round;
+    }
     }
     return 0;
 }

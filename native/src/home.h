@@ -18,6 +18,7 @@
  *   wallpaper.c a picture of your own, behind apps with no artwork and behind the apps below the first row
  *   inputs.c    the inputs' row: Live TV and the inputs in use, above the dock
  *   shaders.c   the shader programs' compiled form, on its way to the service for the next start
+ *   watching.c  every account's Continue Watching as one row: the button beside the clock
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -141,7 +142,8 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
        TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE, TAG_ACCOUNTS,
-       TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */ };
+       TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */,
+       TAG_WATCHING /* every account's Continue Watching */, TAG_WATCH_PIC };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
@@ -209,10 +211,11 @@ static const struct {
 #define NTINTS (int)(sizeof TINTS / sizeof TINTS[0])
 static const char *const LOOK_NAME[] = { TN("Default"), TN("Dark"), TN("Clear"), TN("Tinted") };
 #define TINT_INDIGO 6
-/* the top bar: the clock capsule, with Settings in the circle at its end (Recents is
+/* the top bar: the clock capsule, with Settings in the circle at its end, and Continue Watching beside it (Recents is
  * Back on the first app, or Red; Inputs are the remote's Input key) */
-enum { TOP_SETTINGS, TOP_ACCOUNTS, TOP_COUNT };
+enum { TOP_SETTINGS, TOP_WATCHING, TOP_COUNT };
 #define MAX_RUNNING 32
+#define MAX_WATCH 24 /* the service's most (shelf.c); MAX_RUNNING at most */
 #define MAX_SYS 16
 
 typedef struct {
@@ -449,6 +452,21 @@ typedef struct {
             int flying;
         } c[MAX_RUNNING];
     } recents;
+
+    /* Continue Watching from every account (watching.c): cards in Recents' place, whose springs and names are
+     * recents.c's, with the id of the app that plays each */
+    struct {
+        int on, connected, moved;    /* on: the cards are titles; moved: the focus has, since it opened */
+        int asked, pics;             /* the last question's number, and the pictures' */
+        struct {
+            char id[64], name[200], path[48];
+            int source, movie, season, episode, remaining;
+            float progress, pic_a;
+            Tex *pic, *meta, *hint;
+            int pic_state;           /* 0 idle, 1 loading, 2 ready, 3 there's none */
+            int worded, mw, mh, hw, hh;
+        } it[MAX_WATCH];
+    } watch;
 
     struct {
         int open, index, n, tw, th;
@@ -783,11 +801,24 @@ void draw_ghost(void);
 /* recents.c */
 void sw_reset(void);
 void sw_open(void);
+void sw_open_empty(void); /* its cards still to come */
 void sw_fill(const char *json);
 void sw_ok(void);
 void sw_update(float dt, int *anim);
 void sw_key(SDL_Keycode k);
 void draw_switcher(void);
+
+/* watching.c: what recents.c does for apps, for titles */
+void watch_open(void);
+void watch_again(void);
+void watch_answer(Result *r);
+void watch_picture(Result *r);
+void watch_clear(void);
+void watch_update(float dt, int *anim);
+void watch_key(SDL_Keycode k);
+void watch_ok(void);
+const char *watch_says(void);
+void draw_watching(float t);
 
 /* cc.c */
 void cc_texts(CCItem *c, const char *title, const char *value);
@@ -994,7 +1025,7 @@ void on_wall_next(Result *r);
 void wall_action(int arg);
 
 /* input.c */
-float account_width(void);
+float watch_width(void);
 float top_w(void);
 float top_x(void);
 void enter_top(int col);
