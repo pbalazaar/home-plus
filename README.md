@@ -87,9 +87,11 @@ If something stops it, the screen says what and offers **Try Again**:
 
 ### Release checks
 
-**Settings → About → Check for Updates** asks the Homebrew Channel's app list for the latest Home+ release, so it finds a release once the Homebrew Channel can install it. **Automatic Update Checks** is off until you turn it on; then Home+ checks daily and shows a notice on the Home+ screen. It never downloads or installs a package: the notice's **Open Homebrew Channel** takes you there, where you choose Home+ and press **Update**, as above.
+**Settings → About → Check for Updates** looks for the latest Home+ release in the Homebrew Channel's app list. Turn on **Automatic Update Checks** to have Home+ check daily and show a notice on the Home+ screen.
 
-**Keep Current Version**, including Back on the notice, hides that release across restarts. Only a newer release shows another notice. Manual checks still show a kept release. **Open Homebrew Channel** doesn't hide it: if you come back without updating, the notice returns the next time Home+ starts up, for instance after the TV restarts.
+If [Homecraft](https://github.com/mbenitez343/homecraft) is installed, the notice offers **Open Homecraft**. Otherwise it offers **Open Homebrew Channel**. In the store, choose **Home+** and press **Update**. Home+ itself never downloads or installs a package.
+
+**Keep Current Version**, including Back on the notice, hides that release across restarts. Only a newer release shows another notice. Manual checks still show a kept release. If you open either store and come back without updating, the notice returns the next time Home+ starts up, for instance after the TV restarts.
 
 ## Using Home+
 

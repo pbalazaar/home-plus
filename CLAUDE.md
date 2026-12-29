@@ -221,11 +221,12 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   Settings → About → Check for Updates, and Automatic Update Checks (off until asked; then daily, an hour after a
   failure). The version asked for is the one in the Homebrew Channel's app list
   (`repo.webosbrew.org/api/apps/<id>/releases/latest.json`; their site looks for new releases every two hours),
-  not GitHub's, so a notice never comes before the Homebrew Channel's Update button works. Nothing is downloaded
-  or installed: the notice's Open Homebrew Channel opens it on its list (it has no link to one app's page) with a
-  toast saying what to press, and shows no more notices in that run; Keep Current Version (Back too) is
-  `ignoredVersion` in config.json's `updates`. Preview: `HOMEPLUS_PREVIEW_UPDATES=ready|checking|error`, and
-  `HOMEPLUS_PREVIEW_SCENE=updates` renders and checks the notice (not part of `tools/test.sh screens`).
+  so a notice never comes before the Homebrew Channel's Update button works. The launcher waits for the app list
+  before showing an automatic notice. It offers Open Homecraft if `io.github.mbenitez343.homecraft` is installed
+  (even with its tile hidden), otherwise Open Homebrew Channel. Both open the store's list with a toast saying
+  what to press. Opening either store silences that release for this run. Keep Current Version (Back too) saves
+  `ignoredVersion` in config.json's `updates`. `HOMEPLUS_PREVIEW_UPDATES=ready|checking|error` sets the test response.
+  `HOMEPLUS_PREVIEW_SCENE=updates` renders and checks both stores separately from `tools/test.sh screens`.
 - Languages (`native/src/lang.c`, `service/src/lang.c`, `tools/locales.mjs`; design and plan:
   `docs/plans/2026-12-09-ui-languages-design.md`, `2026-12-09-ui-languages-plan.md`). Every text Home+ shows is
   looked up by its English: `T("...")` in the launcher (`TN()` marks one in a table or a macro, looked up where

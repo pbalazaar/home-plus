@@ -1,5 +1,4 @@
-/* Home+ release notices. The service checks releases; this file only shows state, and opens the
- * Homebrew Channel, where a release is installed. */
+/* Home+ release notices. The service checks releases; the launcher opens the store. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,10 +11,12 @@ typedef struct {
 } UpdateState;
 
 #define UPDATES_AGAIN_MS (15 * 60 * 1000) /* (the service says when there's news) */
+#define HOMECRAFT_APP "io.github.mbenitez343.homecraft"
 
 static UpdateState U;
-/* kept: the release this run shows no more notices for (kept, or the Homebrew Channel opened for it) */
+/* kept: the release this run shows no more notices for (kept, or the store opened for it) */
 static char shown_version[48], kept[48];
+static int shown_generation; /* the app list the store button was made from */
 static int pending, getting, generation, valid, update_view_dirty, about_view_dirty;
 static int news; /* updates_changed() since the state was last asked for */
 static int busy(void) { return !strcmp(U.phase, "checking"); }
@@ -35,15 +36,25 @@ static void page(void)
     sheet_open(!strcmp(U.phase, "checking") ? T("Checking for Home+ Updates") :
                !strcmp(U.phase, "error") ? T("Home+ Update Status") : U.title[0] ? U.title : T("Home+ Updates"));
     S.sheet.page = PAGE_UPDATES;
-    char versions[300], body[1200]; /* three lines: the versions, then what the service says of the release and of its check */
+    char versions[300], body[1200];
     const char *current = U.current[0] ? U.current : S.svc_version;
     if (U.version[0]) text_fmt(versions, sizeof versions, T("Installed %s  >  Available %s"), current, U.version);
     else text_fmt(versions, sizeof versions, T("Installed %s  >  Available Not checked"), current);
-    text_fmt(body, sizeof body, "%s\n%s\n%s", versions, U.summary, U.message);
-    sheet_body(body);
     snprintf(shown_version, sizeof shown_version, "%s", U.version);
+    shown_generation = S.generation;
     int ready = !busy() && valid && !strcmp(U.phase, "ready") && shown_version[0];
-    if (ready) sheet_add(T("Open Homebrew Channel"), ACT_UPDATE_OPEN, 0, 0);
+    App *store = app_by_id(HOMECRAFT_APP);
+    int homecraft = store && !store->deleted;
+    if (homecraft) {
+        /* The service's summary names the Homebrew Channel, even during a recheck. */
+        text_fmt(body, sizeof body, "%s\n%s", versions, ready ? T("In Homecraft, choose Home+ and press Update.") : U.message);
+    } else text_fmt(body, sizeof body, "%s\n%s\n%s", versions, U.summary, U.message);
+    sheet_body(body);
+    if (ready && homecraft) {
+        char label[160];
+        text_fmt(label, sizeof label, T("Open %s"), "Homecraft");
+        sheet_add_app(label, ACT_UPDATE_OPEN, HOMECRAFT_APP, 0);
+    } else if (ready) sheet_add_app(T("Open Homebrew Channel"), ACT_UPDATE_OPEN, HBC_APP, 0);
     sheet_add(ready ? T("Keep Current Version") : T("Close"), ACT_UPDATE_KEEP, 0, 0);
     if (!pending && !busy()) sheet_add(T("Check Again"), ACT_UPDATE_CHECK, 0, 0);
     /* A held OK that opened this sheet must never activate its first choice. */
@@ -54,7 +65,7 @@ static void refresh_view(void)
 {
     if (S.offscreen || S.away) return;
     if (S.sheet.open) {
-        if (S.sheet.page == PAGE_UPDATES && update_view_dirty) page();
+        if (S.sheet.page == PAGE_UPDATES && (update_view_dirty || shown_generation != S.generation)) page();
         else if (S.sheet.split && S.sheet.cat_page[S.sheet.cat] == PAGE_ABOUT && about_view_dirty) settings_again();
     }
     update_view_dirty = about_view_dirty = 0;
@@ -85,13 +96,13 @@ void updates_keep(void)
     sheet_dismiss();
 }
 
-/* OK on Open Homebrew Channel. It has no link to one app's page, so it opens on its list, and a toast there says
+/* Neither store has a link to one app's page, so it opens on its list, and a toast there says
  * what to press. The release isn't kept: its notice is back the next time Home+ starts, if it's still to install. */
-void updates_channel(void)
+void updates_channel(const char *id)
 {
     snprintf(kept, sizeof kept, "%s", shown_version);
     sheet_dismiss();
-    launch(HBC_APP, T("Choose Home+ in the list, then press Update"));
+    launch(id, T("Choose Home+ in the list, then press Update"));
 }
 
 void updates_open(int check)
@@ -171,6 +182,7 @@ void updates_tick(void)
         S.updates_poll = 0;
         net_get_json("/api/updates", TAG_UPDATES, 0, generation);
     }
-    if (valid && U.prompt && !strcmp(U.phase, "ready") && strcmp(kept, U.version) && !pending && !S.sheet.open && !S.cc.open &&
+    /* A cached release can arrive before the list that tells us which store to open. */
+    if (S.napps && valid && U.prompt && !strcmp(U.phase, "ready") && strcmp(kept, U.version) && !pending && !S.sheet.open && !S.cc.open &&
         !S.recents.open && !S.moving && !S.launching && !S.ok_down && !S.idle_stage) page();
 }
