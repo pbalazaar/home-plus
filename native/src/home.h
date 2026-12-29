@@ -17,6 +17,7 @@
  *   origin.c    Stremio Origin: pairing, for its titles from their start
  *   wallpaper.c a picture of your own, behind apps with no artwork and behind the apps below the first row
  *   inputs.c    the inputs' row: Live TV and the inputs in use, above the dock
+ *   shaders.c   the shader programs' compiled form, on its way to the service for the next start
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -63,6 +64,7 @@
 #define NAME_CENTER ((PAD + NAME_SPACE) / 2)
 #define DOCK_H (GRID_H + 2 * PAD + NAME_SPACE)
 #define DOCK_Y (1015 - DOCK_H)
+#define GRID_SCROLL_TOP 32  /* top of the dock once the second row has focus */
 #define GRID_TOP (DOCK_Y + PAD)
 #define ROW_H (GRID_H + (S.show_names ? 100 + 8 * S.large_text : 80))            /* the next row peeks out under the dock; labels sit in the gap */
 #define FOCUS_SCALE 1.20f
@@ -138,7 +140,7 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_SYSTEM, TAG_TRAKT_LINK, TAG_TRAKT_STATUS, TAG_RUNNING, TAG_CLOSED, TAG_HOME, TAG_HOME_SET, TAG_KEY_SET,
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
-       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE,
+       TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE, TAG_ACCOUNTS,
        TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */ };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
@@ -209,7 +211,7 @@ static const char *const LOOK_NAME[] = { TN("Default"), TN("Dark"), TN("Clear"),
 #define TINT_INDIGO 6
 /* the top bar: the clock capsule, with Settings in the circle at its end (Recents is
  * Back on the first app, or Red; Inputs are the remote's Input key) */
-enum { TOP_SETTINGS, TOP_COUNT };
+enum { TOP_SETTINGS, TOP_ACCOUNTS, TOP_COUNT };
 #define MAX_RUNNING 32
 #define MAX_SYS 16
 
@@ -262,7 +264,7 @@ typedef struct {
 enum { PIC_NONE, PIC_ART, PIC_GLOW, PIC_COVER, PIC_RAIL, PIC_HELD, PIC_WALL };
 typedef struct { int kind, i; } Pic;
 
-typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELETE, ACT_UNHIDE, ACT_UNHIDE_ALL, ACT_CANCEL,
+typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_SORT, ACT_HIDE, ACT_DELETE_ASK, ACT_DELETE, ACT_UNHIDE, ACT_UNHIDE_ALL, ACT_CANCEL,
                ACT_LAUNCH_ID, ACT_PLAY_START, ACT_TRAKT_LINK, ACT_TRAKT_UNLINK, ACT_MEDIA_LINK, ACT_MEDIA_UNLINK, ACT_ACCOUNT_ASK, ACT_UP, ACT_KEYS, ACT_SHELF,
                ACT_HOME_MODE, ACT_DEFAULT_HOME, ACT_STARTUP, ACT_SOUNDS, ACT_SHELF_DETAILS,
                ACT_SETUP_RETRY, ACT_HOME_YES, ACT_HOME_NO, ACT_WELCOME_NEXT, ACT_WELCOME_SKIP, ACT_HOME_TOGGLE, ACT_REMOVE_ASK, ACT_REMOVE,
@@ -364,6 +366,7 @@ typedef struct {
     struct { char id[ID_LEN], label[96]; } settings[MAX_SYS];
     int nsettings;
 
+    int accounts_known;               /* the service has said who's signed in (accounts_read): till then nobody is "Not Signed In" */
     int rail_stremio, trakt_configured, trakt_connected;
     int rail_source, rail_req;        /* whose items the rail holds; the source asked for */
     int src_connected[SRC_COUNT];     /* signed in (Stremio counts Trakt too) */
@@ -399,7 +402,7 @@ typedef struct {
     Uint32 origin_asked_at;
     char origin_title[64], origin_typed[5];
     int moving;
-    float scroll, scroll_v, scroll_target; /* grid y offset */
+    float scroll, scroll_v; /* grid y offset */
     float scrolled;              /* 0 at the top row, 1 below it */
     int shelf_cur;               /* the item whose Top Shelf it is */
     /* The Top Shelf shows a page: an app's own (its name), or one of its carousel's titles
@@ -567,6 +570,7 @@ typedef struct {
         Uint32 focus_at;             /* when the focused control got focus: its long value scrolls from then */
         int asked, shown;            /* requests to /api/control so far, each with its number, and the newest one answered: an older answer is dropped */
         int posted;                  /* the last of them that asked the TV to do something (cc_post) */
+        int owed;                    /* one before it was answered while it's on its way: its answer may be from before that one was done (cc_answered) */
         int ran, ran_by;             /* the control whose `run` is on its way (-1 none), and that request's number */
         int to_network;              /* just opened: the focus goes to Wi-Fi once the list is in */
         int from_row;                /* a key opened it with the focus below the first row, where the clock isn't on screen: closed, that tile has it again */
@@ -655,7 +659,10 @@ static inline void spring(float *x, float *v, float target, float response, floa
         *v += (-k * (*x - target) - c * *v) * h;
         *x += *v * h;
     }
-    if (fabsf(*x - target) < 0.0005f && fabsf(*v) < 0.005f) {
+    /* there, or as near as a float so large gets: with the home screen scrolled 500 px its steps are too coarse for half a
+     * thousandth, and it would move, and Home+ draw, for good */
+    float near = fmaxf(0.0005f, 4e-6f * fabsf(target));
+    if (fabsf(*x - target) < near && fabsf(*v) < 10 * near) {
         *x = target;
         *v = 0;
         return;
@@ -685,6 +692,7 @@ int text_fmt(char *buf, size_t cap, const char *fmt, ...) __attribute__((format(
 void text_truncate_chars(const char *src, char *dst, size_t cap, int max_chars);
 void append(char *dst, size_t cap, const char *src);
 void copy_id(char *dst, const char *src);
+int name_cmp(const char *a, const char *b); /* names in alphabetical order, whatever their case and accents */
 int parse_hex(const char *s, Uint8 out[3]);
 const char *jstr(cJSON *o, const char *k);
 double jnum(cJSON *o, const char *k);
@@ -701,12 +709,14 @@ int keep_in_view(int first, int i, int visible, int n, int margin);
 enum { COVER_W = 160, COVER_H = 90 };
 typedef struct {
     float ink_ref, ink_span, logo_w, logo_h, logo_r;
+    float logo_lum; /* a bare logo's own luminance, 0 to 1 */
     int ink_tint, fullbleed, has_cover, cw, ch;
     Uint8 col[3];
     unsigned char *crop; /* the logo, cut out: cw x ch RGBA */
     float *cover;        /* the cover, blurred, before icon_cover shades it: COVER_W x COVER_H x 3 */
 } IconPrep;
 IconPrep *icon_prepare(const unsigned char *px, int w, int h);
+int icon_keeps_color(const IconPrep *ip, const Uint8 col[3]);
 void icon_cover(const IconPrep *ip, int vivid, unsigned char *out);
 void cover_blur(float *f, float *scratch);
 
@@ -793,17 +803,16 @@ int parse_control(const char *json, int asked);
 void parse_system(const char *json);
 float cc_grid_x(void);
 float cc_grid_y(void);
-float cc_slide(float in, float left);
 void cc_pack(void);
 int cc_placed(void);
 int cc_fit(int i, const char *sizes, int need);
 int cc_rect(int i, float *x, float *y, float *w, float *h);
-float cc_shift(int i);
+void cc_pointer_coords(float *x, float *y);
 int cc_find(const char *id);
 void cc_problem(const char *text);
 void cc_post(const char *body);
 void cc_ask(int why);
-void cc_answered(int number);
+void cc_answered(int number, int own);
 void cc_open(void);
 void cc_close(void);
 void cc_save(void);
@@ -836,9 +845,9 @@ void cc_list_texts(void);
 void cc_list_open(int which);
 void cc_list_key(SDL_Keycode k);
 void cc_list_ok(void);
-int cc_list_pointer(int mx, int my, int apply);
-void draw_cc_list(float a, float in);
-void draw_cc_gallery(float a, float in);
+int cc_list_pointer(float mx, float my, int apply);
+void draw_cc_list(float a);
+void draw_cc_gallery(float a);
 
 /* shelf.c */
 void pic_hold(Pic *p, Tex **tex);
@@ -873,6 +882,7 @@ void draw_shelf_content(Uint8 alpha, int backdrop);
 void rebuild_items(void);
 void rebuild_items_keep(void);
 void save_layout(void);
+void sort_apps(void); /* by name, once: Move and what's installed later change the order as before */
 void parse_layout(const char *json);
 void apps_ask(void);
 int parse_apps(const char *json, int asked);
@@ -905,6 +915,9 @@ void welcome_next(void);
 void welcome_finish(void);
 
 /* accounts.c */
+void accounts_ask(void);
+void accounts_read(const cJSON *o);
+void on_accounts(Result *r);
 void signin_start(const char *path, int tag, int src);
 void signin_poll(Uint32 now);
 void on_media_signin(Result *r);
@@ -936,7 +949,7 @@ void updates_open(int check);
 void updates_result(Result *r);
 void updates_action(Action act, int arg);
 void updates_keep(void);
-void updates_channel(void);
+void updates_channel(const char *id);
 
 /* language.c */
 void language_ask(void);
@@ -985,11 +998,13 @@ void on_wall_next(Result *r);
 void wall_action(int arg);
 
 /* input.c */
+float account_width(void);
 float top_w(void);
 float top_x(void);
 void enter_top(int col);
 int top_down_tile(void);
 float grid_y(int i);
+void grid_scroll_tick(float dt, int *anim);
 void focus_rect(float *x, float *y, float *w, float *h);
 int focus_tick(void);
 float focus_x(void);
@@ -1017,6 +1032,9 @@ void go_offscreen(void);
 void come_back(void);
 void hidden_idle(Uint32 now);
 int wake(int key);
+
+/* shaders.c */
+int shaders_save(void); /* 0: there's nothing to save */
 
 /* results.c */
 int handle_result(Result *r); /* 1 when it may change what's on screen */

@@ -19,16 +19,16 @@ problems, home = [], None
 # the wallpaper the scenes were given (run.sh's ASSETS, make-assets.py), and the part of the screen where nothing is
 # drawn over the Top Shelf's picture: right of the left scrim, above the bottom one, under the clock. A picture
 # there is at 80% on black (home.h: BACKDROP_IMAGE_OPACITY). Below the first row the wallpaper is behind the apps,
-# dimmed as the blurred picture there was (BLUR_DIM: 116 of 255 in all), and nothing is drawn over it above them:
-# all of that, and the upper rim of its sun (make-assets.py), which shows above the tiles and tells a sharp
+# dimmed as the blurred picture there was (BLUR_DIM: 116 of 255 in all). Sample below the three rows
+# and separately check the upper rim of the sun (make-assets.py), which tells a sharp
 # picture from a blurred one (blurred, about a fifth of that box is off; the rest of the sky hardly changes).
 WALLPAPER = Path(os.environ.get('TMPDIR') or '/tmp') / 'homeplus-native-preview' / 'wallpaper.jpg'
 CLEAR = (1200, 130, 1850, 570)
-ABOVE_GRID = (60, 30, 1860, 335)
-SUN_RIM = (1470, 270, 1650, 340)
+BELOW_GRID = (60, 750, 1860, 1055)
+SUN_RIM = (1470, 273, 1650, 297)
 # ...and in Clear a tile is glass over it: the left edge of some tiles out of focus, clear of their logos (the
 # first, third and fifth of the first row, the first and last of the second)
-GLASS = [(103 + 298 * col, 364 + 230 * row, 151 + 298 * col, 486 + 230 * row) for col, row in ((0, 0), (2, 0), (4, 0), (0, 1), (5, 1))]
+GLASS = [(103 + 298 * col, 82 + 230 * row, 151 + 298 * col, 202 + 230 * row) for col, row in ((0, 0), (2, 0), (4, 0), (0, 1), (5, 1))]
 
 
 def off_wallpaper(shot, box=CLEAR, strength=0.8, picture=WALLPAPER):
@@ -132,13 +132,13 @@ for name in scenes:
     if name in ('wallpaper-grid', 'wallpaper-grid-clear', 'scrolled'):
         # below the first row, the wallpaper behind the apps, dimmed and sharp (its tiles opaque, or in Clear);
         # with no wallpaper (scrolled), the Top Shelf's picture, blurred, as before
-        off, rim = off_wallpaper(img, ABOVE_GRID, 116 / 255), off_wallpaper(img, SUN_RIM, 116 / 255)
+        off, rim = off_wallpaper(img, BELOW_GRID, 116 / 255), off_wallpaper(img, SUN_RIM, 116 / 255)
         if off is None:
             problems.append(f'{name}: nothing to compare with (no {WALLPAPER})')
         elif name == 'scrolled' and rim < 0.5:
             problems.append(f'{name}: the wallpaper is behind the apps, and there\'s none')
         elif name != 'scrolled' and off > 0.02:
-            problems.append(f'{name}: {off:.0%} of what\'s above the apps isn\'t the wallpaper')
+            problems.append(f'{name}: {off:.0%} of what\'s below the rows isn\'t the wallpaper')
         elif name != 'scrolled' and rim > 0.02:
             problems.append(f'{name}: the wallpaper behind the apps isn\'t sharp ({rim:.0%} of its sun\'s rim is off)')
         elif name == 'wallpaper-grid-clear' and glass_off_wallpaper(img):
@@ -150,7 +150,7 @@ for name in scenes:
         # the key was pressed on is in focus again: around it the screen is as in scrolled. Left on the clock, the
         # focus was on no tile (a third of that box is off).
         opened = name.endswith('-row')
-        box = (1440, 120, 1890, 680) if opened else (350, 545, 680, 800)
+        box = (1440, 120, 1890, 680) if opened else (350, 265, 680, 510)
         diff = ImageChops.difference(img.crop(box), Image.open(out / 'native-scrolled.png').convert('RGB').crop(box)).convert('L').histogram()
         off = sum(diff[17:]) / sum(diff)
         if opened and off < 0.1:

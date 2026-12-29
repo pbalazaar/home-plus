@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -219,6 +219,28 @@ assert(!acts.some(a => a.action === 'install'), 'release notices must never requ
 JS
     service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_KEEP_CONFIG=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_STARTUP=20
     shot updates-suppressed "" 3200
+    # The same release, this time an automatic notice with both stores installed.
+    node - "$ASSETS/apps.txt" "$HOMEPLUS_CONFIG_DIR/config.json" <<'JS'
+const fs = require('fs');
+fs.writeFileSync(process.argv[2], fs.readFileSync(process.argv[2], 'utf8').trim() +
+  ',org.webosbrew.hbchannel|Homebrew Channel,io.github.mbenitez343.homecraft|Homecraft');
+const cfg = require(process.argv[3]);
+cfg.updates.automatic = true;
+delete cfg.updates.ignoredVersion;
+fs.writeFileSync(process.argv[3], JSON.stringify(cfg));
+JS
+    : > "$UPDATE_LOG"
+    : > "$LUNA_LOG"
+    service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_KEEP_CONFIG=1 HOMEPLUS_PREVIEW_UPDATES=ready HOMEPLUS_PREVIEW_UPDATE_LOG="$UPDATE_LOG" HOMEPLUS_PREVIEW_LUNA_LOG="$LUNA_LOG"
+    shot updates-homecraft "" 3200
+    shot updates-homecraft-open ".......O" 4300
+    node - "$UPDATE_LOG" "$LUNA_LOG" <<'JS'
+const fs = require('fs'), assert = require('assert');
+const calls = fs.readFileSync(process.argv[3], 'utf8').trim().split('\n').map(JSON.parse);
+const opened = calls.filter(l => l.uri === 'luna://com.webos.applicationManager/launch').map(l => l.params.id);
+assert.deepStrictEqual(opened, ['io.github.mbenitez343.homecraft'], 'OK must prefer Homecraft');
+assert.strictEqual(fs.readFileSync(process.argv[2], 'utf8'), '', 'opening the store must not keep or install a release');
+JS
     exit 0 ;;
   language) # another language while Home+ runs: the stand-in TV's turns to the test language (marked checked here, so
             # Automatic follows it), on the home screen and with Settings open on General. Home+ isn't started again.
@@ -352,6 +374,7 @@ shot input-key-row "DRI" 3600
 shot input-key-back "DRI....B" 4200
 shot sheet "H" 3500
 shot topbar "U" 3000
+shot topbar-accounts "URO" 3500
 shot control-center "UO" 3600
 shot cc-picture "UODDLDO" 4400
 shot cc-editing "UOHO" 4800
@@ -378,6 +401,10 @@ shot move-hint "H.O" 3800
 shot pointer-settings "MCM" 4200 "1790,80 960,600"
 shot crossfade "R" 1590
 shot pointer-then-keys "MUC" 4200 "1660,850"
+# hold OK on an app, Sort by Name: it asks first, on Cancel; and the apps sorted (the focus stays on its app). Last
+# with this service: the next one starts with no saved order
+shot sort-ask "H.DDO" 4200
+shot sort-done "H.DDO.UO" 4800
 service HOMEPLUS_PREVIEW_PREFS='{"reduceTransparency":true}'
 shot reduce-transparency "UODDDDRO" 4400
 # app tiles: dark tiles; glass over the grid's background; Settings -> App Tiles, Tinted's
@@ -414,7 +441,7 @@ shot signout-ask "UUODDDDRODDDDDOO" 6400
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_EMBY=1
 shot emby "" 4500
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin HOMEPLUS_PREVIEW_EMBY=1 HOMEPLUS_KEYS_HOST=192.168.1.23
-shot signin-emby "......H......DDO" 6000
+shot signin-emby "......H......DDDO" 6000
 # Stremio's Continue Watching enriched by TMDB, through the real service and launcher together.
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_TMDB=1
 shot stremio-details "RRUR" 5500
@@ -430,7 +457,7 @@ shot provider-details-enabled "UUODDDDRODODDDDDRRBB" 10000
 # popular on it (TMDB's), as for an app that publishes none; then its menu has Show Recommendations
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_TMDB=1 HOMEPLUS_PREVIEW_RECOMMENDATIONS=1 HOMEPLUS_PREVIEW_PREFS='{"shelfTurns":false}'
 shot recommendations-sheet "......H" 4000
-shot recommendations-hidden "......H.DDO" 7000
+shot recommendations-hidden "......H.DDDO" 7000
 shot recommendations-show-sheet "......H" 4000
 # YouTube signed in (a stand-in Google), its own recommendations hidden, as on the C3: new videos from your
 # subscriptions in its Top Shelf (the keys wait for the app list), the second one, and its menu, with no Show
@@ -518,9 +545,12 @@ export HOMEPLUS_TARGETS_KEPT_MS=300
 shot back-later "......RR......O.X......Y" 5800
 unset HOMEPLUS_TARGETS_KEPT_MS
 # at rest, the loop sleeps (the TV's CPU and GPU are PicCap's and HyperHDR's too), also with Stremio's
-# Continue Watching turning its pages
+# Continue Watching turning its pages, and with the home screen scrolled more than 512 px (from there on a float's steps
+# are coarse: once, it never came to rest there; four columns, for the rows that takes)
 service HOMEPLUS_PREVIEW=1
 rest stremio "RR"
+service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_PREFS='{"columns":4}'
+rest scrolled "D"
 # no app list (webOS lists none): after its tries the launcher says it couldn't start, and rests
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_NO_APPS=1
 shot no-apps "" 28000

@@ -121,6 +121,15 @@ void icon_cover(const IconPrep *ip, int vivid, unsigned char *out)
     }
 }
 
+/* Whether a tile keeps the colour its app declares (iconColor or bgColor in its appinfo.json): behind a bare
+ * logo, which has no background of its own to take one from, if the logo stands out from it. */
+int icon_keeps_color(const IconPrep *ip, const Uint8 col[3])
+{
+    if (ip->fullbleed || ip->logo_r > 0) return 0; /* a solid background, or a picture */
+    float lum = (0.299f * col[0] + 0.587f * col[1] + 0.114f * col[2]) / 255;
+    return fabsf(lum - ip->logo_lum) > 0.15f;
+}
+
 /* What's found out about an icon's logo: the box its pixels are in and, for the looks, how far they stand out from
  * the icon's background (how many by each of 32 steps; a logo with none: by its own luminance), and how much of
  * its ink is grey or white; of a logo without a background, its luminance all told as well */
@@ -409,9 +418,11 @@ IconPrep *icon_prepare(const unsigned char *px, int w, int h)
     } else if (mode == PICTURE) {
         for (int c = 0; c < 3; c++) ip->col[c] = (Uint8)(n ? m[c] * 0.55 : 40);
     } else {
-        int light = all > 0 && l.lum / all < 0.25;
+        double lum = all > 0 ? l.lum / all : 1;
+        int light = lum < 0.25;
         ip->col[0] = ip->col[1] = light ? 236 : 40;
         ip->col[2] = light ? 240 : 46;
+        ip->logo_lum = (float)lum;
     }
     ip->fullbleed = mode == SOLID;
     ip->has_cover = cover_base(px, w, h, ip->col, ip->cover);

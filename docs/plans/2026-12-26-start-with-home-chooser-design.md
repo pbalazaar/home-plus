@@ -48,7 +48,9 @@ At 28 s the TV's network may not be up, nor its clock set. The C3's logs have a 
 the clock still said 2023 as the boot script ran. What went wrong then is put right in the performance work, as TVs without Home
 Chooser meet it too:
 
-- **Lists** come from last time's file, and are asked for again every 10 s for two minutes (`kept.c`; this was there).
+- **Lists** come from last time's file, and are asked for again every 10 s for two minutes (`kept.c`; this was there). Since
+  2026-12-27 that goes on after them, less often, as long as someone has wanted the list in the last ten minutes: after a power cut
+  the C3's Wi-Fi was up 156 s into the start, 0.7 s after the last try.
 - **A picture that couldn't be had** stayed away until its list changed. Now the launcher asks for it again by itself, 2 s later and
   then after twice as long each time (64 s at most). Until it's in, what stands in for it stays.
 - **The clock** was looked at each minute, by the clock itself, so a wrong time could stay for one more minute after it was

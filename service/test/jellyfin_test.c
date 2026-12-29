@@ -79,6 +79,7 @@ struct JfMode {
     int approved;
     int qc_expired_404;
     int down;
+    int resume_down;
     int expired_all;
     char expired_path[128];
     int old_server;
@@ -226,7 +227,7 @@ static void jf_mock_handler(HttpReq *req, void *ctx)
         return;
     }
 
-    if (m->down) {
+    if (m->down || (m->resume_down && strcmp(p, "/UserItems/Resume") == 0)) {
         http_reply_json_str(req, 500, "{}");
         return;
     }
@@ -666,7 +667,7 @@ int main(void)
         }
     }
 
-    /* 5. a failed refresh keeps the last list */
+    /* 5. a failed refresh keeps the last list, says why, and is no refresh: the next question goes to the server */
     {
         reset_mode(&mode);
         Store st = { .cfg = signed_in_cfg(base) };
@@ -678,9 +679,14 @@ int main(void)
         g_fake_now += 61 * 1000LL;
         mode.down = 1;
         ItemsRes second = sync_items(loop, jf, 0);
-        CHECK(!second.err[0] && cJSON_Compare(first.items, second.items, 1), "5: stale kept");
+        CHECK(second.err[0] && cJSON_Compare(first.items, second.items, 1), "5: the last list, and why");
+        mode.down = 0;
+        int asked = mode.nhits;
+        ItemsRes third = sync_items(loop, jf, 0);
+        CHECK(!third.err[0] && cJSON_Compare(first.items, third.items, 1) && mode.nhits > asked, "5: asked again at once");
         cJSON_Delete(first.items);
         cJSON_Delete(second.items);
+        cJSON_Delete(third.items);
         util_set_clock_fn(NULL);
         jellyfin_free(jf);
         cJSON_Delete(st.cfg);
@@ -885,6 +891,29 @@ int main(void)
         const Hit *play = first_playing_hit(&mode);
         char *pos = play ? query_param(play->query, "startPositionTicks") : NULL;
         CHECK(pos && strcmp(pos, "24000000000") == 0, "13: fresh ticks '%s'", pos ? pos : "");
+        free(pos);
+        jellyfin_free(jf);
+        cJSON_Delete(st.cfg);
+    }
+
+    /* 13b. the server doesn't say where it is now: from where the list last had it */
+    {
+        reset_mode(&mode);
+        set_listing(&mode, "[" HOME_S "," APP_S "]", "[" HOME_S "," APP_PLAYING_M1 "]");
+        Store st = { .cfg = signed_in_cfg(base) };
+        MediaHooks h = st_hooks(&st);
+        Jellyfin *jf = jellyfin_new(loop, work, &h);
+        ItemsRes init = sync_items(loop, jf, 0);
+        double last = 0;
+        const cJSON *it;
+        cJSON_ArrayForEach(it, init.items)
+            if (!strcmp(jstr(it, "id"), "m1")) last = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(it, "positionTicks"));
+        cJSON_Delete(init.items);
+        mode.resume_down = 1;
+        CHECK(sync_play(loop, jf, "m1", 0, &FAST) == 1, "13b: started");
+        const Hit *play = first_playing_hit(&mode);
+        char *pos = play ? query_param(play->query, "startPositionTicks") : NULL;
+        CHECK(last > 0 && pos && atof(pos) == last, "13b: the last ticks '%s'", pos ? pos : "");
         free(pos);
         jellyfin_free(jf);
         cJSON_Delete(st.cfg);

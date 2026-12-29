@@ -1,5 +1,6 @@
 /* Home+ native: GLES2 renderer. See render.h. */
 #include "render.h"
+#include "programs.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -40,13 +41,16 @@ static const char *VS =
     "uniform vec2 u_view;\n"  /* logical size */
     "uniform vec4 u_uv;\n"    /* u0, v0, u1, v1 */
     "uniform vec2 u_offset;\n" /* OLED pixel orbit: moves the picture, not what glass samples */
+    "uniform vec4 u_transform;\n" /* scale, then translation in logical px */
     "varying vec2 v_uv;\n"
     "varying vec2 v_px;\n"
+    "varying vec2 v_scene;\n"
     "void main() {\n"
     "    vec2 p = u_rect.xy + a_pos * u_rect.zw;\n"
     "    v_px = p;\n"
     "    v_uv = mix(u_uv.xy, u_uv.zw, a_pos);\n"
-    "    vec2 q = p + u_offset;\n"
+    "    v_scene = p * u_transform.x + u_transform.yz;\n"
+    "    vec2 q = v_scene + u_offset;\n"
     "    gl_Position = vec4(q.x / u_view.x * 2.0 - 1.0, 1.0 - q.y / u_view.y * 2.0, 0.0, 1.0);\n"
     "}\n";
 
@@ -192,6 +196,7 @@ static const char *FS_UP =
  * the rim's work changes a pixel, so it's skipped there: the same picture for
  * a quarter of the work, where the dock and a sheet filled the C3's GPU. */
 static const char *FS_GLASS =
+    "varying vec2 v_scene;\n"
     "uniform sampler2D u_sharp;\n"
     "uniform sampler2D u_soft;\n"
     "uniform vec4 u_rect;\n"
@@ -221,7 +226,7 @@ static const char *FS_GLASS =
     "        n /= max(length(n), 0.0001);\n" /* outward normal */
     "        float t = clamp(1.0 - depth / band, 0.0, 1.0);\n" /* 1 at the rim, 0 past the bevel */
     "        bevel = t * t;\n" /* a gentle profile: the picture bends without smearing into streaks */
-    "        vec2 sp = v_px - n * (bevel * band * 0.9 * u_lens);\n" /* sample further in: the edge magnifies */
+    "        vec2 sp = v_scene - n * (bevel * band * 0.9 * u_lens);\n" /* sample further in: the edge magnifies */
     "        vec2 uv = to_uv(sp);\n"
     "        col = texture2D(u_soft, uv).rgb;\n"
     "        float clear = (1.0 - max(u_legible, bevel * 0.35)) * (1.0 - u_behind.x);\n"
@@ -233,7 +238,7 @@ static const char *FS_GLASS =
     "        facing = dot(n, u_light);\n"
     "        rim = 1.0 - smoothstep(0.0, 2.5, depth);\n"
     "    } else {\n" /* past the bevel (and the rim, at most 2.5 px in): the backdrop straight through */
-    "        vec2 uv = to_uv(v_px);\n"
+    "        vec2 uv = to_uv(v_scene);\n"
     "        col = texture2D(u_soft, uv).rgb;\n"
     "        float clear = (1.0 - u_legible) * (1.0 - u_behind.x);\n"
     "        if (clear > 0.0) col = mix(col, texture2D(u_sharp, uv).rgb, clear);\n"
@@ -296,10 +301,11 @@ static const char *FS_SHEEN =
 typedef struct {
     GLuint id;
     const char *fs; /* its fragment shader; NULL once it has failed to compile */
-    GLint rect, view, uv, offset, color, radius, tex, stroke, grad, shape, blur, halfpix;
+    GLint rect, view, uv, offset, transform, color, radius, tex, stroke, grad, shape, blur, halfpix;
     GLint sharp, soft, lens, legible, light, focus, tint, alpha, mono, behind, under, white;
     float off_x, off_y, uv_cur[4];
-    int off_set, white_cur;
+    float scale, dx, dy;
+    int off_set, white_cur, n; /* n: its place in ALL_PROGS */
 } Prog;
 
 typedef struct {
@@ -316,11 +322,12 @@ static struct {
     int dw, dh;         /* drawable size */
     float orbit_x, orbit_y; /* OLED pixel orbit, screen only */
     float tx, ty;           /* r_translate(), on every target */
+    float scale, dx, dy;    /* r_transform(), including the glass's sample coordinates */
     float ox, oy;       /* offset for the current target */
     float bare[3];      /* the colour it was cleared to */
     Prog tex, logo, shape, shadow, shelf, down, up, glass, sheen;
     Prog *cur;
-    int made;           /* how many programs there are, and the ms they took */
+    int made, loaded;   /* how many programs there are, those of them that came from the file, and the ms they all took */
     double made_ms;
     int active_unit, vp_w, vp_h;
     GLuint bound_tex[2], cur_fbo;
@@ -354,7 +361,7 @@ static int noting(unsigned kind, const Tex *t, const float *v, int n)
 {
     if (!H.on) return 0;
     unsigned id[2] = { kind, t ? t->serial : 0 };
-    float at[2] = { R.tx, R.ty };
+    float at[] = { R.tx, R.ty, R.scale, R.dx, R.dy };
     note(id, sizeof id);
     note(at, sizeof at);
     note(v, (size_t)n * sizeof *v);
@@ -379,11 +386,35 @@ static GLuint compile(GLenum kind, const char *src1, const char *src2)
     return s;
 }
 
-static int program(Prog *p)
+/* The driver's own functions for a program's compiled form, where it has them (programs.h) */
+static struct {
+    void (GL_APIENTRYP get)(GLuint, GLsizei, GLsizei *, GLenum *, void *);
+    void (GL_APIENTRYP load)(GLuint, GLenum, const void *, GLint);
+    unsigned char *got[PROGRAMS_N]; /* what's to be saved, one after another (r_programs_file) */
+    SavedProgram save[PROGRAMS_N];
+    int next, settled, done;
+} K;
+
+/* p from the file: 1 if it's there and the driver takes it */
+static int load_program(Prog *p)
 {
-    Uint64 t0 = SDL_GetPerformanceCounter();
+    SavedProgram s;
+    if (!K.load || !programs_get(p->n, &s)) return 0;
+    GLint ok = 0;
+    p->id = gl.CreateProgram();
+    K.load(p->id, s.format, s.data, (GLint)s.len);
+    gl.GetProgramiv(p->id, GL_LINK_STATUS, &ok);
+    if (ok) return 1;
+    gl.DeleteProgram(p->id);
+    p->id = 0;
+    programs_refused();
+    return 0;
+}
+
+/* p from its source */
+static int build_program(Prog *p)
+{
     GLuint v = compile(GL_VERTEX_SHADER, VS, NULL), f = compile(GL_FRAGMENT_SHADER, FS_HEAD, p->fs);
-    p->fs = NULL;
     if (!v || !f) {
         if (v) gl.DeleteShader(v);
         if (f) gl.DeleteShader(f);
@@ -406,8 +437,18 @@ static int program(Prog *p)
         p->id = 0;
         return 0;
     }
+    return 1;
+}
+
+static int program(Prog *p)
+{
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    int loaded = load_program(p), made = loaded || build_program(p);
+    p->fs = NULL;
+    if (!made) return 0;
 #define U(field, name) p->field = gl.GetUniformLocation(p->id, name);
     U(rect, "u_rect") U(view, "u_view") U(uv, "u_uv") U(offset, "u_offset") U(color, "u_color") U(radius, "u_radius")
+    U(transform, "u_transform")
     U(tex, "u_tex") U(stroke, "u_stroke") U(grad, "u_grad") U(shape, "u_shape") U(blur, "u_blur")
     U(halfpix, "u_halfpix") U(sharp, "u_sharp") U(soft, "u_soft") U(lens, "u_lens")
     U(legible, "u_legible")
@@ -423,12 +464,14 @@ static int program(Prog *p)
     gl.Uniform1i(p->sharp, 0);
     gl.Uniform1i(p->soft, 1);
     R.made++;
+    R.loaded += loaded;
     R.made_ms += (SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency();
     return 1;
 }
 
-int r_programs(double *ms)
+int r_programs(double *ms, int *loaded)
 {
+    *loaded = R.loaded;
     *ms = R.made_ms;
     return R.made;
 }
@@ -511,6 +554,77 @@ int r_warm(void)
         return 1;
     }
     return 0;
+}
+
+/* Whether the driver can hand its programs out and take them back, and if so opens the file of those it did. They're good for
+ * the same source and the same driver (one that changed and says nothing of it refuses them itself). */
+static void find_programs(void)
+{
+    memset(&K, 0, sizeof K);
+    GLint formats = 0;
+    const char *ext = (const char *)gl.GetString(GL_EXTENSIONS), *version = (const char *)gl.GetString(GL_VERSION);
+    int oes = ext && strstr(ext, "GL_OES_get_program_binary"), es3 = version && !strncmp(version, "OpenGL ES 3", 11);
+    if (oes || es3) gl.GetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS_OES, &formats);
+    if (formats > 0) {
+        K.get = SDL_GL_GetProcAddress(oes ? "glGetProgramBinaryOES" : "glGetProgramBinary");
+        K.load = SDL_GL_GetProcAddress(oes ? "glProgramBinaryOES" : "glProgramBinary");
+    }
+    if (!K.get || !K.load) {
+        K.load = NULL;
+        K.settled = K.done = 1;
+        return;
+    }
+    static const GLenum DRIVER[] = { GL_VENDOR, GL_RENDERER, GL_VERSION, GL_SHADING_LANGUAGE_VERSION };
+    uint64_t key = programs_hash(0, VS, strlen(VS) + 1);
+    key = programs_hash(key, FS_HEAD, strlen(FS_HEAD) + 1);
+    for (int i = 0; i < NPROGS; i++) key = programs_hash(key, ALL_PROGS[i]->fs, strlen(ALL_PROGS[i]->fs) + 1);
+    for (int i = 0; i < 4; i++) {
+        const char *s = (const char *)gl.GetString(DRIVER[i]);
+        if (s) key = programs_hash(key, s, strlen(s) + 1);
+    }
+    programs_open(key, NPROGS);
+}
+
+void r_programs_settled(void)
+{
+    if (K.settled) return;
+    K.settled = 1;
+    programs_settled();
+}
+
+static void drop_saves(void)
+{
+    for (int i = 0; i < NPROGS; i++) free(K.got[i]);
+    memset(K.got, 0, sizeof K.got);
+    memset(K.save, 0, sizeof K.save);
+    K.done = 1;
+}
+
+int r_programs_file(unsigned char **file, size_t *len)
+{
+    *file = NULL;
+    if (K.done) return 0;
+    r_programs_settled(); /* (they're all made, and drawn with) */
+    if (!programs_wanted()) {
+        K.done = 1;
+        return 0;
+    }
+    if (K.next < NPROGS) { /* one a call: the driver may take a while over each */
+        int i = K.next++;
+        GLint size = 0;
+        if (ALL_PROGS[i]->id) gl.GetProgramiv(ALL_PROGS[i]->id, GL_PROGRAM_BINARY_LENGTH_OES, &size);
+        if (size <= 0 || size > PROGRAMS_MAX || !(K.got[i] = malloc((size_t)size))) return 1;
+        GLsizei n = 0;
+        GLenum format = 0;
+        K.get(ALL_PROGS[i]->id, size, &n, &format, K.got[i]);
+        if (n > 0 && n <= size) K.save[i] = (SavedProgram){ format, (uint32_t)n, K.got[i] };
+        return 1;
+    }
+    int some = 0;
+    for (int i = 0; i < NPROGS; i++) some |= K.save[i].len > 0;
+    if (some) *file = programs_pack(K.save, NPROGS, len);
+    drop_saves();
+    return 1;
 }
 
 /* every render target, for making them and letting them go */
@@ -601,6 +715,12 @@ static void quad(Prog *p, float x, float y, float w, float h)
         p->off_y = oy;
         p->off_set = 1;
     }
+    if (p->scale != R.scale || p->dx != R.dx || p->dy != R.dy) {
+        gl.Uniform4f(p->transform, R.scale, R.dx, R.dy, 0);
+        p->scale = R.scale;
+        p->dx = R.dx;
+        p->dy = R.dy;
+    }
     gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -623,6 +743,7 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
     R.win = win;
     R.lw = logical_w;
     R.lh = logical_h;
+    R.scale = 1;
     R.ctx = SDL_GL_CreateContext(win);
     if (!R.ctx) {
         fprintf(stderr, "homeplus: GL context: %s\n", SDL_GetError());
@@ -648,7 +769,9 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
     for (int i = 0; i < NPROGS; i++) {
         memset(ALL_PROGS[i], 0, sizeof *ALL_PROGS[i]);
         ALL_PROGS[i]->fs = *FS[i];
+        ALL_PROGS[i]->n = i;
     }
+    find_programs();
     if (!use(&R.tex)) { /* (no shader works here, then) */
         r_shutdown();
         return 0;
@@ -678,6 +801,8 @@ int r_init(SDL_Window *win, int logical_w, int logical_h)
 void r_shutdown(void)
 {
     if (R.ctx) {
+        r_programs_settled();
+        drop_saves();
         if (R.targets) drop_targets();
         if (R.white.id) {
             forget_tex(R.white.id);
@@ -719,6 +844,13 @@ void r_translate(float dx, float dy)
 {
     R.tx = dx;
     R.ty = dy;
+}
+
+void r_transform(float scale, float dx, float dy)
+{
+    R.scale = scale;
+    R.dx = dx;
+    R.dy = dy;
 }
 
 /* ------------------------------------------------------------------ textures */

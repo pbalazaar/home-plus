@@ -27,7 +27,8 @@ static int failures;
 
 static struct {
     Kept *kept;
-    int asks;            /* how many times */
+    int asks;            /* how many times, */
+    int64_t at[40];      /* and when */
     unsigned number;     /* the last question's */
     char key[64];
     char whose[41];
@@ -35,11 +36,13 @@ static struct {
     int whole;
     int changes;
     char changed[64];
+    int starting_ms;     /* for the next start(); 0: as kept.c has it */
 } T;
 
 static void ask(const char *key, unsigned number, void *ctx)
 {
     (void)ctx;
+    if (T.asks < (int)(sizeof T.at / sizeof *T.at)) T.at[T.asks] = monotonic_ms();
     T.asks++;
     T.number = number;
     snprintf(T.key, sizeof T.key, "%s", key);
@@ -101,7 +104,8 @@ static void start(Loop *loop, WorkPool *work, const char *file, int again_ms, in
     T.asks = T.changes = 0;
     T.at_once = NULL;
     T.kept = kept_new(&(KeptOpts){ .loop = loop, .work = work, .file = file, .ask = ask, .whose = whose, .changed = changed,
-                                   .again_ms = again_ms, .retry_ms = retry_ms, .failing_ms = failing_ms, .write_ms = write_ms });
+                                   .again_ms = again_ms, .retry_ms = retry_ms, .failing_ms = failing_ms, .write_ms = write_ms,
+                                   .starting_ms = T.starting_ms });
 }
 
 static void wait_ms(Loop *loop, int ms)
@@ -181,6 +185,136 @@ static void test_not_whole(Loop *loop)
     wait_ms(loop, 60);
     CHECK(is(get("films"), "[1]") && !T.changes, "...still");
     kept_free(T.kept);
+}
+
+/* "films" is there, and can't be had again: asked for once more, in vain */
+static void goes_missing(Loop *loop, int failing_ms)
+{
+    start(loop, NULL, "/nonexistent/lists", 100000, 20, failing_ms, 100000);
+    account('a');
+    T.at_once = "[1]", T.whole = 1;
+    get("films");
+    T.at_once = "[]", T.whole = 0;
+    kept_again(T.kept, "films");
+    CHECK(is(get("films"), "[1]") && T.asks == 2, "it can't be had again: the last one");
+}
+
+static int stays(void) /* ...where it's shown, with nobody asked */
+{
+    cJSON *there = kept_look(T.kept, "films");
+    int is_there = there != NULL && !T.changes;
+    cJSON_Delete(there);
+    return is_there;
+}
+
+/* The network may be up late, after a power cut or a wake from standby, and nobody goes back to Home+ just then: a list that couldn't
+ * be had is asked for again by itself, for as long as someone has wanted it lately */
+static void test_by_itself(Loop *loop)
+{
+    goes_missing(loop, 100000);
+    int64_t from = monotonic_ms();
+    UNTIL(T.asks == 32);
+    CHECK(T.asks == 32 && monotonic_ms() - from < 2500, "as the TV starts, as soon each time (30 in %d ms)", (int)(monotonic_ms() - from));
+    kept_free(T.kept);
+
+    T.starting_ms = 1; /* (it has been on for a while from here on) */
+    goes_missing(loop, 100000);
+    UNTIL(T.asks == 11);
+    CHECK(T.asks == 11, "later as well, and never after much longer (%d)", T.asks);
+    static const int WAITS[] = { 20, 40, 80, 120, 120 };
+    for (int i = 0; T.asks == 11 && i < 5; i++)
+        CHECK(T.at[i + 2] - T.at[i + 1] >= WAITS[i] - 5, "but after longer each time (%d: %d ms)", i, (int)(T.at[i + 2] - T.at[i + 1]));
+
+    int64_t soonest = 100000; /* (of three: this computer may be busy) */
+    for (int i = 0; i < 3; i++) {
+        int asks = T.asks;
+        from = monotonic_ms();
+        CHECK(is(get("films"), "[1]") && T.asks == asks, "someone's back, and it was asked for just now");
+        UNTIL(T.asks > asks);
+        if (monotonic_ms() - from < soonest) soonest = monotonic_ms() - from;
+        UNTIL(T.asks > asks + 3); /* (the longest wait is next) */
+    }
+    CHECK(soonest < 100, "it's asked for again as soon as at first (%d ms)", (int)soonest);
+    CHECK(stays(), "all that time the last one stays");
+    T.at_once = "[2]", T.whole = 1;
+    UNTIL(T.changes);
+    CHECK(T.changes == 1 && !strcmp(T.changed, "films") && is(get("films"), "[2]"), "until it's there: whoever shows it is told");
+    int asks = T.asks;
+    wait_ms(loop, 300);
+    CHECK(T.asks == asks, "and that's the end of it");
+    kept_free(T.kept);
+
+    /* nobody wants it any more */
+    goes_missing(loop, 150);
+    do asks = T.asks, wait_ms(loop, 300); /* (more than the longest wait) */
+    while (T.asks > asks && asks < 20);
+    CHECK(asks > 2, "it was asked for again (%d)", asks);
+    CHECK(T.asks == asks, "nobody has wanted it for a while: it's left alone");
+    CHECK(stays(), "but doesn't leave the screen for that");
+    CHECK(is(get("films"), "[1]") && T.asks == asks, "someone wants it, and it was asked for just now");
+    UNTIL(T.asks > asks);
+    CHECK(T.asks > asks, "so it's asked for again");
+    kept_again(T.kept, "films");
+    CHECK(is(get("films"), "nothing"), "one that's still not there when it's wanted goes, as its server may be gone for good");
+    kept_free(T.kept);
+
+    /* a server that can't be asked, there with its last list beside another's new one: as good as whole till there's a new one */
+    goes_missing(loop, 100000);
+    T.at_once = "[1,2]", T.whole = KEPT_LAST;
+    UNTIL(T.changes);
+    asks = T.asks;
+    UNTIL(T.asks > asks + 1);
+    CHECK(T.asks > asks + 1, "it's asked for again by itself");
+    CHECK(T.changes == 1 && is(get("films"), "[1,2]"), "nothing's missing, so it's shown, and the same again is no news");
+    asks = T.asks;
+    T.whole = 1;
+    UNTIL(T.asks > asks);
+    wait_ms(loop, 300);
+    CHECK(T.asks == asks + 1 && T.changes == 1, "until it's all of now");
+    kept_free(T.kept);
+    goes_missing(loop, 50);
+    T.at_once = "[1,2]", T.whole = KEPT_LAST;
+    UNTIL(T.changes);
+    wait_ms(loop, 100);
+    kept_again(T.kept, "films");
+    CHECK(is(get("films"), "[1,2]") && T.changes == 1, "it doesn't go, however long that takes");
+    kept_free(T.kept);
+
+    /* wanted while it's being asked for: that counts as asked for them */
+    goes_missing(loop, 100);
+    T.at_once = NULL;
+    asks = T.asks;
+    UNTIL(T.asks > asks);
+    wait_ms(loop, 110);
+    answer("[]", 0);
+    CHECK(stays(), "nobody wanted it since: it stays");
+    kept_free(T.kept);
+    goes_missing(loop, 100);
+    T.at_once = NULL;
+    asks = T.asks;
+    UNTIL(T.asks > asks);
+    wait_ms(loop, 110);
+    CHECK(is(get("films"), "[1]") && T.asks == asks + 1, "(on its way already)");
+    answer("[]", 0);
+    CHECK(T.changes == 1 && !kept_look(T.kept, "films"), "someone did: it goes");
+    kept_free(T.kept);
+
+    /* signed out, or signed in as another, while it waits */
+    goes_missing(loop, 100000);
+    kept_forget(T.kept);
+    asks = T.asks;
+    wait_ms(loop, 200);
+    CHECK(T.asks == asks, "signed out: that account's list isn't asked for again");
+    kept_free(T.kept);
+    goes_missing(loop, 100000);
+    account('b');
+    UNTIL(T.changes);
+    CHECK(T.changes == 1 && !kept_look(T.kept, "films"), "another account: whoever shows the list of the one before is told");
+    asks = T.asks;
+    wait_ms(loop, 200);
+    CHECK(T.asks == asks, "who asks for their own");
+    kept_free(T.kept);
+    T.starting_ms = 0;
 }
 
 static void test_whose(Loop *loop)
@@ -434,6 +568,7 @@ int main(void)
     WorkPool *work = work_pool_new(loop, 2);
     test_given_at_once(loop);
     test_not_whole(loop);
+    test_by_itself(loop);
     test_whose(loop);
     test_file(loop, work, dir);
     test_limits(loop);

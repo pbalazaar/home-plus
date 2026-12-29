@@ -484,14 +484,23 @@ static void test_cap_cache_and_cancel_on_free(void)
     CHECK(cJSON_GetArraySize(r2.items) == 16, "cached 16");
     cJSON_Delete(r2.items);
 
-    /* Past 60s + 500 error: stale list kept */
+    /* Past 60s + 500 error: the last list, and why it isn't a new one */
     g_fake_now += 40000;
     msrv.status_override = 500;
     ItemsRes r3 = { 0 };
     CHECK(media_server_items(ms, 0, on_items_cb, &r3) == 0, "items 3 outage");
     while (!r3.done) loop_step(loop, 20);
-    CHECK(!r3.err[0] && cJSON_GetArraySize(r3.items) == 16, "stale kept on 500");
+    CHECK(strstr(r3.err, "500") && cJSON_GetArraySize(r3.items) == 16, "the last list on 500, and why ('%s')", r3.err);
     cJSON_Delete(r3.items);
+
+    /* Which is still old: the next question goes to the server */
+    msrv.status_override = 0;
+    int hits_after_3 = msrv.hits;
+    ItemsRes r3b = { 0 };
+    CHECK(media_server_items(ms, 0, on_items_cb, &r3b) == 0, "items 3b");
+    while (!r3b.done) loop_step(loop, 20);
+    CHECK(!r3b.err[0] && cJSON_GetArraySize(r3b.items) == 16 && msrv.hits > hits_after_3, "asked again at once ('%s')", r3b.err);
+    cJSON_Delete(r3b.items);
 
     /* Past 60s + 401: signs out, calls on_forgotten, returns empty */
     g_fake_now += 61000;

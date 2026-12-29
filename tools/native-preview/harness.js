@@ -387,14 +387,13 @@ if (process.env.HOMEPLUS_PREVIEW_YOUTUBE) {
 }
 
 // HOMEPLUS_PREVIEW_STREMIO_ORIGIN: Stremio's app is Stremio Origin, as on the C3, its receiver a stand-in
-// (stremio-origin.js: its code is 4821) on 47904; "paired": Home+ is paired with it already
+// (stremio-origin.js: its code is 4821) on any free port; "paired": Home+ is paired with it already
 const ORIGIN = process.env.HOMEPLUS_PREVIEW_STREMIO_ORIGIN;
 if (ORIGIN) {
   const token = 'f'.repeat(32);
   const originSrv = require('./stremio-origin')({ tokens: ORIGIN === 'paired' ? [token] : [] });
-  readyPromises.push(originSrv.listen(47904));
+  readyPromises.push(originSrv.listen().then(() => { process.env.HOMEPLUS_STREMIO_ORIGIN = `127.0.0.1:${originSrv.port}`; }));
   closers.push(() => { originSrv.close().catch(() => {}); });
-  process.env.HOMEPLUS_STREMIO_ORIGIN = '127.0.0.1:47904';
   if (ORIGIN === 'paired') {
     const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
     cfg.stremioOriginToken = token;

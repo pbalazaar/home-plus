@@ -68,6 +68,8 @@ int http_req_body_large(const HttpReq *req);
 cJSON *http_req_json(const HttpReq *req);
 /* 1 if the client connection is still open, 0 if disconnected/aborted. */
 int http_req_is_open(const HttpReq *req);
+/* From on_headers: this request's body may be larger than the server's max_body_bytes */
+void http_req_set_max_body(HttpReq *req, size_t max_body_bytes);
 Loop *http_req_loop(const HttpReq *req);
 /* A number on_headers leaves with a request for its handler (0 until then) */
 void http_req_set_mark(HttpReq *req, int mark);

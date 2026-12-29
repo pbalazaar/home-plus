@@ -90,6 +90,7 @@ cJSON *accounts_status(void);             /* {"stremio","trakt","jellyfin",...}:
 LangProblem *config_save(const cJSON *c); /* NULL once config.json is written, else why it isn't (the caller frees it) */
 
 /* api.c */
+void api_headers(HttpReq *req, void *ctx); /* before a request's body: whether it may be a large one */
 void api_handle(HttpReq *req, void *ctx);
 
 /* methods.c */
@@ -117,6 +118,7 @@ void shelf_forget(void);                                        /* someone signe
 
 /* language.c */
 int launcher_file(const char *name, const char *stand_in, const char *text); /* 1 once a file the launcher reads is written */
+int launcher_file_data(const char *name, const char *stand_in, const void *data, size_t len); /* ...of bytes that aren't text */
 int token_write(void);
 void language_write(void);
 void language_use(void);                      /* at start: before anything is said */

@@ -101,7 +101,7 @@ int handle_result(Result *r)
         } else if (r->status && r->status != 200 && r->index != CC_QUIET) {
             toast(T("The TV didn\xE2\x80\x99t do that"), 3000);
         }
-        if (r->index == CC_DO && !own) cc_answered(r->generation);
+        if (r->index == CC_DO) cc_answered(r->generation, own);
         break;
     }
     case TAG_FEATURED:
@@ -320,6 +320,9 @@ int handle_result(Result *r)
             toast(T("Couldn\xE2\x80\x99t save that"), 3500);
             net_get_json("/api/prefs", TAG_PREFS, 0, 0);
         }
+        break;
+    case TAG_ACCOUNTS:
+        on_accounts(r);
         break;
     case TAG_MEDIA_LINK:
     case TAG_MEDIA_STATUS: /* Stremio, Jellyfin and Plex sign-in */

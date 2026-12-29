@@ -22,6 +22,7 @@ void request_data(void)
 {
     S.asked_all_at = SDL_GetTicks() | 1;
     if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
+    accounts_ask(); /* (before the lists, which can keep every worker waiting for a server) */
     apps_ask();
     rail_request(SRC_STREMIO);
     if (want_source() > SRC_STREMIO) rail_request(want_source());
@@ -59,19 +60,7 @@ int update(float dt)
     update_clock();
     language_tick();
     updates_tick();
-    int row = S.focus / COLS;
-    if (S.reduce_motion) S.scrolled = row > 0 ? 1.0f : 0.0f;
-    else approach(&S.scrolled, row > 0 ? 1.0f : 0.0f, 10, dt, &anim);
-    S.scroll_target = row == 0 ? 0 : 380 - (GRID_TOP + row * ROW_H);
-    if (row > 0) {
-        /* don't scroll past the point where the last row (and its label) sits at the
-         * bottom of the safe area: a short last stretch would otherwise stop mid-screen */
-        int rows = (S.nitems + COLS - 1) / COLS;
-        float lowest = (H - SAFE_Y) - (GRID_TOP + (rows - 1) * ROW_H + GRID_H + (S.show_names || S.large_text ? 80 : 60));
-        if (S.scroll_target < lowest) S.scroll_target = lowest;
-    }
-    if (S.reduce_motion) S.scroll = S.scroll_target, S.scroll_v = 0;
-    else spring(&S.scroll, &S.scroll_v, S.scroll_target, 0.5f, 1.0f, dt, &anim);
+    grid_scroll_tick(dt, &anim);
 
     /* the Top Shelf belongs to the last top-row app focused, also while it shows
      * Continue Watching: scrolled below the dock, its picture stays behind, blurred */
@@ -115,7 +104,7 @@ int update(float dt)
         int f = S.zone == ZONE_TOP && S.top_index == i && !S.cc.open; /* open, focus is in the Control Center */
         spring(&S.top_s[i], &S.top_v[i], f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
     }
-    /* the Control Center slides in and settles without a bounce, and goes back out quicker (cc.c: cc_in) */
+    /* The clock and controls share the same critically damped motion. */
     spring(&S.cc.t, &S.cc.tv, S.cc.open ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : S.cc.open ? 0.42f : 0.3f, 1.0f, dt, &anim);
     if (S.cc.marquee && S.cc.open) anim = 1; /* a long name is scrolling */
     Uint32 tick = SDL_GetTicks();
@@ -285,7 +274,7 @@ static int load_assets(void)
 static int chore(void)
 {
     if (r_warm()) return 1;
-    return S.nitems && (cc_warm() || settings_warm() || snd_warm()); /* (once the apps are there) */
+    return S.nitems && (cc_warm() || settings_warm() || snd_warm() || shaders_save()); /* (once the apps are there) */
 }
 
 /* A big picture on its way to the GPU while something moves, a few strips a frame: 1920 x 1080 takes 2.5 to 8.5 ms on
@@ -319,6 +308,7 @@ static int upload_part(Uint64 until)
 static void leave(void)
 {
     if (upload.r.rgba) upload_part(0);
+    r_programs_settled(); /* (hidden, Home+ may be ended any time: that says nothing about the programs) */
     go_offscreen();
 }
 
@@ -564,6 +554,7 @@ int main(int argc, char **argv)
         }
         if (S.next_retry && (Sint32)(now - S.next_retry) >= 0) {
             S.next_retry = 0;
+            accounts_ask();
             apps_ask();
             rail_request(SRC_STREMIO);
             if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
@@ -622,9 +613,9 @@ int main(int argc, char **argv)
             }
             if (S.nitems && !apps_up) {
                 double ms;
-                int n = r_programs(&ms);
+                int loaded, n = r_programs(&ms, &loaded);
                 apps_up = 1;
-                log_remote("native: the apps on screen %.0f ms after the start (%d shader programs made in %.0f)", SINCE(), n, ms);
+                log_remote("native: the apps on screen %.0f ms after the start (%d shader programs made in %.0f, %d of them kept from before)", SINCE(), n, ms, loaded);
             }
             drew = 1;
             S.drawn_at = now;

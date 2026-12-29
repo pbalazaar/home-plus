@@ -178,6 +178,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   turning it on changes `subList`, not `hdmiPlugIn`. Tried there on 2026-12-20: the capsule came and went with the
   player at the same moment as in LG's Source list, and OK on it switched the receiver to it. Preview:
   `HOMEPLUS_PREVIEW_SCENE=inputs` (`HOMEPLUS_PREVIEW_INPUTS` turns it on).
+  Sort by Name (hold OK on an app; `ACT_SORT`, `sort_apps()`, `apps.c`) sorts once, after asking, and saves the result as the
+  layout, as Move does: nothing is sorted at start or when the app list changes, so an app installed later comes last.
+  `name_cmp()` (`util.c`) takes a letter for the same in either case, with or without its accent.
   Settings is two panes (`settings.c`, drawn by `draw_split()` in `sheet.c`): `CATS[]` is the sidebar (a page, a line
   about it, a glyph), `PAGE_MAIN` means the sidebar has focus and its pane shows that section's rows; rows have a
   description, and those in `settings_steps()` change with Left/Right (`settings_keydown()`, `arg` -1 steps back).
@@ -212,18 +215,22 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (`shown`) isn't taken, nor is the list in one from before it was last saved (`edited`; `parse_control`, `cc.c`). Once the
   last thing asked of the TV is answered (`posted`), its state is asked for again, and once more for each earlier one
   answered after that: a state read in between may be from before a slower control was done (`cc_answered()`; the
-  overlay's `run()` and `look()` go by the same rule, and its list has its own `edits`). Tests hold a stand-in's answer back
-  until what comes in between has happened (`test/held.js`: `gate()`), and the launcher's are in
-  `native/test/state_test.c`, where one presses, moves and answers at random.
+  overlay's `run()` and `look()` go by the same rule, and its list has its own `edits`). The answer to the last thing can
+  be that state itself ("in full", not `quick`: after a save of the list, say): then it isn't asked for, unless an earlier
+  one was answered while it was on its way (`owed`), as it may have been read before that one was done; and a state asked
+  for before it came isn't taken. Tests hold a stand-in's answer back until what comes in between has happened
+  (`test/held.js`: `gate()`; `hold()` in `tools/qml-check/check.qml`), and the launcher's are in
+  `native/test/state_test.c`. In both, one presses, moves and answers at random, the same orders on every computer.
 - Release checks (`service/src/updates.c`, `/api/updates`; the launcher's `updates.c`):
   Settings → About → Check for Updates, and Automatic Update Checks (off until asked; then daily, an hour after a
   failure). The version asked for is the one in the Homebrew Channel's app list
   (`repo.webosbrew.org/api/apps/<id>/releases/latest.json`; their site looks for new releases every two hours),
-  not GitHub's, so a notice never comes before the Homebrew Channel's Update button works. Nothing is downloaded
-  or installed: the notice's Open Homebrew Channel opens it on its list (it has no link to one app's page) with a
-  toast saying what to press, and shows no more notices in that run; Keep Current Version (Back too) is
-  `ignoredVersion` in config.json's `updates`. Preview: `HOMEPLUS_PREVIEW_UPDATES=ready|checking|error`, and
-  `HOMEPLUS_PREVIEW_SCENE=updates` renders and checks the notice (not part of `tools/test.sh screens`).
+  so a notice never comes before the Homebrew Channel's Update button works. The launcher waits for the app list
+  before showing an automatic notice. It offers Open Homecraft if `io.github.mbenitez343.homecraft` is installed
+  (even with its tile hidden), otherwise Open Homebrew Channel. Both open the store's list with a toast saying
+  what to press. Opening either store silences that release for this run. Keep Current Version (Back too) saves
+  `ignoredVersion` in config.json's `updates`. `HOMEPLUS_PREVIEW_UPDATES=ready|checking|error` sets the test response.
+  `HOMEPLUS_PREVIEW_SCENE=updates` renders and checks both stores separately from `tools/test.sh screens`.
 - Languages (`native/src/lang.c`, `service/src/lang.c`, `tools/locales.mjs`; design and plan:
   `docs/plans/2026-12-09-ui-languages-design.md`, `2026-12-09-ui-languages-plan.md`). Every text Home+ shows is
   looked up by its English: `T("...")` in the launcher (`TN()` marks one in a table or a macro, looked up where
@@ -362,8 +369,13 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   asked again behind; another list then is the event `continue` or `featured`. They're in `top-shelf` beside config.json
   for the next start, each with whose it is (account, language, settings: `whose()`): another's is never given, and signing
   out deletes the file at once (`shelf_forget()`). One made while a server, TMDB or webOS didn't answer is shown for want of a
-  better, never in place of a whole one. So a card can be there before its module has a list: OK on it looks its title up in the
+  better, never in place of a whole one. A module whose server can't be asked gives its last list along with the error: that one is
+  shown as a whole one is (`KEPT_LAST`), and stays old in the module, which asks its server at the next question. Either is asked for
+  again by itself, every 10 s in the first two minutes and after waits that double up to a minute from then on, until it's whole or
+  nobody has wanted it for ten minutes. So a card can be there before its module has a list: OK on it looks its title up in the
   one shown (`shelf_title()`). What changes a list from inside Home+ says so (`shelf_again()`).
+- **Who's signed in** is `GET /api/accounts`, from config.json alone. `/api/continue` says it too, but with no list kept (after a sign-out, an
+  update) that waits for the servers. Until the launcher knows (`S.accounts_known`, `accounts.c`), no account is "Not Signed In" and nothing offers a sign-in.
 - **A TV that has just come on** may have no network for some seconds yet, nor its clock set (it says 2023), with last time's
   titles on show already. For a title's picture the service answers 503 when it can't be had now (`failed_as()`, `images.c`),
   404 when its server has none and 502 when it never can be; after a 503 the launcher asks again by itself, 2 s later, then after
@@ -374,10 +386,16 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   pool's last thread closes them and gives the memory back (`on_quiet()`, `main.c`).
 - **Waiting** is by events, not by asking again: the launcher's long poll is 55 s, and `release` says the check for
   updates has an answer. With nothing on screen moving, the launcher wakes for the clock (each second until it's set) and
-  little else.
+  little else, whichever row the focus is in: a spring is at rest as near its target as a float of that size gets (`spring()`,
+  `home.h`). Up to 0.33.0 the home screen, scrolled 512 px or more, never was, and drew every frame there (a third of the C3's GPU).
 - `config.json` is saved, and synced to the disk, on the service's one thread. A save that took 50 ms or more is in the log: move it
   only if a TV's log says so, and never by renaming before the data is on the disk, as sign-ins are in it.
-- **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N)"; with
+- **Shader programs** are kept compiled for the next start (`programs.c`; `shaders.bin` beside `api-token`, written by the service, `POST /api/shaders`),
+  and compiled whenever the file or the driver isn't right. A mark in the jail's /tmp (`homeplus-shaders.trying`) tells a start that didn't get past
+  them; after three failures they're left alone until the shaders or the driver change. To have them compiled again, delete `shaders.bin`.
+  `HOMEPLUS_SHADERS_FILE` stands in for it. Tests: `native/test/programs_test.c` (a stand-in driver), `test/shaders.test.js`. On the C3 (2026-12-28, five starts each) the
+  apps were on screen 174 ms after the start with them kept, 424 compiled.
+- **Start-up** is in the log: "native up: ... in N ms" and "the apps on screen N ms after the start (N shader programs made in N, N of them kept from before)"; with
   perf logging on, "perf: on" says what the driver could do for a quicker one, and "perf: sound" how long opening the sound device took.
   The boot script starts the service first and has its elevation checked after, but where webOS's file for it still has the jail. Where a
   power-on's time goes, with Home Chooser: "Starting up" in the plan above.
@@ -456,7 +474,8 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   `service/build/<system>/settings-pages` prints Settings' pages for the tests that compare the two panels' words.
   `HOMEPLUS_LOG` and `HOMEPLUS_RECENTS_FILE` move its files in /tmp (opened only as its own, never
   through a link: `util.c`'s `tmp_open()`); `HOMEPLUS_FETCH_TIMEOUT_MS` and `HOMEPLUS_LUNA_TIMEOUT_MS` shorten
-  the image proxy's and luna calls' 15 s, `HOMEPLUS_LISTS_WRITE_MS` the wait before the Top Shelf's lists are saved, `HOMEPLUS_PRELOAD_MS`
+  the image proxy's and luna calls' 15 s, `HOMEPLUS_LISTS_WRITE_MS` the wait before the Top Shelf's lists are saved, `HOMEPLUS_LISTS_RETRY_MS` the one before a list
+  that couldn't be had is asked for again (`HOMEPLUS_LISTS_STARTING_MS`: how long that one doesn't grow), `HOMEPLUS_PRELOAD_MS`
   the 20 s before the panel's files are read ahead (in the preview they are only with it). The harness's `HOMEPLUS_PREVIEW_ART` serves the mock Stremio
   titles' pictures from a test's server, `HOMEPLUS_PREVIEW_HTTPS` sends Stremio's and Trakt's API calls to
   one, `HOMEPLUS_PREVIEW_LUNA_SILENT` (a regular expression) makes those luna calls never answer

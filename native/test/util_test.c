@@ -41,6 +41,26 @@ static void fmt(size_t cap, const char *text, const char *want)
     }
 }
 
+/* A spring comes to rest however far it goes. Scrolled 500 px and more, as the home screen is below its first row, a float's
+ * steps are too coarse to come within half a thousandth of a pixel: it stayed short of its target, and Home+ drew on for good */
+static void rests(float from, float to, float response, float damping)
+{
+    static const float REFRESH[] = { 1 / 60.0f, 0.0163f, 0.0171f, 0.02f, 0.0083f }; /* (a frame's time is measured, so it's seldom 1/60) */
+    for (size_t r = 0; r < sizeof REFRESH / sizeof *REFRESH; r++) {
+        float x = from, v = 0, t = 0;
+        int moving = 1;
+        while (moving && t < 5) {
+            moving = 0;
+            spring(&x, &v, to, response, damping, REFRESH[r], &moving);
+            t += REFRESH[r];
+        }
+        if (moving || x != to || v != 0) {
+            failures++;
+            printf("  FAIL: from %g to %g, %.1f ms a frame, a spring still moves after %.1f s, %g short of it\n", from, to, REFRESH[r] * 1000, t, fabsf(x - to));
+        }
+    }
+}
+
 /* text_truncate_chars into cap bytes with max_chars gives want */
 static void trunc_check(size_t cap, int max_chars, const char *text, const char *want)
 {
@@ -108,6 +128,22 @@ int main(void)
         failures++;
     }
 
+    /* name_cmp: whatever the case and accents; other scripts after Latin, broken UTF-8 read no further than its end */
+    static const char *const names[] = { "", "3sat", "Apple TV", "arte", "\xC3\x89toile", "Eurosport", "\xC5\x81\xC3\xB3" "dka", "Netflix",
+        "Netflix Kids", "\xE1\xBB\xA8ng d\xE1\xBB\xA5ng", "YouTube", "\xC5\xBD" "elva", "\xD0\x81\xD0\xBB\xD0\xBA\xD0\xB0", "\xD0\x96\xD1\x83\xD0\xBA" };
+    for (int i = 0; i < (int)(sizeof names / sizeof *names); i++)
+        for (int k = 0; k < (int)(sizeof names / sizeof *names); k++) {
+            int d = name_cmp(names[i], names[k]);
+            if ((d > 0) - (d < 0) != (i > k) - (i < k)) { printf("  FAIL: name_cmp \"%s\", \"%s\": %d\n", names[i], names[k], d); failures++; }
+        }
+    if (name_cmp("NETFLIX", "netflix") || name_cmp("\xC3\x89toile", "etoile") || name_cmp("\xD0\x96", "\xD0\xB6")) {
+        printf("  FAIL: name_cmp tells cases or accents apart\n");
+        failures++;
+    }
+    char *broken = strdup("a\xE2\x82"); /* on the heap: the sanitizer sees a read past its end */
+    if (!name_cmp(broken, "a") || name_cmp(broken, broken)) { printf("  FAIL: name_cmp on broken UTF-8\n"); failures++; }
+    free(broken);
+
     /* toast_on: wraparound-safe across 2^32 ms uptime */
     Tex dummy_tex = { 1, 10, 10, 1 };
     S.toast_tex = &dummy_tex;
@@ -137,6 +173,13 @@ int main(void)
         printf("  FAIL: active spring did not advance\n");
         failures++;
     }
+
+    for (int row = 1; row <= 24; row++) { /* the home screen's scroll, to each row and back up one, then a tile's size */
+        rests(0, 380 - (825 + row * 230), 0.5f, 1);
+        rests(380 - (825 + row * 230), 380 - (825 + (row - 1) * 230), 0.5f, 1);
+    }
+    rests(0, 1, 0.35f, 0.7f);
+    rests(1, 0, 0.35f, 0.7f);
 
     printf(failures ? "util: %d failed\n" : "util: all passed\n", failures);
     return failures != 0;

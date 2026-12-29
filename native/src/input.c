@@ -6,9 +6,10 @@
 
 #include "home.h"
 
-/* the clock capsule: the time, then the circle; its right edge lines up with the dock's */
+/* The account circle leaves as the Control Center opens. */
+float account_width(void) { return (TOP_DOT + 6) * (1 - fminf(1, fmaxf(0, S.cc.t))); }
 float top_w(void) { return S.clock_w + 24 + 14 + TOP_DOT + 5; }
-float top_x(void) { return RIGHT - top_w() - (S.large_text ? PAD_X * (1 - fminf(1, S.cc.t)) : 0); }
+float top_x(void) { return RIGHT - top_w() - account_width() - (S.large_text ? PAD_X * (1 - fminf(1, S.cc.t)) : 0); }
 
 /* Up into the top bar remembers the column it came from, for Down */
 void enter_top(int col)
@@ -29,13 +30,39 @@ static int dock_tile(int col)
  * Center a key opened below the first row gives it back to the tile it was on (settings_key(), cc.c) */
 int top_down_tile(void) { return S.cc.from_row ? S.focus : dock_tile(S.top_col); }
 
-/* The dock contains a caption row when names are always visible. Leave the second
- * row below the screen until the user scrolls, then close the extra gap. */
+/* Leave the next row offscreen at home when the dock contains captions. */
+static float row_y(int row)
+{
+    return GRID_TOP + row * ROW_H + (S.show_names && row > 0 ? 68 : 0);
+}
+
 float grid_y(int i)
 {
-    int row = i / COLS;
-    float extra = S.show_names && row > 0 ? 68 * (1 - S.scrolled) : 0;
-    return GRID_TOP + row * ROW_H + S.scroll + extra;
+    return row_y(i / COLS) + S.scroll;
+}
+
+void grid_scroll_tick(float dt, int *anim)
+{
+    int row = S.focus / COLS;
+    float target = 0;
+    if (row > 0) {
+        /* Bring the dock up with the grid, then scroll farther only to fit the focused row and its label. */
+        float bottom = row_y(row) + GRID_H + (S.show_names || S.large_text ? 80 : 60);
+        int hint = S.moving && !S.hide_hints; /* while an app is moved a capsule at the top says how to finish (draw.c) */
+        target = fminf((hint ? SAFE_Y + BAR + 16 : GRID_SCROLL_TOP) - DOCK_Y, H - SAFE_Y - bottom);
+        for (int i = 0; hint && i < row; i++) { /* no app rests under it: the dock stays below, a row that can't goes above */
+            float y = row_y(i) + target;
+            if (y < SAFE_Y + BAR + 4 && y + GRID_H > SAFE_Y - 4) target -= y + GRID_H - (SAFE_Y - 4);
+        }
+    }
+    if (S.reduce_motion) {
+        S.scroll = target;
+        S.scroll_v = 0;
+        S.scrolled = row > 0;
+    } else {
+        spring(&S.scroll, &S.scroll_v, target, 0.5f, 1.0f, dt, anim);
+        approach(&S.scrolled, row > 0 ? 1.0f : 0.0f, 10, dt, anim);
+    }
 }
 
 /* rect of the focused element: where a sheet grows from */
@@ -45,6 +72,7 @@ void focus_rect(float *x, float *y, float *w, float *h)
         *x = top_x();
         *y = TOP_Y;
         *w = top_w();
+        if (S.top_index == TOP_ACCOUNTS) { *x += *w; *w = account_width(); }
         *h = BAR;
     } else if (S.zone == ZONE_INPUTS && input_rect(S.input_index, x, y, w, h)) {
     } else if (S.zone == ZONE_GRID && S.focus < S.nitems) {
@@ -84,7 +112,8 @@ float focus_x(void)
 static void activate(void)
 {
     if (S.zone == ZONE_TOP) {
-        cc_open();
+        if (S.top_index == TOP_ACCOUNTS) settings_page(PAGE_ACCOUNTS, 0);
+        else cc_open();
         return;
     }
     if (S.zone == ZONE_INPUTS) {
@@ -147,6 +176,7 @@ static void activate(void)
 void move_focus(int dx, int dy)
 {
     if (S.zone == ZONE_TOP) {
+        if (dx) S.top_index = dx > 0 ? TOP_ACCOUNTS : TOP_SETTINGS;
         if (dy > 0) { /* down: back to the app it came from */
             S.zone = ZONE_GRID;
             S.focus = top_down_tile();
@@ -558,11 +588,12 @@ int pointer_at(int mx, int my, int apply)
     if (S.cc.open) {
         if (S.cc.list) return cc_list_pointer(mx, my, apply);
         if (S.cc.picked >= 0) return 1; /* OK anywhere puts the moved control down */
+        float px = mx, py = my;
+        cc_pointer_coords(&px, &py);
         for (int i = 0; i < S.cc.n + (S.cc.editing ? 2 : 0); i++) {
             float x, y, w, h;
             if (!cc_rect(i, &x, &y, &w, &h)) continue;
-            x += cc_shift(i); /* (opening, it's still on its way: where it's drawn) */
-            if (mx >= x && mx < x + w && my >= y && my < y + h) {
+            if (px >= x && px < x + w && py >= y && py < y + h) {
                 if (apply && S.cc.index != i) S.cc.index = i, cc_problem(NULL);
                 return 1;
             }
@@ -571,8 +602,11 @@ int pointer_at(int mx, int my, int apply)
     }
     if (S.moving) return 1; /* OK anywhere puts the moved app down */
     if (S.scrolled < 0.5f) { /* the top bar and Continue Watching are only there at the top */
-        if (mx >= top_x() && mx < top_x() + top_w() && my >= TOP_Y && my < TOP_Y + BAR) {
-            if (apply && S.zone != ZONE_TOP) enter_top(S.focus % COLS);
+        if (mx >= top_x() && mx < top_x() + top_w() + account_width() && my >= TOP_Y && my < TOP_Y + BAR) {
+            if (apply) {
+                if (S.zone != ZONE_TOP) enter_top(S.focus % COLS);
+                S.top_index = mx >= top_x() + top_w() ? TOP_ACCOUNTS : TOP_SETTINGS;
+            }
             return 1;
         }
     }

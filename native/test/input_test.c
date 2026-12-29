@@ -46,8 +46,8 @@ int settings_pointer(int mx, int my, int apply) { (void)mx; (void)my; (void)appl
 int sheet_rows(int nfoot) { (void)nfoot; return 0; }
 float sheet_head(void) { return 0; }
 int sheet_footer(void) { return 0; }
-int cc_list_pointer(int mx, int my, int apply) { (void)mx; (void)my; (void)apply; return 0; }
-float cc_shift(int i) { (void)i; return 0; }
+int cc_list_pointer(float mx, float my, int apply) { (void)mx; (void)my; (void)apply; return 0; }
+void cc_pointer_coords(float *x, float *y) { (void)x; (void)y; }
 void cc_problem(const char *text) { (void)text; }
 int keypad_at(float mx) { (void)mx; return -1; }
 int settings_keydown(SDL_Keycode k) { (void)k; return 0; }
@@ -289,13 +289,41 @@ int main(void)
         check(pointer_at(x + w/2, y + h + 45, 1) && S.focus == cols - 1, "clicking a visible app name targets that tile");
         move_focus(0, 1);
         check(S.focus == cols + 1, "Down clamps to the last item on a short row");
-        S.scrolled = 1;
-        S.scroll = 380 - GRID_TOP - ROW_H;
+        float dock_gap = grid_y(cols) - grid_y(0);
+        int anim = 0;
+        grid_scroll_tick(1.0f / 60, &anim);
+        check(anim && S.scroll < 0 && fabsf(grid_y(cols) - grid_y(0) - dock_gap) < 0.01f,
+              "the dock and the other rows keep their spacing during the scroll");
+        S.reduce_motion = 1;
+        grid_scroll_tick(0, &anim);
+        check(DOCK_Y + S.scroll == GRID_SCROLL_TOP && S.scroll_v == 0, "the dock settles near the top even with only two rows");
         focus_rect(&x, &y, &w, &h);
-        check(y == 380 && pointer_at(x + w/2, y + h/2, 1) && S.focus == cols + 1, "scrolled drawing and pointer geometry agree");
-        S.scrolled = S.scroll = 0;
+        check(pointer_at(x + w/2, y + h/2, 1) && S.focus == cols + 1, "scrolled drawing and pointer geometry agree");
+
+        S.nitems = 5 * cols;
+        S.focus = 4 * cols;
+        grid_scroll_tick(0, &anim);
+        check(DOCK_Y + S.scroll < GRID_SCROLL_TOP && grid_y(S.focus) + GRID_H + 80 == H - SAFE_Y,
+              "a deeper row scrolls only far enough to keep its label visible");
+        S.moving = 1;
+        int under = 0, unseen = 0;
+        for (int names = 0; names < 2; names++)
+            for (S.large_text = 0; S.large_text < 3; S.large_text++)
+                for (int row = 1; row < 8; row++) {
+                    S.show_names = names, S.nitems = 8 * cols, S.focus = row * cols;
+                    grid_scroll_tick(0, &anim);
+                    for (int r = 0; r <= row; r++) under += grid_y(r * cols) < SAFE_Y + BAR && grid_y(r * cols) + GRID_H > SAFE_Y;
+                    unseen += grid_y(S.focus) < SAFE_Y + BAR || grid_y(S.focus) + GRID_H > H - SAFE_Y;
+                }
+        check(!under && !unseen, "while an app is moved, none lies under the hint at the top and the moved one is in view");
+        S.moving = S.large_text = 0;
+        S.show_names = 1;
+        S.nitems = cols + 2;
+        S.focus = cols + 1;
         move_focus(0, -1);
-        check(S.focus == 1, "Up preserves the column");
+        grid_scroll_tick(0, &anim);
+        check(S.focus == 1 && S.scroll == 0 && S.scrolled == 0, "Up preserves the column and restores the Top Shelf");
+        S.reduce_motion = 0;
     }
     has_titles = 1;
     move_focus(0, -1);
@@ -306,6 +334,21 @@ int main(void)
     has_titles = 0;
     move_focus(0, -1);
     check(S.zone == ZONE_TOP, "without titles, one Up reaches the clock");
+    move_focus(1, 0);
+    check(S.top_index == TOP_ACCOUNTS, "Right from the clock reaches Accounts");
+    float account_x, account_y, account_w, account_h;
+    focus_rect(&account_x, &account_y, &account_w, &account_h);
+    check(account_x == top_x() + top_w() && account_w == account_width() && account_h == BAR,
+          "Accounts owns the right-hand focus rectangle");
+    S.cc.t = 1;
+    check(account_width() == 0 && top_x() + top_w() == RIGHT,
+          "the fully open Control Center restores the old clock geometry");
+    S.cc.t = 0;
+    move_focus(-1, 0);
+    check(S.top_index == TOP_SETTINGS, "Left from Accounts returns to the clock");
+    check(pointer_at(top_x() + top_w() + account_width() / 2, TOP_Y + BAR / 2, 1) &&
+          S.top_index == TOP_ACCOUNTS, "the account circle has its own pointer target");
+    check(pointer_at(top_x() + 24, TOP_Y + BAR / 2, 1) && S.top_index == TOP_SETTINGS, "the clock opens Control Center");
     /* the inputs' row (Settings -> Display & OLED -> Inputs Row): between the dock and the carousel */
     move_focus(0, 1);
     S.zone = ZONE_GRID;

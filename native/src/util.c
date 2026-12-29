@@ -62,6 +62,48 @@ void append(char *dst, size_t cap, const char *src)
     if (n + 1 < cap) text_fmt(dst + n, cap - n, "%s", src);
 }
 
+/* The next character of a name as names are sorted: a letter in either case, with or without its accent, is one
+ * letter (Latin, Greek and Cyrillic). Any other character is itself; a byte that starts none counts as one. */
+static unsigned sort_letter(const unsigned char **s)
+{
+    static const char LATIN[] = /* U+00C0 to U+017F */
+        "aaaaaaaceeeeiiiidnooooo\xD7ouuuuytsaaaaaaaceeeeiiiidnooooo\xF7ouuuuyty"
+        "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+    static const struct { unsigned short last; char letter; } VIETNAMESE[] = { /* from U+1EA0 */
+        { 0x1EB7, 'a' }, { 0x1EC7, 'e' }, { 0x1ECB, 'i' }, { 0x1EE3, 'o' }, { 0x1EF1, 'u' }, { 0x1EF9, 'y' } };
+    const unsigned char *p = *s;
+    int more = *p >= 0xF0 ? 3 : *p >= 0xE0 ? 2 : *p >= 0xC0 ? 1 : 0;
+    unsigned c = more == 3 ? *p & 0x07 : more == 2 ? *p & 0x0F : more ? *p & 0x1F : *p;
+    for (int i = 1; i <= more; i++) {
+        if ((p[i] & 0xC0) != 0x80) { more = 0; c = *p; break; }
+        c = c << 6 | (p[i] & 0x3F);
+    }
+    *s = p + more + 1;
+    if (c < 0x80) return c >= 'A' && c <= 'Z' ? c + 32 : c;
+    if (!more) return c;
+    if (c >= 0xC0 && c <= 0x17F) return (unsigned char)LATIN[c - 0xC0];
+    if (c == 0x1A0 || c == 0x1A1) return 'o';
+    if (c == 0x1AF || c == 0x1B0) return 'u';
+    if (c >= 0x1EA0)
+        for (size_t i = 0; i < sizeof VIETNAMESE / sizeof *VIETNAMESE; i++) if (c <= VIETNAMESE[i].last) return (unsigned char)VIETNAMESE[i].letter;
+    if (c >= 0x391 && c <= 0x3A9) return c + 32;
+    if (c == 0x401 || c == 0x451) return 0x435; /* Yo, sorted as Ye */
+    if (c >= 0x400 && c <= 0x40F) return c + 80;
+    if (c >= 0x410 && c <= 0x42F) return c + 32;
+    return c;
+}
+
+/* Which of two names comes first, as strcmp says it */
+int name_cmp(const char *a, const char *b)
+{
+    const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;
+    while (*p && *q) {
+        unsigned c = sort_letter(&p), d = sort_letter(&q);
+        if (c != d) return c < d ? -1 : 1;
+    }
+    return !!*p - !!*q;
+}
+
 /* Copies at most max_chars UTF-8 characters of src into dst (capacity cap), collapsing
  * line breaks and runs of spaces, breaking at the last whole word when cut short, and
  * appending an ellipsis only when truncated. */

@@ -80,6 +80,7 @@ typedef void (*MediaDiscoverCb)(Loop *loop, const MediaDiscovered *servers,
 typedef void (*MediaSignOutCb)(Loop *loop, const char *err, void *ctx);
 typedef void (*MediaCallCb)(Loop *loop, const HttpJsonResp *resp,
                             int signed_out, void *ctx);
+/* With err, items are the last list, as the server couldn't be asked for a new one, or NULL if there's none. */
 typedef void (*MediaItemsCb)(Loop *loop, cJSON *items, const char *err, void *ctx);
 typedef void (*MediaKnownCb)(Loop *loop, cJSON *item, const char *err, void *ctx);
 

@@ -87,6 +87,7 @@ static Uint32 fake_ticks = 5000;
 Uint32 SDL_GetTicks(void) { return fake_ticks; }
 
 void r_set_offset(float dx, float dy) { if (dx == 0 && dy == 0) offset_resets++; }
+void r_transform(float scale, float dx, float dy) { (void)scale; (void)dx; (void)dy; }
 Tex *gfx_icon(int kind, int size) { (void)kind; return r_tex(NULL, size, size); }
 void r_image(const Tex *t, float x, float y, float w, float h, Uint8 r, Uint8 g, Uint8 b, Uint8 a, float radius)
 { (void)t; (void)x; (void)y; (void)w; (void)h; (void)r; (void)g; (void)b; (void)a; (void)radius; }
@@ -213,6 +214,10 @@ static void reset(void)
     for (int i = 0; i < S.cc.n; i++) {
         tex_free(&S.cc.it[i].title);
         tex_free(&S.cc.it[i].value);
+    }
+    for (int i = 0; i < ICON_COUNT; i++) {
+        tex_free(&S.cc.glyph[i]);
+        tex_free(&S.cc.glyph_big[i]);
     }
     tex_free(&S.cc.problem);
     tex_free(&S.cc.list_title);
@@ -493,6 +498,39 @@ static void test_input_icon_replacement(void)
     reset();
 }
 
+static void test_sort_by_name(void)
+{
+    static const char list[] = "{\"apps\":["
+        "{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"input\":true,\"listed\":true,\"place\":0},"
+        "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"listed\":false},"
+        "{\"id\":\"y\",\"title\":\"YouTube\"},{\"id\":\"n\",\"title\":\"netflix\"},{\"id\":\"g\",\"title\":\"Gallery\"},"
+        "{\"id\":\"n2\",\"title\":\"Netflix\"},{\"id\":\"a\",\"title\":\"Apple TV\"},{\"id\":\"b\",\"title\":\"Browser\"}]}";
+    static const char *const sorted[] = { "a", "g", "com.webos.app.hdmi1", "n", "n2", "y", "b" };
+    reset();
+    parse_layout("{\"order\":[\"y\",\"n2\",\"g\"],\"hidden\":[\"b\"]}");
+    S.inputs_off = 0;
+    parse_apps(list, 0);
+    check(S.nitems == 6 && !strcmp(item_app(0)->id, "y") && !strcmp(item_app(1)->id, "n2"), "before: the saved order, then webOS's");
+    S.focus = 1;
+    int sent = posts_sent;
+    sort_apps();
+    check(posts_sent == sent + 1 && !strcmp(asked.path, "/api/layout"), "sorting saves the layout, once");
+    int same = S.norder == 7;
+    for (int i = 0; same && i < 7; i++) same = !strcmp(S.order[i], sorted[i]);
+    check(same, "sorted whatever the case, the same names in webOS's order, the row's HDMI input in its place, hidden apps last");
+    check(S.nitems == 6 && !strcmp(item_app(0)->id, "a") && !strcmp(item_app(4)->id, "y") && S.items[5] == -1, "the tiles too, Hidden at the end");
+    check(item_app(S.focus) && !strcmp(item_app(S.focus)->id, "n2"), "the focus stays on its app");
+    S.focus = 4;
+    move_item_to(0);
+    save_layout();
+    check(!strcmp(S.order[0], "y") && !strcmp(S.order[1], "a"), "an app can still be moved afterwards");
+    S.inputs_off = 1;
+    inputs_rebuild();
+    rebuild_items();
+    check(!strcmp(item_app(3)->id, "com.webos.app.hdmi1"), "the row off: the HDMI input's tile is after Gallery");
+    reset();
+}
+
 static void test_sheet_zero_and_empty_split(void)
 {
     reset();
@@ -744,6 +782,12 @@ static void test_cc_input_key_gallery_and_pointer(void)
     check(cc_list_pointer((int)lx, (int)ly1, 1) == 1 && S.cc.list_index == 1, "cc_list_pointer selects second input row");
     check(cc_list_pointer((int)lx, (int)ly0, 1) == 1 && S.cc.list_index == 0, "cc_list_pointer selects first input row");
     check(cc_list_pointer(50, 50, 1) == 0, "cc_list_pointer misses outside Inputs list");
+    S.cc.t = 0.5f;
+    float scale = 0.88f, anchor_y = TOP_Y + BAR / 2.0f;
+    check(cc_list_pointer(RIGHT + (lx - RIGHT) * scale, anchor_y + (ly1 - anchor_y) * scale - 9, 1) &&
+          S.cc.list_index == 1, "the pointer follows a list row while the panel scales in");
+    S.reduce_motion = 1;
+    check(cc_list_pointer(lx, ly0, 1) && S.cc.list_index == 0, "Reduce Motion fades the panel without transforming its hit areas");
     reset();
 }
 
@@ -1012,6 +1056,45 @@ static void test_cc_slow_control(void)
     reset();
 }
 
+/* The TV's own state isn't the last word when something else was done after it was read. */
+static void test_cc_own_state_from_before(void)
+{
+    static const char *const capture[] = { "Off", "On" };
+    reset();
+    cc_open();
+    answer(TAG_CONTROL, asked.index, asked.generation, 200, stepper_state(capture[0], 0));
+
+    /* a slow control, and a later one answered in full: the slow one is done, and answered, in between */
+    S.cc.index = 0;
+    cc_activate();
+    int slow = asked.generation;
+    cc_post("{\"action\":\"pictureMode\",\"value\":\"vivid\"}");
+    int full = asked.generation;
+    answer(TAG_CONTROL, CC_DO, slow, 200, stepper_state(capture[1], 1));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]) && asked.generation == full, "the slow one is done, with one more on its way");
+    answer(TAG_CONTROL, CC_DO, full, 200, stepper_state(capture[0], 0));
+    int state = asked.generation;
+    check(state > full && asked.index == CC_QUIET, "that one's state was read before the slow one was done: it's asked for again");
+    answer(TAG_CONTROL, CC_QUIET, state, 200, stepper_state(capture[1], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]) && asked.generation == state, "and the slow one's value is on show");
+    cc_activate();
+    full = asked.generation;
+    answer(TAG_CONTROL, CC_DO, full, 200, stepper_state(capture[0], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[0]) && asked.generation == full, "that's settled: the next one answered in full is the last word again");
+
+    /* closed and opened again while a control is on its way: the state asked for then, read before it was done, comes last */
+    cc_activate();
+    full = asked.generation;
+    cc_close();
+    cc_open();
+    int opening = asked.generation;
+    answer(TAG_CONTROL, CC_DO, full, 200, stepper_state(capture[1], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]) && asked.generation == opening, "done, with how the TV is after it: nothing more to ask");
+    answer(TAG_CONTROL, CC_LOOK, opening, 200, stepper_state(capture[0], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]), "the opening's state, from before, doesn't undo it");
+    reset();
+}
+
 /* A control pressed, then held and moved before the TV has done it: the state asked for as the answer comes is from
  * before the list is saved, and doesn't undo the move. (It did, until the save was answered.) */
 static void test_cc_moved_meanwhile(void)
@@ -1043,28 +1126,34 @@ static void test_cc_moved_meanwhile(void)
     reset();
 }
 
-/* A TV with three controls: the first takes long, and the second changes the third. They're pressed, moved and looked
- * at again at random, and it answers in any order, now and then with a refusal, or in full. Once everything is
- * answered, what's on show is how the TV is. */
+/* A TV with three controls, the second of which changes the third. They're pressed, moved and looked at again at random,
+ * and what's asked of it is done, read and answered in any order, now and then refused, or answered in full. Whenever
+ * everything is answered, what's on show is how the TV is. */
 enum { TVC = 3 };
+typedef struct { int index, number, run, saves, full, refused, read, was, value[TVC], order[TVC]; } TvReq;
 static struct {
-    int on;
-    double now;
-    int value[TVC], known[TVC], order[TVC], changes; /* known: as the service has it, for a quick answer */
-    struct { int used, index, number, run, saves, full, refused, read, was; double at; int value[TVC], order[TVC]; } req[64];
+    int on, n, changes, value[TVC], known[TVC], order[TVC]; /* known: as the service has it, for a quick answer */
+    TvReq req[64];                                          /* what's on its way */
 } tv;
 
-static double between(double a, double b) { return a + (b - a) * (rand() / (RAND_MAX + 1.0)); }
+/* Chance, the same on every computer (rand() isn't: an order that went wrong on a Mac never came up in CI) */
+static Uint32 dice;
+static int roll(int sides) /* 0 to sides - 1 */
+{
+    dice ^= dice << 13, dice ^= dice >> 17, dice ^= dice << 5;
+    return (int)(dice % (Uint32)sides);
+}
 
 static void tv_asked(int tag, int index, int generation, const char *body)
 {
     if (!tv.on || tag != TAG_CONTROL) return;
-    int i = 0;
-    while (i < 63 && tv.req[i].used) i++;
-    __typeof__(tv.req[0]) *r = &tv.req[i];
+    if (tv.n == 64) {
+        check(0, "no more than 64 on their way");
+        return;
+    }
+    TvReq *r = &tv.req[tv.n++];
     memset(r, 0, sizeof *r);
-    r->used = 1, r->index = index, r->number = generation, r->run = -1;
-    r->at = tv.now + between(5, 300);
+    r->index = index, r->number = generation, r->run = -1;
     r->was = tv.changes;
     if (!body) return;
     char id[24];
@@ -1080,68 +1169,68 @@ static void tv_asked(int tag, int index, int generation, const char *body)
         for (int k = 0; k < TVC; k++) place += at[k] < at[c];
         r->order[place] = c;
     }
-    r->full = r->saves || rand() % 4 == 0;
-    r->refused = rand() % 12 == 0;
-    r->at = tv.now + (r->run == 0 ? between(200, 2000) : between(5, 120));
+    r->full = r->saves || roll(4) == 0;
+    r->refused = roll(12) == 0;
 }
 
-/* What happens next, before `until` (0: nothing does) */
-static int tv_next(double until)
+/* What r will be answered with: how it is at this moment, or as far as the service knows */
+static void tv_says(TvReq *r, const int *values)
 {
-    int i = -1;
-    for (int k = 0; k < 64; k++)
-        if (tv.req[k].used && tv.req[k].at < until) until = tv.req[k].at, i = k;
-    if (i < 0) return 0;
-    __typeof__(tv.req[0]) *r = &tv.req[i];
-    tv.now = r->at;
-    r->at = tv.now + between(1, 20);
-    if (!r->refused && (r->run >= 0 || r->saves)) { /* the TV does it; the answer comes after, or once it's read how it is */
+    memcpy(r->value, values, sizeof r->value);
+    memcpy(r->order, tv.order, sizeof r->order);
+    r->read = 1;
+}
+
+/* One of those on their way, whichever, goes a step further: the TV does it, how it is then is read, it's answered (0:
+ * there's none) */
+static int tv_next(void)
+{
+    if (!tv.n) return 0;
+    TvReq *r = &tv.req[roll(tv.n)];
+    if (!r->refused && (r->run >= 0 || r->saves)) {
         if (r->run >= 0) tv.known[r->run] = ++tv.value[r->run];
         else memcpy(tv.order, r->order, sizeof tv.order);
         if (r->run == 1) tv.value[2] += 10;
         r->run = -1, r->saves = 0, r->was = ++tv.changes;
-        if (r->full) r->at = tv.now + between(5, 300);
-        else r->read = 1;
+        if (!r->full) tv_says(r, tv.known);
         return 1;
     }
-    if (!r->refused && !r->read) { /* how it is now */
-        memcpy(r->value, tv.value, sizeof r->value), memcpy(r->order, tv.order, sizeof r->order);
-        r->read = r->full = 1;
+    if (!r->refused && !r->read) {
+        if (r->was == tv.changes) memcpy(tv.known, tv.value, sizeof tv.known);
+        tv_says(r, tv.value);
+        r->full = 1;
         return 1;
     }
+    if (roll(3)) return 1; /* (an answer can be long on its way) */
+    TvReq a = *r;
+    *r = tv.req[--tv.n];
     char json[700] = "{", part[160];
-    int *v = r->full ? r->value : tv.known, *o = r->full ? r->order : tv.order;
-    if (!r->full) append(json, sizeof json, "\"quick\":true,");
+    if (!a.full) append(json, sizeof json, "\"quick\":true,");
     append(json, sizeof json, "\"controls\":[");
     for (int c = 0; c < TVC; c++) {
         snprintf(part, sizeof part, "%s{\"id\":\"c%d\",\"kind\":\"stepper\",\"title\":\"C\",\"value\":\"%d\",\"icon\":\"timer\",\"size\":\"small\",\"available\":true}",
-                 c ? "," : "", o[c], v[o[c]]);
+                 c ? "," : "", a.order[c], a.value[a.order[c]]);
         append(json, sizeof json, part);
     }
     append(json, sizeof json, "],\"catalog\":[],\"inputs\":[]}");
-    if (!r->refused && r->full && r->was == tv.changes) memcpy(tv.known, r->value, sizeof tv.known);
-    r->used = 0;
-    answer(TAG_CONTROL, r->index, r->number, r->refused ? 500 : 200, r->refused ? "{}" : json);
+    answer(TAG_CONTROL, a.index, a.number, a.refused ? 500 : 200, a.refused ? "{}" : json);
     return 1;
 }
 
 static void test_cc_random_answers(void)
 {
-    int values = 0, orders = 0, pressed = 0, moved = 0;
+    int values = 0, orders = 0, settled = 0, pressed = 0, moved = 0;
     for (int run = 1; run <= 3000; run++) {
-        srand((unsigned)run);
+        dice = (Uint32)run * 2654435761u; /* (never 0) */
         reset();
         memset(&tv, 0, sizeof tv);
         for (int c = 0; c < TVC; c++) tv.order[c] = c;
         tv.on = 1;
         cc_open();
-        while (tv_next(1e9)) {}
+        while (tv_next()) {}
         for (int k = 0; k < 14; k++) {
-            double then = tv.now + between(20, rand() % 3 ? 300 : 1500);
-            while (tv_next(then)) {}
-            tv.now = then;
-            fake_ticks = 5000 + (Uint32)tv.now;
-            int what = rand() % 8;
+            for (int n = roll(4); n > 0; n--) tv_next();
+            int what = roll(8);
             if (S.cc.picked >= 0) { /* one is held: moved, or put down */
                 if (what < 5) cc_move(what % 2 ? 1 : -1, 0), moved++;
                 else cc_activate(), S.cc.editing = 0;
@@ -1150,23 +1239,25 @@ static void test_cc_random_answers(void)
                 cc_open();
             } else {
                 S.cc.editing = what == 1;
-                S.cc.index = rand() % TVC;
+                S.cc.index = roll(TVC);
                 cc_activate();
                 pressed++;
             }
+            if (k < 13 && (S.cc.picked >= 0 || roll(2))) continue;
+            if (S.cc.picked >= 0) cc_activate();
+            while (tv_next()) {}
+            int value = S.cc.n != TVC, order = 0;
+            for (int i = 0; i < S.cc.n; i++) {
+                int c = S.cc.it[i].id[1] - '0';
+                value |= atoi(S.cc.it[i].value_s) != tv.value[c], order |= c != tv.order[i];
+            }
+            values += value, orders += order, settled++;
         }
-        if (S.cc.picked >= 0) cc_activate();
-        while (tv_next(1e9)) {}
-        int value = S.cc.n != TVC, order = 0;
-        for (int i = 0; i < S.cc.n; i++) {
-            int c = S.cc.it[i].id[1] - '0';
-            value |= atoi(S.cc.it[i].value_s) != tv.value[c], order |= c != tv.order[i];
-        }
-        values += value, orders += order;
     }
     tv.on = 0;
-    char what[160];
-    snprintf(what, sizeof what, "%d presses and %d moves at random: in the end %d values aren't the TV's, and %d lists", pressed, moved, values, orders);
+    char what[180];
+    snprintf(what, sizeof what, "%d presses and %d moves at random: %d of the %d times everything is answered a value isn't the TV's, and %d times the list",
+             pressed, moved, values, settled, orders);
     check(!values && !orders && pressed > 10000 && moved > 3000, what);
     reset();
 }
@@ -1320,6 +1411,30 @@ static void test_release_news(void)
     reset();
 }
 
+static void test_update_store(void)
+{
+    static const char ready[] = "{\"returnValue\":true,\"phase\":\"ready\",\"upstreamVersion\":\"99.0.0\",\"prompt\":true}";
+    static const char both[] = "{\"apps\":[{\"id\":\"org.webosbrew.hbchannel\"},{\"id\":\"io.github.mbenitez343.homecraft\"}]}";
+    static const char channel[] = "{\"apps\":[{\"id\":\"org.webosbrew.hbchannel\"},{\"id\":\"other\",\"title\":\"Homecraft\"}]}";
+    reset();
+    S.setup = SETUP_DONE;
+    S.onboarded = 1;
+    updates_tick();
+    answer(TAG_UPDATES, 0, asked.generation, 200, ready);
+    updates_tick();
+    check(!S.sheet.open, "a cached release waits for the app list");
+    parse_layout("{\"hidden\":[\"io.github.mbenitez343.homecraft\"]}");
+    parse_apps(both, 0);
+    updates_tick();
+    check(S.sheet.open && S.sheet.it[0].act == ACT_UPDATE_OPEN && !strcmp(S.sheet.it[0].spoken, "Open Homecraft") &&
+          !strcmp(S.sheet.it[0].id, "io.github.mbenitez343.homecraft"), "Homecraft even when its tile is hidden");
+    parse_apps(channel, 0);
+    updates_tick();
+    check(!strcmp(S.sheet.it[0].spoken, "Open Homebrew Channel") && !strcmp(S.sheet.it[0].id, HBC_APP),
+          "back to the Homebrew Channel when Homecraft is gone, even with a namesake");
+    reset();
+}
+
 /* The remote's Settings key with the focus below the first row. The Control Center opens from the clock, and the
  * home screen has scrolled the clock away there: left on it, the focus was on nothing on screen once the Control
  * Center had closed (Up did nothing, and Down went to the first row). So however it's closed there (Back, the key
@@ -1390,6 +1505,13 @@ static void test_keys_below_the_first_row(void)
     check(S.cc.open && S.zone == ZONE_TOP, "on the first row the key opens it from the clock too");
     cc_close();
     check(S.zone == ZONE_TOP && S.focus == 2, "and closed, the clock has the focus, as it had before");
+
+    /* The Settings key has the same destination when focus was on Accounts. */
+    S.top_index = TOP_ACCOUNTS;
+    settings_key();
+    check(S.cc.open && S.top_index == TOP_SETTINGS, "Settings from Accounts opens Control Center from the clock");
+    cc_close();
+    check(S.zone == ZONE_TOP && S.top_index == TOP_SETTINGS, "closing Control Center returns focus to the clock");
 
     /* ...and from the clock itself, after one opened below the first row */
     S.zone = ZONE_GRID;
@@ -1535,6 +1657,132 @@ static void test_signin_code_expired(void)
         snprintf(what, sizeof what, "no code from Trakt: the page stays open, and a toast says why (\"%s\")", said);
         check(S.sheet.open && toast_on() && strstr(said, unset ? "set up yet" : "start. Check the Client ID"), what);
     }
+    reset();
+}
+
+/* Settings' Accounts has a row that says so of that account, and OK on it does act */
+static int account_says(const char *name, const char *value, Action act)
+{
+    char row[96];
+    snprintf(row, sizeof row, "%s, %s", name, value);
+    for (int i = 0; i < S.sheet.n; i++)
+        if (!strcmp(S.sheet.it[i].spoken, row)) return S.sheet.it[i].act == act;
+    return 0;
+}
+
+static int sheet_has(Action act)
+{
+    for (int i = 0; i < S.sheet.n; i++) if (S.sheet.it[i].act == act) return 1;
+    return 0;
+}
+
+/* Home+ has just started: Stremio's app and Plex's are installed, and nobody has said yet who's signed in */
+static void just_started(void)
+{
+    reset();
+    S.napps = S.nitems = 2;
+    snprintf(S.apps[0].id, sizeof S.apps[0].id, "io.strem.tv");
+    snprintf(S.apps[0].title, sizeof S.apps[0].title, "Stremio");
+    snprintf(S.apps[1].id, sizeof S.apps[1].id, "cdp-30");
+    snprintf(S.apps[1].title, sizeof S.apps[1].title, "Plex");
+    S.items[1] = 1;
+    S.tmdb_configured = 1; /* (/api/status has said this one) */
+}
+
+/* As the TV starts, Stremio's Continue Watching can wait for as long as the TV's network does. The service says who's signed
+ * in without waiting, and until it has, nobody is "Not Signed In": an account's row says "…" and OK does nothing, an app's
+ * menu has no Sign In, and the Top Shelf doesn't ask for one. */
+static void test_accounts_at_the_start(void)
+{
+    static const char ACCOUNTS[] = "{\"stremio\":{\"connected\":true,\"user\":\"Ann\"},\"trakt\":{\"configured\":true,\"connected\":false},"
+        "\"jellyfin\":{\"connected\":true},\"plex\":{\"connected\":false},\"emby\":{\"connected\":false},\"tmdb\":{\"configured\":true},"
+        "\"youtube\":{\"configured\":true,\"connected\":false},\"stremioOrigin\":{\"paired\":true}}";
+    static const char LIST[] = "{\"source\":\"stremio\",\"connected\":true,\"stremio\":true,\"trakt\":{\"configured\":true,\"connected\":true},"
+        "\"plex\":{\"connected\":true},\"tmdb\":{\"configured\":true},\"items\":[]}";
+    static const char SOON[] = "\xE2\x80\xA6";
+
+    just_started();
+    accounts_ask();
+    check(!strcmp(asked.path, "/api/accounts") && asked.tag == TAG_ACCOUNTS, "it asks who's signed in, apart from any list");
+    settings_page(PAGE_ACCOUNTS, 1);
+    check(account_says("Stremio", SOON, ACT_NONE) && account_says("Trakt", SOON, ACT_NONE) && account_says("Plex", SOON, ACT_NONE),
+          "not known yet: no account is said to be signed out, and OK starts no sign-in");
+    check(account_says("TMDB", "Set Up", ACT_KEYS), "TMDB's key is known already");
+    answer(TAG_STREMIO, SRC_STREMIO, 0, 0, NULL);
+    answer(TAG_ACCOUNTS, 0, 0, 0, NULL);
+    check(account_says("Stremio", SOON, ACT_NONE), "no answer says nothing about it");
+    memset(&asked, 0, sizeof asked);
+    accounts_ask();
+    check(!strcmp(asked.path, "/api/accounts"), "...and it's asked again");
+
+    /* the answer, with Accounts open and the focus on Trakt: signed in without their apps, two more have rows now */
+    check(S.sheet.it[S.sheet.index].arg == SRC_COUNT, "the focus is on Trakt");
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(account_says("Stremio", "Signed In", ACT_ACCOUNT_ASK) && account_says("Stremio Origin", "Paired", ACT_ACCOUNT_ASK) &&
+          account_says("Trakt", "Not Connected", ACT_TRAKT_LINK) && account_says("Jellyfin", "Connected", ACT_ACCOUNT_ASK) &&
+          account_says("Plex", "Not Connected", ACT_MEDIA_LINK), "the page on show says how each one is");
+    check(S.sheet.page == PAGE_ACCOUNTS && S.sheet.index == 2 && S.sheet.it[2].arg == SRC_COUNT, "...with the focus on Trakt still, a row further down");
+    memset(&asked, 0, sizeof asked);
+    accounts_ask();
+    check(!asked.path[0], "known, it isn't asked again");
+    S.src_connected[SRC_JELLYFIN] = 0;
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(!S.src_connected[SRC_JELLYFIN], "asked twice: the second answer doesn't undo a sign-out made after the first");
+
+    /* beside the list of pages; and any other page stays as it is */
+    just_started();
+    settings_page(PAGE_MAIN, 0);
+    int cat = 0;
+    while (cat < S.sheet.ncat && S.sheet.cat_page[cat] != PAGE_ACCOUNTS) cat++;
+    settings_page(PAGE_MAIN, cat);
+    check(account_says("Stremio", SOON, ACT_NONE), "not known yet, beside the list of pages");
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(S.sheet.page == PAGE_MAIN && S.sheet.side && S.sheet.cat == cat && account_says("Stremio", "Signed In", ACT_ACCOUNT_ASK), "...then it says so there");
+    just_started();
+    settings_page(PAGE_GENERAL, 1);
+    int made = tex_created;
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(S.sheet.page == PAGE_GENERAL && S.sheet.index == 1 && tex_created == made, "another page isn't made again");
+    just_started();
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    check(!S.sheet.open && S.accounts_known, "nor is anything opened");
+
+    /* Continue Watching's answer says it too: all there is from a service that doesn't know the question */
+    just_started();
+    settings_page(PAGE_ACCOUNTS, 0);
+    answer(TAG_ACCOUNTS, 0, 0, 404, "{}");
+    check(account_says("Stremio", SOON, ACT_NONE), "an older service: not known yet");
+    answer(TAG_STREMIO, SRC_STREMIO, 0, 200, LIST);
+    check(account_says("Stremio", "Signed In", ACT_ACCOUNT_ASK) && account_says("Trakt", "Connected", ACT_ACCOUNT_ASK) &&
+          account_says("Plex", "Connected", ACT_ACCOUNT_ASK), "...until its Continue Watching says so");
+
+    /* Plex's menu, and its page in the Top Shelf */
+    just_started();
+    S.focus = S.page_app = 1;
+    S.page_rail = -1;
+    S.page_a = 1;
+    open_app_sheet();
+    draw_shelf_content(255, 0);
+    check(S.sheet.open && !sheet_has(ACT_MEDIA_LINK) && !S.connect_tex[SRC_PLEX], "not known yet: neither offers a sign-in");
+    sheet_close();
+    answer(TAG_ACCOUNTS, 0, 0, 200, ACCOUNTS);
+    open_app_sheet();
+    draw_shelf_content(255, 0);
+    check(sheet_has(ACT_MEDIA_LINK) && S.connect_tex[SRC_PLEX], "signed out: both do");
+    tex_free(&S.connect_tex[SRC_PLEX]);
+    S.focus = 0;
+    open_app_sheet();
+    check(!sheet_has(ACT_MEDIA_LINK), "signed in to Stremio: its menu doesn't");
+
+    /* a sign-in made here */
+    just_started();
+    answer(TAG_ACCOUNTS, 0, 0, 200, "{\"stremio\":{\"connected\":false}}");
+    settings_page(PAGE_ACCOUNTS, 0);
+    check(account_says("Stremio", "Not Signed In", ACT_MEDIA_LINK), "signed out, it says so");
+    signin_start("/api/stremio/link", TAG_MEDIA_LINK, SRC_STREMIO);
+    answer(TAG_MEDIA_STATUS, SRC_STREMIO, asked.generation, 200, "{\"connected\":true}");
+    settings_page(PAGE_ACCOUNTS, 0);
+    check(account_says("Stremio", "Signed In", ACT_ACCOUNT_ASK), "just signed in to, it doesn't any more");
     reset();
 }
 
@@ -2341,6 +2589,7 @@ int main(void)
     test_apps_sig_past_4k();
     test_inputs_row();
     test_input_icon_replacement();
+    test_sort_by_name();
     test_sheet_zero_and_empty_split();
     test_access_preferences();
     test_access_actions();
@@ -2350,14 +2599,17 @@ int main(void)
     test_cc_older_answers();
     test_cc_quick_answers();
     test_cc_slow_control();
+    test_cc_own_state_from_before();
     test_cc_moved_meanwhile();
     test_cc_random_answers();
     test_another_list();
     test_release_news();
+    test_update_store();
     test_waiting_for_the_service();
     test_keys_below_the_first_row();
     test_signin_older_answers();
     test_signin_code_expired();
+    test_accounts_at_the_start();
     test_large_text_control_center();
     test_rail_switch_to_empty();
     test_picture_had_later();

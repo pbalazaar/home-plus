@@ -463,7 +463,7 @@ int main(void)
         cJSON_Delete(st.cfg);
     }
 
-    /* 5. a failed refresh keeps the last list */
+    /* 5. a failed refresh keeps the last list, says why, and is no refresh: the next question goes to the server */
     {
         reset_mode(&mode, base, dead_url);
         Store st = { .cfg = signed_in_cfg(base) };
@@ -475,9 +475,14 @@ int main(void)
         g_fake_now += 61 * 1000LL;
         mode.down = 1;
         ItemsRes second = sync_items(loop, px);
-        CHECK(!second.err[0] && cJSON_Compare(first.items, second.items, 1), "5: stale kept");
+        CHECK(second.err[0] && cJSON_Compare(first.items, second.items, 1), "5: the last list, and why");
+        mode.down = 0;
+        int hits = mode.hits;
+        ItemsRes third = sync_items(loop, px);
+        CHECK(!third.err[0] && cJSON_Compare(first.items, third.items, 1) && mode.hits > hits, "5: asked again at once ('%s')", third.err);
         cJSON_Delete(first.items);
         cJSON_Delete(second.items);
+        cJSON_Delete(third.items);
         util_set_clock_fn(NULL);
         plex_free(px);
         cJSON_Delete(st.cfg);

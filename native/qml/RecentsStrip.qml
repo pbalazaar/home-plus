@@ -31,7 +31,7 @@ Item {
     property real t: view.listKind === 5 ? 1 : 0 // (closing, it goes with the panel)
     Behavior on t { NumberAnimation { duration: strip.view.standard; easing.type: Easing.OutCubic } }
     visible: t > 0.01
-    opacity: t * view.fadeIn(view.shown)
+    opacity: t * view.panelOpacity
 
     ListModel { id: cards }
 

@@ -139,6 +139,8 @@ typedef struct {
     int revoke_enabled;
     int broken; /* 1: playlistItems', 2: subscriptions' items aren't a list */
 
+    const char *cut; /* a request for a path that begins so gets no answer: the connection is closed */
+
     /* Hold mechanism for tests 14 & 15 */
     char hold_path[128];
     HttpReq *held_req;
@@ -234,6 +236,10 @@ static void google_handler(HttpReq *req, void *ctx)
     MockGoogle *w = ctx;
     record_hit(w, req);
     const char *path = http_req_path(req);
+    if (w->cut && !strncmp(path, w->cut, strlen(w->cut))) {
+        http_reply_abort(req);
+        return;
+    }
 
     if (w->hold_path[0] && strcmp(path, w->hold_path) == 0 && !w->held_req) {
         /* Compute response or wait for manual release */
@@ -1137,6 +1143,42 @@ int main(void)
         g_clock_offset_ms = 0;
         youtube_free(yt);
         cJSON_Delete(e.cfg);
+    }
+
+    /* 8b. nobody at Google answers (the TV's network isn't up yet): that has cost nothing, so the list is asked for again
+     * as soon as it's wanted. Once Google has said something it may have, and the ten minutes are kept */
+    {
+        static const struct { const char *cut, *token; int64_t good_for; int rests; } GONE[] = {
+            { "/", "", HOUR_MS, 0 },                                /* the network */
+            { "/token", "", 0, 0 },                                 /* as the sign-in is renewed */
+            { "/youtube/v3/videos", "", HOUR_MS, 1 },               /* halfway */
+            { "/youtube/v3/", "{\"error\":\"backend_error\"}", 0, 1 }, /* the renewal is answered, with no */
+        };
+        for (size_t i = 0; i < sizeof GONE / sizeof *GONE; i++) {
+            mock_world_reset(&w);
+            make_chan_id('a', w.subs[0]);
+            w.nsubs = 1;
+            w.nchannels = 1;
+            snprintf(w.channels[0].id, 32, "%s", w.subs[0]);
+            w.channels[0].is_long = 1; w.channels[0].nvideos = 1;
+            snprintf(w.channels[0].videos[0].id, 16, "aaaaaaaaaa1");
+            w.channels[0].videos[0].hours = 1; w.channels[0].videos[0].seconds = 600;
+            w.cut = GONE[i].cut;
+            if (*GONE[i].token) w.token_status = 500, snprintf(w.token_json, sizeof w.token_json, "%s", GONE[i].token);
+            YtEnv e;
+            YouTube *yt = make_yt(loop, work, &e, 1, GONE[i].good_for ? clock_now_ms() + GONE[i].good_for : 0);
+            cJSON *s = featured_sync(loop, yt, YT_APP_ID);
+            CHECK(s == NULL && youtube_expected(yt, YT_APP_ID), "gone %zu: none yet, and one is still to come", i);
+            cJSON_Delete(s);
+            w.cut = NULL;
+            w.token_mode = 2;
+            s = featured_sync(loop, yt, YT_APP_ID);
+            if (GONE[i].rests) CHECK(s == NULL, "gone %zu: it rests", i);
+            else SAME(ids_of(s), "yt:aaaaaaaaaa1", "asked for again at once");
+            cJSON_Delete(s);
+            youtube_free(yt);
+            cJSON_Delete(e.cfg);
+        }
     }
 
     /* 9. expired token renewed, and early 401 renewed once for all concurrent requests */
