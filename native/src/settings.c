@@ -139,6 +139,12 @@ static void row(const char *label, const char *value, Action act, int arg, int c
     if (desc) settings_desc(desc);
 }
 
+/* an account's row: until the service has said who's signed in, "…", and OK does nothing */
+static void account_row(const char *name, const char *value, Action act, int arg, const char *desc)
+{
+    row(name, S.accounts_known ? value : "\xE2\x80\xA6", S.accounts_known ? act : ACT_NONE, arg, 0, desc);
+}
+
 /* Settings: its pages on the left, the one on show on the right. PAGE_MAIN is the list itself, with
  * focus on page index (shown on the right); any other page has focus on its row index. */
 void settings_page(int page, int index)
@@ -277,21 +283,21 @@ void settings_page(int page, int index)
         break;
     case PAGE_ACCOUNTS:
         if (S.rail_stremio || stremio_installed())
-            row("Stremio", S.rail_stremio ? T("Signed In") : T("Not Signed In"), S.rail_stremio ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, SRC_STREMIO, 0,
+            account_row("Stremio", S.rail_stremio ? T("Signed In") : T("Not Signed In"), S.rail_stremio ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, SRC_STREMIO,
                 T("What you\xE2\x80\x99re partway through, with your Trakt progress."));
         if (S.origin_paired || app_by_id(STREMIO_ORIGIN_APP)) /* (paired, its titles play from their start too) */
-            row("Stremio Origin", S.origin_paired ? T("Paired") : T("Not Paired"), S.origin_paired ? ACT_ACCOUNT_ASK : ACT_SO_PAIR,
-                ACCOUNT_STREMIO_ORIGIN, 0, T("Play From Beginning, on a title in its Top Shelf."));
-        row("Trakt", S.trakt_connected ? T("Connected") : S.trakt_configured ? T("Not Connected") : T("Not Set Up"),
-            S.trakt_connected ? ACT_ACCOUNT_ASK : S.trakt_configured ? ACT_TRAKT_LINK : ACT_KEYS, SRC_COUNT, 0, /* SRC_COUNT: Trakt */
+            account_row("Stremio Origin", S.origin_paired ? T("Paired") : T("Not Paired"), S.origin_paired ? ACT_ACCOUNT_ASK : ACT_SO_PAIR,
+                ACCOUNT_STREMIO_ORIGIN, T("Play From Beginning, on a title in its Top Shelf."));
+        account_row("Trakt", S.trakt_connected ? T("Connected") : S.trakt_configured ? T("Not Connected") : T("Not Set Up"),
+            S.trakt_connected ? ACT_ACCOUNT_ASK : S.trakt_configured ? ACT_TRAKT_LINK : ACT_KEYS, SRC_COUNT, /* SRC_COUNT: Trakt */
             T("Paused playback, in Stremio\xE2\x80\x99s Top Shelf."));
         for (int src = SRC_JELLYFIN; src < SRC_COUNT; src++)
             if (S.src_connected[src] || source_installed(src))
-                row(SRC_NAME[src], S.src_connected[src] ? T("Connected") : T("Not Connected"),
-                    S.src_connected[src] ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, src, 0, T("What you\xE2\x80\x99re partway through on your server."));
+                account_row(SRC_NAME[src], S.src_connected[src] ? T("Connected") : T("Not Connected"),
+                    S.src_connected[src] ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, src, T("What you\xE2\x80\x99re partway through on your server."));
         if (S.youtube_connected || app_by_id(YOUTUBE_APP)) /* its Google client first: the keys page */
-            row("YouTube", S.youtube_connected ? T("Connected") : S.youtube_configured ? T("Not Connected") : T("Not Set Up"),
-                S.youtube_connected ? ACT_ACCOUNT_ASK : S.youtube_configured ? ACT_YOUTUBE_LINK : ACT_KEYS, ACCOUNT_YOUTUBE, 0,
+            account_row("YouTube", S.youtube_connected ? T("Connected") : S.youtube_configured ? T("Not Connected") : T("Not Set Up"),
+                S.youtube_connected ? ACT_ACCOUNT_ASK : S.youtube_configured ? ACT_YOUTUBE_LINK : ACT_KEYS, ACCOUNT_YOUTUBE,
                 T("New videos from your subscriptions, in YouTube\xE2\x80\x99s Top Shelf."));
         row("TMDB", S.tmdb_configured ? T("Set Up") : T("Not Set Up"), ACT_KEYS, 0, 0, T("What\xE2\x80\x99s popular on your streaming apps."));
         sheet_body(T("Each app\xE2\x80\x99s Continue Watching, or what\xE2\x80\x99s popular on it,\nshows when you focus it in the top row."));

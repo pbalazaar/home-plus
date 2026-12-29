@@ -1,9 +1,65 @@
-/* Home+ native: signing in to Stremio, Jellyfin, Plex, Trakt and YouTube, with a code or a QR code, and to Emby,
+/* Home+ native: who's signed in; signing in to Stremio, Jellyfin, Plex, Trakt and YouTube, with a code or a QR code, and to Emby,
  * the keys for TMDB, Trakt and YouTube and a manual Jellyfin server address, entered on a phone. */
 #include <stdio.h>
 #include <string.h>
 
 #include "home.h"
+
+/* Who's signed in: the service says so from its own config, at once. Stremio's Continue Watching says it too, but with no
+ * list kept from last time that waits for Stremio's and Trakt's servers, and as the TV starts, for its network. Asked until
+ * it's known, as the layout is. Nobody signs in or out here before that, so the answer taken is never older than a change. */
+void accounts_ask(void)
+{
+    if (!S.accounts_known) net_get_json("/api/accounts", TAG_ACCOUNTS, 0, 0);
+}
+
+/* Settings' Accounts, if it's on show, says so: its rows, or the page beside the list. The focus stays on the account it's
+ * on: one that's signed in without its app being installed has a row only now. */
+static void accounts_rows(void)
+{
+    if (!S.sheet.open || !S.sheet.split) return;
+    if (S.sheet.page == PAGE_MAIN && S.sheet.cat_page[S.sheet.cat] == PAGE_ACCOUNTS) settings_page(PAGE_MAIN, S.sheet.cat);
+    if (S.sheet.page != PAGE_ACCOUNTS) return;
+    int index = S.sheet.index, whose = S.sheet.it[index].arg;
+    settings_page(PAGE_ACCOUNTS, index);
+    for (int i = 0; i < S.sheet.n; i++)
+        if (S.sheet.it[i].arg == whose && i != index) {
+            settings_page(PAGE_ACCOUNTS, i);
+            break;
+        }
+}
+
+static int says(const cJSON *o, const char *account, const char *what)
+{
+    return cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, account), what));
+}
+
+/* o: every account's state, as /api/accounts gives it, or Stremio's /api/continue ("stremio" is just true or false there) */
+void accounts_read(const cJSON *o)
+{
+    S.rail_stremio = cJSON_IsTrue(cJSON_GetObjectItem(o, "stremio")) || says(o, "stremio", "connected");
+    S.trakt_configured = says(o, "trakt", "configured");
+    S.trakt_connected = says(o, "trakt", "connected");
+    S.src_connected[SRC_STREMIO] = S.rail_stremio || S.trakt_connected;
+    for (int src = SRC_JELLYFIN; src < SRC_COUNT; src++) S.src_connected[src] = says(o, SRC_ID[src], "connected");
+    S.youtube_configured = says(o, "youtube", "configured");
+    S.youtube_connected = says(o, "youtube", "connected");
+    S.origin_paired = says(o, "stremioOrigin", "paired");
+    int tmdb = says(o, "tmdb", "configured");
+    if (tmdb && !S.tmdb_configured) /* just set up: ask again about apps that had nothing */
+        for (int i = 0; i < S.napps; i++) if (S.apps[i].feat == 3) S.apps[i].feat = 0;
+    S.tmdb_configured = tmdb;
+    if (S.accounts_known) return;
+    S.accounts_known = 1;
+    accounts_rows();
+}
+
+void on_accounts(Result *r)
+{
+    cJSON *o = r->status == 200 && !S.accounts_known ? cJSON_Parse(r->body) : NULL;
+    if (o) accounts_read(o);
+    cJSON_Delete(o);
+}
 
 /* A sign-in's sheet is done: back to the welcome step it came from, or closed */
 static void signin_close(void)
@@ -87,6 +143,7 @@ void on_media_signin(Result *r)
         text_fmt(msg, sizeof msg, T("%s connected"), SRC_NAME[src]);
         S.media_poll = 0;
         S.src_connected[src] = 1;
+        if (src == SRC_STREMIO) S.rail_stremio = 1;
         if (code_shown) signin_close();
         toast(msg, 3000);
         if (want_source() == src) rail_request(src);

@@ -211,6 +211,13 @@ static void continue_watching(HttpReq *req, const cJSON *body)
     free(source);
 }
 
+/* Who's signed in, which config.json alone says: at once, where Continue Watching's answer, which says it too, can take as long
+ * as the accounts' servers do */
+static void accounts(HttpReq *req, const cJSON *body)
+{
+    reply(req, 200, accounts_status());
+}
+
 static void featured(HttpReq *req, const cJSON *body)
 {
     char *app = http_req_query_param(req, "app");
@@ -814,6 +821,7 @@ static const Route ROUTES[] = {
     { "/api/apps", 0, apps },
     { "/api/stremio", 0, continue_watching },
     { "/api/continue", 0, continue_watching },
+    { "/api/accounts", 0, accounts },
     { "/api/featured", 0, featured },
     { "/api/overlay", 1, overlay },
     { "/api/control", 0, control },

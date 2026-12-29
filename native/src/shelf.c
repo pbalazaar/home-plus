@@ -423,21 +423,7 @@ void parse_continue(const char *json, int src)
     S.src_connected[src] = connected;
     if (src == SRC_STREMIO) { /* this answer also carries every account's state, for Settings */
         S.rail_connected = connected;
-        S.rail_stremio = cJSON_IsTrue(cJSON_GetObjectItem(o, "stremio"));
-        cJSON *tr = cJSON_GetObjectItem(o, "trakt");
-        S.trakt_configured = cJSON_IsTrue(cJSON_GetObjectItem(tr, "configured"));
-        S.trakt_connected = cJSON_IsTrue(cJSON_GetObjectItem(tr, "connected"));
-        S.src_connected[SRC_JELLYFIN] = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "jellyfin"), "connected"));
-        S.src_connected[SRC_PLEX] = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "plex"), "connected"));
-        S.src_connected[SRC_EMBY] = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "emby"), "connected"));
-        cJSON *yt = cJSON_GetObjectItem(o, "youtube");
-        S.youtube_configured = cJSON_IsTrue(cJSON_GetObjectItem(yt, "configured"));
-        S.youtube_connected = cJSON_IsTrue(cJSON_GetObjectItem(yt, "connected"));
-        S.origin_paired = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "stremioOrigin"), "paired"));
-        int tmdb = cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "tmdb"), "configured"));
-        if (tmdb && !S.tmdb_configured) /* just set up: ask again about apps that had nothing */
-            for (int i = 0; i < S.napps; i++) if (S.apps[i].feat == 3) S.apps[i].feat = 0;
-        S.tmdb_configured = tmdb;
+        accounts_read(o);
     }
     if (src != want_source()) { /* another app's carousel: not on show */
         cJSON_Delete(o);
@@ -776,7 +762,7 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
     int first = a == item_app(0);
     Tex *sub = first ? S.sub_first_tex : S.sub_tex;
     int sw = first ? S.sfw : S.sw, sh = first ? S.sfh : S.sh, src = media_source(a);
-    if (src && !S.src_connected[src]) { /* a media app: sign in from Settings */
+    if (src && S.accounts_known && !S.src_connected[src]) { /* a media app: sign in from Settings */
         if (!S.connect_tex[src]) {
             char t[320];
             text_fmt(t, sizeof t, T("Connect %s in Settings \xE2\x86\x92 Accounts to see Continue Watching"), SRC_NAME[src]);

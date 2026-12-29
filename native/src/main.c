@@ -22,6 +22,7 @@ void request_data(void)
 {
     S.asked_all_at = SDL_GetTicks() | 1;
     if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
+    accounts_ask(); /* (before the lists, which can keep every worker waiting for a server) */
     apps_ask();
     rail_request(SRC_STREMIO);
     if (want_source() > SRC_STREMIO) rail_request(want_source());
@@ -553,6 +554,7 @@ int main(int argc, char **argv)
         }
         if (S.next_retry && (Sint32)(now - S.next_retry) >= 0) {
             S.next_retry = 0;
+            accounts_ask();
             apps_ask();
             rail_request(SRC_STREMIO);
             if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);

@@ -27,7 +27,7 @@ const root = path.dirname(path.dirname(url.fileURLToPath(import.meta.url)));
 // The launcher's functions that put a text on the screen, and which of their arguments are texts.
 const HELPERS = {
   toast: [0], sheet_open: [0], sheet_add: [0], sheet_add_app: [0], sheet_body: [0], cc_problem: [0],
-  settings_row: [0, 1], row: [0, 1, 5], settings_desc: [0], code_sheet: [0], text_render: [2]
+  settings_row: [0, 1], row: [0, 1, 5], account_row: [0, 1, 4], settings_desc: [0], code_sheet: [0], text_render: [2]
 };
 // The service's that look a text up: it's their first argument.
 const LOOKUPS = ['tr', 'tn', 'problem'];

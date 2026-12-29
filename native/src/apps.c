@@ -411,7 +411,7 @@ void open_app_sheet(void)
     sheet_add(T("Move to Front"), ACT_FRONT, 0, 0);
     sheet_add(T("Sort by Name"), ACT_SORT, 0, 0); /* every app, not this one alone: it asks first */
     int src = media_source(a);
-    if (src && !(src == SRC_STREMIO ? S.rail_stremio : S.src_connected[src])) {
+    if (src && S.accounts_known && !(src == SRC_STREMIO ? S.rail_stremio : S.src_connected[src])) {
         char t[96];
         text_fmt(t, sizeof t, T("Sign In to %s"), SRC_NAME[src]);
         sheet_add(t, ACT_MEDIA_LINK, src, 0);
