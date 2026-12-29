@@ -168,7 +168,8 @@ static int draw_face(App *a, float x, float y, float w, float h, float rad, floa
         if (0.299f * r + 0.587f * g + 0.114f * b < 32) /* dark tiles keep their shape */
             r_shape(x, y, w, h, rad, 255, 255, 255, (Uint8)(26 * alpha / 255), 1.5f, 1, 1);
     }
-    if (grid && a->hdmi_grid && !strncmp(a->id, "com.webos.app.hdmi", 18) && !strchr(a->id, '#')) {
+    if (grid && !a->logo_tex && a->icon_state != 1 && a->hdmi_grid &&
+        !strncmp(a->id, "com.webos.app.hdmi", 18) && !strchr(a->id, '#')) {
         float size = h * 0.6f;
         if (!(glassy && backdrop))
             r_image(cc_glyph(ICON_INPUT, 1), x + (w - size) / 2, y + (h - size) / 2, size, size, 255, 255, 255, alpha, 0);

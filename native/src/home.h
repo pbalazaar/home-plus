@@ -224,6 +224,7 @@ typedef struct {
     float ink_ref, ink_span;      /* the luminance its logo stood out from (-1: none), and the most it did */
     float ink_tint;               /* its logo is grey or white on a coloured icon: on a dark tile it takes that colour */
     int icon_state, art_state; /* 0 idle, 1 loading, 2 ready, 3 failed */
+    int icon_gen;           /* the request belonging to this slot's icon */
     int feat; /* a streaming service with popular titles (TMDB): 0 not asked, 1 asking, 2 yes, 3 no */
     int feat_refresh; /* saved detail preferences need fresh cards, after any request already on its way */
     int feat_recs;    /* its last carousel was its own recommendations (it publishes some: Hide Recommendations) */
@@ -324,6 +325,7 @@ typedef struct {
 
     App apps[MAX_APPS];
     int napps, generation; /* generation: bumps when the app list is rebuilt */
+    int icon_gen;          /* incremented for each icon request */
     Uint64 apps_sig;
     int apps_sig_n;
     int items[MAX_APPS + 1], nitems; /* indices into apps; -1 = "Hidden" tile */

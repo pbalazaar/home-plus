@@ -29,8 +29,6 @@ Inter-Medium.ttf	35	360	Accounts
 Inter-SemiBold.ttf	44	900	Accounts
 Inter-Medium.ttf	31	600	Acknowledgements
 Inter-SemiBold.ttf	30	900	Acknowledgements
-Inter-Medium.ttf	24	660	Active inputs in a row, all inputs as tiles.
-Inter-Medium.ttf	24	760	Active inputs in a row, all inputs as tiles.
 Inter-SemiBold.ttf	24	632	Add a Control
 Inter-Medium.ttf	31	600	Advanced Settings
 Inter-Medium.ttf	40	839	Advanced Settings
@@ -44,7 +42,6 @@ Inter-Medium.ttf	29	310	App Tiles
 Inter-Medium.ttf	35	360	App Tiles
 Inter-SemiBold.ttf	44	900	App Tiles
 Inter-Medium.ttf	24	402	App options
-Inter-Medium.ttf	31	380	Application Tile
 Inter-Medium.ttf	24	300	Apply preset
 Inter-Medium.ttf	31	600	Apps Without Artwork
 Inter-Medium.ttf	26	912	Arrows move it  ·  OK puts it down
@@ -63,6 +60,7 @@ Inter-Medium.ttf	24	475	Back
 Inter-SemiBold.ttf	24	360	Back
 Inter-Medium.ttf	31	474	Blue
 Inter-Medium.ttf	31	600	Blur Over Video
+Inter-Medium.ttf	31	380	Both
 Inter-Medium.ttf	20	142	Brightness
 Inter-Medium.ttf	41	754	Browse Continue Watching
 Inter-Medium.ttf	31	600	Calm
@@ -266,6 +264,8 @@ Inter-Medium.ttf	24	736	New videos from your subscriptions, in YouTube’s Top S
 Inter-Medium.ttf	24	760	New videos from your subscriptions, in YouTube’s Top Shelf.
 Inter-Medium.ttf	31	600	Next Picture
 Inter-Medium.ttf	40	600	Next Picture
+Inter-Medium.ttf	24	660	No inputs row or extra input tiles.
+Inter-Medium.ttf	24	760	No inputs row or extra input tiles.
 Inter-Medium.ttf	26	912	No room  ·  Hold OK on one for options
 Inter-Medium.ttf	31	380	Not Connected
 Inter-Medium.ttf	31	600	Not Now
@@ -344,6 +344,8 @@ Inter-SemiBold.ttf	24	880	Press once to return to your home screen.
 Inter-Medium.ttf	24	185	Preview
 Inter-Medium.ttf	24	586	Preview changes before you apply them.
 Inter-Medium.ttf	24	736	Preview changes before you apply them.
+Inter-Medium.ttf	24	660	Put Live TV and HDMI inputs in the app grid.
+Inter-Medium.ttf	24	760	Put Live TV and HDMI inputs in the app grid.
 Inter-Medium.ttf	20	142	Recents
 Inter-SemiBold.ttf	27	864	Recommended on Netflix
 Inter-Medium.ttf	29	310	Remote & Startup
@@ -388,8 +390,12 @@ Inter-Medium.ttf	31	569	Settings Button
 Inter-Medium.ttf	31	600	Settings Button
 Inter-Medium.ttf	40	479	Settings Button
 Inter-Bold.ttf	42	860	Settings button
+Inter-Medium.ttf	24	660	Show Live TV and connected inputs above your apps.
+Inter-Medium.ttf	24	760	Show Live TV and connected inputs above your apps.
 Inter-Medium.ttf	31	600	Show Recommendations
 Inter-Medium.ttf	24	448	Show app names
+Inter-Medium.ttf	24	660	Show the inputs row and add input tiles to the grid.
+Inter-Medium.ttf	24	760	Show the inputs row and add input tiles to the grid.
 Inter-Medium.ttf	31	600	Sign In to Emby
 Inter-Medium.ttf	31	600	Sign Out
 Inter-SemiBold.ttf	30	900	Sign Out of Stremio?
@@ -438,6 +444,7 @@ Inter-Medium.ttf	26	900x6	This TV has not reported support for a default Home ap
 Inter-Medium.ttf	26	900x8	This TV has not reported support for a default Home app
 Inter-Medium.ttf	26	900x8	This deletes Home+’s boot script, settings and sign-ins,\nturns off the Home button takeover and uninstalls Home+.
 Inter-Medium.ttf	26	900x8	This translation is a draft: no native speaker has read it yet.
+Inter-Medium.ttf	31	380	Tiles
 Inter-Medium.ttf	31	600	Tinted
 Inter-Medium.ttf	40	600	Tinted
 Inter-SemiBold.ttf	24	310	Tinted

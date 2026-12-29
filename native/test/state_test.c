@@ -472,6 +472,27 @@ static void test_inputs_row(void)
     reset();
 }
 
+static void test_input_icon_replacement(void)
+{
+    reset();
+    parse_apps("{\"apps\":[{\"id\":\"a\",\"icon\":\"/icon/a\"},"
+               "{\"id\":\"com.webos.app.livetv\",\"hdmiGrid\":true,\"icon\":\"/icon/tv\"},"
+               "{\"id\":\"com.webos.app.hdmi3#11#2300\",\"hdmiGrid\":true,\"icon\":\"/icon/old\"}]}", 0);
+    check(pictured.tag == TAG_ICON && pictured.index == 2 && !strcmp(pictured.path, "/icon/old"), "old device icon is pending");
+    Result old = { .tag = TAG_ICON, .index = pictured.index, .generation = pictured.generation };
+    int requests = pictured.n;
+    parse_apps("{\"apps\":[{\"id\":\"a\",\"icon\":\"/icon/a\"},"
+               "{\"id\":\"com.webos.app.livetv\",\"hdmiGrid\":true,\"icon\":\"/icon/tv\"},"
+               "{\"id\":\"com.webos.app.hdmi3#12#2400\",\"hdmiGrid\":true,\"icon\":\"/icon/new\"}]}", 0);
+    check(pictured.n == requests + 1 && pictured.tag == TAG_ICON && pictured.index == 2 && !strcmp(pictured.path, "/icon/new"),
+          "only the replacement device requests an icon");
+    check(handle_result(&old) == 0 && S.apps[2].icon_state == 1, "old device result cannot affect the replacement");
+    unsigned char px[4] = { 255, 255, 255, 255 };
+    Result current = { .tag = TAG_ICON, .index = pictured.index, .generation = pictured.generation, .rgba = px, .w = 1, .h = 1 };
+    check(handle_result(&current) == 1 && S.apps[2].icon_state == 2, "replacement device accepts its icon result");
+    reset();
+}
+
 static void test_sheet_zero_and_empty_split(void)
 {
     reset();
@@ -2319,6 +2340,7 @@ int main(void)
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();
     test_inputs_row();
+    test_input_icon_replacement();
     test_sheet_zero_and_empty_split();
     test_access_preferences();
     test_access_actions();

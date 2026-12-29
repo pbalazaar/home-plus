@@ -421,9 +421,13 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
                                                      trending ? tr("Trending Now") : tr("Wallpaper"),
                                                      tr("Your wallpaper, or what’s trending now from TMDB."), NULL));
         }
-        static const char *const modes[] = { tn("Off"), tn("Row"), tn("Application Tile"), tn("Both") };
-        cJSON_AddItemToArray(rows, make_row_step("inputsRow", tr("Inputs"), tr(modes[inputs_mode(p)]),
-                                                 tr("Active inputs in a row, all inputs as tiles."), NULL));
+        static const char *const modes[] = { tn("Off"), tn("Row"), tn("Tiles"), tn("Both") };
+        static const char *const descriptions[] = { tn("No inputs row or extra input tiles."),
+            tn("Show Live TV and connected inputs above your apps."),
+            tn("Put Live TV and HDMI inputs in the app grid."),
+            tn("Show the inputs row and add input tiles to the grid.") };
+        int mode = inputs_mode(p);
+        cJSON_AddItemToArray(rows, make_row_step("inputsRow", tr("Inputs"), tr(modes[mode]), tr(descriptions[mode]), NULL));
 
         cJSON_AddItemToArray(pages, make_page("display", tr("Display & OLED"),
                                               tr("Looking after the screen while Home+ is on it."),

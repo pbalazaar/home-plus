@@ -103,6 +103,7 @@ void parse_layout(const char *json)
 
 static void free_app(App *a)
 {
+    if (a->icon_state == 1) net_drop(TAG_ICON, (int)(a - S.apps), a->icon_gen);
     tex_free(&a->logo_tex);
     tex_free(&a->cover_tex);
     tex_free(&a->icon_tex);
@@ -201,6 +202,8 @@ static int update_app(App *a, cJSON *v)
     return named || moved;
 }
 
+static void request_icons_from(int first, int only_idle);
+
 /* 0: no apps in it (not JSON, or none: webOS always has some), an answer as good as none. asked: what its
  * request was sent with (apps_ask). */
 int parse_apps(const char *json, int asked)
@@ -234,22 +237,22 @@ int parse_apps(const char *json, int asked)
         if (S.zone == ZONE_INPUTS && S.input_index < S.ninputs) copy_id(focus_in, S.apps[S.inputs[S.input_index]].id);
         int changed = 0, k = sig_n;
         for (int i = 0; i < sig_n; i++) changed |= update_app(&S.apps[i], seq[i]);
-        int same = 1; /* the same inputs after them */
+        int replaced = 0;
         cJSON_ArrayForEach(v, arr) {
-            if (is_listed(v)) continue;
-            if (k >= S.napps || strcmp(S.apps[k].id, jstr(v, "id"))) same = 0;
+            if (is_listed(v) || k >= MAX_APPS) continue;
+            App *a = &S.apps[k];
+            if (k < S.napps && !strcmp(a->id, jstr(v, "id"))) changed |= update_app(a, v);
+            else {
+                if (k < S.napps) free_app(a);
+                memset(a, 0, sizeof *a);
+                read_app(a, v);
+                replaced = 1;
+            }
             k++;
         }
-        if (same && k == S.napps) {
-            k = sig_n;
-            cJSON_ArrayForEach(v, arr) if (!is_listed(v)) changed |= update_app(&S.apps[k++], v);
-        } else {
-            changed = 1;
-            for (int i = sig_n; i < S.napps; i++) free_app(&S.apps[i]);
-            memset(&S.apps[sig_n], 0, (size_t)(MAX_APPS - sig_n) * sizeof S.apps[0]);
-            S.napps = sig_n;
-            cJSON_ArrayForEach(v, arr) if (!is_listed(v) && S.napps < MAX_APPS) read_app(&S.apps[S.napps++], v);
-        }
+        for (int i = k; i < S.napps; i++) free_app(&S.apps[i]);
+        changed |= replaced || k != S.napps;
+        S.napps = k;
         if (changed) {
             number_inputs(arr);
             inputs_rebuild();
@@ -257,6 +260,7 @@ int parse_apps(const char *json, int asked)
                 if (!strcmp(S.apps[S.inputs[i]].id, focus_in)) S.input_index = i;
             input_show(S.input_index);
             rebuild_items_keep();
+            if (replaced) request_icons_from(sig_n, 1);
         }
         cJSON_Delete(o);
         return 1;
@@ -278,8 +282,7 @@ int parse_apps(const char *json, int asked)
     for (int i = 0; i < S.napps; i++) free_app(&S.apps[i]);
     memset(S.apps, 0, sizeof S.apps);
     S.napps = 0;
-    net_drop(TAG_ICON, -1, S.generation); /* the old list's pictures, waiting or on their way: their apps are gone */
-    net_drop(TAG_ART, -1, S.generation);
+    net_drop(TAG_ART, -1, S.generation); /* the old list's artwork: its apps are gone */
     S.generation++;
     for (int i = 0; i < sig_n; i++) read_app(&S.apps[S.napps++], seq[i]);
     cJSON_ArrayForEach(v, arr) if (!is_listed(v) && S.napps < MAX_APPS) read_app(&S.apps[S.napps++], v);
@@ -299,18 +302,23 @@ int parse_apps(const char *json, int asked)
 
 /* Every app's icon (its tile's logo and cover are made from it): the rows on screen first, then the
  * ones next to them, then the rest; apps you've hidden last. */
-void request_icons(void)
+static void request_icons_from(int first, int only_idle)
 {
     int asked[MAX_APPS] = { 0 }, row = S.focus / COLS;
     for (int k = 0; k < S.nitems + S.napps; k++) {
         int i = k < S.nitems ? S.items[k] : k - S.nitems; /* (in their order on screen, then any left: hidden) */
-        if (i < 0 || asked[i] || !S.apps[i].icon[0]) continue;
+        if (i < first || asked[i] || !S.apps[i].icon[0] || (only_idle && S.apps[i].icon_state)) continue;
         asked[i] = 1;
         int d = k < S.nitems ? abs(k / COLS - row) : 99;
-        S.apps[i].icon_state = 1;
-        net_get_image(S.apps[i].icon, TAG_ICON, i, S.generation, 1, ICON_FIT, ICON_FIT, d <= 1 ? PRIO_NOW : d <= 3 ? PRIO_SOON : PRIO_LATER);
+        App *a = &S.apps[i];
+        if (a->icon_state == 1) net_drop(TAG_ICON, i, a->icon_gen);
+        a->icon_state = 1;
+        a->icon_gen = ++S.icon_gen;
+        net_get_image(a->icon, TAG_ICON, i, a->icon_gen, 1, ICON_FIT, ICON_FIT, d <= 1 ? PRIO_NOW : d <= 3 ? PRIO_SOON : PRIO_LATER);
     }
 }
+
+void request_icons(void) { request_icons_from(0, 0); }
 
 /* Opens an app. params: where in it (its launch parameters, as JSON), or NULL; hint: an
  * optional message the system shows over the app once it has opened. */

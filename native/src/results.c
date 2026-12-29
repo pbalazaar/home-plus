@@ -353,7 +353,7 @@ int handle_result(Result *r)
         on_wall_next(r);
         break;
     case TAG_ICON:
-        if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0; /* (an old list's) */
+        if (r->index < 0 || r->index >= S.napps || r->generation != S.apps[r->index].icon_gen) return 0; /* (an old slot's) */
         {
             App *a = &S.apps[r->index];
             if (r->prep) icon_apply(a, r->prep); /* (worked out as it arrived: prepare_icon) */

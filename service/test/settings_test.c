@@ -1163,7 +1163,7 @@ static void test_22b_inputs_row(void)
     CHECK_STR(str_of(row, "kind"), "step", "t22b kind");
     CHECK_STR(str_of(row, "label"), "Inputs", "t22b label");
     CHECK_STR(str_of(row, "value"), "Off", "t22b off until it's asked for");
-    CHECK_STR(str_of(row, "desc"), "Active inputs in a row, all inputs as tiles.", "t22b desc");
+    CHECK_STR(str_of(row, "desc"), "No inputs row or extra input tiles.", "t22b Off description");
     cJSON_Delete(res);
 
     CHECK(!do_act(st, "inputsRow", 1).has_err, "t22b on");
@@ -1172,11 +1172,17 @@ static void test_22b_inputs_row(void)
     res = get_state(st);
     CHECK_STR(str_of(find_row(res, "display", "inputsRow"), "value"), "Row", "t22b Row");
     cJSON_Delete(res);
-    const char *modes[] = { "Application Tile", "Both", "Off", "Row" };
+    const char *modes[] = { "Tiles", "Both", "Off", "Row" };
+    const char *descs[] = { "Put Live TV and HDMI inputs in the app grid.",
+                            "Show the inputs row and add input tiles to the grid.",
+                            "No inputs row or extra input tiles.",
+                            "Show Live TV and connected inputs above your apps." };
     for (int i = 0; i < 4; i++) {
         CHECK(!do_act(st, "inputsRow", 1).has_err, "step inputs");
         res = get_state(st);
-        CHECK_STR(str_of(find_row(res, "display", "inputsRow"), "value"), modes[i], "inputs mode");
+        row = find_row(res, "display", "inputsRow");
+        CHECK_STR(str_of(row, "value"), modes[i], "inputs mode");
+        CHECK_STR(str_of(row, "desc"), descs[i], "inputs mode description");
         cJSON_Delete(res);
     }
     CHECK(!do_act(st, "inputsRow", SETTINGS_DIR_PREV).has_err, "t22b off");
