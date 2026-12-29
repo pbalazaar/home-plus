@@ -54,10 +54,14 @@ note() {
   if grep -q "^Exec=$SVC_DIR/" "$UNIT" 2>/dev/null; then elevated=yes; else elevated=no; fi
   [ $elevated = yes ] || elevate
 
-  # Some TV builds only print Luna replies on a terminal, even when the call succeeds.
-  request() {
-    script -q -c "luna-send -n 1 -w $1 'luna://$SVC/$2' '{}'" /dev/null
-  }
+  # Some TV builds only print Luna replies on a terminal, even when the call succeeds: script(1) makes one. A TV
+  # without it is asked directly, as the call is also what starts the service.
+  if command -v script >/dev/null; then
+    request() { script -q -c "luna-send -n 1 -w $1 'luna://$SVC/$2' '{}'" /dev/null; }
+  else
+    echo "no script(1): luna-send runs without a terminal"
+    request() { luna-send -n 1 -w "$1" "luna://$SVC/$2" '{}'; }
+  fi
 
   # Retry until the bus answers (up to ~60s); the first answer starts the service.
   i=0

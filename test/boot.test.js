@@ -5,9 +5,10 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
 const quote = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
 
-/* webOS's file for the service: none (another webOS keeps it elsewhere), as it is after an install, and elevated */
-for (const { ready, unit } of [{ ready: true }, { ready: false }, { ready: true, unit: 'jailed' }, { ready: true, unit: 'elevated' }]) {
-  test('boot readiness uses a terminal and only starts Home+ after a successful ping: ' + ready + (unit ? ', ' + unit : ''),
+/* webOS's file for the service: none (another webOS keeps it elsewhere), as it is after an install, and elevated.
+ * And a TV without script(1): luna-send is run as it is. */
+for (const { ready, unit, bare } of [{ ready: true, bare: true }, { ready: true }, { ready: false }, { ready: true, unit: 'jailed' }, { ready: true, unit: 'elevated' }]) {
+  test('boot readiness uses a terminal and only starts Home+ after a successful ping: ' + ready + (unit ? ', ' + unit : '') + (bare ? ', no script(1)' : ''),
     { skip: process.platform !== 'linux' }, () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus boot-'));
       try {
@@ -25,8 +26,13 @@ for (const { ready, unit } of [{ ready: true }, { ready: false }, { ready: true,
         fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
         fs.writeFileSync(path.join(bin, 'luna-send'), '#!/bin/sh\n' +
           'printf "%s\\n" "$*" >> "$CALLS"\n' +
-          '[ -t 1 ] || exit 0\n' +
+          (bare ? '' : '[ -t 1 ] || exit 0\n') +
           'printf "%s\\n" "$REPLY"\n', { mode: 0o755 });
+        if (bare) { /* all it runs, but for script(1) */
+          for (const name of ['cat', 'cut', 'date', 'grep', 'mkdir', 'mv', 'sed', 'tr']) {
+            fs.symlinkSync(execFileSync('/bin/sh', ['-c', 'command -v ' + name], { encoding: 'utf8' }).trim(), path.join(bin, name));
+          }
+        }
         const script = path.join(dir, 'boot.sh'), log = path.join(dir, 'boot.log'), history = path.join(dir, 'boots.log');
         const ran = path.join(dir, 'ran');
         const source = fs.readFileSync(path.join(__dirname, '../init.d/50-homeplus'), 'utf8')
@@ -41,7 +47,7 @@ for (const { ready, unit } of [{ ready: true }, { ready: false }, { ready: true,
         fs.writeFileSync(history, '2026-11-27T08:39:46Z boot 0badc0de up 51s: boot script started\n');
         execFileSync('/bin/sh', ['-c', '. "$1"; wait', 'homeplus-boot', script], {
           env: Object.assign({}, process.env, {
-            PATH: bin + path.delimiter + process.env.PATH, CALLS: calls, REPLY: JSON.stringify({ returnValue: ready })
+            PATH: bare ? bin : bin + path.delimiter + process.env.PATH, CALLS: calls, REPLY: JSON.stringify({ returnValue: ready })
           }), timeout: 10000
         });
         const lines = fs.readFileSync(calls, 'utf8').trim().split('\n');
