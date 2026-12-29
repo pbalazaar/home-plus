@@ -30,6 +30,7 @@ MediaServer *emby_server(Emby *emby);
 
 /* Synchronous status: { connected, server, user, serverUrl }. Caller frees. */
 cJSON *emby_status(Emby *emby);
+void emby_switched(Emby *emby); /* another person is in use: nothing of the one before stays here */
 
 /* Normalizes a browser-copied Emby URL, trimming /web/... and trailing /emby.
  * Returns 0 on success, -1 on invalid URL (setting *err_out if non-NULL; caller frees). */

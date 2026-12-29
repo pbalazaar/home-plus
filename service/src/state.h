@@ -28,6 +28,7 @@
 #include "lang.h"
 #include "loop.h"
 #include "overlay.h"
+#include "people.h"
 #include "plex.h"
 #include "recommendations.h"
 #include "settings.h"
@@ -87,6 +88,13 @@ void parts_new(void);                     /* makes them; nothing is asked of the
 void parts_start(void);                   /* what they listen to and their timers, once the bus is up */
 void emit(const char *event);             /* tells the launcher (GET /api/events) */
 cJSON *accounts_status(void);             /* {"stremio","trakt","jellyfin",...}: each one's status; the caller frees it */
+/* The people of the household (people.h), each saved at once; NULL, or why not (the caller frees it). Someone who comes into use,
+ * as someone new does, brings their sign-ins and their lists: the launcher hears "people". */
+LangProblem *person_use(const char *id);
+LangProblem *person_add(const char *mine, const char *name);
+LangProblem *person_rename(const char *id, const char *name);
+LangProblem *person_color(const char *id, int color);
+LangProblem *person_remove(const char *id);
 LangProblem *config_save(const cJSON *c); /* NULL once config.json is written, else why it isn't (the caller frees it) */
 
 /* api.c */
@@ -103,6 +111,7 @@ typedef void (*ReplyCb)(int status, cJSON *answer, void *ctx); /* an HTTP answer
 void open_app(const char *id, const cJSON *params, const char *toast, const char *recommendation, OpenCb cb, void *ctx);
 void open_resume(const cJSON *body, ReplyCb cb, void *ctx);    /* OK on a Continue Watching card: {app, source, id, fromStart} */
 void open_pair_origin(ReplyCb cb, void *ctx);                  /* opens Stremio Origin and asks it for a pairing code */
+void open_nothing(void);                                       /* no title is waited for any more */
 void open_foreground(const char *app_id);                      /* another app is in front */
 
 /* shelf.c. The callback frees what it's given. */
@@ -115,6 +124,8 @@ void shelf_media(const char *source, ShelfCb cb, void *ctx);    /* a media serve
 void shelf_proxy(cJSON *item, const char *key, const char *fallback); /* item[key], a picture's address, through /img/ */
 cJSON *shelf_title(const char *source, const char *id);         /* as it is in the list last shown, to be freed; NULL: it isn't */
 void shelf_again(void);                                         /* an app's list is another now: it's asked for as the launcher next wants it */
+void shelf_person(void);                                        /* another person is in use: their lists */
+void shelf_person_gone(const char *id);
 void shelf_forget(void);                                        /* someone signed out: no list is kept from before */
 
 /* language.c */

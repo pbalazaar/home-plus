@@ -24,6 +24,9 @@ typedef struct {
  * Returned status cJSON* is owned by callback (caller frees with cJSON_Delete). */
 typedef void (*JellyfinStatusCb)(Loop *loop, cJSON *status, const char *err, void *ctx);
 typedef int (*JellyfinStillWantedFn)(void *ctx);
+/* started: 1 once it plays, 0 if it doesn't; JELLYFIN_OTHERS if the app is signed in as someone else than the person in use
+ * here (jellyfin_app_user()), where it would play as theirs: only asked where Home+ has more than one person. */
+#define JELLYFIN_OTHERS (-1)
 typedef void (*JellyfinPlayCb)(Loop *loop, int started, void *ctx);
 
 Jellyfin *jellyfin_new(Loop *loop, WorkPool *work, const MediaHooks *hooks);
@@ -35,6 +38,12 @@ MediaServer *jellyfin_server(Jellyfin *jf);
 /* Synchronous status: { connected, server, user, serverUrl, pending, notFound, error }.
  * Caller frees returned cJSON with cJSON_Delete. */
 cJSON *jellyfin_status(Jellyfin *jf);
+
+/* Whom the app on this TV was signed in as, at the last JELLYFIN_OTHERS */
+const char *jellyfin_app_user(const Jellyfin *jf);
+
+/* Another person is in use (their sign-in is in config.json by now): nothing of the one before stays here. */
+void jellyfin_switched(Jellyfin *jf);
 
 /* Synchronous setServer: validates & persists jellyfinServer, clears error/notFound.
  * Returns updated status JSON (caller frees), or NULL on invalid URL (setting *err_out). */

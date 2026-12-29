@@ -325,7 +325,7 @@ test('shelf: every account\'s titles are one list, last watched first, and a slo
     asked = 0;
     s = await start({});
     const none = await s.call('GET', '/api/watching');
-    assert.deepEqual([none.json, asked], [{ connected: false, items: [] }, 0], 'nobody signed in: at once, and nobody is asked');
+    assert.deepEqual([none.json, asked], [{ person: '1', connected: false, items: [] }, 0], 'nobody signed in: at once, and nobody is asked');
   } finally {
     hold.open();
     await s.stop();

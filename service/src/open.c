@@ -215,6 +215,8 @@ void open_foreground(const char *app_id)
     else if (now.seen) now.run = 0; /* you left it: not wanted, even if you come back before it's ready */
 }
 
+void open_nothing(void) { now.run = 0; }
+
 static int still_wanted(void *ctx)
 {
     return ((Resume *)ctx)->run == now.run;
@@ -267,6 +269,13 @@ static void played(Resume *r, int started)
 static void on_jellyfin_played(Loop *loop, int started, void *ctx)
 {
     (void)loop;
+    if (started == JELLYFIN_OTHERS) {
+        const char *user = jellyfin_app_user(S.jellyfin);
+        char *line = lang_fmt_dup(tr("Jellyfin is signed in as %s"), *user ? user : "?");
+        if (still_wanted(ctx)) tell_instead(line);
+        free(line);
+        started = 1; /* (said) */
+    }
     played(ctx, started);
 }
 

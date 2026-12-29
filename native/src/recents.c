@@ -86,7 +86,7 @@ void sw_update(float dt, int *anim)
     }
     for (int i = 0; i < S.recents.n; i++) {
         spring(&S.recents.c[i].x, &S.recents.c[i].xv, (float)(i - S.recents.index), 0.4f, 0.86f, dt, anim);
-        spring(&S.recents.c[i].s, &S.recents.c[i].sv, i == S.recents.index && !S.recents.close_all ? 1.0f : 0.0f, 0.35f, 0.75f, dt, anim);
+        spring(&S.recents.c[i].s, &S.recents.c[i].sv, i == S.recents.index && !S.recents.close_all && !S.watch.names ? 1.0f : 0.0f, 0.35f, 0.75f, dt, anim);
         if (S.recents.c[i].flying) spring(&S.recents.c[i].fly, &S.recents.c[i].flyv, 1.2f, 0.35f, 1.0f, dt, anim);
     }
     /* a card that flew off is gone; the others close the gap on their springs */
@@ -122,11 +122,11 @@ void sw_key(SDL_Keycode k)
         S.recents.open = 0; /* animates out; sw_update() clears it */
         return;
     }
-    if (!S.recents.n) return;
     if (S.watch.on) {
         watch_key(k);
         return;
     }
+    if (!S.recents.n) return;
     if (S.recents.close_all) {
         if (k == SDLK_UP) S.recents.close_all = 0;
         return;

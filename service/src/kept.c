@@ -59,7 +59,8 @@ struct Kept {
     int loaded, dirty;
     int64_t started, wrote;
     LoopTimerId write_timer;
-    Write *write; /* the one under way */
+    Write *write;  /* the one under way to this file, */
+    Write *writes; /* and all of them: another person's may be too */
 };
 
 static void ask(List *l);
@@ -202,6 +203,7 @@ static void load(Kept *k)
 }
 
 struct Write {
+    Write *next;
     Kept *kept; /* NULL: it's gone */
     char *path, *text;
     size_t len;
@@ -222,21 +224,26 @@ static void write_done(Loop *loop, void *ctx, int cancelled)
     (void)loop;
     if (w->failed && !cancelled) log_msg("top shelf: %s not written", w->path);
     if (w->forgotten) unlink(w->path);
-    if (w->kept) {
-        w->kept->write = NULL;
-        if (w->kept->dirty) write_later(w->kept);
+    Kept *k = w->kept;
+    if (k) {
+        for (Write **p = &k->writes; *p; p = &(*p)->next) {
+            if (*p != w) continue;
+            *p = w->next;
+            break;
+        }
+        if (k->write == w) {
+            k->write = NULL;
+            if (k->dirty) write_later(k);
+        }
     }
     free(w->path);
     free(w->text);
     free(w);
 }
 
-static void write_now(Loop *loop, void *ctx)
+static void write_out(Kept *k)
 {
-    Kept *k = ctx;
-    (void)loop;
-    k->write_timer = 0;
-    if (k->write || !file_path(k)) return;
+    if (!file_path(k)) return;
     size_t cap = sizeof FILE_IS + 1;
     for (const List *l = k->lists; l; l = l->next)
         if (l->text && plain(l->key)) cap += strlen(l->text) + strlen(l->key) + 80;
@@ -255,11 +262,20 @@ static void write_now(Loop *loop, void *ctx)
     k->wrote = monotonic_ms();
     if (work_submit(k->o.work, write_run, write_done, w)) {
         w->kept = k;
-        k->write = w;
+        w->next = k->writes;
+        k->writes = k->write = w;
     } else { /* (stopping, or no memory: the next change tries again) */
         k->dirty = 1;
-        write_done(loop, w, 1);
+        write_done(k->o.loop, w, 1);
     }
+}
+
+static void write_now(Loop *loop, void *ctx)
+{
+    Kept *k = ctx;
+    (void)loop;
+    k->write_timer = 0;
+    if (!k->write) write_out(k);
 }
 
 static void write_later(Kept *k)
@@ -434,6 +450,47 @@ void kept_again(Kept *k, const char *begins)
         if (!strncmp(l->key, begins, strlen(begins))) l->asked = 0;
 }
 
+static void drop_file(Kept *k, const char *file)
+{
+    for (Write *w = k->writes; w; w = w->next)
+        if (!strcmp(w->path, file)) w->forgotten = 1;
+    unlink(file);
+}
+
+void kept_drop(Kept *k, const char *file)
+{
+    if (file_path(k) && !strcmp(k->file, file)) kept_forget(k);
+    else drop_file(k, file);
+}
+
+void kept_move(Kept *k, const char *file)
+{
+    if (k->write_timer) loop_timer_cancel(k->o.loop, k->write_timer), k->write_timer = 0;
+    if (k->dirty && k->o.work) write_out(k);
+    k->write = NULL; /* (it goes on by itself) */
+    List *were = k->lists;
+    k->lists = NULL;
+    k->loaded = 0;
+    k->dirty = 0;
+    k->wrote = 0;
+    free(k->file);
+    k->file = file ? strdup(file) : NULL;
+    k->o.file = NULL;
+    for (List *l = were; l; l = l->next) {
+        while (l->waiters) {
+            Waiter *w = l->waiters;
+            l->waiters = w->next;
+            kept_get(k, l->key, w->cb, w->ctx);
+            free(w);
+        }
+    }
+    while (were) {
+        List *l = were;
+        were = l->next;
+        list_free(l);
+    }
+}
+
 void kept_forget(Kept *k)
 {
     k->loaded = 1; /* (what's in the file goes with it) */
@@ -446,8 +503,7 @@ void kept_forget(Kept *k)
     }
     if (k->write_timer) loop_timer_cancel(k->o.loop, k->write_timer), k->write_timer = 0;
     k->dirty = 0;
-    if (k->write) k->write->forgotten = 1;
-    if (file_path(k)) unlink(k->file);
+    if (file_path(k)) drop_file(k, k->file);
     for (List *l = k->lists; l; l = l->next)
         if (l->waiters) ask(l);
 }
@@ -472,7 +528,7 @@ void kept_free(Kept *k)
 {
     if (!k) return;
     if (k->write_timer) loop_timer_cancel(k->o.loop, k->write_timer);
-    if (k->write) k->write->kept = NULL;
+    for (Write *w = k->writes; w; w = w->next) w->kept = NULL;
     k->o.work = NULL; /* (nothing more is written) */
     while (k->lists) {
         List *l = k->lists;

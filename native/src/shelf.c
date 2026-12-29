@@ -210,16 +210,18 @@ void featured_request(App *a)
     if (!a->feat) a->feat = 1;
     a->feat_refresh = 0;
     S.feat_req = (int)(a - S.apps);
+    S.feat_turn = S.people.turn;
     net_get_json(path, TAG_FEATURED, S.feat_req, S.generation);
 }
 
 void rail_request(int src)
 {
+    if (S.people.busy) return; /* (another person's sign-ins are being put in place: asked for once they are, people.c) */
     if (src <= SRC_NONE || src >= SRC_COUNT) return; /* (an app's popular titles, SRC_FEATURED, are featured_request()'s) */
     char path[64];
     snprintf(path, sizeof path, "/api/continue?source=%s", SRC_ID[src]);
     S.rail_req = src;
-    net_get_json(path, TAG_STREMIO, src, 0);
+    net_get_json(path, TAG_STREMIO, src, S.people.turn);
 }
 
 /* Empties the carousel (its source signed out), its pictures and texts with it: a picture
@@ -617,7 +619,7 @@ void shelf_load(void)
     int want = want_source();
     if (want && want != SRC_FEATURED && want != S.rail_source && want != S.rail_req && S.service_ok) rail_request(want);
     App *sa = shelf_app();
-    if (sa && !media_source(sa) && S.service_ok && S.feat_req < 0 &&
+    if (sa && !media_source(sa) && S.service_ok && S.feat_req < 0 && !S.people.busy &&
         (sa->feat_refresh || sa->feat == 0 || (sa->feat == 2 && !rail_for(sa))))
         featured_request(sa); /* a streaming service? (the service keeps its list) */
     if (rail_active()) {

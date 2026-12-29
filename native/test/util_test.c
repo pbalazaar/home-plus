@@ -128,6 +128,15 @@ int main(void)
         failures++;
     }
 
+    static const char *const letters[][2] = { { "anna", "A" }, { "  Bea", "B" }, { "\xC3\xA9lodie", "\xC3\x89" }, { "\xC3\x9F", "\xC3\x9F" },
+        { "\xD0\xB6\xD0\xB0", "\xD0\x96" }, { "\xD1\x8F", "\xD0\xAF" }, { "\xD1\x91", "\xD0\x81" }, { "\xC5\xBE", "\xC5\xBD" }, { "\xC5\xBD", "\xC5\xBD" },
+        { "\xCF\x89", "\xCE\xA9" }, { "\xC4\x8D", "\xC4\x8C" }, { "\xC5\x82", "\xC5\x81" }, { "\xE7\x8E\x8B", "\xE7\x8E\x8B" }, { "7", "7" }, { "", "" }, { "\xE7\x8E", "" } };
+    for (size_t i = 0; i < sizeof letters / sizeof *letters; i++) {
+        char first[8];
+        first_letter(letters[i][0], first, sizeof first);
+        if (strcmp(first, letters[i][1])) { printf("  FAIL: first_letter \"%s\": \"%s\"\n", letters[i][0], first); failures++; }
+    }
+
     /* name_cmp: whatever the case and accents; other scripts after Latin, broken UTF-8 read no further than its end */
     static const char *const names[] = { "", "3sat", "Apple TV", "arte", "\xC3\x89toile", "Eurosport", "\xC5\x81\xC3\xB3" "dka", "Netflix",
         "Netflix Kids", "\xE1\xBB\xA8ng d\xE1\xBB\xA5ng", "YouTube", "\xC5\xBD" "elva", "\xD0\x81\xD0\xBB\xD0\xBA\xD0\xB0", "\xD0\x96\xD1\x83\xD0\xBA" };

@@ -12,6 +12,7 @@
 
 #include "http_client.h"
 #include "js.h"
+#include "people.h"
 #include "lang.h"
 #include "media_server.h"
 #include "titles.h"
@@ -46,6 +47,7 @@ struct StremioJob {
     int aborted;
     WorkId wid;
     uint64_t poll_gen;
+    unsigned turn; /* who was in use as a code, or a sign-in with a password, was asked for (people_turn) */
 
     StremioStatusCb status_cb;
     StremioLoginCb login_cb;
@@ -66,6 +68,7 @@ struct MergeOp {
     cJSON *stremio_items;
     cJSON *trakt_items;
     int last; /* one of the two is there with its last list */
+    unsigned turn; /* whose it is (people_turn) */
     StremioItemsCb cb;
     void *user_ctx;
     struct MergeOp *next;
@@ -695,8 +698,13 @@ static void on_link_create_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
     Stremio *st = j->st;
+    int theirs = j->turn != people_turn();
     job_unlink(st, j);
     job_free(j);
+    if (theirs) { /* a code for someone who isn't in use any more */
+        if (cb) cb(NULL, "cancelled", uctx);
+        return;
+    }
 
     if (resp->err != HTTP_OK) {
         if (cb) cb(NULL, resp->error[0] ? resp->error : "Stremio link request failed", uctx);
@@ -738,6 +746,7 @@ void stremio_start_link(Stremio *st, StremioStatusCb cb, void *ctx)
         return;
     }
     j->kind = SJOB_LINK_CREATE;
+    j->turn = people_turn();
     j->status_cb = cb;
     j->user_ctx = ctx;
 
@@ -769,6 +778,11 @@ static void on_login_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
     Stremio *st = j->st;
     job_unlink(st, j);
+    if (j->turn != people_turn()) {
+        job_free(j);
+        if (cb) cb(0, "cancelled", uctx);
+        return;
+    }
 
     const cJSON *res = NULL;
     char err[1200];
@@ -825,6 +839,7 @@ void stremio_login(Stremio *st, const char *email, const char *password,
         return;
     }
     j->kind = SJOB_LOGIN;
+    j->turn = people_turn();
     j->login_cb = cb;
     j->user_ctx = ctx;
     job_link(st, j);
@@ -862,8 +877,22 @@ static void on_logout_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     report_status(st, cb, uctx);
 }
 
+void stremio_switched(Stremio *st)
+{
+    if (!st) return;
+    cJSON_Delete(st->cache_items);
+    cJSON_Delete(st->continued);
+    st->cache_items = st->continued = NULL;
+    st->cache_at = 0;
+    cancel_poll_jobs(st);
+    clear_pending(st);
+    free(st->link_error);
+    st->link_error = NULL;
+}
+
 /* Signed out here at once, then Stremio is told: nothing is written once it has answered, so what's saved while it's
- * asked (a setting, another sign-in) stays, and a code still on show isn't a sign-in any more. */
+ * asked (a setting, another sign-in) stays, and a code still on show isn't a sign-in any more. Someone else here who has
+ * the same sign-in keeps it: Stremio is told only once nobody does. */
 void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx)
 {
     if (!st) {
@@ -876,7 +905,7 @@ void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx)
     if (k && k[0]) key = strdup(k);
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioAuthKey");
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, "stremioEmail");
-    int rc = config_write(cfg);
+    int rc = config_write(cfg), shared = people_holder(cfg, "stremioAuthKey", key) != NULL;
     cJSON_Delete(cfg);
     if (rc != 0) {
         free(key);
@@ -889,7 +918,7 @@ void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx)
     cancel_poll_jobs(st);
     clear_pending(st);
 
-    StremioJob *j = key ? calloc(1, sizeof *j) : NULL;
+    StremioJob *j = key && !shared ? calloc(1, sizeof *j) : NULL;
     if (j) {
         j->kind = SJOB_LOGOUT;
         j->status_cb = cb;
@@ -945,9 +974,10 @@ static void on_datastore_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         failed = 1;
     }
     if (failed) {
+        const cJSON *last = same_account(j->auth_key) ? st->cache_items : NULL; /* (not another person's) */
         job_free(j);
-        if (st->cache_items) log_msg("stremio: refresh failed, keeping the last list: %s", err);
-        if (cb) cb(st->cache_items, err, uctx); /* (it gets no younger: the next question goes to Stremio) */
+        if (last) log_msg("stremio: refresh failed, keeping the last list: %s", err);
+        if (cb) cb(last, err, uctx); /* (it gets no younger: the next question goes to Stremio) */
         return;
     }
 
@@ -1037,7 +1067,7 @@ static void merge_maybe_finish(MergeOp *op)
     if (op->pending > 0) return;
 
     Stremio *st = op->st;
-    int aborted = op->aborted, last = op->last;
+    int aborted = op->aborted || op->turn != people_turn(), last = op->last; /* (another person's) */
     cJSON *si = op->stremio_items;
     cJSON *ti = op->trakt_items;
     StremioItemsCb cb = op->cb;
@@ -1111,6 +1141,7 @@ void stremio_continue_watching(Stremio *st, Trakt *trakt, StremioItemsCb cb, voi
         return;
     }
     op->st = st;
+    op->turn = people_turn();
     op->pending = (has_stremio ? 1 : 0) + (has_trakt ? 1 : 0);
     op->cb = cb;
     op->user_ctx = ctx;

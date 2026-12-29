@@ -12,6 +12,7 @@
 
 #include "http_client.h"
 #include "js.h"
+#include "people.h"
 #include "util.h"
 
 #define YT_APP           "youtube.leanback.v4"
@@ -426,6 +427,17 @@ typedef struct FeaturedWait {
     struct FeaturedWait *next;
 } FeaturedWait;
 
+/* The list of someone who isn't in use now */
+typedef struct Away {
+    struct Away *next;
+    char id[16];
+    int64_t subs_at, feed_at;
+    char **subs_ids;
+    size_t subs_count, feed_count;
+    YtVideo *feed_videos;
+    int feed_valid, feed_cost;
+} Away;
+
 typedef struct FeedJob FeedJob;
 
 struct YouTube {
@@ -460,6 +472,7 @@ struct YouTube {
     YtVideo *feed_videos;
     size_t feed_count;
     int feed_cost;
+    Away *away;
 
     FeedJob *fetching;
     int answered; /* by Google, since that began */
@@ -576,6 +589,34 @@ static void yt_signed_out(YouTube *yt)
     feed_clear(yt);
 }
 
+static void away_free(Away *a)
+{
+    for (size_t i = 0; i < a->subs_count; i++) free(a->subs_ids[i]);
+    free(a->subs_ids);
+    videos_free(a->feed_videos, a->feed_count);
+    free(a);
+}
+
+static Away *away_take(YouTube *yt, const char *id)
+{
+    for (Away **p = &yt->away; *p; p = &(*p)->next) {
+        Away *a = *p;
+        if (strcmp(a->id, id)) continue;
+        *p = a->next;
+        return a;
+    }
+    return NULL;
+}
+
+static void away_clear(YouTube *yt)
+{
+    while (yt->away) {
+        Away *a = yt->away;
+        yt->away = a->next;
+        away_free(a);
+    }
+}
+
 static void yt_track_work(YouTube *yt, WorkId wid)
 {
     if (!wid) return;
@@ -609,6 +650,7 @@ static void yt_release(YouTube *yt)
     pending_free(yt->pending);
     subs_clear(yt);
     feed_clear(yt);
+    away_clear(yt);
     free(yt->error);
     while (yt->active_works) {
         ActiveWork *aw = yt->active_works;
@@ -784,6 +826,7 @@ static void ended_by_google(YouTube *yt, const char *why)
 typedef struct {
     YouTube *yt;
     uint64_t was_sign_in;
+    unsigned turn; /* whose sign-in it is (people_turn) */
 } RenewCtx;
 
 static void on_renew_done(Loop *loop, HttpJsonResp *resp, void *ctx)
@@ -792,7 +835,12 @@ static void on_renew_done(Loop *loop, HttpJsonResp *resp, void *ctx)
     RenewCtx *rc = ctx;
     YouTube *yt = rc->yt;
     uint64_t was = rc->was_sign_in;
+    int theirs = rc->turn != people_turn();
     free(rc);
+    if (theirs && !yt->destroyed) { /* someone else is in use: whoever waited has heard (youtube_switched). Google renews it again */
+        yt_release(yt);
+        return;
+    }
 
     if (yt->destroyed) {
         renew_finish(yt, NULL, 401, "destroyed");
@@ -897,6 +945,7 @@ static void get_token(YouTube *yt, void (*cb)(const char *tok, int status, const
     }
     rc->yt = yt;
     rc->was_sign_in = yt->sign_in;
+    rc->turn = people_turn();
     yt->refs++;
 
     KV fields[4] = {
@@ -924,6 +973,7 @@ typedef struct {
     char **vals;
     size_t nparams;
     int again;
+    unsigned turn; /* whose list it's for (people_turn): it's never asked for with another's sign-in */
     char *used_token;
     void (*cb)(cJSON *json, int status, const char *reason, const char *err, void *ctx);
     void *ctx;
@@ -1030,10 +1080,14 @@ static void on_api_token(const char *tok, int status, const char *err, void *ctx
 
 static void api_req_start(ApiReq *ar)
 {
+    if (ar->turn != people_turn()) {
+        on_api_token(NULL, 0, "someone else is in use", ar);
+        return;
+    }
     get_token(ar->yt, on_api_token, ar);
 }
 
-static void yt_api_call(YouTube *yt, const char *name, const KV *params, size_t nparams,
+static void yt_api_call(YouTube *yt, unsigned turn, const char *name, const KV *params, size_t nparams,
                         void (*cb)(cJSON *json, int status, const char *reason, const char *err, void *ctx),
                         void *ctx)
 {
@@ -1043,6 +1097,7 @@ static void yt_api_call(YouTube *yt, const char *name, const KV *params, size_t 
         return;
     }
     ar->yt = yt;
+    ar->turn = turn;
     ar->name = strdup(name);
     ar->cb = cb;
     ar->ctx = ctx;
@@ -1074,6 +1129,7 @@ typedef struct {
 struct FeedJob {
     YouTube *yt;
     uint64_t was_sign_in;
+    unsigned turn; /* people_turn */
     int cost;
 
     /* subscriptions stage */
@@ -1133,7 +1189,7 @@ static void refresh_complete(FeedJob *fj, YtVideo *videos, size_t nvideos, int o
     YouTube *yt = fj->yt;
 
     if (yt->fetching == fj) yt->fetching = NULL;
-    if (yt->destroyed) {
+    if (yt->destroyed || fj->turn != people_turn()) { /* (someone else is in use: nobody waits for this one) */
         videos_free(videos, nvideos);
         feed_job_free(fj);
         yt_release(yt);
@@ -1269,7 +1325,7 @@ static void start_videos_stage(FeedJob *fj)
         { "id", ids.data },
         { "maxResults", "50" }
     };
-    yt_api_call(fj->yt, "videos", params, 3, on_videos_done, fj);
+    yt_api_call(fj->yt, fj->turn, "videos", params, 3, on_videos_done, fj);
     sb_free(&ids);
 }
 
@@ -1310,7 +1366,7 @@ static void ask_playlist(ChanReq *cr)
         { "playlistId", pl },
         { "maxResults", "3" }
     };
-    yt_api_call(fj->yt, "playlistItems", params, 3, on_chan_playlist_done, cr);
+    yt_api_call(fj->yt, fj->turn, "playlistItems", params, 3, on_chan_playlist_done, cr);
 }
 
 static void chan_done(ChanReq *cr)
@@ -1467,7 +1523,7 @@ static void start_subs_page(FeedJob *fj)
     params[n++] = (KV){ "maxResults", "50" };
     params[n++] = (KV){ "order", "relevance" };
     if (fj->next_page) params[n++] = (KV){ "pageToken", fj->next_page };
-    yt_api_call(fj->yt, "subscriptions", params, n, on_subs_page_done, fj);
+    yt_api_call(fj->yt, fj->turn, "subscriptions", params, n, on_subs_page_done, fj);
 }
 
 /* The list again (once at a time); a fetch that can't even be asked for ends before this returns. */
@@ -1479,6 +1535,7 @@ static void start_refresh(YouTube *yt)
     if (!fj) return;
     fj->yt = yt;
     fj->was_sign_in = yt->sign_in;
+    fj->turn = people_turn();
     yt->fetching = fj;
     yt->answered = 0;
     yt->refs++;
@@ -1686,7 +1743,10 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
     int was = old_acc && old_acc[0];
     const char *old_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cfg, "youtubeClientId"));
     int another = !old_id || strcmp(old_id, id) != 0; /* (one's sign-in is no good with the other) */
-    if (another) yt_drop_tokens(cfg);
+    if (another) {
+        yt_drop_tokens(cfg);
+        people_put_away(cfg, yt_drop_tokens);
+    }
 
     cfg_set(cfg, "youtubeClientId", cJSON_CreateString(id));
     cfg_set(cfg, "youtubeClientSecret", cJSON_CreateString(sec));
@@ -1701,7 +1761,10 @@ cJSON *youtube_setup(YouTube *yt, const char *client_id, const char *secret,
         if (out_err) *out_err = problem_raw(CONFIG_NOT_WRITTEN);
         return NULL;
     }
-    if (another) yt_signed_out(yt);
+    if (another) {
+        yt_signed_out(yt);
+        away_clear(yt);
+    }
 
     yt_set_error(yt, NULL);
     if (was && !now) yt_emit(yt, "featured");
@@ -1737,6 +1800,7 @@ typedef struct {
     YouTube *yt;
     char *client_id;
     char *secret;
+    unsigned turn; /* who's in use (people_turn) */
     YouTubeJsonCb cb;
     void *ctx;
 } StartDeviceCtx;
@@ -1766,6 +1830,13 @@ static void on_device_code_done(Loop *loop, HttpJsonResp *resp, void *ctx)
 
     if (yt->destroyed) {
         start_device_free(sd);
+        yt_release(yt);
+        return;
+    }
+
+    if (sd->turn != people_turn()) { /* a code for someone who isn't in use any more */
+        start_device_free(sd);
+        if (cb) cb(youtube_status(yt), uctx);
         yt_release(yt);
         return;
     }
@@ -1868,6 +1939,7 @@ void youtube_start_device(YouTube *yt, YouTubeJsonCb cb, void *ctx)
         return;
     }
     sd->yt = yt;
+    sd->turn = people_turn();
     sd->client_id = strdup(cid);
     sd->secret = strdup(sec);
     sd->cb = cb;
@@ -1889,7 +1961,9 @@ void youtube_start_device(YouTube *yt, YouTubeJsonCb cb, void *ctx)
 
 static int64_t yt_good_for_ms(const YouTube *yt)
 {
-    int64_t quota = ((int64_t)yt->feed_cost * YT_DAY_MS + YT_DAILY_UNITS - 1) / YT_DAILY_UNITS;
+    int64_t cost = yt->feed_cost; /* (one client has one day's units, for everyone's lists) */
+    for (const Away *a = yt->away; a; a = a->next) cost += a->feed_cost;
+    int64_t quota = (cost * YT_DAY_MS + YT_DAILY_UNITS - 1) / YT_DAILY_UNITS;
     return quota > YT_FEED_MIN_MS ? quota : YT_FEED_MIN_MS;
 }
 
@@ -2091,6 +2165,51 @@ cJSON *youtube_disconnect(YouTube *yt, LangProblem **err)
     }
     free(grant);
     return youtube_status(yt);
+}
+
+void youtube_switched(YouTube *yt, const char *was, const char *now)
+{
+    if (!yt || yt->destroyed) return;
+    if (yt->warm_timer) {
+        loop_timer_cancel(yt->loop, yt->warm_timer);
+        yt->warm_timer = 0;
+    }
+    if (yt->poll_timer) {
+        loop_timer_cancel(yt->loop, yt->poll_timer);
+        yt->poll_timer = 0;
+    }
+    pending_free(yt->pending);
+    yt->pending = NULL;
+    yt_set_error(yt, NULL);
+
+    Away *a = yt->feed_valid || yt->subs_at ? calloc(1, sizeof *a) : NULL;
+    if (a) {
+        snprintf(a->id, sizeof a->id, "%s", was);
+        a->subs_at = yt->subs_at, a->subs_ids = yt->subs_ids, a->subs_count = yt->subs_count;
+        a->feed_at = yt->feed_at, a->feed_videos = yt->feed_videos, a->feed_count = yt->feed_count;
+        a->feed_valid = yt->feed_valid, a->feed_cost = yt->feed_cost;
+        yt->subs_ids = NULL, yt->subs_count = 0;
+        yt->feed_videos = NULL, yt->feed_count = 0;
+    }
+    yt_signed_out(yt);
+    Away *theirs = away_take(yt, now);
+    if (a) a->next = yt->away, yt->away = a;
+    if (theirs) {
+        yt->subs_at = theirs->subs_at, yt->subs_ids = theirs->subs_ids, yt->subs_count = theirs->subs_count;
+        yt->feed_at = theirs->feed_at, yt->feed_videos = theirs->feed_videos, yt->feed_count = theirs->feed_count;
+        yt->feed_valid = theirs->feed_valid, yt->feed_cost = theirs->feed_cost;
+        free(theirs);
+    }
+    /* A list under way ends by itself, without another question. Whoever waited for it hears when their time is up. */
+    yt->fetching = NULL;
+    yt->failed_at = 0;
+    if (yt->renewing) renew_finish(yt, NULL, 0, "someone else is in use");
+}
+
+void youtube_person_gone(YouTube *yt, const char *id)
+{
+    Away *a = yt ? away_take(yt, id) : NULL;
+    if (a) away_free(a);
 }
 
 static void on_warm_timer(Loop *loop, void *ctx)

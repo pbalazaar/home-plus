@@ -108,6 +108,7 @@ void draw_marquee(Tex *t, int tw, int th, float x, float y, float room, Uint8 c,
 void sway(float *dx, float *dy) { *dx = *dy = 0; }
 int app_shown(int i) { (void)i; return 1; }
 
+static void (*home_asked)(int tag, int index, int generation, const char *body); /* (test_people_random) */
 static void tv_asked(int tag, int index, int generation, const char *body); /* (test_cc_random_answers) */
 static void note_asked(const char *path, int tag, int index, int generation)
 {
@@ -1077,6 +1078,7 @@ static int roll(int sides) /* 0 to sides - 1 */
 
 static void tv_asked(int tag, int index, int generation, const char *body)
 {
+    if (home_asked) { home_asked(tag, index, generation, body); return; }
     if (!tv.on || tag != TAG_CONTROL) return;
     if (tv.n == 64) {
         check(0, "no more than 64 on their way");
@@ -2610,7 +2612,7 @@ static void test_watching(void)
     watch_open();
     answer(TAG_WATCHING, 0, S.watch.asked, 200, TITLES(TITLE("stremio", "s1", "")));
     sw_ok();
-    check(strstr(posted, "\"app\":\"" STREMIO_ORIGIN_APP "\""), "Stremio's titles go to Stremio Origin where it is");
+    check(strstr(posted, "\"app\":\"" STREMIO_ORIGIN_APP "\"") != NULL, "Stremio's titles go to Stremio Origin where it is");
     sw_reset();
 
     /* closed before its answer; nothing to show; no answer */
@@ -2635,9 +2637,189 @@ static void test_watching(void)
     check(live_tex == before, "nothing of it is left");
 }
 
+/* ------------------------------------------------------------------ the people of the household (people.c) */
+
+#define WHO(id, name) "{\"id\":\"" id "\",\"name\":\"" name "\",\"color\":1}"
+#define PEOPLE(now, list) "{\"people\":{\"now\":\"" now "\",\"list\":[" list "]},\"stremio\":{\"connected\":true}}"
+#define TWO(now) PEOPLE(now, WHO("1", "Anna") "," WHO("2", "Bea"))
+#define THREE(now) PEOPLE(now, WHO("1", "Anna") "," WHO("2", "Bea") "," WHO("3", "Carlo"))
+#define THEIRS(who, list) "{\"person\":\"" who "\",\"connected\":true,\"items\":[" list "]}"
+
+static void people_apps(void)
+{
+    reset();
+    watch_app("io.strem.tv", "Stremio");
+    watch_app(YOUTUBE_APP, "YouTube");
+    S.service_ok = 1;
+}
+
+static void test_people(void)
+{
+    people_apps();
+    int before = live_tex;
+
+    /* one person: as it was */
+    accounts_ask();
+    answer(TAG_ACCOUNTS, 0, asked.generation, 200, "{\"people\":{\"now\":\"1\",\"list\":[]},\"stremio\":{\"connected\":true}}");
+    check(S.accounts_known && !people_on() && S.rail_stremio, "one person, whose accounts are known");
+    watch_open();
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("1", TITLE("stremio", "s1", "")));
+    sw_key(SDLK_UP);
+    check(S.recents.n == 1 && !S.watch.names, "Up does nothing for one person");
+
+    /* a second one is added on a phone, and is in use */
+    int old_rail = S.people.turn;
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\",\"keys\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, TWO("2"));
+    check(people_on() && !strcmp(people_name(), "Bea") && S.people.turn == old_rail + 1, "the one added is in use");
+    check(!S.recents.n && S.recents.loading && asked.tag == TAG_WATCHING, "and their list is asked for");
+    answer(TAG_STREMIO, SRC_STREMIO, old_rail, 200, "{\"connected\":true,\"stremio\":false,\"items\":[]}");
+    check(S.rail_stremio, "an answer about the one before isn't taken");
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("1", TITLE("stremio", "s1", "")));
+    check(!S.recents.n, "nor are their titles");
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("2", TITLE("stremio", "s2", "") "," TITLE("stremio", "s3", "")));
+    check(S.recents.n == 2 && !strcmp(S.watch.it[0].id, "s2"), "hers are");
+
+    /* Up, a name, OK */
+    sw_key(SDLK_UP);
+    check(S.watch.names && S.watch.name == 1 && !strcmp(watch_says(), "Bea"), "Up goes to the name in use");
+    int sent = posts_sent;
+    sw_ok();
+    check(posts_sent == sent, "OK on it does nothing");
+    sw_key(SDLK_RIGHT);
+    check(S.watch.name == 1, "nothing after the last");
+    sw_key(SDLK_LEFT);
+    sw_ok();
+    check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"1\"}") && !strcmp(people_name(), "Anna"), "OK switches, its name lit at once");
+    check(!S.recents.n && S.recents.loading && !S.accounts_known, "with nothing of hers left");
+    asked.tag = 0;
+    rail_request(SRC_STREMIO), accounts_ask(), watch_again();
+    check(!asked.tag, "nothing is asked for while the service changes over");
+    sw_key(SDLK_RIGHT), sw_ok(), sw_key(SDLK_LEFT), sw_ok(), sw_key(SDLK_RIGHT), sw_ok();
+    check(posts_sent == sent + 1, "nor another change");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
+    check(posts_sent == sent + 2 && !strcmp(posted, "{\"use\":\"2\"}") && S.people.busy && !S.accounts_known, "the last one picked goes next");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("2"));
+    check(!S.people.busy && S.accounts_known && asked.tag == TAG_WATCHING && !strcmp(people_name(), "Bea"), "and then their lists");
+    int turn = S.people.turn;
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, TWO("2"));
+    check(S.people.turn == turn && asked.tag == TAG_ACCOUNTS, "the event about it changes nothing");
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("2", ""));
+    check(S.watch.names && S.watch.name == 1, "with no titles the focus is on the names");
+    sw_key(SDLK_DOWN);
+    check(S.watch.names, "and stays there");
+
+    /* the service refuses, and says what's true */
+    sw_key(SDLK_LEFT), sw_ok();
+    answer(TAG_PEOPLE, 0, S.people.asked, 0, NULL);
+    check(!S.people.busy && asked.tag == TAG_ACCOUNTS && asked.index == 1, "a change that failed asks who it is");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, TWO("2"));
+    check(!strcmp(people_name(), "Bea") && S.accounts_known && asked.tag == TAG_WATCHING, "and goes back to them");
+    sw_reset();
+
+    /* YouTube's Top Shelf is the owner's of the sign-in */
+    App *yt = app_by_id(YOUTUBE_APP);
+    featured_request(yt);
+    int at = asked.index, gen = asked.generation;
+    people_use("1");
+    answer(TAG_FEATURED, at, gen, 200, "{\"kind\":\"subscriptions\",\"items\":[{\"id\":\"yt:1\",\"name\":\"Hers\"}]}");
+    check(yt->feat == 0 && S.feat_req < 0, "someone else's subscriptions aren't taken");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
+
+    /* Settings */
+    settings_page(PAGE_ACCOUNTS, 0);
+    check(S.sheet.it[0].act == ACT_PEOPLE && strstr(S.sheet.it[0].spoken, "Anna"), "Accounts says whose they are");
+    settings_page(PAGE_PEOPLE, 0);
+    check(S.sheet.n == 4 && S.sheet.it[0].check && !S.sheet.it[1].check, "the two of them, Add a Person and Done");
+    people_action(ACT_PERSON, 0, "2");
+    check(S.sheet.page == PAGE_PERSON && S.sheet.it[0].act == ACT_PERSON_USE && S.sheet.parent == PAGE_PEOPLE && S.sheet.parent_index == 1, "her sheet");
+    S.at_page = PAGE_PERSON, S.at_index = 2;
+    people_action(ACT_PERSON_COLOR, 0, "");
+    check(!strcmp(posted, "{\"id\":\"2\",\"color\":2}") && S.people.who[1].color == 2 && S.sheet.index == 2, "another colour");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
+    check(S.sheet.page == PAGE_PERSON && S.sheet.index == 2, "the sheet stays where it is");
+    S.at_index = 1;
+    people_action(ACT_PERSON_NAME, 1, "");
+    check(!strcmp(posted, "{\"for\":\"person\",\"id\":\"2\"}") && asked.tag == TAG_KEYS, "her name, on a phone");
+    answer(TAG_KEYS, 0, 0, 200, "{\"open\":true}");
+    check(S.sheet.page == PAGE_KEYS && S.sheet.parent == PAGE_PERSON && S.sheet.parent_index == 1, "its QR code");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\",\"keys\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", WHO("1", "Anna") "," WHO("2", "Beatrice")));
+    check(S.sheet.page == PAGE_PERSON && !strcmp(S.sheet.heading, "Beatrice"), "typed, it's back on her sheet");
+    S.at_index = 3;
+    people_action(ACT_PERSON_REMOVE, 0, "");
+    check(S.sheet.page == PAGE_CONFIRM && S.sheet.index == 1 && S.sheet.parent == PAGE_PERSON, "Remove asks first, on Cancel");
+    people_action(ACT_PERSON_REMOVE, 1, "");
+    check(!strcmp(posted, "{\"remove\":\"2\"}"), "then removes her");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, PEOPLE("1", ""));
+    check(!people_on() && S.sheet.page == PAGE_ACCOUNTS && S.sheet.it[S.sheet.n - 1].act == ACT_PERSON_NAME, "one person again: Accounts, with Add a Person");
+    sheet_close();
+    reset();
+    check(live_tex == before, "nothing of them is left");
+}
+
+static struct { int tag, index, gen, use, is; } on_way[64]; /* use: who a change is to; is: whose the answer is, -1: the service hasn't got to it */
+static int n_on_way;
+static void home_asks(int tag, int index, int generation, const char *body)
+{
+    if ((tag != TAG_PEOPLE && tag != TAG_ACCOUNTS && tag != TAG_WATCHING) || n_on_way == 64) return;
+    int use = -1;
+    if (tag == TAG_PEOPLE) sscanf(body, "{\"use\":\"%d", &use), use--;
+    on_way[n_on_way].tag = tag, on_way[n_on_way].index = index, on_way[n_on_way].gen = generation;
+    on_way[n_on_way].use = use, on_way[n_on_way++].is = -1;
+}
+
+/* Switches, changes from outside and answers in any order (the same on every computer): in the end what's on show is of the
+ * one in use, and nothing of anyone else's was ever shown */
+static void test_people_random(void)
+{
+    unsigned seed = 7;
+#define RND(n) ((seed = seed * 1103515245u + 12345u, seed >> 16) % (n))
+    static const char *const status[] = { THREE("1"), THREE("2"), THREE("3") };
+    static const char *const lists[] = { THEIRS("1", TITLE("stremio", "s1", "")), THEIRS("2", TITLE("stremio", "s2", "")), THEIRS("3", TITLE("stremio", "s3", "")) };
+    int bad = 0, wrong = 0;
+    for (int run = 0; run < 300; run++) {
+        people_apps();
+        int now = 0;
+        n_on_way = 0;
+        answer(TAG_ACCOUNTS, 0, S.people.turn, 200, status[0]);
+        home_asked = home_asks;
+        watch_open();
+        for (int step = 0; step < 60 || n_on_way; step++) {
+            int what = step < 60 ? (int)RND(5) : 4, k = n_on_way ? (int)RND(n_on_way) : -1;
+            if (what == 0) people_use(S.people.who[RND(3)].id);
+            else if (what == 1 && RND(3) == 0) now = (int)RND(3), answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}"); /* over another app */
+            else if (what >= 2 && k >= 0) {
+                __typeof__(on_way[0]) *q = &on_way[k], a;
+                if (q->is < 0) { /* the service gets to it: whose it is, is who's in use now */
+                    int change = q->tag == TAG_PEOPLE;
+                    if (change) now = q->use;
+                    q->is = now;
+                    if (change) answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+                } else { /* its answer arrives */
+                    a = *q;
+                    *q = on_way[--n_on_way];
+                    answer(a.tag, a.index, a.gen, 200, a.tag == TAG_WATCHING ? lists[a.is] : status[a.is]);
+                }
+            }
+            if (S.recents.n && S.watch.it[0].id[1] != S.people.now[0]) wrong++;
+        }
+        home_asked = NULL;
+        if (S.people.now[0] != '1' + now || !S.accounts_known || S.people.busy || !S.recents.n || S.watch.it[0].id[1] != '1' + now) bad++;
+        sw_reset();
+    }
+    reset();
+    if (wrong || bad) printf("  (%d shown under another name, %d ends wrong)\n", wrong, bad);
+    check(!wrong, "nobody's titles are ever shown under another name");
+    check(!bad, "and in the end they're of the one in use");
+}
+
 int main(void)
 {
     test_watching();
+    test_people();
+    test_people_random();
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();
     test_inputs_row();

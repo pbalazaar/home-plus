@@ -157,7 +157,8 @@ test('qml sizes: Settings\' choices are the launcher\'s', () => {
   assert.deepEqual(list(PAGES, /OFF\[\] = \{ ([^}]+) \}/), list(C, /off\[\] = \{ ([^}]+) \}/));
   assert.equal(Number(/#define DIM_DEFAULT (\d+)/.exec(PAGES)[1]), Number(/#define IDLE_DIM_MS \((\d+) \*/.exec(C)[1]));
   assert.equal(Number(/#define OFF_DEFAULT (\d+)/.exec(PAGES)[1]), Number(/#define IDLE_OFF_MS \((\d+) \*/.exec(C)[1]));
-  const tints = [...C.matchAll(/\{ TN\("(\w+)"\), \{ (\d+), (\d+), (\d+) \} \}/g)].map((m) => [m[1], '#' + m.slice(2).map((n) => Number(n).toString(16).padStart(2, '0')).join('')]);
+  const TINTS = /\} TINTS\[\] = [\s\S]*?;/.exec(C)[0];
+  const tints = [...TINTS.matchAll(/\{ TN\("(\w+)"\), \{ (\d+), (\d+), (\d+) \} \}/g)].map((m) => [m[1], '#' + m.slice(2).map((n) => Number(n).toString(16).padStart(2, '0')).join('')]);
   assert.equal(tints.length, 10, 'Home+ has ten');
   for (const [name, hex] of tints) assert.match(PAGES, new RegExp(`\\{ tn\\("${name}"\\), +"${hex}" \\}`), `${name} is ${hex}`);
   const clients = [...C.matchAll(/\{ "([\w.]+)", SRC_(JELLYFIN|PLEX) \}/g)].map((m) => [m[1], m[2].toLowerCase()]);

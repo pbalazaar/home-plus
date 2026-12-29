@@ -566,6 +566,15 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
         const cJSON *trakt = a ? cJSON_GetObjectItemCaseSensitive(a, "trakt") : NULL;
         const cJSON *yt = a ? cJSON_GetObjectItemCaseSensitive(a, "youtube") : NULL;
 
+        /* whose they are, where there's more than one person; another is picked in Home+ */
+        const cJSON *people = a ? cJSON_GetObjectItemCaseSensitive(a, "people") : NULL, *p = NULL;
+        const cJSON *everyone = cJSON_GetObjectItemCaseSensitive(people, "list");
+        if (cJSON_GetArraySize(everyone) > 1)
+            cJSON_ArrayForEach(p, everyone)
+                if (!strcmp(js_str(p, "id"), js_str(people, "now")))
+                    cJSON_AddItemToArray(rows, make_row_home("people", tr("People"), js_str(p, "name"),
+                                                             tr("Whose accounts these are, and who else is here."), "accounts", NULL, 0));
+
         if (json_bool(stremio, "connected", 0) || (installed & INST_STREMIO)) {
             cJSON_AddItemToArray(rows, make_row_home("stremio", "Stremio",
                                                      json_bool(stremio, "connected", 0) ? tr("Signed In") : tr("Not Signed In"),

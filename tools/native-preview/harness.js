@@ -107,8 +107,15 @@ if (process.env.HOMEPLUS_PREVIEW_TRAKT) {
   }).listen(47905, '127.0.0.1');
   process.env.HOMEPLUS_PREVIEW_HTTPS = 'http://127.0.0.1:47905'; /* (what Stremio is asked comes here too) */
 }
+// HOMEPLUS_PREVIEW_PEOPLE: three people share the TV: Anna, whose accounts are in use, Bea with only Stremio, and Émile with none
+if (process.env.HOMEPLUS_PREVIEW_PEOPLE) {
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  cfg.people = { now: '1', last: 3, list: [{ id: '1', name: 'Anna', color: 0 },
+    { id: '2', name: 'Bea', color: 3, own: { stremioAuthKey: 'preview' } }, { id: '3', name: 'Émile', color: 2, own: {} }] };
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+}
 // The Top Shelf's lists from the run before (service/src/kept.c) go with its config
-if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) fs.rmSync(path.join(CONFIG_DIR, 'top-shelf'), { force: true });
+if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) for (const f of ['top-shelf', 'top-shelf-2', 'top-shelf-3']) fs.rmSync(path.join(CONFIG_DIR, f), { force: true });
 // HOMEPLUS_PREVIEW_WALLPAPER: a picture of the owner's own is there already, as a phone sent it (the assets'
 // wallpaper.jpg): behind apps that have no artwork, and behind the apps below the first row. Without it there's
 // none, whatever the run before left.

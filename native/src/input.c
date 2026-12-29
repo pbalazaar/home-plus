@@ -93,7 +93,7 @@ void focus_rect(float *x, float *y, float *w, float *h)
  * rest, Close All among them, are medium */
 int focus_tick(void)
 {
-    if (S.recents.open) return S.recents.close_all ? SND_TICK : SND_TICK_LARGE;
+    if (S.recents.open) return S.recents.close_all || S.watch.names ? SND_TICK : SND_TICK_LARGE;
     if (S.sheet.open || S.cc.open) return SND_TICK;
     return S.zone == ZONE_TOP || S.zone == ZONE_INPUTS ? SND_TICK_SMALL : S.zone == ZONE_RAIL ? SND_TICK_LARGE : SND_TICK;
 }
@@ -556,7 +556,13 @@ int sheet_button_at(int mx, int my, int *outside)
 int pointer_at(int mx, int my, int apply)
 {
     if (S.recents.open) {
-        if (S.recents.zooming || !S.recents.n) return 0;
+        if (S.recents.zooming) return 0;
+        int who = S.watch.on ? people_at(mx, my) : -1;
+        if (who >= 0) {
+            if (apply) S.watch.names = 1, S.watch.name = who;
+            return 1;
+        }
+        if (!S.recents.n) return 0;
         float bx = (W - 360) / 2.0f, by = H - SAFE_Y - SHEET_BH; /* Close All */
         if (!S.watch.on && mx >= bx && mx < bx + 360 && my >= by && my < by + SHEET_BH) {
             if (apply) S.recents.close_all = 1;
@@ -566,7 +572,7 @@ int pointer_at(int mx, int my, int apply)
             float cx = W / 2.0f + S.recents.c[i].x * SW_PITCH;
             if (fabsf(mx - cx) < SW_W * 0.42f && fabsf((float)(my - SW_CY)) < SW_H * 0.42f) {
                 if (apply && S.recents.index != i) S.recents.index = i, S.watch.moved = 1;
-                if (apply) S.recents.close_all = 0;
+                if (apply) S.recents.close_all = S.watch.names = 0;
                 return 1;
             }
         }

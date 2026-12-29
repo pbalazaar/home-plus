@@ -37,10 +37,12 @@ static int is_uninstalling(void *ctx)
     return home_is_uninstalling(S.home);
 }
 
-/* For Settings -> Accounts */
+/* For Settings -> Accounts, and whose they are */
 cJSON *accounts_status(void)
 {
-    cJSON *o = cJSON_CreateObject();
+    cJSON *o = cJSON_CreateObject(), *cfg = config_read();
+    cJSON_AddItemToObject(o, "people", people_json(cfg));
+    cJSON_Delete(cfg);
     cJSON_AddItemToObject(o, "stremio", stremio_status_json(S.stremio));
     cJSON_AddItemToObject(o, "trakt", trakt_status_json(S.trakt));
     cJSON_AddItemToObject(o, "jellyfin", jellyfin_status(S.jellyfin));
@@ -50,6 +52,116 @@ cJSON *accounts_status(void)
     cJSON_AddItemToObject(o, "youtube", youtube_status(S.youtube));
     cJSON_AddItemToObject(o, "stremioOrigin", stremio_origin_status_json(S.origin)); /* (and whether OK on a card plays it there) */
     return o;
+}
+
+/* ------------------------------------------------------------------ the people of the household */
+
+/* config.json has the sign-ins of the one in use now: each part lets go of what it had of the one before. What's on its way
+ * for them is dropped as it comes (people_turn). The lists go last, as those waited for are asked for at once. */
+static void switched(const char *was, const char *now)
+{
+    people_turned();
+    log_msg("people: %s in use", now);
+    open_nothing();
+    keys_person_changed(S.keys);
+    stremio_switched(S.stremio);
+    trakt_switched(S.trakt);
+    jellyfin_switched(S.jellyfin);
+    plex_switched(S.plex);
+    emby_switched(S.emby);
+    youtube_switched(S.youtube, was, now);
+    shelf_person();
+}
+
+static LangProblem *person_saved(cJSON *cfg, int rc, LangProblem *err) /* takes cfg */
+{
+    cJSON *before = config_read();
+    char *was = strdup(people_now(before)), *now = strdup(people_now(cfg));
+    cJSON_Delete(before);
+    if (rc == 0) err = config_save(cfg);
+    cJSON_Delete(cfg);
+    if (!err) {
+        if (strcmp(was, now)) switched(was, now);
+        emit("people");
+    }
+    free(was);
+    free(now);
+    return err;
+}
+
+LangProblem *person_use(const char *id)
+{
+    LangProblem *err = NULL;
+    cJSON *cfg = config_read();
+    if (!strcmp(people_now(cfg), id) && people_count(cfg)) { /* (pressed twice) */
+        cJSON_Delete(cfg);
+        return NULL;
+    }
+    int rc = people_use(cfg, id, &err);
+    return person_saved(cfg, rc, err);
+}
+
+LangProblem *person_add(const char *mine, const char *name)
+{
+    LangProblem *err = NULL;
+    cJSON *cfg = config_read();
+    int rc = people_add(cfg, mine, name, &err);
+    if (rc == 0) {
+        char *id = strdup(people_last(cfg));
+        rc = people_use(cfg, id, &err); /* (what's next is signing them in) */
+        free(id);
+    }
+    return person_saved(cfg, rc, err);
+}
+
+LangProblem *person_rename(const char *id, const char *name)
+{
+    LangProblem *err = NULL;
+    cJSON *cfg = config_read();
+    int rc = people_rename(cfg, id, name, &err);
+    return person_saved(cfg, rc, err);
+}
+
+LangProblem *person_color(const char *id, int color)
+{
+    LangProblem *err = NULL;
+    cJSON *cfg = config_read();
+    int rc = people_color(cfg, id, color, &err);
+    return person_saved(cfg, rc, err);
+}
+
+LangProblem *person_remove(const char *id)
+{
+    LangProblem *err = NULL;
+    cJSON *cfg = config_read();
+    int rc = 0;
+    if (!strcmp(people_now(cfg), id) && people_other(cfg)) {
+        char *other = strdup(people_other(cfg));
+        rc = people_use(cfg, other, &err);
+        free(other);
+    }
+    if (rc == 0) rc = people_remove(cfg, id, &err);
+    err = person_saved(cfg, rc, err);
+    if (!err) {
+        youtube_person_gone(S.youtube, id);
+        shelf_person_gone(id);
+    }
+    return err;
+}
+
+static LangProblem *keys_person_name(const char *id, const char *mine, const char *name, void *ctx)
+{
+    return *id ? person_rename(id, name) : person_add(mine, name);
+}
+
+static void keys_person_asked(const char *id, char *name, size_t cap, int *wants_mine, void *ctx)
+{
+    cJSON *cfg = config_read(), *all = people_json(cfg), *p;
+    *wants_mine = !*id && !people_count(cfg);
+    snprintf(name, cap, "%s", "");
+    cJSON_ArrayForEach(p, js_get(all, "list")) if (!strcmp(js_str(p, "id"), id)) snprintf(name, cap, "%s", js_str(p, "name"));
+    cJSON_Delete(all);
+    cJSON_Delete(cfg);
 }
 
 /* ------------------------------------------------------------------ the Home button's: what's in front, and what quit */
@@ -540,7 +652,7 @@ void parts_new(void)
         .jellyfin_server_url = keys_jellyfin_url, .emby_connected = keys_emby, .tmdb_set_key = keys_set_tmdb,
         .trakt_setup = keys_set_trakt, .youtube_setup = keys_set_youtube, .jellyfin_set_server = keys_set_jellyfin,
         .emby_suggest = keys_find_emby, .emby_sign_in = keys_sign_in_emby, .wallpaper_save = keys_save_wallpaper,
-        .wallpaper_album = keys_use_album, .emit = on_emit,
+        .wallpaper_album = keys_use_album, .person_name = keys_person_name, .person_asked = keys_person_asked, .emit = on_emit,
     });
     int extras = 0;
     const ControlExtra *extra = ambient_controls(S.ambient, &extras);

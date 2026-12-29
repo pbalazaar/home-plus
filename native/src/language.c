@@ -38,6 +38,7 @@ static void language_changed(void)
             S.sheet.parent = parent;
             S.sheet.parent_index = parent_index;
         }
+        else if (S.sheet.page == PAGE_PEOPLE || S.sheet.page == PAGE_PERSON) people_page(S.sheet.page, S.sheet.index);
         else if (S.sheet.page >= PAGE_GUIDE) design_page(S.sheet.page, S.sheet.index);
         else if (S.sheet.split) settings_in_place();
         else if (S.sheet.locked) setup_again();

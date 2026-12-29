@@ -281,9 +281,11 @@ static void draw_clock(Uint8 alpha, int backdrop)
     float size = TOP_DOT + 8 * lit, ax = right - 5 - TOP_DOT / 2.0f;
     float ay = cy - size / 2;
     Uint8 aa = (Uint8)(alpha * smooth01(0.5f, 1, extra / (TOP_DOT + 6)));
-    r_shape(ax - size / 2, ay, size, size, size / 2, 255, 255, 255, (Uint8)(aa * (0.2f + 0.8f * lit)), 0, 1, 1);
+    int whose = people_circle(ax, cy, size, aa, lit); /* the one in use, where there's more than one */
+    if (!whose) r_shape(ax - size / 2, ay, size, size, size / 2, 255, 255, 255, (Uint8)(aa * (0.2f + 0.8f * lit)), 0, 1, 1);
     if (S.strong_focus && S.zone == ZONE_TOP && S.top_index == TOP_WATCHING && !S.cc.open && !backdrop)
         r_shape(ax - size / 2 - 9, ay - 9, size + 18, size + 18, size / 2 + 9, 255, 255, 255, aa, 5, 1, 1);
+    if (whose) return;
     float icon = size * 0.62f;
     Uint8 ink = (Uint8)(255 - 227 * lit);
     r_image(cc_glyph(ICON_PLAY, 0), ax - icon / 2, cy - icon / 2, icon, icon, ink, ink, ink, aa, 0);

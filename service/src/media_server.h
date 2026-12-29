@@ -108,6 +108,8 @@ int media_server_set_server(MediaServer *ms, const char *url, LangProblem **err_
 
 /* Account persistence & cache invalidation: 0, or -1 and nothing has changed (config.json can't be written). */
 int media_server_remember(MediaServer *ms, const MediaAccount *acct);
+/* Another person is in use (their sign-in is in config.json by now): nothing of the one before stays here. */
+void media_server_switched(MediaServer *ms);
 int media_server_forget(MediaServer *ms);
 
 /* Async UDP discovery, sign-out, authenticated API calls, and raw JSON requests. */

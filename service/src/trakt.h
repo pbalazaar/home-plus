@@ -35,6 +35,9 @@ void trakt_start_device(Trakt *t, TraktStatusCb cb, void *ctx);
 
 /* Removes saved tokens, stops polling, clears cache. Returns newly allocated status JSON, or NULL and why in *err (caller
  * frees) when config.json can't be written: then it's still signed in. */
+/* Another person is in use (their sign-in is in config.json by now): nothing of the one before stays here. */
+void trakt_switched(Trakt *t);
+
 cJSON *trakt_disconnect(Trakt *t, LangProblem **err);
 
 /* Fetches paused playback (/sync/playback?extended=full&limit=20) with 60 s cache,

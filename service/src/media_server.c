@@ -1,6 +1,7 @@
 /* Home+ native service: shared Jellyfin / Emby media-server foundation. See media_server.h. */
 #include "media_server.h"
 #include "js.h"
+#include "people.h"
 #include "service.h"
 #include "util.h"
 
@@ -239,6 +240,16 @@ int media_server_account(MediaServer *ms, MediaAccount *out)
     return out->valid;
 }
 
+static const char *device_id_of(const cJSON *cfg, const char *device, char *buf, size_t cap)
+{
+    const char *now = people_now(cfg);
+    if (strcmp(now, PEOPLE_FIRST)) snprintf(buf, cap, "%s-%s", device, now);
+    else snprintf(buf, cap, "%s", device);
+    return buf;
+}
+
+/* This TV's, to the server: another for each person, as a server may sign out whoever was signed in on a device when someone
+ * else signs in there. */
 const char *media_server_device_id(MediaServer *ms, char *buf, size_t cap)
 {
     if (!buf || cap == 0) return "";
@@ -250,7 +261,7 @@ const char *media_server_device_id(MediaServer *ms, char *buf, size_t cap)
     cJSON *cfg = ms_read_cfg(ms);
     const cJSON *cur = cJSON_GetObjectItemCaseSensitive(cfg, key);
     if (cJSON_IsString(cur) && cur->valuestring && cur->valuestring[0]) {
-        snprintf(buf, cap, "%s", cur->valuestring);
+        device_id_of(cfg, cur->valuestring, buf, cap);
         cJSON_Delete(cfg);
         return buf;
     }
@@ -262,8 +273,8 @@ const char *media_server_device_id(MediaServer *ms, char *buf, size_t cap)
     cJSON_DeleteItemFromObjectCaseSensitive(cfg, key);
     cJSON_AddStringToObject(cfg, key, hex);
     (void)ms_write_cfg(ms, cfg);
+    device_id_of(cfg, hex, buf, cap);
     cJSON_Delete(cfg);
-    snprintf(buf, cap, "%s", hex);
     return buf;
 }
 
@@ -430,14 +441,19 @@ int media_server_forget(MediaServer *ms)
     int rc = ms_write_cfg(ms, cfg);
     cJSON_Delete(cfg);
     if (rc != 0) return -1;
+    media_server_switched(ms);
+    return 0;
+}
 
+void media_server_switched(MediaServer *ms)
+{
+    if (!ms) return;
     if (ms->cache_items) {
         cJSON_Delete(ms->cache_items);
         ms->cache_items = NULL;
     }
     ms->cache_at = 0;
     if (ms->on_forgotten) ms->on_forgotten(ms->forgotten_ctx);
-    return 0;
 }
 
 /* ------------------------------------------------------------------ UDP discovery */

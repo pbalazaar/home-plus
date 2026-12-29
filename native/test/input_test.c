@@ -66,6 +66,7 @@ void cc_close(void) {}
 int cc_rect(int i, float *x, float *y, float *w, float *h) { (void)i; (void)x; (void)y; (void)w; (void)h; return 0; }
 void sw_open(void) {}
 void watch_open(void) {}
+int people_at(int mx, int my) { (void)mx; (void)my; return -1; }
 void open_settings_sheet(void) {}
 void open_app_sheet(void) {}
 void save_layout(void) {}

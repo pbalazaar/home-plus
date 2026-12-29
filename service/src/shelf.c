@@ -330,6 +330,8 @@ static void continue_ask(unsigned number)
 typedef struct {
     int waiting; /* the lists on their way, and 1 while they're being asked for */
     int titles, answered, late, connected;
+    unsigned turn;   /* whose it is: an answer is of one person's lists, or has none (people_turn) */
+    char person[16]; /* their id, for the launcher */
     cJSON *lists[4]; /* in the order of WATCHING */
     LoopTimerId timer;
     ShelfCb cb;
@@ -368,11 +370,14 @@ static void watching_say(Watching *w)
 {
     const cJSON **all = malloc(((size_t)w->titles + 1) * sizeof *all), *it;
     size_t n = 0;
+    if (w->turn != people_turn())
+        for (int i = 0; i < 4; i++) cJSON_Delete(w->lists[i]), w->lists[i] = NULL;
     for (int i = 0; i < 4; i++)
         cJSON_ArrayForEach(it, w->lists[i]) all[n++] = it;
     stable_sort(all, n, sizeof *all, cmp_watched_desc);
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "connected", w->connected);
+    cJSON_AddStringToObject(o, "person", w->person);
     cJSON *items = cJSON_AddArrayToObject(o, "items");
     for (size_t i = 0; i < n && i < WATCHING_MOST; i++) cJSON_AddItemToArray(items, watching_title(all[i]));
     free(all);
@@ -421,6 +426,8 @@ void shelf_watching(ShelfCb cb, void *ctx)
 {
     Watching *w = calloc(1, sizeof *w);
     cJSON *accounts = accounts_status();
+    w->turn = people_turn();
+    snprintf(w->person, sizeof w->person, "%s", js_str(js_get(accounts, "people"), "now"));
     w->cb = cb;
     w->ctx = ctx;
     w->waiting = 1;
@@ -496,9 +503,26 @@ static void kept_whose(const char *key, char sha1[41], void *ctx)
 
 static void kept_changed(const char *key, void *ctx) { emit(!strncmp(key, "app:", 4) ? "featured" : "continue"); }
 
+/* A person's file: the first one's is the one there was before anyone else. NULL: kept.c's own */
+static const char *person_file(const char *id, char *path, size_t cap)
+{
+    const char *dir = config_dir_path();
+    if (!strcmp(id, PEOPLE_FIRST) || !dir) return NULL;
+    return snprintf(path, cap, "%s/top-shelf-%s", dir, id) < (int)cap ? path : NULL;
+}
+
+static const char *now_file(char *path, size_t cap)
+{
+    cJSON *cfg = config_read();
+    const char *file = person_file(people_now(cfg), path, cap);
+    cJSON_Delete(cfg);
+    return file;
+}
+
 static Kept *shelf_kept(void)
 {
-    if (!shelf) shelf = kept_new(&(KeptOpts){ .loop = S.loop, .work = S.work, .ask = kept_ask, .whose = kept_whose, .changed = kept_changed,
+    char path[1100];
+    if (!shelf) shelf = kept_new(&(KeptOpts){ .loop = S.loop, .file = now_file(path, sizeof path), .work = S.work, .ask = kept_ask, .whose = kept_whose, .changed = kept_changed,
                                               /* (the tests don't wait a minute) */
                                               .write_ms = env_int("HOMEPLUS_LISTS_WRITE_MS", 0),
                                               .retry_ms = env_int("HOMEPLUS_LISTS_RETRY_MS", 0),
@@ -516,6 +540,20 @@ cJSON *shelf_title(const char *source, const char *id)
     }
     cJSON_Delete(list);
     return title;
+}
+
+void shelf_person(void)
+{
+    char path[1100];
+    if (shelf) kept_move(shelf, now_file(path, sizeof path));
+}
+
+void shelf_person_gone(const char *id)
+{
+    char path[1100];
+    const char *file = person_file(id, path, sizeof path);
+    if (!file && snprintf(path, sizeof path, "%s/top-shelf", config_dir_path()) < (int)sizeof path) file = path;
+    if (file) kept_drop(shelf_kept(), file);
 }
 
 void shelf_again(void) { kept_again(shelf_kept(), "app:"); }

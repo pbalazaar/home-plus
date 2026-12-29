@@ -1,5 +1,5 @@
 /* Home+ native service: the keys page, served on the local network while the TV shows its QR code.
- * It takes the keys, or Emby's sign-in, or the wallpaper: a picture, or an Immich album's share link. */
+ * It takes the keys, or Emby's sign-in, or the wallpaper: a picture, or an Immich album's share link, or a person's name. */
 #include "keys.h"
 
 #include <arpa/inet.h>
@@ -40,10 +40,12 @@ typedef struct KeysFormData {
     char *emby_user;
     char *emby_password; /* untrimmed: spaces may be part of a password */
     char *immich_link;
+    char *mine;
+    char *name;
 } KeysFormData;
 
 /* What the page is open for. */
-typedef enum { PAGE_KEYS, PAGE_EMBY, PAGE_WALLPAPER } PageMode;
+typedef enum { PAGE_KEYS, PAGE_EMBY, PAGE_WALLPAPER, PAGE_PERSON } PageMode;
 
 typedef struct KeysWaiter {
     HttpReq *req; /* NULL if client disconnected before completion */
@@ -67,6 +69,7 @@ struct KeysPage {
     char secret[33]; /* 16 random bytes as 32 lowercase hex chars */
     char url[320]; /* http://<host>:<port>/<secret> */
     PageMode mode;
+    char person[16]; /* whose name it asks for, "": someone new */
     int emby_suggest_done;
     uint64_t emby_suggest_gen;
     char *emby_suggested; /* NULL until one is found */
@@ -324,6 +327,39 @@ static char *render_emby_form(const char *server, const char *user)
     return sb_take(&sb);
 }
 
+static void append_name(StrBuf *sb, const char *label, const char *field, const char *value)
+{
+    sb_puts(sb, "  <label>");
+    sb_append_esc(sb, label);
+    sb_printf(sb, "<input name=\"%s\" value=\"", field);
+    sb_append_esc(sb, value ? value : "");
+    sb_puts(sb, "\" required maxlength=\"24\" autocomplete=\"off\" autocapitalize=\"words\"></label>\n");
+}
+
+/* A name: someone's new one, or someone new's, and whoever is here already is asked for theirs with the first one added */
+static char *render_person_form(const KeysPage *kp, const char *mine, const char *name)
+{
+    char now[128] = "";
+    int wants_mine = 0;
+    kp->opts.person_asked(kp->person, now, sizeof now, &wants_mine, kp->opts.ctx);
+    StrBuf sb;
+    sb_init(&sb);
+    sb_puts(&sb, "\n<form method=\"post\">\n  <h2>");
+    sb_append_esc(&sb, kp->person[0] ? tr("Change Name") : tr("Add a Person"));
+    sb_puts(&sb, "</h2>\n");
+    if (!kp->person[0]) {
+        sb_puts(&sb, "  <p>");
+        sb_append_esc(&sb, tr("Everyone has their own accounts and their own Continue Watching. Apps and settings are shared."));
+        sb_puts(&sb, "</p>\n");
+    }
+    if (wants_mine) append_name(&sb, tr("Name of whoever uses this TV now"), "mine", mine);
+    append_name(&sb, kp->person[0] ? tr("Name") : tr("Name of the new person"), "name", name ? name : now);
+    sb_puts(&sb, "  <button>");
+    sb_append_esc(&sb, tr("Save"));
+    sb_puts(&sb, "</button>\n</form>");
+    return sb_take(&sb);
+}
+
 static char *render_closing(void)
 {
     StrBuf sb;
@@ -544,6 +580,8 @@ static void form_free(KeysFormData *f)
         free(f->emby_password);
     }
     free(f->immich_link);
+    free(f->mine);
+    free(f->name);
     memset(f, 0, sizeof *f);
 }
 
@@ -643,6 +681,8 @@ static void form_parse(const char *body, size_t body_len, KeysFormData *out)
             else if (strcmp(k, "embyUser") == 0) slot = &out->emby_user;
             else if (strcmp(k, "embyPassword") == 0) { slot = &out->emby_password; trim = 0; }
             else if (strcmp(k, "immichLink") == 0) slot = &out->immich_link;
+            else if (strcmp(k, "mine") == 0) slot = &out->mine;
+            else if (strcmp(k, "name") == 0) slot = &out->name;
             if (slot && !*slot) *slot = trim ? dup_trimmed(v, vl) : dup_raw(v, vl);
         }
         sb_free(&kb);
@@ -1052,6 +1092,39 @@ static void handle_picture(KeysPage *kp, HttpReq *req, int is_post)
     close_soon(kp);
 }
 
+/* A person's name. The launcher hears of a change as it's kept; the event "keys" says that the page has done its job. */
+static void handle_person(KeysPage *kp, HttpReq *req, int is_post)
+{
+    if (kp->mode != PAGE_PERSON) {
+        send_html(req, 404, "Not found");
+        return;
+    }
+    KeysFormData form;
+    memset(&form, 0, sizeof form);
+    KeysNote note = { 0, NULL };
+    int saved = 0;
+    if (is_post) {
+        size_t len = 0;
+        const char *body = http_req_body(req, &len);
+        form_parse(body, len, &form);
+        LangProblem *err = kp->opts.person_name(kp->person, form.mine ? form.mine : "", form.name ? form.name : "", kp->opts.ctx);
+        saved = !err;
+        note.ok = saved;
+        note.text = err ? lang_shown(err) : strdup(tr("Saved. It\xE2\x80\x99s on your TV now."));
+        problem_free(err);
+    }
+    char *form_html = saved ? render_closing() : render_person_form(kp, form.mine, form.name);
+    char *html = render_page("Home+", note.text ? &note : NULL, note.text ? 1 : 0, form_html);
+    send_html(req, 200, html);
+    free(html);
+    free(form_html);
+    free(note.text);
+    form_free(&form);
+    if (!saved) return;
+    if (kp->opts.emit) kp->opts.emit("keys", kp->opts.ctx);
+    close_soon(kp);
+}
+
 /* Whoever hasn't the page's link is told so before anything they send is read. The rest of a request may be seconds on
  * its way (a picture), and the TV may open the page for something else meanwhile: it keeps which one it was sent to. */
 static void on_http_headers(HttpReq *req, void *ctx)
@@ -1072,6 +1145,11 @@ static void on_http_req(HttpReq *req, void *ctx)
 
     if (sent_to == PAGE_WALLPAPER) {
         handle_picture(kp, req, is_post);
+        return;
+    }
+
+    if (sent_to == PAGE_PERSON) {
+        handle_person(kp, req, is_post);
         return;
     }
 
@@ -1163,6 +1241,11 @@ void keys_close(KeysPage *kp)
     kp->url[0] = '\0';
 }
 
+void keys_person_changed(KeysPage *kp)
+{
+    if (keys_is_open(kp) && kp->mode == PAGE_EMBY) keys_close(kp);
+}
+
 void keys_free(KeysPage *kp)
 {
     if (!kp) return;
@@ -1188,6 +1271,12 @@ void keys_free(KeysPage *kp)
     free(kp);
 }
 
+int keys_open_person(KeysPage *kp, const char *id, LangProblem **out_err)
+{
+    if (kp) snprintf(kp->person, sizeof kp->person, "%s", id ? id : "");
+    return keys_open(kp, "person", out_err);
+}
+
 int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err)
 {
     if (out_err) *out_err = NULL;
@@ -1205,6 +1294,7 @@ int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err)
     kp->mode = !wanted ? PAGE_KEYS
              : strcmp(wanted, "emby") == 0 ? PAGE_EMBY
              : strcmp(wanted, "wallpaper") == 0 && kp->opts.wallpaper_save ? PAGE_WALLPAPER
+             : strcmp(wanted, "person") == 0 && kp->opts.person_name ? PAGE_PERSON
              : PAGE_KEYS;
     size_t max_body = kp->mode == PAGE_WALLPAPER ? WALLPAPER_MAX_BYTES : KEYS_MAX_BODY;
     kp->emby_suggest_gen++;

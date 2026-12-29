@@ -274,10 +274,23 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `back-focus` (taken 10 ms after the return), `first-run-add-keys`, `signin-emby` and `wallpaper-phone` (their QR
   code's link is random).
 - Continue Watching from every account (`watching.c`, `shelf_watching()` in `service/src/shelf.c`, `GET /api/watching`):
-  the button beside the clock (`TOP_WATCHING`; it opened Settings' Accounts up to 0.35.0). Its cards lie in Recents'
+  the button beside the clock (`TOP_WATCHING`, with the person's initial once there are two; it opened Settings' Accounts up to 0.35.0). Its cards lie in Recents'
   place: `S.recents` has their springs and whether it's open, so what waits for Recents waits for it too, and
   `S.watch.on` tells the two apart. Only the cards near the focus have words and pictures. OK does what it does on a
   title's card in its app's Top Shelf. Preview: `HOMEPLUS_PREVIEW_SCENE=watching`. Not tried on a TV yet.
+- Family profiles (`people.c` in the service and in the launcher; `GET`/`POST /api/people`, the event `people`): each
+  person has their own sign-ins (Stremio, Trakt, Plex, Jellyfin, Emby, YouTube) and kept lists; all else in
+  config.json is shared. The one in use has their sign-ins at config.json's top, where every module (and an older
+  Home+) reads them; the others' are put away in `people.list[].own`. Nothing of theirs is asked for: a TV with six
+  people costs what one does. A new person starts with the Stremio sign-in of the one in use.
+  A switch counts `people_turn()` up: an answer for the one before is neither kept as the new one's nor acted on, but
+  a renewed token (Trakt's refresh tokens are good once) is saved for whoever it belongs to (`people_holder()`). In the
+  launcher it's `S.people.turn`, and one switch is asked at a time (`busy`, `pick`). `/api/watching` says whose list it
+  is (`person`); one of somebody else's is dropped, and asked for again (`S.watch.again`).
+  Jellyfin plays as whoever is signed in inside its app: `jellyfin_play_on_tv()` compares the session's user first, and
+  with another's only opens the app and says so. Stremio Origin has people of its own, which Home+ doesn't follow yet.
+  With one person nothing shows but Add a Person. Preview: `HOMEPLUS_PREVIEW_PEOPLE=1`, `HOMEPLUS_PREVIEW_SCENE=people`.
+  Not tried on a TV yet.
 - Wallpaper (`service/src/wallpaper.c`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):
   one picture of the owner's own, which the Top Shelf shows where the glow was: on the page of an app with no
   artwork, and behind a title of such an app that has no picture (`PIC_WALL`, `page_wall()` in `shelf.c`), drawn as

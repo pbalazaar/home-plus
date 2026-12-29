@@ -35,12 +35,29 @@ void watch_clear(void)
     if (!S.watch.on) return;
     for (int i = 0; i < S.recents.n; i++) words_free(i), pic_free(i);
     memset(S.watch.it, 0, sizeof S.watch.it);
-    S.watch.on = S.watch.moved = 0;
+    S.watch.on = S.watch.moved = S.watch.names = 0;
     S.watch.asked++; /* an answer on its way is nobody's */
     S.watch.pics++;
 }
 
-static void ask(void) { net_get_json("/api/watching", TAG_WATCHING, 0, ++S.watch.asked); }
+static void ask(void)
+{
+    if (S.people.busy) return; /* (someone else's sign-ins are being put in place: asked once they are, people.c) */
+    S.watch.again = 0;
+    net_get_json("/api/watching", TAG_WATCHING, 0, ++S.watch.asked);
+}
+
+/* Someone else is in use: these titles are nobody's now, and theirs take their place as they come */
+void watch_turned(void)
+{
+    if (!S.watch.on || !S.recents.open || S.recents.zooming) return;
+    for (int i = 0; i < S.recents.n; i++) words_free(i), pic_free(i);
+    memset(S.watch.it, 0, sizeof S.watch.it);
+    S.recents.n = S.recents.index = S.recents.failed = S.watch.moved = 0;
+    S.recents.loading = 1;
+    S.watch.asked++;
+    S.watch.pics++;
+}
 
 void watch_open(void)
 {
@@ -131,10 +148,16 @@ void watch_answer(Result *r)
 {
     if (r->generation != S.watch.asked || !S.watch.on || !S.recents.open || S.recents.zooming) return;
     cJSON *o = r->status == 200 && r->body ? cJSON_Parse(r->body) : NULL, *list = cJSON_GetObjectItem(o, "items");
+    if (o && S.people.now[0] && strcmp(jstr(o, "person"), S.people.now)) { /* of someone who isn't in use: "people" says so next */
+        S.watch.again = 1;
+        cJSON_Delete(o);
+        return;
+    }
     if (cJSON_IsArray(list)) {
         S.recents.failed = 0;
         S.watch.connected = cJSON_IsTrue(cJSON_GetObjectItem(o, "connected"));
         fill(list);
+        if (!S.recents.n && people_on()) S.watch.names = 1, S.watch.name = people_index(); /* (nothing else to be on) */
     } else if (S.recents.loading) {
         S.recents.failed = 1;
     }
@@ -209,6 +232,17 @@ void watch_update(float dt, int *anim)
 
 void watch_key(SDL_Keycode k)
 {
+    if (S.watch.names) { /* everyone's names: OK switches (watch_ok), Down goes back to the cards */
+        int to = S.watch.name + (k == SDLK_RIGHT) - (k == SDLK_LEFT);
+        if (k == SDLK_DOWN && S.recents.n) S.watch.names = 0;
+        else if (to >= 0 && to < S.people.n) S.watch.name = to;
+        return;
+    }
+    if (k == SDLK_UP && people_on()) {
+        S.watch.names = 1;
+        S.watch.name = people_index();
+        return;
+    }
     int to = S.recents.index + (k == SDLK_RIGHT) - (k == SDLK_LEFT);
     if (to == S.recents.index || to < 0 || to >= S.recents.n) return;
     S.recents.index = to;
@@ -219,7 +253,12 @@ void watch_key(SDL_Keycode k)
  * word on what to look for. Home+ stays as it is until the app is in front (sw_update gives up after 10 s). */
 void watch_ok(void)
 {
-    if (S.recents.zooming || !S.recents.n) return;
+    if (S.recents.zooming) return;
+    if (S.watch.names) {
+        people_use(S.people.who[S.watch.name].id);
+        return;
+    }
+    if (!S.recents.n) return;
     const Title *it = &S.watch.it[S.recents.index];
     App *a = app_by_id(S.recents.c[S.recents.index].id);
     if (!a) return;
@@ -234,6 +273,7 @@ void watch_ok(void)
 /* What's in focus, for spoken guidance */
 const char *watch_says(void)
 {
+    if (S.watch.names) return S.people.who[S.watch.name].name;
     return S.recents.index < S.recents.n ? S.watch.it[S.recents.index].name : T("Continue Watching");
 }
 
@@ -259,7 +299,7 @@ static void draw_card(int i, float t)
         if (it->pic) r_cover(it->pic, x, y, w, h, (Uint8)(al * it->pic_a), rad);
     }
     if (focus < 0.99f) r_shape(x, y, w, h, rad, 0, 0, 0, (Uint8)(al * 0.45f * (1 - focus)), 0, 1, 1); /* the others dimmed */
-    if (S.strong_focus && on) r_shape(x - 9, y - 9, w + 18, h + 18, rad + 9, 255, 255, 255, al, 5, 1, 1);
+    if (S.strong_focus && on && !S.watch.names) r_shape(x - 9, y - 9, w + 18, h + 18, rad + 9, 255, 255, 255, al, 5, 1, 1);
     if (it->progress > 0) {
         float bx = x + 28 * sc, bw = w - 56 * sc, bh = 10 * sc, by = y + h - 34 * sc;
         r_shape(bx - 3, by - 3, bw + 6, bh + 6, bh / 2 + 3, 0, 0, 0, (Uint8)(al * 0.45f), 0, 1, 1);
@@ -288,6 +328,7 @@ void draw_watching(float t)
     }
     if (!heading) heading = text_fit(S.f_semi, LIST_BIG(44), 40, T("Continue Watching"), 1300, &hw, &hh);
     draw_text(heading, hw, hh, (W - hw) / 2.0f, 150 - hh / 2.0f, (Uint8)(TEXT_STATIC * t));
+    people_draw(t);
     if (!S.recents.n && S.recents.loading) { /* placeholders where the cards go */
         for (int k = -1; k <= 1; k++) {
             float sc = k ? 0.84f : 1, w = SW_W * sc, h = SW_H * sc;
@@ -310,6 +351,6 @@ void draw_watching(float t)
         if (i != S.recents.index) draw_card(i, t);
     draw_card(S.recents.index, t); /* the focused card on top */
     const Title *it = &S.watch.it[S.recents.index];
-    if (!S.hide_hints && !S.recents.zooming && it->hint) /* (not with On-screen tips off) */
+    if (!S.hide_hints && !S.recents.zooming && !S.watch.names && it->hint) /* (not with On-screen tips off) */
         draw_text(it->hint, it->hw, it->hh, (W - it->hw) / 2.0f, H - SAFE_Y - 40 - it->hh, (Uint8)(TEXT_SECONDARY * ca / 255));
 }

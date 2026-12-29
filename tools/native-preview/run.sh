@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key|watching
+# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key|watching|people
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -198,7 +198,25 @@ watching() { # every account's Continue Watching as one row, from the button bes
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin
   shot watching-nobody "......URO" 5200
 }
+people() { # family profiles: the circle with an initial, the names over the row, a switch, the household in Settings; Extra Large
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1
+  shot people-home "" 2500
+  shot people-button "......UUR" 4200
+  shot people-row "......UURO" 5200
+  shot people-names "......UURO....UR" 6200
+  shot people-accounts "UUODDDDRODDDDDO" 5600
+  shot people-list "UUODDDDRODDDDDOO" 6000
+  shot people-person "UUODDDDRODDDDDOODO" 6600
+  shot people-remove "UUODDDDRODDDDDOODODDDO" 7400
+  shot people-name "UUODDDDRODDDDDOODODO" 7400
+  shot people-switch "......UURO....URO" 6800
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'
+  shot people-xl "......UURO....UR" 6200
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1
+  shot people-first "UUODDDDRODDDDDODDDDDD" 7400
+}
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
+  people) people; exit 0 ;;
   watching) watching; exit 0 ;;
   inputs) inputs_row; exit 0 ;;
   updates)
@@ -447,6 +465,7 @@ shot jellyfin-card-ok "......UO" 3400
 shot signout-ask "UUODDDDRODDDDDOO" 6400
 # Emby's Continue Watching; and signing in to it, from its app's menu: on a phone, from a QR code
 watching
+people
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_EMBY=1
 shot emby "" 4500
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin HOMEPLUS_PREVIEW_EMBY=1 HOMEPLUS_KEYS_HOST=192.168.1.23

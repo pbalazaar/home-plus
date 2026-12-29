@@ -143,7 +143,7 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
        TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE, TAG_ACCOUNTS,
        TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */,
-       TAG_WATCHING /* every account's Continue Watching */, TAG_WATCH_PIC };
+       TAG_WATCHING /* every account's Continue Watching */, TAG_WATCH_PIC, TAG_PEOPLE };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
@@ -152,6 +152,9 @@ enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
 #define YOUTUBE_APP "youtube.leanback.v4" /* its Top Shelf has your subscriptions, signed in */
 #define ACCOUNT_STREMIO_ORIGIN (SRC_COUNT + 3) /* Settings -> Accounts: Home+ paired with Stremio Origin */
 #define STREMIO_ORIGIN_APP "tv.stremioorigin.app" /* a Stremio for webOS that opens a title Home+ names (origin.c) */
+#define ACCOUNT_PEOPLE (SRC_COUNT + 5) /* Settings -> Accounts: its row for the household (people.c) */
+#define PEOPLE_MAX 6 /* the service's PEOPLE_MOST and PEOPLE_COLORS (service/src/people.h) */
+#define KEYS_PERSON (SRC_COUNT + 6) /* the phone's page, opened for a person's name (keys_for) */
 #define KEYS_WALLPAPER (SRC_COUNT + 4) /* the phone's page, opened for a wallpaper: a picture, or an album's link (keys_for) */
 
 /* Control Center, like tvOS's: opened from the clock, its controls float under it on the
@@ -191,6 +194,7 @@ typedef struct {
 /* Settings pages (a sheet's page; 0 = not a Settings page) */
 enum { PAGE_MAIN = 1, PAGE_HOME, PAGE_DISPLAY, PAGE_CC, PAGE_ACCESS, PAGE_ACCOUNTS, PAGE_TV, PAGE_ABOUT, PAGE_CONFIRM, PAGE_SIGNIN, PAGE_ICONS,
        PAGE_WELCOME, PAGE_KEYS, PAGE_GENERAL, PAGE_SO_CODE /* Stremio Origin's code, typed (origin.c) */, PAGE_UPDATES, PAGE_LANGUAGE_OFFER, PAGE_LANGUAGES,
+       PAGE_PEOPLE, PAGE_PERSON /* the household, and one of them (people.c) */,
        PAGE_GUIDE, PAGE_ADVANCED, PAGE_TRIAL, PAGE_PRESETS, PAGE_TEXT, PAGE_FOCUS, PAGE_MOTION, PAGE_MOTOR, PAGE_AUDIO,
        PAGE_HOME_CHOICE };
 
@@ -274,7 +278,8 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_SORT, ACT_HIDE, ACT_DELETE_ASK
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET,
                ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE, ACT_LANGUAGE_OFFER, ACT_LANGUAGE_REPORT, ACT_DESIGN, ACT_ACCESS_STEP, ACT_PRESET,
-               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_WALL_EVERY, ACT_ARTLESS } Action;
+               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_WALL_EVERY, ACT_ARTLESS,
+               ACT_PEOPLE, ACT_PERSON, ACT_PERSON_USE, ACT_PERSON_NAME, ACT_PERSON_COLOR, ACT_PERSON_REMOVE } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -347,6 +352,7 @@ typedef struct {
     Uint32 rail_next;             /* when it turns to its next title (0: it isn't turning) */
     Uint32 pics_again;            /* when the pictures that couldn't be had are asked for again (0: as soon as they're wanted) */
     int pics_tries;               /* ...how many times in a row that came to nothing */
+    int feat_turn;                /* whose turn it was as that was asked (S.people.turn) */
     int feat_req, tmdb_configured; /* the app whose titles are on the way (-1: none); TMDB set up */
     int rail_trending;            /* SRC_FEATURED: what's trending, not what's on the app */
     char rail_sig[2048];
@@ -457,6 +463,8 @@ typedef struct {
      * recents.c's, with the id of the app that plays each */
     struct {
         int on, connected, moved;    /* on: the cards are titles; moved: the focus has, since it opened */
+        int names, name;             /* the focus is on the people's names above the cards, on this one (people.c) */
+        int again;                   /* its last answer was of someone not in use: asked for again once it's known who is */
         int asked, pics;             /* the last question's number, and the pictures' */
         struct {
             char id[64], name[200], path[48];
@@ -467,6 +475,19 @@ typedef struct {
             int worded, mw, mh, hw, hh;
         } it[MAX_WATCH];
     } watch;
+
+    /* The household (people.c): none, or two and more */
+    struct {
+        char now[16], pick[16], open[16]; /* whose sign-ins are in use; the one picked, till the service has them in place; whose sheet it is */
+        int n, turn;                 /* turn: bumps with whoever's in use: an answer to a question from before isn't theirs */
+        int asked, busy, again;      /* the last question's number; a change is on its way; ask again after it */
+        struct {
+            char id[16], name[120];
+            int color;
+            Tex *tex, *letter;
+            int w, h, lw, lh;
+        } who[PEOPLE_MAX];
+    } people;
 
     struct {
         int open, index, n, tw, th;
@@ -706,6 +727,7 @@ int text_fmt(char *buf, size_t cap, const char *fmt, ...) __attribute__((format(
 void text_truncate_chars(const char *src, char *dst, size_t cap, int max_chars);
 void append(char *dst, size_t cap, const char *src);
 void copy_id(char *dst, const char *src);
+void first_letter(const char *name, char *out, size_t cap); /* a capital, where there is one */
 int name_cmp(const char *a, const char *b); /* names in alphabetical order, whatever their case and accents */
 int parse_hex(const char *s, Uint8 out[3]);
 const char *jstr(cJSON *o, const char *k);
@@ -819,6 +841,23 @@ void watch_key(SDL_Keycode k);
 void watch_ok(void);
 const char *watch_says(void);
 void draw_watching(float t);
+void watch_turned(void);
+
+/* people.c */
+int people_on(void); /* there's more than one */
+const char *people_name(void);
+int people_index(void);
+void people_read(const cJSON *o);
+void people_changed(void);
+void people_use(const char *id);
+void people_answer(Result *r);
+void on_people(Result *r);
+void people_row(void);
+void people_page(int page, int index);
+void people_action(Action act, int arg, const char *id);
+int people_circle(float cx, float cy, float d, Uint8 a, float lit);
+int people_at(int mx, int my);
+void people_draw(float t);
 
 /* cc.c */
 void cc_texts(CCItem *c, const char *title, const char *value);
@@ -944,6 +983,7 @@ void welcome_finish(void);
 /* accounts.c */
 void accounts_ask(void);
 void accounts_read(const cJSON *o);
+void accounts_rows(void);
 void on_accounts(Result *r);
 void signin_start(const char *path, int tag, int src);
 void signin_poll(Uint32 now);
@@ -959,6 +999,7 @@ int stremio_installed(void);
 /* settings.c */
 void settings_page(int page, int index);
 void settings_row(const char *label, const char *value, Action act, int arg, int chevron, int destructive);
+void settings_line(const char *label, const char *value, Action act, int arg, int chevron, const char *desc);
 int settings_steps(Action act);
 int settings_keydown(SDL_Keycode k);
 void settings_enter(void);

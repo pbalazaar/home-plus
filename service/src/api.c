@@ -218,6 +218,19 @@ static void accounts(HttpReq *req, const cJSON *body)
     reply(req, 200, accounts_status());
 }
 
+/* The household: {"use": id}, {"remove": id}, {"id": ..., "color": n}. A name comes from a phone (/api/keys/open). The answer is
+ * who there is, and whose accounts are signed in now. */
+static void people(HttpReq *req, const cJSON *body)
+{
+    LangProblem *why = NULL;
+    const cJSON *color = js_get(body, "color");
+    if (*js_str(body, "use")) why = person_use(js_str(body, "use"));
+    else if (*js_str(body, "remove")) why = person_remove(js_str(body, "remove"));
+    else if (cJSON_IsNumber(color)) why = person_color(js_str(body, "id"), js_to_int(color->valuedouble));
+    if (why) fail(req, why);
+    else reply(req, 200, accounts_status());
+}
+
 static void watching(HttpReq *req, const cJSON *body)
 {
     shelf_watching(on_answer, later(req));
@@ -495,7 +508,8 @@ static void keys(HttpReq *req, const cJSON *body)
 static void open_keys(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
-    if (keys_open(S.keys, js_str(body, "for"), &why) == 0) {
+    const char *what = js_str(body, "for");
+    if ((!strcmp(what, "person") ? keys_open_person(S.keys, js_str(body, "id"), &why) : keys_open(S.keys, what, &why)) == 0) {
         keys(req, body);
         return;
     }
@@ -827,6 +841,7 @@ static const Route ROUTES[] = {
     { "/api/stremio", 0, continue_watching },
     { "/api/continue", 0, continue_watching },
     { "/api/accounts", 0, accounts },
+    { "/api/people", 0, people },
     { "/api/watching", 0, watching },
     { "/api/featured", 0, featured },
     { "/api/overlay", 1, overlay },

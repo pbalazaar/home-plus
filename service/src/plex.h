@@ -24,6 +24,9 @@ cJSON *plex_status(Plex *plex);
 /* Synchronous disconnect: removes config.plex, clears pending/error/cache/timers.
  * Returns updated status JSON (caller frees), or NULL and why in *err (caller frees) when config.json can't be written:
  * then it's still signed in. */
+/* Another person is in use (their sign-in is in config.json by now): nothing of the one before stays here. */
+void plex_switched(Plex *p);
+
 cJSON *plex_disconnect(Plex *plex, LangProblem **err);
 
 /* Async PIN sign-in startLink & Continue Watching (with /library/onDeck 404 fallback). */

@@ -159,7 +159,7 @@ int update(float dt)
      * carousel's titles count as focus only while you step through them: the Top
      * Shelf turning by itself moves nothing */
     int layer = S.recents.open ? 2 : S.sheet.open ? 1 : S.cc.open ? 3 : 0; /* home, a sheet, Recents, Control Center */
-    int key = layer == 2 ? 2000000 + S.recents.index * 2 + S.recents.close_all
+    int key = layer == 2 ? 2000000 + (S.watch.names ? 1000 + S.watch.name : S.recents.index * 2 + S.recents.close_all)
             : layer == 1 ? 1000000 + (S.sheet.split && S.sheet.side ? 1000 + S.sheet.cat : S.sheet.index)
             : layer == 3 ? 3000000 + (S.cc.list ? 1000 + S.cc.list * 100 + S.cc.list_index : S.cc.index)
                          : S.zone * 100000 + S.focus * 1000 + S.top_index * 100 + (S.zone == ZONE_RAIL ? S.rail_index : 0) +

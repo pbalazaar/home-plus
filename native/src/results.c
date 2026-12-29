@@ -88,6 +88,7 @@ int handle_result(Result *r)
         if (S.service_ok && (Sint32)(S.toast_until - SDL_GetTicks()) > 100000) S.toast_until = SDL_GetTicks();
         break;
     case TAG_STREMIO:
+        if (r->generation != S.people.turn) break; /* (of whoever was in use before) */
         if (r->status == 200) parse_continue(r->body, r->index > SRC_NONE && r->index < SRC_COUNT ? r->index : SRC_STREMIO);
         else if (r->index == S.rail_req) S.rail_req = SRC_NONE;
         break;
@@ -107,6 +108,7 @@ int handle_result(Result *r)
     case TAG_FEATURED:
         S.feat_req = -1;
         if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0;
+        if (S.feat_turn != S.people.turn && !strcmp(S.apps[r->index].id, YOUTUBE_APP)) break; /* someone else's subscriptions */
         if (r->status == 200) parse_featured(r->body, &S.apps[r->index]);
         else S.apps[r->index].feat = 3; /* not this time */
         break;
@@ -119,6 +121,9 @@ int handle_result(Result *r)
         break;
     case TAG_WATCHING:
         watch_answer(r);
+        break;
+    case TAG_PEOPLE:
+        on_people(r);
         break;
     case TAG_WATCH_PIC:
         watch_picture(r);
@@ -147,7 +152,8 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"wake\"") && S.offscreen) S.keys_until = SDL_GetTicks() + 300;
         if (r->body && strstr(r->body, "\"controlCenter\"")) settings_key();
         if (r->body && strstr(r->body, "\"inputs\"")) input_key();
-        if (r->body && strstr(r->body, "\"keys\"")) net_get_json("/api/keys", TAG_KEYS_STATUS, 0, 0); /* pasted on a phone */
+        if (r->body && strstr(r->body, "\"keys\"")) net_get_json("/api/keys", TAG_KEYS_STATUS, 0, S.people.turn); /* pasted on a phone */
+        if (r->body && strstr(r->body, "\"people\"")) people_changed(); /* someone was added on a phone, or another is in use */
         if (r->body && strstr(r->body, "\"language\"")) language_ask(); /* the TV's changed, or one was picked over another app */
         if (r->body && strstr(r->body, "\"prefs\"")) net_get_json("/api/prefs", TAG_PREFS, 0, 0); /* TV Audio Guidance changed */
         if (r->body && strstr(r->body, "\"featured\"")) /* an app's Top Shelf changed (YouTube's subscriptions): asked again when on show */

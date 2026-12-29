@@ -318,6 +318,12 @@ void run_action(Action act, int arg, const char *id)
         net_post("/api/keys/open", arg == SRC_EMBY ? "{\"for\":\"emby\"}" : arg == KEYS_WALLPAPER ? "{\"for\":\"wallpaper\"}" : "{}", TAG_KEYS);
         if (S.at_page != PAGE_CONFIRM) settings_again();
         break;
+    case ACT_PEOPLE:
+    case ACT_PERSON:
+    case ACT_PERSON_USE:
+    case ACT_PERSON_NAME:
+    case ACT_PERSON_COLOR:
+    case ACT_PERSON_REMOVE: people_action(act, arg, id); break; /* (people.c) */
     case ACT_WALLPAPER: wall_action(arg); break; /* Settings' Wallpaper row and its sheet (wallpaper.c) */
     case ACT_WALL_EVERY: { /* how often another photo comes from the wallpaper's album (the service keeps to it) */
         static const int every[] = { 15, 60, 1440 };

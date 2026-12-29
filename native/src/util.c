@@ -104,6 +104,27 @@ int name_cmp(const char *a, const char *b)
     return !!*p - !!*q;
 }
 
+/* A name's first letter, as a capital where that's a letter of Latin-1, Greek or Cyrillic (what else there is stays as it is) */
+void first_letter(const char *name, char *out, size_t cap)
+{
+    const unsigned char *p = (const unsigned char *)name;
+    while (*p == ' ') p++;
+    size_t n = *p >= 0xF0 ? 4 : *p >= 0xE0 ? 3 : *p >= 0xC0 ? 2 : *p ? 1 : 0;
+    if (strnlen((const char *)p, n) < n || n >= cap) n = 0;
+    if (cap) memcpy(out, p, n), out[n] = 0;
+    if (n == 1 && *out >= 'a' && *out <= 'z') *out -= 32;
+    if (n != 2) return;
+    unsigned c = (p[0] & 31u) << 6 | (p[1] & 63u);
+    if ((c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) || (c >= 0x430 && c <= 0x44F)) c -= 32;
+    else if (c >= 0x450 && c <= 0x45F) c -= 80;
+    else if (c >= 0x100 && c <= 0x137) c &= ~1u;
+    else if (c >= 0x139 && c <= 0x148) c -= !(c & 1);
+    else if (c >= 0x14A && c <= 0x177) c &= ~1u;
+    else if (c >= 0x179 && c <= 0x17E) c -= !(c & 1);
+    out[0] = (char)(0xC0 | c >> 6);
+    out[1] = (char)(0x80 | (c & 63));
+}
+
 /* Copies at most max_chars UTF-8 characters of src into dst (capacity cap), collapsing
  * line breaks and runs of spaces, breaking at the last whole word when cut short, and
  * appending an ellipsis only when truncated. */

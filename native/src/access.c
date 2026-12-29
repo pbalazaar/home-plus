@@ -203,8 +203,13 @@ void access_speak(void)
         }
     } else if (S.zone == ZONE_RAIL && S.rail_index >= 0 && S.rail_index < S.nrail) {
         text = S.rail[S.rail_index].name;
-    } else if (S.zone == ZONE_TOP) text = S.top_index == TOP_WATCHING ? T("Continue Watching") : T("Control Center");
-    else if (S.zone == ZONE_INPUTS && S.input_index >= 0 && S.input_index < S.ninputs) { /* the inputs' row (inputs.c) */
+    } else if (S.zone == ZONE_TOP) {
+        text = S.top_index == TOP_WATCHING ? T("Continue Watching") : T("Control Center");
+        if (S.top_index == TOP_WATCHING && people_on()) { /* and whose */
+            text_fmt(value, sizeof value, "%s, %s", text, people_name());
+            text = value;
+        }
+    } else if (S.zone == ZONE_INPUTS && S.input_index >= 0 && S.input_index < S.ninputs) { /* the inputs' row (inputs.c) */
         App *a = &S.apps[S.inputs[S.input_index]];
         text = a->title;
         if (a->device[0]) {

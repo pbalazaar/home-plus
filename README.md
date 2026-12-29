@@ -37,7 +37,7 @@ Set as your home screen, it's there after the TV starts, the Home button goes to
 - **Liquid Glass:** the dock, clock, buttons and menus bend the light at their edges and blur only what sits behind text. Focused tiles lift, sway and catch a moving light. The Magic Remote pointer steers that light.
 - **App tiles:** like iOS 26's, every app can show its own colours, sit on a dark tile, or turn to glass: clear, or tinted in one of ten colours.
 - **Motion and sound:** everything moves on springs, and menus grow out of the button that opened them. A soft click plays when focus moves, played the way tvOS plays its own: deeper on bigger items, softer when you move fast, and from where the focus is, in stereo. **Settings → General → Sounds** turns it off.
-- **Continue Watching:** what you're partway through in Stremio (with your Trakt progress), Jellyfin, Plex or Emby, newest first. It turns to the next title every 10 seconds (or stays still: **Settings → Display & OLED → Top Shelf**); press **Up**, then **Left** and **Right**, to step through them. You sign in with a code or a QR code, so no password is typed on the TV (Emby's is typed on your phone).
+- **Continue Watching:** what you're partway through in Stremio (with your Trakt progress), Jellyfin, Plex or Emby, newest first. It turns to the next title every 10 seconds (or stays still: **Settings → Display & OLED → Top Shelf**); press **Up**, then **Left** and **Right**, to step through them. Everyone in the family can have [their own](#family-profiles). You sign in with a code or a QR code, so no password is typed on the TV (Emby's is typed on your phone).
 - **Control Center, in Home+ and over other apps:** power, sound output, picture mode, OLED brightness, sleep timer, inputs, and HyperHDR / PicCap toggles — from the clock in Home+, or over playing video with the Settings button, its glass taking its colours from the picture behind it.
 - **Inputs row (optional):** **Settings → Display & OLED → Inputs Row** puts Live TV and the HDMI inputs with something plugged in on a row of glass capsules above your apps, each named for what's plugged in (its own name, like "PS5") or else LG's name for the port; a player behind an AV receiver gets a capsule of its own, after the receiver's (**OK** on it switches to that player), which goes while the player is off if the TV tells (webOS 9 doesn't), and a green dot on the one you used last. Press **Up** from the top row to reach it and **OK** to switch; when there are more capsules than fit, **Left**/**Right** scroll the row (‹ › show there are more). It's off unless you turn it on, and off, the home screen is exactly as before; the Control Center's Inputs stay as they are.
 - **Fifteen languages:** ships in English and fifteen draft translations across the launcher, Settings, the Control Center over other apps, toasts and TMDB details, switching live without restarting.
@@ -145,7 +145,7 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 | **Control Center** | Blur Over Video (with PicCap installed, where the Settings button opens the Control Center over other apps): pauses PicCap's capture while the Control Center is open over an app, so its glass can blur the video |
 | **General** | Language, focus sounds, a 12-hour or 24-hour clock, and Hidden Apps (once you've hidden one) |
 | **Accessibility** | Preview Standard, Easy to Read, Calm and Easy to Navigate. Adjust text size, contrast, transparency, app names and spacing, focus, motion, press timing, pointer sensitivity, sounds, spoken guidance and tips. |
-| **Accounts** | Stremio, Stremio Origin, Trakt, Jellyfin, Plex, Emby, YouTube and TMDB: whether each is connected (Stremio Origin: paired), signing in and signing out |
+| **Accounts** | Whose accounts these are and **Add a Person** ([Family profiles](#family-profiles)); Stremio, Stremio Origin, Trakt, Jellyfin, Plex, Emby, YouTube and TMDB: whether each is connected (Stremio Origin: paired), signing in and signing out |
 | **TV Settings** | LG's own settings apps |
 | **About** | Version, release checks, whether Home+ is set up, the last remote key it ignored, licence, a QR code for this page (**Home+ on GitHub**) and one for the form that says how Home+ runs on your TV (**Compatibility Report**), **Acknowledgements**, and **Remove Home+** (undoes everything and uninstalls, see below) |
 
@@ -178,6 +178,17 @@ Sign in under **Settings → Accounts**, or hold **OK** on the app and choose **
 ![Signing in to Plex with a QR code](docs/screenshots/plex-signin.jpg)
 
 Pressing **OK** on a Jellyfin card plays the title in the Jellyfin app ([how](#jellyfin)), and so does a Stremio card in [Stremio Origin](#stremio-origin). On other cards it opens the app: apps on LG TVs can't be opened at a specific title from outside, so a notification names the title, ready to pick from the app's own Continue Watching.
+
+### Family profiles
+Everyone who uses the TV can have their own sign-ins and their own Continue Watching.
+
+1. Go to **Settings → Accounts → Add a Person** and scan the QR code. On your phone, type the new person's name and, the first time, yours.
+2. The button beside the clock now shows the initial of whoever is using the TV. **OK** opens their Continue Watching, with everyone's names above it: press **Up**, choose a name and press **OK** to switch.
+3. Once you've switched to someone, sign in to their services under **Settings → Accounts**. A new person starts with the Stremio account that was signed in, as families often share it; you can sign them out of it.
+
+Home+ starts with the last person who used it. Names, colours and removing someone are under **Settings → Accounts → People**. Apps, their order, wallpaper and the other settings are everyone's. There's no lock: anyone at the TV can switch.
+
+Home+ switches its own lists only. Each app still opens as whoever is signed in inside it, or on its own "who's watching" screen. If the Jellyfin app is signed in as someone else, Home+ opens it without playing the title and says so, to keep your progress apart.
 
 ### Stremio
 
