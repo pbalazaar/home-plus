@@ -683,9 +683,19 @@ static cJSON *with_inputs(const Apps *apps, const cJSON *eim, cJSON *listed)
         if (grid) {
             cJSON_AddTrueToObject(item, "hdmiGrid");
             if (physical && (!plugged || !*js_str(item, "title"))) {
-                char *name = joined("HDMI ", port, "");
-                if (name) js_set(item, "title", cJSON_CreateString(name));
-                free(name);
+                const char *label = "";
+                if (!plugged) {
+                    /* control_inputs can substitute the device ID for a missing TV label. */
+                    const cJSON *dev;
+                    cJSON_ArrayForEach(dev, js_get(eim, "devices")) {
+                        if (strcmp(js_str(dev, "appId"), id)) continue;
+                        label = js_str(dev, "label");
+                        break;
+                    }
+                }
+                char *fallback = *label ? NULL : joined("HDMI ", port, "");
+                if (*label || fallback) js_set(item, "title", cJSON_CreateString(*label ? label : fallback));
+                free(fallback);
             }
         }
         cJSON_AddItemToArray(row, item);

@@ -93,7 +93,7 @@ static int by_name(const void *a, const void *b)
 void sort_apps(void)
 {
     int all[MAX_APPS], n = 0;
-    for (int i = 0; i < S.napps; i++) if (!S.apps[i].input || S.apps[i].listed) all[n++] = i;
+    for (int i = 0; i < S.napps; i++) if (!S.apps[i].input || S.apps[i].listed || S.apps[i].hdmi_grid) all[n++] = i;
     qsort(all, (size_t)n, sizeof *all, by_name);
     for (int i = 0; i < n; i++) copy_id(S.order[i], S.apps[all[i]].id);
     S.norder = n;

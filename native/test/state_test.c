@@ -531,6 +531,23 @@ static void test_sort_by_name(void)
     reset();
 }
 
+static void test_sort_inputs_in_both(void)
+{
+    reset();
+    S.inputs_off = 0;
+    S.inputs_grid = 1;
+    parse_apps("{\"apps\":[{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"hdmiGrid\":true},"
+               "{\"id\":\"com.webos.app.livetv\",\"title\":\"Live TV\",\"input\":true,\"hdmiGrid\":true},"
+               "{\"id\":\"com.webos.app.hdmi2#4#2100\",\"title\":\"PlayStation\",\"input\":true,\"hdmiGrid\":true},"
+               "{\"id\":\"y\",\"title\":\"YouTube\"}]}", 0);
+    sort_apps();
+    check(S.nitems == 4 && !strcmp(item_app(0)->title, "HDMI 1") && !strcmp(item_app(1)->title, "Live TV") &&
+          !strcmp(item_app(2)->title, "PlayStation") && !strcmp(item_app(3)->title, "YouTube"),
+          "Both sorts unplugged ports, Live TV and downstream devices in the grid");
+    check(S.ninputs == 2 && !strcmp(S.apps[S.inputs[0]].title, "Live TV"), "sorting the grid leaves the inputs row alone");
+    reset();
+}
+
 static void test_sheet_zero_and_empty_split(void)
 {
     reset();
@@ -2590,6 +2607,7 @@ int main(void)
     test_inputs_row();
     test_input_icon_replacement();
     test_sort_by_name();
+    test_sort_inputs_in_both();
     test_sheet_zero_and_empty_split();
     test_access_preferences();
     test_access_actions();
