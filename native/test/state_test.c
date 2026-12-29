@@ -53,6 +53,9 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int
     return r_tex(NULL, w, h);
 }
 
+float top_x(void) { return RIGHT - 200; }
+float top_w(void) { return 200; }
+Tex *gfx_gradient(int vertical, float from, float to) { (void)vertical; (void)from; (void)to; return NULL; }
 Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h)
 {
     (void)minimum;
@@ -1403,6 +1406,8 @@ static void test_keys_below_the_first_row(void)
     answer(TAG_CONTROL, CC_LOOK, asked.generation, 200, control_state("small", 0, 0, 1));
     S.cc.index = 0;
     cc_move(0, -1);
+    check(S.cc.open && S.cc.on_tabs, "Up goes to its tabs");
+    cc_tabs_key(SDLK_UP);
     check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "Up out of it: the same");
 
     /* a control that closes it for something else (Recents), which then opens over that tile */
@@ -1438,13 +1443,6 @@ static void test_keys_below_the_first_row(void)
     check(S.cc.open && S.zone == ZONE_TOP, "on the first row the key opens it from the clock too");
     cc_close();
     check(S.zone == ZONE_TOP && S.focus == 2, "and closed, the clock has the focus, as it had before");
-
-    /* The Settings key has the same destination when focus was on Continue Watching. */
-    S.top_index = TOP_WATCHING;
-    settings_key();
-    check(S.cc.open && S.top_index == TOP_SETTINGS, "Settings from Continue Watching opens Control Center from the clock");
-    cc_close();
-    check(S.zone == ZONE_TOP && S.top_index == TOP_SETTINGS, "closing Control Center returns focus to the clock");
 
     /* ...and from the clock itself, after one opened below the first row */
     S.zone = ZONE_GRID;
@@ -2565,15 +2563,15 @@ static void test_watching(void)
 
     pictured.n = 0;
     watch_frames(1);
-    check(pictured.n == 3 && S.watch.it[2].pic_state == 1 && !S.watch.it[3].pic_state, "only the pictures near the focus are asked for");
-    for (int i = 0; i < 3; i++) answer(TAG_WATCH_PIC, i, S.watch.pics, 200, NULL);
+    check(pictured.n == 5 && S.watch.it[4].pic_state == 1 && !S.watch.it[5].pic_state && S.watch.it[3].worded && !S.watch.it[4].worded, "only the pictures on screen and the next one's are asked for");
+    for (int i = 0; i < 5; i++) answer(TAG_WATCH_PIC, i, S.watch.pics, 200, NULL);
     check(S.watch.it[0].pic_state != 1, "a picture's answer is taken");
     watch_frames(200);
     check(!watch_anim(), "and then nothing moves");
 
     for (int i = 0; i < 4; i++) sw_key(SDLK_RIGHT);
     watch_frames(1);
-    check(S.recents.index == 4 && !S.watch.it[0].pic_state && !S.recents.c[0].name && !S.watch.it[1].pic_state, "what's far from the focus is let go");
+    check(S.recents.index == 4 && !S.watch.it[0].pic_state && !S.recents.c[0].name && S.watch.it[1].pic_state, "what's far from the focus is let go");
     check(!strcmp(watch_says(), "Name p3"), "the one in focus is said");
     sw_key(SDLK_DOWN), sw_key(SDLK_UP);
     check(S.recents.index == 4 && !S.recents.close_all && !S.recents.c[4].flying, "Up and Down do nothing: nothing here closes");
@@ -2664,8 +2662,7 @@ static void test_people(void)
     check(S.accounts_known && !people_on() && S.rail_stremio, "one person, whose accounts are known");
     watch_open();
     answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("1", TITLE("stremio", "s1", "")));
-    sw_key(SDLK_UP);
-    check(S.recents.n == 1 && !S.watch.names, "Up does nothing for one person");
+    check(S.recents.n == 1, "their titles");
 
     /* a second one is added on a phone, and is in use */
     int old_rail = S.people.turn;
@@ -2680,22 +2677,16 @@ static void test_people(void)
     answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("2", TITLE("stremio", "s2", "") "," TITLE("stremio", "s3", "")));
     check(S.recents.n == 2 && !strcmp(S.watch.it[0].id, "s2"), "hers are");
 
-    /* Up, a name, OK */
-    sw_key(SDLK_UP);
-    check(S.watch.names && S.watch.name == 1 && !strcmp(watch_says(), "Bea"), "Up goes to the name in use");
     int sent = posts_sent;
-    sw_ok();
-    check(posts_sent == sent, "OK on it does nothing");
-    sw_key(SDLK_RIGHT);
-    check(S.watch.name == 1, "nothing after the last");
-    sw_key(SDLK_LEFT);
-    sw_ok();
-    check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"1\"}") && !strcmp(people_name(), "Anna"), "OK switches, its name lit at once");
+    people_use("2");
+    check(posts_sent == sent, "picking whoever is in use does nothing");
+    people_use("1");
+    check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"1\"}") && !strcmp(people_name(), "Anna"), "a switch, said at once");
     check(!S.recents.n && S.recents.loading && !S.accounts_known, "with nothing of hers left");
     asked.tag = 0;
     rail_request(SRC_STREMIO), accounts_ask(), watch_again();
     check(!asked.tag, "nothing is asked for while the service changes over");
-    sw_key(SDLK_RIGHT), sw_ok(), sw_key(SDLK_LEFT), sw_ok(), sw_key(SDLK_RIGHT), sw_ok();
+    people_use("2"), people_use("1"), people_use("2");
     check(posts_sent == sent + 1, "nor another change");
     answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
     check(posts_sent == sent + 2 && !strcmp(posted, "{\"use\":\"2\"}") && S.people.busy && !S.accounts_known, "the last one picked goes next");
@@ -2706,12 +2697,10 @@ static void test_people(void)
     answer(TAG_ACCOUNTS, 1, S.people.asked, 200, TWO("2"));
     check(S.people.turn == turn && asked.tag == TAG_ACCOUNTS, "the event about it changes nothing");
     answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("2", ""));
-    check(S.watch.names && S.watch.name == 1, "with no titles the focus is on the names");
-    sw_key(SDLK_DOWN);
-    check(S.watch.names, "and stays there");
+    check(!S.recents.n && !S.recents.loading, "who has no titles");
 
     /* the service refuses, and says what's true */
-    sw_key(SDLK_LEFT), sw_ok();
+    people_use("1");
     answer(TAG_PEOPLE, 0, S.people.asked, 0, NULL);
     check(!S.people.busy && asked.tag == TAG_ACCOUNTS && asked.index == 1, "a change that failed asks who it is");
     answer(TAG_ACCOUNTS, 1, S.people.asked, 200, TWO("2"));
@@ -2731,7 +2720,7 @@ static void test_people(void)
     settings_page(PAGE_ACCOUNTS, 0);
     check(S.sheet.it[0].act == ACT_PEOPLE && strstr(S.sheet.it[0].spoken, "Anna"), "Accounts says whose they are");
     settings_page(PAGE_PEOPLE, 0);
-    check(S.sheet.n == 4 && S.sheet.it[0].check && !S.sheet.it[1].check, "the two of them, Add a Person and Done");
+    check(S.sheet.n == 4 && S.sheet.it[0].check && !S.sheet.it[1].check, "the two of them, Add Profile and Done");
     people_action(ACT_PERSON, 0, "2");
     check(S.sheet.page == PAGE_PERSON && S.sheet.it[0].act == ACT_PERSON_USE && S.sheet.parent == PAGE_PEOPLE && S.sheet.parent_index == 1, "her sheet");
     S.at_page = PAGE_PERSON, S.at_index = 2;
@@ -2753,10 +2742,108 @@ static void test_people(void)
     people_action(ACT_PERSON_REMOVE, 1, "");
     check(!strcmp(posted, "{\"remove\":\"2\"}"), "then removes her");
     answer(TAG_PEOPLE, 0, S.people.asked, 200, PEOPLE("1", ""));
-    check(!people_on() && S.sheet.page == PAGE_ACCOUNTS && S.sheet.it[S.sheet.n - 1].act == ACT_PERSON_NAME, "one person again: Accounts, with Add a Person");
+    check(!people_on() && S.sheet.page == PAGE_ACCOUNTS && S.sheet.it[S.sheet.n - 1].act == ACT_PERSON_NAME, "one person again: Accounts, with Add Profile");
     sheet_close();
     reset();
     check(live_tex == before, "nothing of them is left");
+}
+
+#define ASKS(now, n) "{\"people\":{\"now\":\"" now "\",\"list\":[" WHO("1", "Anna") "," WHO("2", "Bea") "],\"choose\":" n "},\"stremio\":{\"connected\":true}}"
+
+static void people_say(const char *json)
+{
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, json);
+}
+
+/* The Control Center's tabs, and the profiles in the first */
+static void test_tabs(void)
+{
+    people_apps();
+    int before = live_tex;
+    answer(TAG_ACCOUNTS, 0, S.people.turn, 200, TWO("1"));
+    cc_open();
+    check(S.cc.tab == CC_CONTROLS && !S.cc.on_tabs && !S.cc.list, "it opens on its controls");
+    S.cc.on_tabs = 1; /* (Up from the top row: input.c has the keys) */
+    cc_tabs_key(SDLK_LEFT);
+    check(S.cc.tab == CC_PEOPLE && S.cc.list == CC_LIST_PEOPLE && S.cc.list_n == 3 && S.cc.on_tabs, "Left shows the profiles and Add Profile at once");
+    cc_tabs_key(SDLK_LEFT);
+    check(S.cc.tab == CC_PEOPLE, "nothing before the first tab");
+    cc_tabs_key(SDLK_RIGHT);
+    check(S.cc.tab == CC_CONTROLS && !S.cc.list, "Right goes back to the controls");
+    cc_tabs_key(SDLK_RIGHT), cc_tabs_key(SDLK_RIGHT);
+    check(S.cc.tab == CC_WATCHING && S.cc.list == CC_LIST_WATCHING && S.cc.list_n == 1, "and on to Continue Watching, the last");
+    cc_activate();
+    check(!S.cc.open && S.watch.on && S.recents.open, "OK on that tab opens the row");
+    sw_reset();
+
+    cc_open();
+    cc_tab(CC_PEOPLE);
+    check(S.cc.list_index == 0, "the one in use has the focus");
+    int sent = posts_sent;
+    cc_list_key(SDLK_DOWN);
+    cc_activate();
+    check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"2\"}") && !S.cc.open && S.people.told_until, "OK on another switches, closes it and says the name in the top bar");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("2"));
+    fake_ticks += 5000;
+    int anim = 0;
+    choose_update(0.016f, &anim);
+    check(!S.people.told_until, "for a moment");
+    cc_open();
+    cc_tab(CC_PEOPLE);
+    cc_list_key(SDLK_UP), cc_list_key(SDLK_UP);
+    check(S.cc.on_tabs, "Up from the first row goes to the tabs");
+    cc_tabs_key(SDLK_UP);
+    check(!S.cc.open, "and Up again closes it");
+    cc_open();
+    cc_tab(CC_PEOPLE);
+    people_say(TWO("1"));
+    check(S.cc.list == CC_LIST_PEOPLE && S.cc.list_val[0] && !S.cc.list_val[1], "someone else in use meanwhile: the tick moves");
+    people_say(PEOPLE("1", ""));
+    check(S.cc.list_n == 1 && S.cc.list_index == 0, "alone again: only Add Profile");
+    cc_activate();
+    check(!strcmp(posted, "{\"for\":\"person\",\"id\":\"\"}"), "which opens the phone's page");
+    cc_close();
+    reset();
+    check(live_tex == before, "nothing of the tabs is left");
+}
+
+/* "Who's Watching?" as the TV comes on */
+static void test_choosing(void)
+{
+    people_apps();
+    S.setup = SETUP_DONE, S.onboarded = 1;
+    answer(TAG_ACCOUNTS, 0, S.people.turn, 200, TWO("1"));
+    check(!S.people.choosing, "nobody asks while it's on");
+    people_say(ASKS("1", "7"));
+    check(S.people.choosing && S.recents.open && S.people.index == 0, "it asks, on the one in use");
+    sw_key(SDLK_LEFT);
+    check(S.people.index == 0, "nothing before the first");
+    sw_key(SDLK_RIGHT);
+    check(S.people.index == 1 && !strcmp(choose_says(), "Bea"), "Right goes to the next");
+    sw_ok();
+    check(!strcmp(posted, "{\"use\":\"2\"}") && !strcmp(people_name(), "Bea"), "OK switches");
+    watch_frames(200);
+    check(!S.people.choosing && !strcmp(posted, "{\"chosen\":7}"), "and gone, it says that it's answered");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, ASKS("2", "7"));
+    check(!S.people.choosing, "an answer from before that doesn't ask again");
+    people_say(ASKS("2", "8"));
+    check(S.people.choosing && S.people.index == 1, "the next time the TV comes on does");
+    sw_key(SDLK_ESCAPE);
+    int sent = posts_sent;
+    watch_frames(200);
+    check(!S.people.choosing && posts_sent == sent + 1 && !strcmp(posted, "{\"chosen\":8}") && !strcmp(people_name(), "Bea"), "Back goes on as before");
+
+    S.sheet.open = 1, S.sheet.page = PAGE_SIGNIN;
+    people_say(ASKS("2", "9"));
+    check(!S.people.choosing && !strcmp(posted, "{\"chosen\":9}"), "a sign-in under way isn't interrupted, now or after it");
+    S.sheet.open = 0, S.sheet.page = 0;
+    people_say(ASKS("2", "10"));
+    people_say(PEOPLE("2", ""));
+    sw_ok();
+    watch_frames(200);
+    check(!S.people.choosing, "the others removed while it asks: it still ends");
+    reset();
 }
 
 static struct { int tag, index, gen, use, is; } on_way[64]; /* use: who a change is to; is: whose the answer is, -1: the service hasn't got to it */
@@ -2819,6 +2906,8 @@ int main(void)
 {
     test_watching();
     test_people();
+    test_tabs();
+    test_choosing();
     test_people_random();
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();

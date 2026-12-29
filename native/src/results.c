@@ -272,6 +272,7 @@ int handle_result(Result *r)
             S.reduce_motion = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceMotion"));
             S.reduce_transparency = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceTransparency"));
             S.cc_blur_video = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "ccBlurVideo"));
+            S.people.no_choice = o && cJSON_IsFalse(cJSON_GetObjectItem(o, "chooseProfile"));
             S.inputs_off = !(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsRow"))); /* (off unless turned on) */
             if (S.napps) inputs_rebuild(), rebuild_items_keep(); /* (turned off or on in Settings, maybe over another app) */
             double dm = jnum(o, "dimMinutes"), om = jnum(o, "offMinutes"); /* -1: never */

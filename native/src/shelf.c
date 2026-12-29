@@ -773,9 +773,9 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
         sub = S.connect_tex[src], sw = S.connect_w[src], sh = S.connect_h[src];
     }
     if (S.zone == ZONE_TOP) { /* while the top bar has focus, the hint is about it */
-        sub = S.top_hint[S.top_index];
-        sw = S.top_hw[S.top_index];
-        sh = S.top_hh[S.top_index];
+        sub = S.top_hint;
+        sw = S.top_hw;
+        sh = S.top_hh;
     }
     draw_hint(sub, sw, sh, LEFT, 340 + a->bh + 10 + dy,
                     (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255 * (1 - fminf(fmaxf(S.cc.t, 0), 1)))); /* the Control Center says what OK does */
@@ -834,7 +834,7 @@ static void draw_large_hints(App *a, Uint8 alpha)
 {
     if (!alpha || S.hide_hints || S.moving || !a || S.zone == ZONE_INPUTS) return;
     if (S.zone == ZONE_TOP) {
-        draw_hint(S.top_hint[S.top_index], S.top_hw[S.top_index], S.top_hh[S.top_index], 100, 520, alpha);
+        draw_hint(S.top_hint, S.top_hw, S.top_hh, 100, 520, alpha);
         return;
     }
     if (S.zone == ZONE_RAIL) {

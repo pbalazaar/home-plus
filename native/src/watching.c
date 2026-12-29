@@ -1,17 +1,33 @@
-/* Home+ native: Continue Watching from every account signed in, as one row, last watched first: OK on the button beside
- * the clock. It lies over the home screen as Recents does, in its place (S.recents has the cards' springs, S.watch the
- * titles). The service puts the lists together (GET /api/watching); only the cards near the one in focus have their
- * words and pictures. */
+/* Home+ native: Continue Watching from every account signed in, as one row, last watched first, as the Apple TV app
+ * shows it: from the Control Center's last tab. It lies over the home screen as Recents does, in its place (S.recents has the
+ * cards' springs, S.watch the titles). The service puts the lists together (GET /api/watching); only the cards on screen have
+ * their words, and they and the next ones their pictures. */
 #include <stdlib.h>
 #include <string.h>
 
 #include "home.h"
 
-#define NEAR 1 /* the cards on screen either side of the one in focus; the next ones' pictures are asked for as well */
-#define PIC_W (SW_W + SW_W / 12) /* (it grows a little as its app opens) */
-#define TEXT_Y (SW_CY + SW_H / 2.0f + 26)
+#define GROW 0.08f /* the card in focus, wider by */
+#define PIC_W (CW_W + CW_W / 12)
 
 typedef __typeof__(S.watch.it[0]) Title;
+
+/* The first whole card: the one in focus is at the row's left, but where the row ends */
+static int first_card(void)
+{
+    int last = S.recents.n - CW_WHOLE;
+    return S.recents.index < last ? S.recents.index : last > 0 ? last : 0;
+}
+
+/* Card i's place in the row, in cards */
+float watch_place(int i) { return (float)(i - first_card()); }
+
+/* On screen, a part of it at least (more: with as many beside those) */
+static int seen_card(int i, int more)
+{
+    int d = i - first_card();
+    return d >= -1 - more && d <= CW_WHOLE + more;
+}
 
 static void words_free(int i)
 {
@@ -35,7 +51,7 @@ void watch_clear(void)
     if (!S.watch.on) return;
     for (int i = 0; i < S.recents.n; i++) words_free(i), pic_free(i);
     memset(S.watch.it, 0, sizeof S.watch.it);
-    S.watch.on = S.watch.moved = S.watch.names = 0;
+    S.watch.on = S.watch.moved = 0;
     S.watch.asked++; /* an answer on its way is nobody's */
     S.watch.pics++;
 }
@@ -140,7 +156,7 @@ static void fill(cJSON *list)
     }
     for (int k = 0; k < n; k++) tex_free(&old[k].pic);
     if (S.watch.moved && same >= 0) S.recents.index = same;
-    for (int i = 0; i < S.recents.n; i++) S.recents.c[i].x = i - S.recents.index + (had ? 0 : 0.5f); /* they slide in from the right */
+    for (int i = 0; i < S.recents.n; i++) S.recents.c[i].x = watch_place(i) + (had ? 0 : 0.5f); /* they slide in from the right */
     if (had && S.recents.n) S.recents.c[S.recents.index].s = place.s;
 }
 
@@ -157,7 +173,6 @@ void watch_answer(Result *r)
         S.recents.failed = 0;
         S.watch.connected = cJSON_IsTrue(cJSON_GetObjectItem(o, "connected"));
         fill(list);
-        if (!S.recents.n && people_on()) S.watch.names = 1, S.watch.name = people_index(); /* (nothing else to be on) */
     } else if (S.recents.loading) {
         S.recents.failed = 1;
     }
@@ -180,46 +195,44 @@ static void words(int i)
     __typeof__(S.recents.c[0]) *c = &S.recents.c[i];
     if (it->worded) return;
     it->worded = 1;
-    char line[320], part[160] = "";
-    text_fmt(line, sizeof line, "%s", SRC_NAME[it->source]);
-    if (it->season) text_fmt(part, sizeof part, T("Season %d  \xC2\xB7  Episode %d"), it->season, it->episode);
-    else if (it->episode) text_fmt(part, sizeof part, T("Episode %d"), it->episode);
-    else if (it->movie) text_fmt(part, sizeof part, "%s", T("Movie"));
-    if (part[0]) append(line, sizeof line, "  \xC2\xB7  "), append(line, sizeof line, part);
+    char line[320] = "", part[160] = "";
+    if (it->season) text_fmt(line, sizeof line, T("Season %d  \xC2\xB7  Episode %d"), it->season, it->episode);
+    else if (it->episode) text_fmt(line, sizeof line, T("Episode %d"), it->episode);
+    else if (it->movie) text_fmt(line, sizeof line, "%s", T("Movie"));
     if (it->remaining) {
         text_fmt(part, sizeof part, T("%d min left"), it->remaining);
-        append(line, sizeof line, "  \xC2\xB7  ");
+        if (line[0]) append(line, sizeof line, "  \xC2\xB7  ");
         append(line, sizeof line, part);
     }
-    c->name = text_fit(S.f_semi, LIST_BIG(34), 30, it->name, SW_W - 8, &c->nw, &c->nh);
-    it->meta = text_fit(S.f_medium, HINT_BIG, HINT_PX - 4, line, SW_W - 8, &it->mw, &it->mh);
+    c->name = text_fit(S.f_semi, LIST_BIG(28), 28, it->name, CW_W - 8, &c->nw, &c->nh);
+    if (line[0]) it->meta = text_fit(S.f_medium, LIST_BIG(22), 22, line, CW_W - 8, &it->mw, &it->mh);
     App *a = app_by_id(c->id);
     text_fmt(line, sizeof line, T("OK opens %s"), a ? a->title : SRC_NAME[it->source]);
     it->hint = text_fit(S.f_medium, HINT_BIG, HINT_PX, line, 1300, &it->hw, &it->hh);
 }
 
-/* What the cards near the focus need, and nothing for the others */
+/* What the cards on screen need, the next ones' pictures, and nothing for the others */
 void watch_update(float dt, int *anim)
 {
     if (!S.watch.on) return;
     if (S.recents.open)
         for (int i = 0; i < S.recents.n; i++) {
             Title *it = &S.watch.it[i];
-            int d = abs(i - S.recents.index);
-            if (d > NEAR + 1) {
+            int on = seen_card(i, 0);
+            if (!seen_card(i, 1)) {
                 if (it->pic_state) pic_free(i);
                 if (it->worded) words_free(i);
                 continue;
             }
-            if (d <= NEAR) words(i);
+            if (on) words(i);
             if (!it->pic_state) {
                 it->pic_state = it->path[0] ? 1 : 3;
-                if (it->path[0]) net_get_image(it->path, TAG_WATCH_PIC, i, S.watch.pics, 0, PIC_W, PIC_W * TILE_H / TILE_W, d <= NEAR ? PRIO_NOW : PRIO_SOON);
+                if (it->path[0]) net_get_image(it->path, TAG_WATCH_PIC, i, S.watch.pics, 0, PIC_W, PIC_W * 9 / 16, on ? PRIO_NOW : PRIO_SOON);
             }
         }
     for (int i = 0; i < S.recents.n; i++) {
         Title *it = &S.watch.it[i];
-        if (abs(i - S.recents.index) > NEAR) {
+        if (!seen_card(i, 0)) {
             if (it->pic_state == 2) it->pic_a = 1; /* (it comes on screen whole) */
         } else if (it->pic_state == 1) {
             *anim = 1; /* its placeholder shimmers */
@@ -232,17 +245,6 @@ void watch_update(float dt, int *anim)
 
 void watch_key(SDL_Keycode k)
 {
-    if (S.watch.names) { /* everyone's names: OK switches (watch_ok), Down goes back to the cards */
-        int to = S.watch.name + (k == SDLK_RIGHT) - (k == SDLK_LEFT);
-        if (k == SDLK_DOWN && S.recents.n) S.watch.names = 0;
-        else if (to >= 0 && to < S.people.n) S.watch.name = to;
-        return;
-    }
-    if (k == SDLK_UP && people_on()) {
-        S.watch.names = 1;
-        S.watch.name = people_index();
-        return;
-    }
     int to = S.recents.index + (k == SDLK_RIGHT) - (k == SDLK_LEFT);
     if (to == S.recents.index || to < 0 || to >= S.recents.n) return;
     S.recents.index = to;
@@ -253,12 +255,7 @@ void watch_key(SDL_Keycode k)
  * word on what to look for. Home+ stays as it is until the app is in front (sw_update gives up after 10 s). */
 void watch_ok(void)
 {
-    if (S.recents.zooming) return;
-    if (S.watch.names) {
-        people_use(S.people.who[S.watch.name].id);
-        return;
-    }
-    if (!S.recents.n) return;
+    if (S.recents.zooming || !S.recents.n) return;
     const Title *it = &S.watch.it[S.recents.index];
     App *a = app_by_id(S.recents.c[S.recents.index].id);
     if (!a) return;
@@ -273,8 +270,18 @@ void watch_ok(void)
 /* What's in focus, for spoken guidance */
 const char *watch_says(void)
 {
-    if (S.watch.names) return S.people.who[S.watch.name].name;
     return S.recents.index < S.recents.n ? S.watch.it[S.recents.index].name : T("Continue Watching");
+}
+
+/* The card under the pointer, or -1 */
+int watch_at(int mx, int my)
+{
+    if (my < CW_Y || my >= CW_Y + CW_H) return -1;
+    for (int i = 0; i < S.recents.n; i++) {
+        float x = LEFT + S.recents.c[i].x * CW_PITCH;
+        if (mx >= x && mx < x + CW_W) return i;
+    }
+    return -1;
 }
 
 static void draw_card(int i, float t)
@@ -283,9 +290,9 @@ static void draw_card(int i, float t)
     __typeof__(S.recents.c[0]) *c = &S.recents.c[i];
     float z = S.recents.zooming ? fminf(fmaxf(S.recents.zoom, 0), 1) : 0, focus = fminf(fmaxf(c->s, 0), 1);
     int on = i == S.recents.index;
-    float sc = (0.84f + 0.16f * c->s) * (0.92f + 0.08f * t) * (on ? 1 + 0.06f * z : 1);
-    float w = SW_W * sc, h = SW_H * sc, rad = TILE_R * w / TILE_W;
-    float x = W / 2.0f + c->x * SW_PITCH - w / 2, y = SW_CY + 40 * (1 - t) - h / 2;
+    float sc = 1 + GROW * c->s + (on ? 0.05f * z : 0), up = 40 * (1 - t);
+    float w = CW_W * sc, h = CW_H * sc, rad = 24 * sc, cx = LEFT + c->x * CW_PITCH + CW_W / 2.0f;
+    float x = cx - w / 2, y = CW_Y + CW_H / 2.0f + up - h / 2;
     float alpha = t * (on ? 1 : 1 - z);
     if (alpha < 0.004f || x > W || x + w < 0) return;
     Uint8 al = (Uint8)(255 * fminf(1, alpha));
@@ -298,20 +305,18 @@ static void draw_card(int i, float t)
         else if (it->pic_a < 1) r_shape(x, y, w, h, rad, 58, 58, 64, al, 0, 1, 1);
         if (it->pic) r_cover(it->pic, x, y, w, h, (Uint8)(al * it->pic_a), rad);
     }
-    if (focus < 0.99f) r_shape(x, y, w, h, rad, 0, 0, 0, (Uint8)(al * 0.45f * (1 - focus)), 0, 1, 1); /* the others dimmed */
-    if (S.strong_focus && on && !S.watch.names) r_shape(x - 9, y - 9, w + 18, h + 18, rad + 9, 255, 255, 255, al, 5, 1, 1);
+    if (S.strong_focus && on) r_shape(x - 9, y - 9, w + 18, h + 18, rad + 9, 255, 255, 255, al, 5, 1, 1);
     if (it->progress > 0) {
-        float bx = x + 28 * sc, bw = w - 56 * sc, bh = 10 * sc, by = y + h - 34 * sc;
+        float bx = x + 22 * sc, bw = w - 44 * sc, bh = 8 * sc, by = y + h - 28 * sc;
         r_shape(bx - 3, by - 3, bw + 6, bh + 6, bh / 2 + 3, 0, 0, 0, (Uint8)(al * 0.45f), 0, 1, 1);
         r_shape(bx, by, bw, bh, bh / 2, 255, 255, 255, (Uint8)(al * 0.35f), 0, 1, 1);
-        r_shape(bx, by, fmaxf(bh, bw * it->progress), bh, bh / 2, 255, 255, 255, (Uint8)(al * (0.6f + 0.4f * focus)), 0, 1, 1);
+        r_shape(bx, by, fmaxf(bh, bw * it->progress), bh, bh / 2, 255, 255, 255, al, 0, 1, 1);
     }
-    /* its words come with the focus */
-    float tx = W / 2.0f + c->x * SW_PITCH - SW_W / 2.0f + 4, ty = TEXT_Y + 40 * (1 - t);
-    if (!it->worded || focus < 0.004f) return;
-    Uint8 ta = (Uint8)(255 * t * focus * focus);
-    draw_text(c->name, c->nw, c->nh, tx, ty, ta);
-    draw_text(it->meta, it->mw, it->mh, tx, ty + c->nh + 8, (Uint8)(ta * TEXT_SECONDARY / 255));
+    if (!it->worded) return;
+    /* its words, which make room as it grows */
+    float tx = LEFT + c->x * CW_PITCH + 4, ty = CW_Y + CW_H + 18 + CW_H * GROW / 2 * c->s + up;
+    draw_text(c->name, c->nw, c->nh, tx, ty, (Uint8)(al * (TEXT_STATIC + (255 - TEXT_STATIC) * focus) / 255));
+    if (it->meta) draw_text(it->meta, it->mw, it->mh, tx, ty + c->nh + 4, (Uint8)(al * TEXT_SECONDARY / 255));
 }
 
 /* over the blurred home screen (draw_switcher) */
@@ -326,14 +331,10 @@ void draw_watching(float t)
         for (int i = 0; i < 3; i++) tex_free(&says[i]);
         size = S.large_text;
     }
-    if (!heading) heading = text_fit(S.f_semi, LIST_BIG(44), 40, T("Continue Watching"), 1300, &hw, &hh);
-    draw_text(heading, hw, hh, (W - hw) / 2.0f, 150 - hh / 2.0f, (Uint8)(TEXT_STATIC * t));
-    people_draw(t);
+    if (!heading) heading = text_fit(S.f_semi, LIST_BIG(44), 44, T("Continue Watching"), 1300, &hw, &hh);
+    draw_text(heading, hw, hh, LEFT + 4, CW_Y - 48 - hh + 40 * (1 - t), ca);
     if (!S.recents.n && S.recents.loading) { /* placeholders where the cards go */
-        for (int k = -1; k <= 1; k++) {
-            float sc = k ? 0.84f : 1, w = SW_W * sc, h = SW_H * sc;
-            draw_skeleton(W / 2.0f + k * SW_PITCH - w / 2, SW_CY + 40 * (1 - t) - h / 2, w, h, TILE_R * w / TILE_W, t * (k ? 0.6f : 1));
-        }
+        for (int k = 0; k <= CW_WHOLE; k++) draw_skeleton(LEFT + k * CW_PITCH, CW_Y + 40 * (1 - t), CW_W, CW_H, 24, t);
         return;
     }
     if (!S.recents.n) {
@@ -344,13 +345,13 @@ void draw_watching(float t)
             else text_fmt(line, sizeof line, "%s", i ? T("Couldn\xE2\x80\x99t load Continue Watching") : T("Nothing to continue watching"));
             says[i] = text_fit(S.f_medium, HINT_BIG, HINT_PX - 4, line, 1700, &sw[i], &sh[i]);
         }
-        draw_text(says[i], sw[i], sh[i], (W - sw[i]) / 2.0f, SW_CY - sh[i] / 2.0f, (Uint8)(TEXT_SECONDARY * t));
+        draw_text(says[i], sw[i], sh[i], LEFT + 4, CW_Y + 40 * (1 - t), (Uint8)(TEXT_SECONDARY * t));
         return;
     }
     for (int i = 0; i < S.recents.n; i++)
         if (i != S.recents.index) draw_card(i, t);
     draw_card(S.recents.index, t); /* the focused card on top */
     const Title *it = &S.watch.it[S.recents.index];
-    if (!S.hide_hints && !S.recents.zooming && !S.watch.names && it->hint) /* (not with On-screen tips off) */
+    if (!S.hide_hints && !S.recents.zooming && it->hint) /* (not with On-screen tips off) */
         draw_text(it->hint, it->hw, it->hh, (W - it->hw) / 2.0f, H - SAFE_Y - 40 - it->hh, (Uint8)(TEXT_SECONDARY * ca / 255));
 }

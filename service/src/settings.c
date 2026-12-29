@@ -572,7 +572,7 @@ static cJSON *build_pages(Settings *st, const cJSON *cfg, const cJSON *h,
         if (cJSON_GetArraySize(everyone) > 1)
             cJSON_ArrayForEach(p, everyone)
                 if (!strcmp(js_str(p, "id"), js_str(people, "now")))
-                    cJSON_AddItemToArray(rows, make_row_home("people", tr("People"), js_str(p, "name"),
+                    cJSON_AddItemToArray(rows, make_row_home("people", tr("Profiles"), js_str(p, "name"),
                                                              tr("Whose accounts these are, and who else is here."), "accounts", NULL, 0));
 
         if (json_bool(stremio, "connected", 0) || (installed & INST_STREMIO)) {

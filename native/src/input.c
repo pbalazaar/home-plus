@@ -6,16 +6,13 @@
 
 #include "home.h"
 
-/* Continue Watching's circle leaves as the Control Center opens. */
-float watch_width(void) { return (TOP_DOT + 6) * (1 - fminf(1, fmaxf(0, S.cc.t))); }
-float top_w(void) { return S.clock_w + 24 + 14 + TOP_DOT + 5; }
-float top_x(void) { return RIGHT - top_w() - watch_width() - (S.large_text ? PAD_X * (1 - fminf(1, S.cc.t)) : 0); }
+float top_w(void) { return S.clock_w + 24 + 14 + TOP_DOT + 5 + people_told(); }
+float top_x(void) { return RIGHT - top_w() - (S.large_text ? PAD_X * (1 - fminf(1, S.cc.t)) : 0); }
 
 /* Up into the top bar remembers the column it came from, for Down */
 void enter_top(int col)
 {
     S.zone = ZONE_TOP;
-    S.top_index = TOP_SETTINGS;
     S.top_col = col < 0 ? 0 : col >= COLS ? COLS - 1 : col;
 }
 
@@ -72,7 +69,6 @@ void focus_rect(float *x, float *y, float *w, float *h)
         *x = top_x();
         *y = TOP_Y;
         *w = top_w();
-        if (S.top_index == TOP_WATCHING) { *x += *w; *w = watch_width(); }
         *h = BAR;
     } else if (S.zone == ZONE_INPUTS && input_rect(S.input_index, x, y, w, h)) {
     } else if (S.zone == ZONE_GRID && S.focus < S.nitems) {
@@ -93,7 +89,7 @@ void focus_rect(float *x, float *y, float *w, float *h)
  * rest, Close All among them, are medium */
 int focus_tick(void)
 {
-    if (S.recents.open) return S.recents.close_all || S.watch.names ? SND_TICK : SND_TICK_LARGE;
+    if (S.recents.open) return S.recents.close_all ? SND_TICK : SND_TICK_LARGE;
     if (S.sheet.open || S.cc.open) return SND_TICK;
     return S.zone == ZONE_TOP || S.zone == ZONE_INPUTS ? SND_TICK_SMALL : S.zone == ZONE_RAIL ? SND_TICK_LARGE : SND_TICK;
 }
@@ -104,6 +100,7 @@ float focus_x(void)
 {
     float x, y, w, h;
     if (S.recents.open || S.sheet.open) return 0.5f;
+    if (S.cc.open && (S.cc.on_tabs || S.cc.list)) return (RIGHT - CC_TABS_W / 2.0f) / W;
     if (S.cc.open) return cc_rect(S.cc.index, &x, &y, &w, &h) ? (x + w / 2) / W : 0.5f;
     focus_rect(&x, &y, &w, &h);
     return (x + w / 2) / W;
@@ -112,8 +109,7 @@ float focus_x(void)
 static void activate(void)
 {
     if (S.zone == ZONE_TOP) {
-        if (S.top_index == TOP_WATCHING) watch_open();
-        else cc_open();
+        cc_open();
         return;
     }
     if (S.zone == ZONE_INPUTS) {
@@ -176,7 +172,6 @@ static void activate(void)
 void move_focus(int dx, int dy)
 {
     if (S.zone == ZONE_TOP) {
-        if (dx) S.top_index = dx > 0 ? TOP_WATCHING : TOP_SETTINGS;
         if (dy > 0) { /* down: back to the app it came from */
             S.zone = ZONE_GRID;
             S.focus = top_down_tile();
@@ -438,7 +433,8 @@ void on_key_down(SDL_KeyboardEvent *e)
         return;
     }
     if (S.cc.open) {
-        if (S.cc.list) cc_list_key(k);
+        if (S.cc.on_tabs) cc_tabs_key(k);
+        else if (S.cc.list) cc_list_key(k);
         else if (k == SDLK_LEFT) cc_move(-1, 0);
         else if (k == SDLK_RIGHT) cc_move(1, 0);
         else if (k == SDLK_UP) cc_move(0, -1);
@@ -557,22 +553,23 @@ int pointer_at(int mx, int my, int apply)
 {
     if (S.recents.open) {
         if (S.recents.zooming) return 0;
-        int who = S.watch.on ? people_at(mx, my) : -1;
-        if (who >= 0) {
-            if (apply) S.watch.names = 1, S.watch.name = who;
+        if (S.people.choosing || S.watch.on) { /* a person, or a title */
+            int i = S.people.choosing ? choose_at(mx, my) : watch_at(mx, my);
+            if (i < 0) return 0;
+            if (apply && S.people.choosing) S.people.index = i;
+            else if (apply && S.recents.index != i) S.recents.index = i, S.watch.moved = 1;
             return 1;
         }
         if (!S.recents.n) return 0;
         float bx = (W - 360) / 2.0f, by = H - SAFE_Y - SHEET_BH; /* Close All */
-        if (!S.watch.on && mx >= bx && mx < bx + 360 && my >= by && my < by + SHEET_BH) {
+        if (mx >= bx && mx < bx + 360 && my >= by && my < by + SHEET_BH) {
             if (apply) S.recents.close_all = 1;
             return 1;
         }
         for (int i = 0; i < S.recents.n; i++) {
             float cx = W / 2.0f + S.recents.c[i].x * SW_PITCH;
             if (fabsf(mx - cx) < SW_W * 0.42f && fabsf((float)(my - SW_CY)) < SW_H * 0.42f) {
-                if (apply && S.recents.index != i) S.recents.index = i, S.watch.moved = 1;
-                if (apply) S.recents.close_all = S.watch.names = 0;
+                if (apply) S.recents.index = i, S.recents.close_all = 0;
                 return 1;
             }
         }
@@ -593,8 +590,17 @@ int pointer_at(int mx, int my, int apply)
         return i >= 0;
     }
     if (S.cc.open) {
-        if (S.cc.list) return cc_list_pointer(mx, my, apply);
         if (S.cc.picked >= 0) return 1; /* OK anywhere puts the moved control down */
+        int tab = S.cc.editing ? -1 : cc_tab_at(mx, my);
+        if (tab >= 0) {
+            if (apply) S.cc.on_tabs = 1, cc_tab(tab);
+            return 1;
+        }
+        if (S.cc.list) {
+            int hit = cc_list_pointer(mx, my, apply);
+            if (hit && apply) S.cc.on_tabs = 0;
+            return hit;
+        }
         float px = mx, py = my;
         cc_pointer_coords(&px, &py);
         for (int i = 0; i < S.cc.n + (S.cc.editing ? 2 : 0); i++) {
@@ -602,18 +608,16 @@ int pointer_at(int mx, int my, int apply)
             if (!cc_rect(i, &x, &y, &w, &h)) continue;
             if (px >= x && px < x + w && py >= y && py < y + h) {
                 if (apply && S.cc.index != i) S.cc.index = i, cc_problem(NULL);
+                if (apply) S.cc.on_tabs = 0;
                 return 1;
             }
         }
         return 0;
     }
     if (S.moving) return 1; /* OK anywhere puts the moved app down */
-    if (S.scrolled < 0.5f) { /* the top bar and Continue Watching are only there at the top */
-        if (mx >= top_x() && mx < top_x() + top_w() + watch_width() && my >= TOP_Y && my < TOP_Y + BAR) {
-            if (apply) {
-                if (S.zone != ZONE_TOP) enter_top(S.focus % COLS);
-                S.top_index = mx >= top_x() + top_w() ? TOP_WATCHING : TOP_SETTINGS;
-            }
+    if (S.scrolled < 0.5f) { /* the top bar is only there at the top */
+        if (mx >= top_x() && mx < top_x() + top_w() && my >= TOP_Y && my < TOP_Y + BAR) {
+            if (apply && S.zone != ZONE_TOP) enter_top(S.focus % COLS);
             return 1;
         }
     }

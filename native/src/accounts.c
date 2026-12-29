@@ -319,7 +319,7 @@ void on_keys(Result *r)
                      "and choose a picture, or paste an Immich album\xE2\x80\x99s share link."));
     } else if (S.keys_for == KEYS_PERSON) { /* (people.c) */
         parent = S.at_page, parent_index = S.at_index;
-        sheet_open(S.people.open[0] ? T("Change Name") : T("Add a Person"));
+        sheet_open(S.people.open[0] ? T("Change Name") : T("Add Profile"));
         sheet_body(T("Scan this with your phone, on the same network as the TV,\nand type a name."));
     } else if (S.keys_for == SRC_EMBY) {
         char title[64];

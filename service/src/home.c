@@ -1914,7 +1914,10 @@ void home_on_power_state(Home *h, const char *state, int processing)
         if (h->power_state) h->start_until = 0; /* turned off again: it isn't starting any more */
     }
     int woke = was_standby && h->tv_on && !h->uninstalling;
-    if (woke) log_msg("power wake %s -> Active", h->power_state);
+    if (woke) {
+        log_msg("power wake %s -> Active", h->power_state);
+        if (h->on_emit) h->on_emit("on", h->ctx);
+    }
     if (strcmp(state, "Active") || !processing) set_text(&h->power_state, state);
     if (woke) tv_woke(h);
     if (!was_on && h->tv_on) starting(h);
@@ -2682,6 +2685,7 @@ void home_startup(Home *h, HomeJsonCb cb, void *ctx)
         h->start_until = monotonic_ms() + h->start_ms;
         h->start_opened = 0;
         starting(h); /* (what's in front may be known already) */
+        if (h->on_emit) h->on_emit("on", h->ctx);
     }
     if (home_chooser_installed(h->chooser)) on_startup(1, h->start_opened, NULL, a);
     else default_home_startup(h->default_home, on_startup, a);

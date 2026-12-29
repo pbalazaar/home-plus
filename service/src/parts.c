@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 State S;
 
@@ -18,9 +19,30 @@ void emit(const char *event)
     events_emit(S.events, event);
 }
 
+/* Whoever's at the TV as it comes on picks their profile, as on an Apple TV (Settings has the switch): each such time has a
+ * number, given with who there is until the launcher says that one is answered, or somebody is in use by another way. */
+static int came_on, chosen;
+
+static void people_ask_who(void)
+{
+    cJSON *cfg = config_read();
+    if (people_count(cfg) > 1 && !cJSON_IsFalse(js_get(js_get(cfg, "prefs"), "chooseProfile"))) {
+        if (!came_on) chosen = came_on = (int)(time(NULL) & 0x3fffffff); /* (a restarted service doesn't give a number it gave before) */
+        came_on++;
+        emit("people");
+    }
+    cJSON_Delete(cfg);
+}
+
+void person_chosen(int asked) { if (asked > chosen && asked <= came_on) chosen = asked; }
+
 static void on_emit(const char *event, void *ctx)
 {
     if (!strcmp(event, "featured")) shelf_again();
+    if (!strcmp(event, "on")) { /* (the TV, not a word for the launcher) */
+        people_ask_who();
+        return;
+    }
     if (!strcmp(event, "wake")) apps_look(S.apps);
     emit(event);
 }
@@ -41,7 +63,9 @@ static int is_uninstalling(void *ctx)
 cJSON *accounts_status(void)
 {
     cJSON *o = cJSON_CreateObject(), *cfg = config_read();
-    cJSON_AddItemToObject(o, "people", people_json(cfg));
+    cJSON *people = people_json(cfg);
+    if (came_on != chosen && people_count(cfg) > 1) cJSON_AddNumberToObject(people, "choose", came_on);
+    cJSON_AddItemToObject(o, "people", people);
     cJSON_Delete(cfg);
     cJSON_AddItemToObject(o, "stremio", stremio_status_json(S.stremio));
     cJSON_AddItemToObject(o, "trakt", trakt_status_json(S.trakt));
@@ -81,6 +105,7 @@ static LangProblem *person_saved(cJSON *cfg, int rc, LangProblem *err) /* takes 
     if (rc == 0) err = config_save(cfg);
     cJSON_Delete(cfg);
     if (!err) {
+        chosen = came_on;
         if (strcmp(was, now)) switched(was, now);
         emit("people");
     }

@@ -8,22 +8,31 @@
 /* A list control's list (Picture's modes, the inputs) opens in the Control Center's place, like
  * tvOS's: a picture mode applies there and then (and the tick moves); Back goes back. */
 #define CC_LIST_ROWS 8
+#define CC_LIST_FACE 40 /* a person's picture in their row */
+
+/* A tab's rows start with a picture or a glyph */
+static int list_lead(int kind) { return kind >= CC_LIST_PEOPLE ? 8 + CC_LIST_FACE + 14 : 24; }
+static int list_head(void) { return S.cc.list_kind == CC_LIST_WATCHING ? 14 : CC_LIST_HEAD; }
 
 void cc_list_texts(void)
 {
     tex_free(&S.cc.list_title);
-    S.cc.list_title = text_fit(S.f_semi, CC_BIG(24), 24, S.cc.list == 1 ? T("Picture Mode") : T("Inputs"), 4 * CC_U + 3 * CC_G - 76,
+    int kind = S.cc.list, people = kind == CC_LIST_PEOPLE;
+    if (kind != CC_LIST_WATCHING) /* (its one row says it) */
+        S.cc.list_title = text_fit(S.f_semi, CC_BIG(24), 24, kind == 1 ? T("Picture Mode") : people ? T("Profiles") : T("Inputs"), 4 * CC_U + 3 * CC_G - 76,
                                &S.cc.ltw, &S.cc.lth); /* (in the grid's place, as far from its ends as a row's words) */
-    S.cc.list_n = S.cc.list == 1 ? S.cc.nmodes : S.cc.ninputs;
+    S.cc.list_n = kind == 1 ? S.cc.nmodes : people ? S.people.n + (S.people.n < PEOPLE_MAX) : kind == CC_LIST_WATCHING ? 1 : S.cc.ninputs;
     if (S.cc.list_n > 24) S.cc.list_n = 24;
+    if (S.cc.list_index >= S.cc.list_n) S.cc.list_index = S.cc.list_first = 0; /* (its row went) */
     for (int i = 0; i < 24; i++) {
         tex_free(&S.cc.list_row[i]);
         tex_free(&S.cc.list_val[i]);
         if (i >= S.cc.list_n) continue;
-        const char *name = S.cc.list == 1 ? S.cc.modes[i].name : S.cc.inputs[i].name;
-        int tick = S.cc.list == 1 && i == S.cc.mode; /* the mode in use; an input with nothing on it says so, in smaller words */
-        const char *val = tick ? "\xE2\x9C\x93" : S.cc.list == 1 || S.cc.inputs[i].plugged ? "" : T("Nothing Connected");
-        int room = 4 * CC_U + 3 * CC_G - 28 - 2 * 24; /* (draw_cc_list: the row's, less what its value takes) */
+        const char *name = kind == 1 ? S.cc.modes[i].name : kind == CC_LIST_WATCHING ? T("Continue Watching")
+                         : !people ? S.cc.inputs[i].name : i < S.people.n ? S.people.who[i].name : T("Add Profile");
+        int tick = (kind == 1 && i == S.cc.mode) || (people && i == people_index()); /* the mode in use; an input with nothing on it says so, in smaller words */
+        const char *val = tick ? "\xE2\x9C\x93" : kind != CC_LIST_INPUTS || S.cc.inputs[i].plugged ? "" : T("Nothing Connected");
+        int room = 4 * CC_U + 3 * CC_G - 28 - 24 - list_lead(kind); /* (draw_cc_list: the row's, less what its value takes) */
         if (val[0]) {
             int px = tick ? CC_LIST_PX : CC_DETAIL_PX;
             S.cc.list_val[i] = text_fit(S.f_medium, LIST_BIG(px), px, val, 200, &S.cc.lvw[i], &S.cc.lvh[i]);
@@ -114,12 +123,13 @@ void cc_list_open(int which)
 {
     S.cc.list = S.cc.list_kind = which;
     S.cc.list_index = S.cc.list_first = 0;
+    if (which < CC_LIST_PEOPLE) S.cc.tab = CC_CONTROLS, S.cc.on_tabs = 0; /* (the controls' own) */
     if (which == 3) {
         cc_gallery_build();
         return;
     }
     cc_list_texts();
-    S.cc.list_index = which == 1 && S.cc.mode >= 0 ? S.cc.mode : 0;
+    S.cc.list_index = which == 1 && S.cc.mode >= 0 ? S.cc.mode : which == CC_LIST_PEOPLE && people_on() ? people_index() : 0;
     S.cc.list_first = S.cc.list_index >= CC_LIST_ROWS ? S.cc.list_index - CC_LIST_ROWS + 1 : 0;
 }
 
@@ -134,8 +144,9 @@ void cc_list_key(SDL_Keycode k)
         return;
     }
     if (k == SDLK_UP && S.cc.list_index > 0) S.cc.list_index--;
+    else if (k == SDLK_UP && S.cc.list >= CC_LIST_PEOPLE) S.cc.on_tabs = 1;
     else if (k == SDLK_DOWN && S.cc.list_index < S.cc.list_n - 1) S.cc.list_index++;
-    else if (is_back(k) && S.cc.list_only) cc_close();
+    else if (is_back(k) && (S.cc.list_only || S.cc.list >= CC_LIST_PEOPLE)) cc_close();
     else if (is_back(k)) S.cc.list = 0;
     if (S.cc.list_index < S.cc.list_first) S.cc.list_first = S.cc.list_index;
     if (S.cc.list_index >= S.cc.list_first + CC_LIST_ROWS) S.cc.list_first = S.cc.list_index - CC_LIST_ROWS + 1;
@@ -156,6 +167,17 @@ void cc_list_ok(void)
         char body[96];
         snprintf(body, sizeof body, "{\"action\":\"pictureMode\",\"value\":\"%s\"}", S.cc.modes[i].id);
         cc_post(body);
+    } else if (S.cc.list == CC_LIST_WATCHING) {
+        cc_close();
+        watch_open();
+    } else if (S.cc.list == CC_LIST_PEOPLE) {
+        cc_close();
+        if (i >= S.people.n) {
+            people_add();
+        } else {
+            people_use(S.people.who[i].id);
+            people_tell();
+        }
     } else {
         cc_close();
         launch(S.cc.inputs[i].app, NULL);
@@ -180,8 +202,8 @@ int cc_list_pointer(float mx, float my, int apply)
     float x = cc_grid_x(), y = cc_grid_y(), w = 4 * CC_U + 3 * CC_G;
     int rows = S.cc.list_n < CC_LIST_ROWS ? S.cc.list_n : CC_LIST_ROWS;
     float step = CC_LIST_ROW_H + CC_LIST_GAP;
-    if (mx < x + 14 || mx >= x + w - 14 || my < y + CC_LIST_HEAD) return 0;
-    float r = (my - (y + CC_LIST_HEAD)) / step;
+    if (mx < x + 14 || mx >= x + w - 14 || my < y + list_head()) return 0;
+    float r = (my - (y + list_head())) / step;
     int row = (int)floorf(r), i = S.cc.list_first + row;
     if (row < 0 || row >= rows || i >= S.cc.list_n || r - row > CC_LIST_ROW_H / step) return 0;
     if (apply) S.cc.list_index = i;
@@ -194,23 +216,26 @@ void draw_cc_list(float a)
 {
     float x = cc_grid_x(), y = cc_grid_y(), w = 4 * CC_U + 3 * CC_G;
     int rows = S.cc.list_n < CC_LIST_ROWS ? S.cc.list_n : CC_LIST_ROWS;
-    const float rh = CC_LIST_ROW_H, gap = CC_LIST_GAP, head = CC_LIST_HEAD;
-    float h = head + (rows ? rows * (rh + gap) - gap : 40) + 14;
-    r_shadow(x, y, w, h, 34, 30, 12, 0.35f * a);
-    panel(0, x, y, w, h, 34, 1, 0, a);
+    const float rh = CC_LIST_ROW_H, gap = CC_LIST_GAP, head = list_head();
+    float h = head + (rows ? rows * (rh + gap) - gap : 40) + 14, rad = head < CC_LIST_HEAD ? h / 2 : 34; /* (one row without a title: its own shape) */
+    r_shadow(x, y, w, h, rad, 30, 12, 0.35f * a);
+    panel(0, x, y, w, h, rad, 1, 0, a);
     Uint8 al = (Uint8)(255 * a);
     draw_text(S.cc.list_title, S.cc.ltw, S.cc.lth, x + (w - S.cc.ltw) / 2, y + (head - S.cc.lth) / 2 + 3, al);
     for (int r = 0; r < rows; r++) {
         int i = S.cc.list_first + r;
         if (i >= S.cc.list_n) break;
         float ry = y + head + r * (rh + gap), rx = x + 14, rw = w - 28;
-        int f = i == S.cc.list_index;
+        int f = i == S.cc.list_index && !S.cc.on_tabs;
         if (f) r_shape(rx, ry, rw, rh, rh / 2, 245, 245, 247, al, 0, 1, 1);
         Uint8 c = f ? 28 : 255, ra = (Uint8)(f ? al : TEXT_STATIC * al / 255);
-        r_image(S.cc.list_row[i], rx + 24, ry + (rh - S.cc.lrh[i]) / 2, S.cc.lrw[i], S.cc.lrh[i], c, c, c, ra, 0);
+        if (S.cc.list_kind == CC_LIST_PEOPLE) people_picture(i, rx + 8 + CC_LIST_FACE / 2, ry + rh / 2, CC_LIST_FACE, al);
+        else if (S.cc.list_kind == CC_LIST_WATCHING)
+            r_image(cc_glyph(ICON_PLAY, 0), rx + 8 + (CC_LIST_FACE - 26) / 2, ry + (rh - 26) / 2, 26, 26, c, c, c, ra, 0);
+        r_image(S.cc.list_row[i], rx + list_lead(S.cc.list_kind), ry + (rh - S.cc.lrh[i]) / 2, S.cc.lrw[i], S.cc.lrh[i], c, c, c, ra, 0);
         if (S.cc.list_val[i]) /* the tick as its name; a detail dimmer */
             r_image(S.cc.list_val[i], rx + rw - 24 - S.cc.lvw[i], ry + (rh - S.cc.lvh[i]) / 2, S.cc.lvw[i], S.cc.lvh[i], c, c, c,
-                    S.cc.list_kind == 1 ? ra : (Uint8)(TEXT_SECONDARY * al / 255), 0);
+                    S.cc.list_kind != CC_LIST_INPUTS ? ra : (Uint8)(TEXT_SECONDARY * al / 255), 0);
     }
 }
 

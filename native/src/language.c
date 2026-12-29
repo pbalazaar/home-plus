@@ -25,8 +25,8 @@ static void language_changed(void)
     shelf_language();
     tex_free(&S.cc.edit_hint), tex_free(&S.cc.move_hint), tex_free(&S.cc.no_room), tex_free(&S.cc.reset); /* (made as drawn) */
     cc_problem(NULL);
-    if (S.cc.list == 1 || S.cc.list == 2) cc_list_texts();
-    else if (S.cc.list == 3) S.cc.list = 0; /* the gallery's names are the service's: back to the controls */
+    if (S.cc.list && S.cc.list != CC_LIST_GALLERY) cc_list_texts();
+    else if (S.cc.list) S.cc.list = 0; /* the gallery's names are the service's: back to the controls */
     S.clock_min = -1; /* AM and PM */
     tex_free(&S.toast_tex);
     tex_free(&S.launch_tex); /* (the tile says its name meanwhile) */

@@ -91,6 +91,7 @@ cJSON *accounts_status(void);             /* {"stremio","trakt","jellyfin",...}:
 /* The people of the household (people.h), each saved at once; NULL, or why not (the caller frees it). Someone who comes into use,
  * as someone new does, brings their sign-ins and their lists: the launcher hears "people". */
 LangProblem *person_use(const char *id);
+void person_chosen(int asked); /* "Who's Watching?", asked for the TV's coming on number `asked`, is answered */
 LangProblem *person_add(const char *mine, const char *name);
 LangProblem *person_rename(const char *id, const char *name);
 LangProblem *person_color(const char *id, int color);

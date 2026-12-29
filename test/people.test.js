@@ -32,7 +32,7 @@ function phone(url, form) {
 }
 
 /* A service with this config, and a server that answers Stremio's and Trakt's calls */
-async function household(config, before = () => undefined) {
+async function household(config, before = () => undefined, more = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-people-'));
   fs.mkdirSync(path.join(dir, 'config'));
   fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix');
@@ -46,7 +46,7 @@ async function household(config, before = () => undefined) {
     if (url.pathname.startsWith('/sync/')) return { json: [] };
     return { json: { result: { success: true } } };
   });
-  const env = { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1', HOMEPLUS_PREVIEW_HTTPS: server.base, HOMEPLUS_LISTS_WRITE_MS: '50', HOMEPLUS_KEYS_HOST: '127.0.0.1' };
+  const env = { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1', HOMEPLUS_PREVIEW_HTTPS: server.base, HOMEPLUS_LISTS_WRITE_MS: '50', HOMEPLUS_KEYS_HOST: '127.0.0.1', ...more };
   const h = {
     dir, server, svc: await startService(dir, env),
     config: () => JSON.parse(fs.readFileSync(file, 'utf8')),
@@ -215,4 +215,33 @@ test('people: switches, lists and slow answers in random order: no title ever un
   } finally {
     await h.done();
   }
+});
+
+/* "Who's Watching?": the power state webOS gives, a wake 1.5 s and one 3 s after the start */
+const wakes = (on) => ({ HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify({ getPowerState: on }) });
+const WAKE = wakes([[0, { state: 'Active' }], [1000, { state: 'Active Standby' }], [1500, { state: 'Active' }], [3000, { state: 'Active Standby' }], [3500, { state: 'Active' }]]);
+const asks = async (h) => (await h.get('/api/accounts')).json.people.choose;
+
+test('people: each time the TV comes on, who\'s watching is asked until it\'s answered', { skip }, async () => {
+  const h = await household(TWO, undefined, WAKE);
+  try {
+    assert.equal(await asks(h), undefined, 'not as the service starts');
+    let first;
+    await until(async () => (first = await asks(h)));
+    assert.equal((await h.post('/api/people', { chosen: first + 1 })).json.people.choose, first, 'an answer to a question nobody asked');
+    assert.equal((await h.post('/api/people', { chosen: first })).json.people.choose, undefined, 'answered');
+    let second;
+    await until(async () => (second = await asks(h)));
+    assert.ok(second > first, 'another number for the next');
+    assert.equal((await h.post('/api/people', { chosen: first })).json.people.choose, second, 'a late answer to the one before leaves it');
+    assert.equal((await h.use('2')).json.people.choose, undefined, 'somebody picked: that answers it');
+  } finally { await h.done(); }
+});
+
+test('people: nobody is asked for alone, or with Choose Profile on Wake off', { skip }, async () => {
+  const both = await Promise.all([household({ stremioAuthKey: 'a' }, undefined, WAKE), household(Object.assign({ prefs: { chooseProfile: false } }, TWO), undefined, WAKE)]);
+  try {
+    await sleep(2300);
+    for (const h of both) assert.equal(await asks(h), undefined);
+  } finally { for (const h of both) await h.done(); }
 });

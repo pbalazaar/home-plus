@@ -18,7 +18,7 @@
  *   wallpaper.c a picture of your own, behind apps with no artwork and behind the apps below the first row
  *   inputs.c    the inputs' row: Live TV and the inputs in use, above the dock
  *   shaders.c   the shader programs' compiled form, on its way to the service for the next start
- *   watching.c  every account's Continue Watching as one row: the button beside the clock
+ *   watching.c  every account's Continue Watching as one row: the Control Center's last tab
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -78,11 +78,16 @@
 #define OVERVIEW_LINES 4               /* provider synopsis lines in the Top Shelf */
 #define BAR (S.large_text ? 68 : 56)                         /* the clock capsule (34 + 68 = 102, clear of Settings at y=110) */
 #define TOP_Y (S.large_text ? 34 : 52)                       /* where tvOS 26 has it */
-#define TOP_DOT (BAR - 10)             /* its circle: Settings, where tvOS shows the profile picture */
+#define TOP_DOT (BAR - 10)             /* the profile picture at its end, as tvOS's */
 #define SW_W 680                       /* App Switcher cards: the app's tile, large */
 #define SW_H (SW_W * TILE_H / TILE_W)
 #define SW_PITCH (SW_W + 80)
 #define SW_CY 500                      /* their centre line */
+#define CW_W 520                       /* Continue Watching's cards (watching.c): a row from the left, as the Apple TV app's */
+#define CW_H (CW_W * 9 / 16)
+#define CW_PITCH (CW_W + 40)
+#define CW_Y 380                       /* their top */
+#define CW_WHOLE 3                     /* how many are whole on screen */
 #define SHEET_BH 80                    /* sheet buttons, and the gap between them */
 #define SHEET_GAP 16
 #define SHEET_TINT 16, 16, 20, 135 /* sheets' glass: dark tint, 53% */
@@ -215,9 +220,14 @@ static const struct {
 #define NTINTS (int)(sizeof TINTS / sizeof TINTS[0])
 static const char *const LOOK_NAME[] = { TN("Default"), TN("Dark"), TN("Clear"), TN("Tinted") };
 #define TINT_INDIGO 6
-/* the top bar: the clock capsule, with Settings in the circle at its end, and Continue Watching beside it (Recents is
- * Back on the first app, or Red; Inputs are the remote's Input key) */
-enum { TOP_SETTINGS, TOP_WATCHING, TOP_COUNT };
+/* The top bar is one thing, as tvOS's: a capsule with the time and the picture of whoever's in use, which opens the Control
+ * Center (Recents is Back on the first app, or Red; Inputs are the remote's Input key). Open, tabs take the capsule's place:
+ * who's in use, the controls, Continue Watching. */
+enum { CC_PEOPLE, CC_CONTROLS, CC_WATCHING, CC_TABS };
+#define CC_TAB_PITCH (BAR + 8)
+#define CC_TABS_W (BAR + (CC_TABS - 1) * CC_TAB_PITCH)
+/* ...the lists S.cc.list opens in the controls' place: a control's (Picture Mode, Inputs), the gallery, and a tab's */
+enum { CC_LIST_MODES = 1, CC_LIST_INPUTS, CC_LIST_GALLERY, CC_LIST_PEOPLE, CC_LIST_WATCHING };
 #define MAX_RUNNING 32
 #define MAX_WATCH 24 /* the service's most (shelf.c); MAX_RUNNING at most */
 #define MAX_SYS 16
@@ -279,7 +289,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_SORT, ACT_HIDE, ACT_DELETE_ASK
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET,
                ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE, ACT_LANGUAGE_OFFER, ACT_LANGUAGE_REPORT, ACT_DESIGN, ACT_ACCESS_STEP, ACT_PRESET,
                ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_WALL_EVERY, ACT_ARTLESS,
-               ACT_PEOPLE, ACT_PERSON, ACT_PERSON_USE, ACT_PERSON_NAME, ACT_PERSON_COLOR, ACT_PERSON_REMOVE } Action;
+               ACT_PEOPLE, ACT_PERSON, ACT_PERSON_USE, ACT_PERSON_CHOICE, ACT_PERSON_NAME, ACT_PERSON_COLOR, ACT_PERSON_REMOVE } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -321,8 +331,8 @@ typedef struct {
     Font *f_medium, *f_semi, *f_bold;
 
     /* top bar: a label under the focused button, and the Top Shelf hint while it has focus */
-    Tex *top_hint[TOP_COUNT];
-    int top_hw[TOP_COUNT], top_hh[TOP_COUNT];
+    Tex *top_hint;
+    int top_hw, top_hh;
     Tex *rail_hint, *rail_browse, *launch_tex; /* "Press OK to open Stremio", and while browsing; "Opening Netflix…" */
     int rail_hint_w, rail_hint_h, rail_browse_w, rail_browse_h, launch_w, launch_h;
     Tex *rail_plays; /* while browsing a paired Stremio Origin's titles: "OK plays" (made when first needed) */
@@ -362,10 +372,8 @@ typedef struct {
     int inputs[MAX_INPUTS], ninputs, input_index; /* the inputs' row: indices into apps; its focus (ZONE_INPUTS) */
     int input_first;                /* the first capsule on show: more than fit, the row moves along with the focus */
     int inputs_off;                 /* Settings -> Display -> Inputs Row is off (prefs inputsRow; off unless true) */
-    int top_index, top_col; /* the top bar's focus; the column it was entered from */
-    float top_s[TOP_COUNT], top_v[TOP_COUNT];
-    Tex *top_tex[TOP_COUNT];
-    int top_w[TOP_COUNT], top_h[TOP_COUNT];
+    int top_col; /* the column the top bar was entered from */
+    float top_s, top_v;
 
     /* Control Center data from /api/system */
     struct { char id[ID_LEN], label[96]; } settings[MAX_SYS];
@@ -463,7 +471,6 @@ typedef struct {
      * recents.c's, with the id of the app that plays each */
     struct {
         int on, connected, moved;    /* on: the cards are titles; moved: the focus has, since it opened */
-        int names, name;             /* the focus is on the people's names above the cards, on this one (people.c) */
         int again;                   /* its last answer was of someone not in use: asked for again once it's known who is */
         int asked, pics;             /* the last question's number, and the pictures' */
         struct {
@@ -484,9 +491,17 @@ typedef struct {
         struct {
             char id[16], name[120];
             int color;
-            Tex *tex, *letter;
-            int w, h, lw, lh;
+            Tex *tex, *big, *letter, *initial; /* the name in the top bar, and under a large picture; the picture's letter, small and large */
+            int w, h, bw, bh, lw, lh, iw, ih;
+            float s, sv;             /* focus, in "Who's Watching?" */
         } who[PEOPLE_MAX];
+        /* "Who's Watching?" in Recents' place (S.recents), once each time the TV comes on: the service numbers those times
+         * (asks), and this is the last one answered here (answered) */
+        int choosing, index, asks, answered;
+        int no_choice;               /* Settings: it doesn't ask (prefs chooseProfile, on unless false) */
+        float add_s, add_v;          /* Add Profile's focus there */
+        Uint32 told_until;           /* after a switch the top bar says the name, until then */
+        float told, told_v;
     } people;
 
     struct {
@@ -591,6 +606,8 @@ typedef struct {
     Tex *sheet_qr; /* sign-in: the service's QR code, scanned with a phone */
     Tex *chevron;  /* above the dock: Up leads into Continue Watching */
     struct { /* the Control Center */
+        int tab, on_tabs;            /* the tab on show (CC_PEOPLE...), and whether the focus is on the tabs */
+        float tab_p, tab_pv, tab_s, tab_sv; /* the plate under it: where it is, and its focus */
         int open, index, ninputs;    /* index: the focused control (n: the + slot, n + 1: Reset, while editing) */
         float t, tv;
         CCItem it[MAX_CC];
@@ -840,13 +857,14 @@ void watch_update(float dt, int *anim);
 void watch_key(SDL_Keycode k);
 void watch_ok(void);
 const char *watch_says(void);
+float watch_place(int i);
+int watch_at(int mx, int my);
 void draw_watching(float t);
 void watch_turned(void);
 
 /* people.c */
 int people_on(void); /* there's more than one */
 const char *people_name(void);
-int people_index(void);
 void people_read(const cJSON *o);
 void people_changed(void);
 void people_use(const char *id);
@@ -855,9 +873,20 @@ void on_people(Result *r);
 void people_row(void);
 void people_page(int page, int index);
 void people_action(Action act, int arg, const char *id);
-int people_circle(float cx, float cy, float d, Uint8 a, float lit);
-int people_at(int mx, int my);
-void people_draw(float t);
+void people_picture(int i, float cx, float cy, float d, Uint8 a);
+int people_index(void); /* who's in use, among S.people.who; -1: it's one person's TV */
+void people_add(void);
+void people_tell(void);
+float people_told(void);
+Tex *people_told_name(int *w, int *h);
+void choose_ask(void);
+void choose_done(void);
+void choose_update(float dt, int *anim);
+void choose_key(SDL_Keycode k);
+void choose_ok(void);
+int choose_at(int mx, int my);
+const char *choose_says(void);
+void draw_choosing(float t);
 
 /* cc.c */
 void cc_texts(CCItem *c, const char *title, const char *value);
@@ -889,6 +918,9 @@ void cc_add(int cat);
 void cc_resize(int units);
 void cc_remove(void);
 void cc_activate(void);
+void cc_tab(int tab);
+void cc_tabs_key(SDL_Keycode k);
+int cc_tab_at(int mx, int my);
 Tex *cc_glyph(int icon, int big);
 /* inputs.c */
 void inputs_rebuild(void);
@@ -1066,7 +1098,6 @@ void on_wall_next(Result *r);
 void wall_action(int arg);
 
 /* input.c */
-float watch_width(void);
 float top_w(void);
 float top_x(void);
 void enter_top(int col);

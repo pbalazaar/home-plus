@@ -8,6 +8,7 @@
 static void sw_clear(void)
 {
     watch_clear();
+    if (S.people.choosing) choose_done();
     for (int i = 0; i < S.recents.n; i++) tex_free(&S.recents.c[i].name);
     S.recents.n = S.recents.index = S.recents.close_all = S.recents.zooming = 0;
     S.recents.zoom = S.recents.zoomv = 0;
@@ -57,6 +58,10 @@ void sw_fill(const char *json)
 
 void sw_ok(void)
 {
+    if (S.people.choosing) {
+        choose_ok();
+        return;
+    }
     if (S.watch.on) {
         watch_ok();
         return;
@@ -81,12 +86,12 @@ void sw_update(float dt, int *anim)
 {
     spring(&S.recents.t, &S.recents.tv, S.recents.open ? 1.0f : 0.0f, S.recents.open ? 0.42f : 0.3f, S.recents.open ? 0.86f : 1.0f, dt, anim);
     if (!S.recents.open && S.recents.t < 0.004f) {
-        if (S.recents.n || S.watch.on) sw_clear();
+        if (S.recents.n || S.watch.on || S.people.choosing) sw_clear();
         return;
     }
     for (int i = 0; i < S.recents.n; i++) {
-        spring(&S.recents.c[i].x, &S.recents.c[i].xv, (float)(i - S.recents.index), 0.4f, 0.86f, dt, anim);
-        spring(&S.recents.c[i].s, &S.recents.c[i].sv, i == S.recents.index && !S.recents.close_all && !S.watch.names ? 1.0f : 0.0f, 0.35f, 0.75f, dt, anim);
+        spring(&S.recents.c[i].x, &S.recents.c[i].xv, S.watch.on ? watch_place(i) : (float)(i - S.recents.index), 0.4f, 0.86f, dt, anim);
+        spring(&S.recents.c[i].s, &S.recents.c[i].sv, i == S.recents.index && !S.recents.close_all ? 1.0f : 0.0f, 0.35f, 0.75f, dt, anim);
         if (S.recents.c[i].flying) spring(&S.recents.c[i].fly, &S.recents.c[i].flyv, 1.2f, 0.35f, 1.0f, dt, anim);
     }
     /* a card that flew off is gone; the others close the gap on their springs */
@@ -120,6 +125,10 @@ void sw_key(SDL_Keycode k)
     if (S.recents.zooming) return;
     if (is_back(k) || k == WEBOS_KEY_RED) {
         S.recents.open = 0; /* animates out; sw_update() clears it */
+        return;
+    }
+    if (S.people.choosing) {
+        choose_key(k);
         return;
     }
     if (S.watch.on) {
@@ -177,6 +186,10 @@ void draw_switcher(void)
     float t = fminf(fmaxf(S.recents.t, 0), 1);
     if (t < 0.004f) return;
     r_backdrop_image(1, (Uint8)(255 * t), (Uint8)(BLUR_DIM * t)); /* the home screen behind, blurred and dimmed */
+    if (S.people.choosing) {
+        draw_choosing(t);
+        return;
+    }
     if (S.watch.on) {
         draw_watching(t);
         return;

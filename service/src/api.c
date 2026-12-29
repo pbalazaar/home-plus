@@ -218,12 +218,13 @@ static void accounts(HttpReq *req, const cJSON *body)
     reply(req, 200, accounts_status());
 }
 
-/* The household: {"use": id}, {"remove": id}, {"id": ..., "color": n}. A name comes from a phone (/api/keys/open). The answer is
+/* The household: {"use": id}, {"remove": id}, {"id": ..., "color": n}, {"chosen": n} ("Who's Watching?" is answered). A name comes from a phone (/api/keys/open). The answer is
  * who there is, and whose accounts are signed in now. */
 static void people(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
-    const cJSON *color = js_get(body, "color");
+    const cJSON *color = js_get(body, "color"), *asked = js_get(body, "chosen");
+    if (cJSON_IsNumber(asked)) person_chosen(js_to_int(asked->valuedouble));
     if (*js_str(body, "use")) why = person_use(js_str(body, "use"));
     else if (*js_str(body, "remove")) why = person_remove(js_str(body, "remove"));
     else if (cJSON_IsNumber(color)) why = person_color(js_str(body, "id"), js_to_int(color->valuedouble));

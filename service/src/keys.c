@@ -345,7 +345,7 @@ static char *render_person_form(const KeysPage *kp, const char *mine, const char
     StrBuf sb;
     sb_init(&sb);
     sb_puts(&sb, "\n<form method=\"post\">\n  <h2>");
-    sb_append_esc(&sb, kp->person[0] ? tr("Change Name") : tr("Add a Person"));
+    sb_append_esc(&sb, kp->person[0] ? tr("Change Name") : tr("Add Profile"));
     sb_puts(&sb, "</h2>\n");
     if (!kp->person[0]) {
         sb_puts(&sb, "  <p>");

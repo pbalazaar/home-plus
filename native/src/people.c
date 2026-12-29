@@ -1,16 +1,18 @@
 /* Home+ native: the people of the household, each with their own sign-ins and Continue Watching. The service keeps them
- * (service/src/people.h) and says who there is with who's signed in; here are the circle beside the clock, the names over
- * Continue Watching's row, and Settings -> Accounts -> People. With one person, none of it shows but "Add a Person". */
+ * (service/src/people.h) and says who there is with who's signed in; here are their pictures, "Who's Watching?" and
+ * Settings -> Accounts -> Profiles. Picking one is as on an Apple TV: a tab of the Control Center (cc.c, cc_list.c), and that
+ * question as the TV comes on. With one person, none of it shows but "Add Profile". */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "home.h"
 
-#define NAME_Y 198 /* the names, between the row's heading and its cards */
-#define NAME_H (S.large_text ? 64 : 56)
-#define DISC 40    /* a name's circle, at its left */
-#define GAP 14
+#define TOLD_MS 2800  /* how long the top bar says a name after a switch */
+#define FACE 196      /* "Who's Watching?": a picture, */
+#define FACE_PITCH 264 /* from one to the next, */
+#define FACE_Y 540    /* and their centre line */
 
 typedef __typeof__(S.people.who[0]) Person;
 
@@ -38,11 +40,10 @@ const char *people_name(void)
     return p ? p->name : "";
 }
 
-/* Their place among the names */
 int people_index(void)
 {
     const Person *p = current();
-    return p ? (int)(p - S.people.who) : 0;
+    return p ? (int)(p - S.people.who) : -1;
 }
 
 /* ------------------------------------------------------------------ whose it all is */
@@ -81,7 +82,10 @@ void people_read(const cJSON *o)
 {
     cJSON *all = cJSON_GetObjectItem(o, "people"), *v;
     if (!all) return;
-    for (int i = 0; i < S.people.n; i++) tex_free(&S.people.who[i].tex), tex_free(&S.people.who[i].letter);
+    for (int i = 0; i < S.people.n; i++) {
+        Person *p = &S.people.who[i];
+        tex_free(&p->tex), tex_free(&p->big), tex_free(&p->letter), tex_free(&p->initial);
+    }
     S.people.n = 0;
     snprintf(S.people.now, sizeof S.people.now, "%s", jstr(all, "now"));
     cJSON_ArrayForEach(v, cJSON_GetObjectItem(all, "list")) {
@@ -93,8 +97,10 @@ void people_read(const cJSON *o)
         int color = (int)jnum(v, "color");
         p->color = color >= 0 && color < PEOPLE_MAX ? color : 0;
     }
-    if (S.watch.name >= S.people.n) S.watch.name = S.people.n ? S.people.n - 1 : 0;
-    if (!people_on()) S.watch.names = 0;
+    if (S.people.index > S.people.n) S.people.index = S.people.n;
+    if (S.cc.list == CC_LIST_PEOPLE) cc_list_texts();
+    S.people.asks = (int)jnum(all, "choose");
+    choose_ask();
 }
 
 /* The event "people": someone was added, renamed or removed, or another is in use. While something Home+ asked for itself is
@@ -192,8 +198,12 @@ void on_people(Result *r)
 void people_row(void)
 {
     if (!S.accounts_known && !S.people.now[0]) return;
-    if (people_on()) settings_line(T("People"), people_name(), ACT_PEOPLE, ACCOUNT_PEOPLE, 1, T("Whose accounts these are, and who else is here."));
-    else settings_line(T("Add a Person"), "", ACT_PERSON_NAME, ACCOUNT_PEOPLE, 1, T("With their own accounts and their own Continue Watching."));
+    if (people_on()) {
+        settings_line(T("Profiles"), people_name(), ACT_PEOPLE, ACCOUNT_PEOPLE, 1, T("Whose accounts these are, and who else is here."));
+        settings_line(T("Choose Profile on Wake"), S.people.no_choice ? T("Off") : T("On"), ACT_PERSON_CHOICE, 0, 0,
+                      T("Asks who\xE2\x80\x99s watching when the TV comes on."));
+    }
+    else settings_line(T("Add Profile"), "", ACT_PERSON_NAME, ACCOUNT_PEOPLE, 1, T("With their own accounts and their own Continue Watching."));
 }
 
 void people_page(int page, int index)
@@ -202,7 +212,7 @@ void people_page(int page, int index)
     if (page == PAGE_PERSON && p) {
         sheet_open(p->name);
         S.sheet.wide = 1;
-        if (strcmp(p->id, S.people.now)) settings_row(T("Use Their Accounts"), "", ACT_PERSON_USE, 0, 0, 0);
+        if (strcmp(p->id, S.people.now)) settings_row(T("Switch to This Profile"), "", ACT_PERSON_USE, 0, 0, 0);
         settings_row(T("Change Name"), "", ACT_PERSON_NAME, 1, 1, 0);
         settings_row(T("Colour"), T(COLORS[p->color].name), ACT_PERSON_COLOR, 0, 0, 0);
         settings_row(T("Remove"), "", ACT_PERSON_REMOVE, 0, 1, 1);
@@ -215,16 +225,33 @@ void people_page(int page, int index)
         return;
     } else {
         if (page == PAGE_PERSON) index = 0;
-        sheet_open(T("People"));
+        sheet_open(T("Profiles"));
         sheet_body(T("Everyone has their own accounts and their own Continue Watching.\nApps and settings are shared."));
         for (int i = 0; i < S.people.n; i++)
             sheet_add_choice(S.people.who[i].name, ACT_PERSON, 0, S.people.who[i].id, !strcmp(S.people.who[i].id, S.people.now));
-        if (S.people.n < PEOPLE_MAX) sheet_add(T("Add a Person"), ACT_PERSON_NAME, 0, 0);
+        if (S.people.n < PEOPLE_MAX) sheet_add(T("Add Profile"), ACT_PERSON_NAME, 0, 0);
         sheet_add(T("Done"), ACT_UP, 0, 0);
         S.sheet.page = PAGE_PEOPLE;
         S.sheet.parent = PAGE_ACCOUNTS;
     }
     if (index > 0 && index < S.sheet.n) S.sheet.index = index;
+}
+
+/* The phone's page for a name: S.people.open's, or someone new's */
+static void name_page(void)
+{
+    char body[64];
+    S.keys_for = KEYS_PERSON;
+    snprintf(body, sizeof body, "{\"for\":\"person\",\"id\":\"%s\"}", S.people.open);
+    net_post("/api/keys/open", body, TAG_KEYS);
+}
+
+/* Add Profile, from the home screen: its page goes back there */
+void people_add(void)
+{
+    S.people.open[0] = 0;
+    S.at_page = S.at_index = 0;
+    name_page();
 }
 
 void people_action(Action act, int arg, const char *id)
@@ -243,11 +270,14 @@ void people_action(Action act, int arg, const char *id)
         if (p) people_use(p->id);
         settings_page(PAGE_ACCOUNTS, 0);
         break;
+    case ACT_PERSON_CHOICE:
+        S.people.no_choice = !S.people.no_choice;
+        net_post("/api/prefs", S.people.no_choice ? "{\"chooseProfile\":false}" : "{\"chooseProfile\":true}", 0);
+        settings_again();
+        break;
     case ACT_PERSON_NAME: /* typed on a phone (1: another name for this one) */
         if (!arg || arg == ACCOUNT_PEOPLE) S.people.open[0] = 0;
-        S.keys_for = KEYS_PERSON;
-        snprintf(text, sizeof text, "{\"for\":\"person\",\"id\":\"%s\"}", S.people.open);
-        net_post("/api/keys/open", text, TAG_KEYS);
+        name_page();
         settings_again();
         break;
     case ACT_PERSON_COLOR:
@@ -280,83 +310,165 @@ void people_action(Action act, int arg, const char *id)
 
 /* ------------------------------------------------------------------ on screen */
 
-/* Their circle, with the first letter of their name, d wide around cx, cy */
-static void disc(Person *p, float cx, float cy, float d, Uint8 a)
+/* A person's picture, as tvOS makes one: the first letter of the name on their colour, lit from above; d wide around cx, cy.
+ * i: their place; -1, one person's TV: a figure; S.people.n: a plus, for someone new. */
+void people_picture(int i, float cx, float cy, float d, Uint8 a)
 {
+    static Tex *shade;
+    float x = cx - d / 2, y = cy - d / 2;
+    if (i < 0 || i >= S.people.n) {
+        r_shape(x, y, d, d, d / 2, 112, 114, 124, a, 0, 1, 1);
+        float is = d * (i < 0 ? 0.66f : 0.5f);
+        r_image(cc_glyph(i < 0 ? ICON_PERSON : ICON_PLUS, d > 100), cx - is / 2, cy - is / 2, is, is, 255, 255, 255, a, 0);
+        return;
+    }
+    Person *p = &S.people.who[i];
     const Uint8 *c = COLORS[p->color].rgb;
-    if (!p->letter) {
+    int large = d > 100;
+    Tex **t = large ? &p->initial : &p->letter;
+    int *w = large ? &p->iw : &p->lw, *h = large ? &p->ih : &p->lh;
+    if (!*t) {
         char first[8];
         first_letter(p->name, first, sizeof first);
-        p->letter = text_render(S.f_semi, 34, first, 0, &p->lw, &p->lh);
+        *t = text_render(S.f_semi, large ? 92 : 34, first, 0, w, h);
     }
-    r_shape(cx - d / 2, cy - d / 2, d, d, d / 2, c[0], c[1], c[2], a, 0, 1, 1);
-    float k = d / 56, w = p->lw * k, h = p->lh * k;
-    r_image(p->letter, cx - w / 2, cy - h / 2, w, h, 255, 255, 255, a, 0);
+    if (!shade) shade = gfx_gradient(1, 0, 1);
+    r_shape(x, y, d, d, d / 2, c[0], c[1], c[2], a, 0, 1, 1);
+    r_image(shade, x, y, d, d, 255, 255, 255, (Uint8)(a * 0.32f), d / 2);
+    float k = d / (large ? FACE : 62), tw = *w * k, th = *h * k;
+    r_image(*t, cx - tw / 2, cy - th / 2, tw, th, 255, 255, 255, a, 0);
 }
 
-/* The circle beside the clock, of whoever's in use: 0, there's one person only (draw.c draws its own). lit: 1 with the focus */
-int people_circle(float cx, float cy, float d, Uint8 a, float lit)
+/* A switch is said in the top bar for a moment, beside the picture, as tvOS does */
+void people_tell(void)
 {
-    Person *p = current();
-    if (!p) return 0;
-    disc(p, cx, cy, d, a);
-    if (lit > 0.01f) r_shape(cx - d / 2, cy - d / 2, d, d, d / 2, 255, 255, 255, (Uint8)(a * lit), 4, 1, 1);
-    return 1;
+    if (people_on()) S.people.told_until = (SDL_GetTicks() + TOLD_MS) | 1;
 }
 
-/* Each name's texture; the row's width */
-static float names_make(void)
+Tex *people_told_name(int *w, int *h)
 {
     static int size;
-    float w = -GAP;
+    Person *p = current();
     if (size != S.large_text) {
         for (int i = 0; i < S.people.n; i++) tex_free(&S.people.who[i].tex);
         size = S.large_text;
     }
-    int room = 1740 / S.people.n - DISC - 46;
-    for (int i = 0; i < S.people.n; i++) {
-        Person *p = &S.people.who[i];
-        if (!p->tex) p->tex = text_fit(S.f_medium, HINT_BIG, HINT_PX - 4, p->name, room < 260 ? room : 260, &p->w, &p->h);
-        w += DISC + 32 + p->w + GAP;
-    }
-    return w;
+    if (!p) return NULL;
+    if (!p->tex) p->tex = text_fit(S.f_semi, LIST_BIG(26), 26, p->name, 360, &p->w, &p->h);
+    *w = p->w, *h = p->h;
+    return p->tex;
 }
 
-/* Where name i is, in the row's middle */
-static float name_x(int i, float *w)
+/* What that adds to the top bar's width now */
+float people_told(void)
 {
-    float x = (W - names_make()) / 2;
-    for (int k = 0; k < i; k++) x += DISC + 32 + S.people.who[k].w + GAP;
-    *w = DISC + 32 + S.people.who[i].w;
-    return x;
+    int w, h;
+    return S.people.told > 0.004f && people_told_name(&w, &h) ? (w + 14) * fminf(S.people.told, 1) : 0;
 }
 
-/* The name under the pointer, or -1 */
-int people_at(int mx, int my)
+/* ---- "Who's Watching?": once each time the TV comes on, over the blurred home screen in Recents' place */
+
+/* The service numbers the times the TV came on with more than one person to choose from; one answered isn't asked again.
+ * What's being done already goes on, and then nobody's asked this time. */
+void choose_ask(void)
 {
-    float w;
-    if (!people_on() || my < NAME_Y || my >= NAME_Y + NAME_H) return -1;
-    for (int i = 0; i < S.people.n; i++) {
-        float x = name_x(i, &w);
-        if (mx >= x && mx < x + w) return i;
+    if (!S.people.asks || S.people.asks == S.people.answered || S.people.choosing) return;
+    if (!people_on() || S.setup != SETUP_DONE || !S.onboarded || S.trial_id[0] || S.moving || S.launching ||
+        (S.sheet.open && (S.sheet.locked || S.sheet.page == PAGE_KEYS || S.sheet.page == PAGE_SIGNIN || S.sheet.page == PAGE_SO_CODE))) {
+        choose_done();
+        return;
     }
+    if (S.cc.open) cc_close();
+    sw_open_empty();
+    S.recents.loading = 0;
+    S.people.choosing = 1;
+    S.people.index = people_index() < 0 ? 0 : people_index();
+}
+
+/* Answered, by a choice or by going on without one */
+void choose_done(void)
+{
+    char body[40];
+    S.people.choosing = 0;
+    if (!S.people.asks || S.people.answered == S.people.asks) return;
+    S.people.answered = S.people.asks;
+    snprintf(body, sizeof body, "{\"chosen\":%d}", S.people.answered);
+    net_post("/api/people", body, 0);
+}
+
+static int choices(void) { return S.people.n + (S.people.n < PEOPLE_MAX); }
+
+void choose_update(float dt, int *anim)
+{
+    Uint32 now = SDL_GetTicks();
+    if (S.people.told_until && (Sint32)(now - S.people.told_until) >= 0) S.people.told_until = 0;
+    spring(&S.people.told, &S.people.told_v, S.people.told_until && !S.cc.open ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : 0.4f, 1.0f, dt, anim);
+    if (!S.people.choosing) return;
+    for (int i = 0; i < choices(); i++) {
+        Person *p = i < S.people.n ? &S.people.who[i] : NULL;
+        spring(p ? &p->s : &S.people.add_s, p ? &p->sv : &S.people.add_v, i == S.people.index ? 1.0f : 0.0f, 0.35f, 0.75f, dt, anim);
+    }
+}
+
+void choose_key(SDL_Keycode k)
+{
+    int to = S.people.index + (k == SDLK_RIGHT) - (k == SDLK_LEFT);
+    if (to >= 0 && to < choices()) S.people.index = to;
+}
+
+void choose_ok(void)
+{
+    if (!S.recents.open) return;
+    S.recents.open = 0; /* (animates out: sw_update clears it) */
+    if (S.people.index >= S.people.n) {
+        people_add();
+        return;
+    }
+    people_use(S.people.who[S.people.index].id);
+    people_tell();
+}
+
+const char *choose_says(void)
+{
+    return S.people.index < S.people.n ? S.people.who[S.people.index].name : T("Add Profile");
+}
+
+static float face_x(int i) { return W / 2.0f + (i - (choices() - 1) / 2.0f) * FACE_PITCH; }
+
+int choose_at(int mx, int my)
+{
+    if (my < FACE_Y - FACE_PITCH / 2 || my >= FACE_Y + FACE_PITCH / 2 + 60) return -1;
+    for (int i = 0; i < choices(); i++)
+        if (fabsf(mx - face_x(i)) < FACE_PITCH / 2.0f) return i;
     return -1;
 }
 
-/* Everyone's names, over the cards: the one in use on a plate, the one in focus on a white one */
-void people_draw(float t)
+void draw_choosing(float t)
 {
-    if (!people_on()) return;
-    for (int i = 0; i < S.people.n; i++) {
-        Person *p = &S.people.who[i];
-        float w, x = name_x(i, &w), y = NAME_Y, h = NAME_H;
-        int focus = S.watch.names && S.watch.name == i, now = !strcmp(p->id, S.people.now);
-        Uint8 a = (Uint8)(255 * t), ink = focus ? 28 : 255;
-        if (focus) r_shape(x, y, w, h, h / 2, 245, 245, 247, a, 0, 1, 1);
-        else if (now) r_shape(x, y, w, h, h / 2, 255, 255, 255, (Uint8)(a * (S.high_contrast ? 0.35f : 0.2f)), 0, 1, 1);
-        if (focus && S.strong_focus) r_shape(x - 9, y - 9, w + 18, h + 18, h / 2 + 9, 255, 255, 255, a, 5, 1, 1);
-        disc(p, x + 8 + DISC / 2.0f, y + h / 2, DISC, a);
-        r_image(p->tex, x + 8 + DISC + 10, y + (h - p->h) / 2, p->w, p->h, ink, ink, ink,
-                focus || now || S.high_contrast ? a : (Uint8)(TEXT_SECONDARY * t), 0);
+    static Tex *title, *add;
+    static int tw, th, aw, ah, size;
+    static unsigned seen; /* (made again in another language, or at another size) */
+    if (lang_stale(&seen) || size != S.large_text) {
+        tex_free(&title), tex_free(&add);
+        for (int i = 0; i < S.people.n; i++) tex_free(&S.people.who[i].big);
+        size = S.large_text;
+    }
+    if (!title) title = text_fit(S.f_bold, LIST_BIG(64), 52, T("Who\xE2\x80\x99s Watching?"), 1500, &tw, &th);
+    if (!add) add = text_fit(S.f_medium, LIST_BIG(30), 24, T("Add Profile"), FACE_PITCH - 20, &aw, &ah);
+    float drop = S.reduce_motion ? 0 : 30 * (1 - t);
+    draw_text(title, tw, th, (W - tw) / 2.0f, 300 - th / 2.0f + drop, (Uint8)(255 * t));
+    for (int i = 0; i < choices(); i++) {
+        Person *p = i < S.people.n ? &S.people.who[i] : NULL;
+        float s = p ? p->s : S.people.add_s, g = fminf(fmaxf(s, 0), 1), d = FACE * (1 + 0.14f * s), x = face_x(i), y = FACE_Y + drop;
+        if (p && !p->big) p->big = text_fit(S.f_medium, LIST_BIG(30), 30, p->name, FACE_PITCH - 20, &p->bw, &p->bh);
+        if (g > 0.01f) {
+            r_shadow(x - d / 2, y - d / 2, d, d, d / 2, 34, 18, 0.45f * g * t);
+            float ring = d + 16;
+            r_shape(x - ring / 2, y - ring / 2, ring, ring, ring / 2, 255, 255, 255, (Uint8)(255 * g * t), S.strong_focus ? 8 : 5, 1, 1);
+        }
+        people_picture(i, x, y, d, (Uint8)(255 * t));
+        Tex *name = p ? p->big : add;
+        int w = p ? p->bw : aw, h = p ? p->bh : ah;
+        draw_text(name, w, h, x - w / 2.0f, FACE_Y + FACE / 2.0f + 40 + drop, (Uint8)((S.high_contrast ? 255 : TEXT_SECONDARY + (255 - TEXT_SECONDARY) * g) * t));
     }
 }

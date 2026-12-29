@@ -42,11 +42,8 @@ void home_texts(void)
         tex_free(&S.rail_hint);
         S.rail_hint = text_render(S.f_medium, HINT_PX, words, RAIL_TEXT_MAX_W, &S.rail_hint_w, &S.rail_hint_h);
     }
-    static const char *const top_hints[TOP_COUNT] = { TN("OK opens Control Center  \xC2\xB7  Down returns to your apps"), TN("Continue Watching") };
-    for (int i = 0; i < TOP_COUNT; i++) {
-        tex_free(&S.top_hint[i]);
-        S.top_hint[i] = text_render(S.f_medium, HINT_PX, T(top_hints[i]), RAIL_TEXT_MAX_W, &S.top_hw[i], &S.top_hh[i]);
-    }
+    tex_free(&S.top_hint);
+    S.top_hint = text_render(S.f_medium, HINT_PX, T("OK opens Control Center  \xC2\xB7  Down returns to your apps"), RAIL_TEXT_MAX_W, &S.top_hw, &S.top_hh);
     tex_free(&S.sub_tex);
     S.sub_tex = text_render(S.f_medium, HINT_PX, T("OK opens  \xC2\xB7  Hold for options"), RAIL_TEXT_MAX_W, &S.sw, &S.sh);
     tex_free(&S.sub_first_tex);
@@ -238,11 +235,12 @@ void preview_tile(int index, int look, float x, float y, float w, float h, Uint8
     else tile_face(a, x, y, w, h, radius, alpha, 0, 0, 1, look);
 }
 
-/* The clock and Continue Watching share one capsule: the circle at its end opens every account's (watching.c). */
+/* The time and the picture of whoever's in use, in one capsule: OK opens the Control Center, whose tabs then take the
+ * capsule's place (cc_tabs(), cc.c), the picture among them, while the time goes to the panel's left edge. */
 static void draw_clock(Uint8 alpha, int backdrop)
 {
     if (!alpha) return;
-    float k = S.top_s[TOP_SETTINGS], g = fminf(fmaxf(k, 0), 1), sc = 1 + 0.08f * k;
+    float k = S.top_s, g = fminf(fmaxf(k, 0), 1), sc = 1 + 0.08f * k, o = fminf(fmaxf(S.cc.t, 0), 1);
     float w0 = top_w(), pw = w0 * sc, ph = BAR * sc, cx = top_x() + w0 / 2, cy = TOP_Y + BAR / 2.0f;
     if (k > 0.01f) {
         float dx, dy;
@@ -250,45 +248,22 @@ static void draw_clock(Uint8 alpha, int backdrop)
         cx += dx * k;
         cy += dy * k;
     }
-    float x = cx - pw / 2, y = cy - ph / 2, o = fminf(fmaxf(S.cc.t, 0), 1) * (1 - g);
-    /* Its circle shares the normal capsule, then disappears as the Control Center grows from the clock.
-     * The time travels to the panel's left edge and the plate stretches to keep it inside, as on main. */
-    float extra = watch_width(), lit = fminf(1, fmaxf(0, S.top_s[TOP_WATCHING]));
-    float right = top_x() + w0 + extra;
-    float time_x = x + 24 * sc;
-    time_x += (cc_grid_x() - time_x) * (S.reduce_motion ? (float)S.cc.open : fminf(fmaxf(S.cc.t, 0), 1));
-    float px = S.reduce_motion ? x : fminf(x, time_x - 24 * sc), plate = x + pw - px;
-    if (k > 0.01f && !backdrop) r_shadow(px, y, plate, ph, ph / 2, 16, 6, 0.35f * k * alpha / 255.0f);
-    panel(backdrop, px, y, extra > 0 ? fmaxf(plate, right - px) : plate, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
+    float x = cx - pw / 2, y = cy - ph / 2, time_x = x + 24 * sc;
+    time_x += (cc_grid_x() - time_x) * (S.reduce_motion ? (float)S.cc.open : o);
+    if (k > 0.01f && !backdrop) r_shadow(x, y, pw, ph, ph / 2, 16, 6, 0.35f * k * alpha / 255.0f);
+    panel(backdrop, x, y, pw, ph, ph / 2, 1, k, alpha / 255.0f * (1 - o));
     if (g > 0.01f) /* focused: an opaque white platter with dark contents, like the sheet buttons */
-        r_shape(px, y, plate, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
-    if (S.strong_focus && S.zone == ZONE_TOP && S.top_index == TOP_SETTINGS && !S.cc.open && !backdrop)
-        r_shape(px - 9, y - 9, plate + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
-    Uint8 tc = (Uint8)(255 - 227 * g); /* the time stays its own size, so it stays sharp */
-    r_image(S.clock_tex, time_x, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, (Uint8)(255 - 225 * g),
+        r_shape(x, y, pw, ph, ph / 2, 245, 245, 247, (Uint8)(alpha * g), 0, 1, 1);
+    if (S.strong_focus && S.zone == ZONE_TOP && !S.cc.open && !backdrop)
+        r_shape(x - 9, y - 9, pw + 18, ph + 18, ph / 2 + 9, 255, 255, 255, alpha, 5, 1, 1);
+    Uint8 tc = (Uint8)(255 - 227 * g), tb = (Uint8)(255 - 225 * g); /* the time stays its own size, so it stays sharp */
+    r_image(S.clock_tex, time_x, cy - S.clock_h / 2.0f, S.clock_w, S.clock_h, tc, tc, tb,
             S.high_contrast ? alpha : (Uint8)(alpha * (TEXT_STATIC + (255 - TEXT_STATIC) * g) / 255), 0);
-    float dc = x + pw - 5 * sc - TOP_DOT * sc / 2; /* the circle's centre: it grows around it */
-    float d = (TOP_DOT + (BAR + 2 - TOP_DOT) * o) * sc, ox = dc - d / 2, oy = cy - d / 2;
-    if (o > 0.01f && !backdrop) r_shadow(ox, oy, d, d, d / 2, 14, 5, 0.3f * o * alpha / 255.0f);
-    if (!S.high_contrast || o > 0.01f) r_shape(ox, oy, d, d, d / 2, 255, 255, 255, (Uint8)(alpha * (0.16f * (1 - g) * (1 - o) + 0.97f * o)), 0, 1, 1);
-    if (g > 0.01f) r_shape(ox, oy, d, d, d / 2, 0, 0, 0, (Uint8)(alpha * 0.07f * g), 0, 1, 1);
-    float is = S.top_w[TOP_SETTINGS] * (S.large_text ? 1.28f : 1) * sc * (1 + 0.2f * o), gk = fmaxf(g, o);
-    Uint8 gc = (Uint8)(255 - 227 * gk);
-    r_image(S.top_tex[TOP_SETTINGS], ox + (d - is) / 2, oy + (d - is) / 2, is, is, gc, gc, (Uint8)(255 - 225 * gk),
-            (Uint8)(alpha * (0.85f + 0.15f * gk)), 0);
-
-    if (extra < 1) return;
-    float size = TOP_DOT + 8 * lit, ax = right - 5 - TOP_DOT / 2.0f;
-    float ay = cy - size / 2;
-    Uint8 aa = (Uint8)(alpha * smooth01(0.5f, 1, extra / (TOP_DOT + 6)));
-    int whose = people_circle(ax, cy, size, aa, lit); /* the one in use, where there's more than one */
-    if (!whose) r_shape(ax - size / 2, ay, size, size, size / 2, 255, 255, 255, (Uint8)(aa * (0.2f + 0.8f * lit)), 0, 1, 1);
-    if (S.strong_focus && S.zone == ZONE_TOP && S.top_index == TOP_WATCHING && !S.cc.open && !backdrop)
-        r_shape(ax - size / 2 - 9, ay - 9, size + 18, size + 18, size / 2 + 9, 255, 255, 255, aa, 5, 1, 1);
-    if (whose) return;
-    float icon = size * 0.62f;
-    Uint8 ink = (Uint8)(255 - 227 * lit);
-    r_image(cc_glyph(ICON_PLAY, 0), ax - icon / 2, cy - icon / 2, icon, icon, ink, ink, ink, aa, 0);
+    int nw, nh;
+    Tex *name = S.people.told > 0.004f ? people_told_name(&nw, &nh) : NULL; /* whom it was switched to, for a moment */
+    float told = smooth01(0.5f, 1, S.people.told) * (1 - o);
+    if (name && told > 0.004f) r_image(name, x + pw - (5 + TOP_DOT + 12) * sc - nw, cy - nh / 2.0f, nw, nh, tc, tc, tb, (Uint8)(alpha * told), 0);
+    if (S.cc.t < 0.004f) people_picture(people_index(), x + pw - (5 + TOP_DOT / 2.0f) * sc, cy, TOP_DOT * sc, alpha);
 }
 
 /* item i's tile is on screen (draw_tile draws it) */

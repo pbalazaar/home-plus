@@ -186,33 +186,46 @@ album_wallpaper() { # the wallpaper from an Immich album: a phone sends its shar
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_IMMICH=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
   shot wallpaper-album-xl "UODDDDRODODDDDDDO" 6400
 }
-watching() { # every account's Continue Watching as one row, from the button beside the clock; with nobody signed in; Extra Large
+watching() { # every account's Continue Watching as one row, from the Control Center's last tab; with nobody signed in; Extra Large
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1
-  shot watching-button "......UUR" 4200
-  shot watching "......UURO" 5200
-  shot watching-next "......UURO....RR" 6200
-  shot watching-ok "......UURO....O" 5000
-  shot watching-back "......UURO....B" 5400
+  shot watching-tab "......UUO..UR" 5200
+  shot watching-row "......UUO..URD" 5400
+  shot watching "......UUO..URO" 6200
+  shot watching-next "......UUO..URO....RR" 7200
+  shot watching-ok "......UUO..URO....O" 6400
+  shot watching-back "......UUO..URO....B" 6800
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
-  shot watching-xl "......UURO" 5200
+  shot watching-xl "......UUO..URO" 6200
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin
-  shot watching-nobody "......URO" 5200
+  shot watching-nobody "......UO..URO" 6200
 }
-people() { # family profiles: the circle with an initial, the names over the row, a switch, the household in Settings; Extra Large
+people() { # family profiles: the picture in the top bar, the Control Center's tab, a switch, "Who's Watching?" as the TV comes
+           # on, the household in Settings; Extra Large, strong focus, High Contrast
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1
   shot people-home "" 2500
-  shot people-button "......UUR" 4200
-  shot people-row "......UURO" 5200
-  shot people-names "......UURO....UR" 6200
+  shot people-clock "......UU" 4200
+  shot people-controls "......UUO" 4600
+  shot people-tabs "......UUO..UL" 5200
+  shot people-tab "......UUO..ULDD" 5600
   shot people-accounts "UUODDDDRODDDDDO" 5600
   shot people-list "UUODDDDRODDDDDOO" 6000
   shot people-person "UUODDDDRODDDDDOODO" 6600
   shot people-remove "UUODDDDRODDDDDOODODDDO" 7400
   shot people-name "UUODDDDRODDDDDOODODO" 7400
-  shot people-switch "......UURO....URO" 6800
+  shot people-switch "......UUO..ULDDO" 6000
+  WAKES='{"getPowerState":[[100,{"state":"Active"}],[300,{"state":"Active Standby"}],[600,{"state":"Active"}]]}'
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES"
+  shot people-who "......R" 4600
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES"
+  shot people-who-ok "......RO" 5000
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES" HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'
+  shot people-who-xl "......R" 4600
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'
-  shot people-xl "......UURO....UR" 6200
+  shot people-tab-xl "......UUO..ULDD" 5600
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_PREFS='{"highContrast":true}'
+  shot people-tabs-contrast "......UUO..UL" 5200
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1
+  shot people-one "......UUO..UL" 5200
   shot people-first "UUODDDDRODDDDDODDDDDD" 7400
 }
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in

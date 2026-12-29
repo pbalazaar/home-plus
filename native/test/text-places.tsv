@@ -28,8 +28,10 @@ Inter-Medium.ttf	35	360	Accounts
 Inter-SemiBold.ttf	44	900	Accounts
 Inter-Medium.ttf	31	600	Acknowledgements
 Inter-SemiBold.ttf	30	900	Acknowledgements
+Inter-Medium.ttf	24	244	Add Profile
+Inter-Medium.ttf	24	300	Add Profile
+Inter-Medium.ttf	31	600	Add Profile
 Inter-SemiBold.ttf	24	632	Add a Control
-Inter-Medium.ttf	31	600	Add a Person
 Inter-Medium.ttf	31	600	Advanced Settings
 Inter-Medium.ttf	40	839	Advanced Settings
 Inter-SemiBold.ttf	30	900	Advanced Settings
@@ -49,6 +51,7 @@ Inter-Medium.ttf	26	1300	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Asking Google for a code…
 Inter-Medium.ttf	26	1300	Asking Plex for a code…
 Inter-Medium.ttf	26	1300	Asking Trakt for a code…
+Inter-Medium.ttf	24	760	Asks who’s watching when the TV comes on.
 Inter-Medium.ttf	31	600	Audio & Hints
 Inter-Medium.ttf	38	839	Audio & Hints
 Inter-Medium.ttf	31	380	Automatic
@@ -78,6 +81,7 @@ Inter-Medium.ttf	31	600	Check for Updates
 Inter-Medium.ttf	24	760	Check for a newer Home+ release.
 Inter-Medium.ttf	24	335	Choose
 Inter-Medium.ttf	31	600	Choose Another Picture
+Inter-Medium.ttf	31	600	Choose Profile on Wake
 Inter-Bold.ttf	34	622	Choose a preset
 Inter-SemiBold.ttf	30	900	Choose a preset
 Inter-Medium.ttf	26	1060	Choose what your buttons open and how your TV starts.
@@ -104,8 +108,8 @@ Inter-Medium.ttf	26	864	Connect Plex in Settings → Accounts to see Continue Wa
 Inter-Medium.ttf	22	1700	Connect Stremio, Trakt, Jellyfin, Plex, Emby in Settings → Accounts to see Continue Watching
 Inter-SemiBold.ttf	30	900	Connect YouTube
 Inter-Medium.ttf	31	380	Connected
-Inter-Medium.ttf	26	864	Continue Watching
-Inter-SemiBold.ttf	40	1300	Continue Watching
+Inter-Medium.ttf	24	300	Continue Watching
+Inter-SemiBold.ttf	44	1300	Continue Watching
 Inter-Medium.ttf	26	1060	Continue Watching, and what’s popular on your apps.
 Inter-Medium.ttf	29	310	Control Center
 Inter-SemiBold.ttf	30	900	Control Center
@@ -334,8 +338,6 @@ Inter-Medium.ttf	26	900x8	Part of Home+ that runs in the background didn’t res
 Inter-Medium.ttf	24	736	Paused playback, in Stremio’s Top Shelf.
 Inter-Medium.ttf	24	760	Paused playback, in Stremio’s Top Shelf.
 Inter-Medium.ttf	24	760	Pauses PicCap while the Control Center is open.
-Inter-Medium.ttf	31	600	People
-Inter-SemiBold.ttf	30	900	People
 Inter-Medium.ttf	24	300	Personalized
 Inter-Medium.ttf	26	1060	Pick a preset or adjust each setting yourself.
 Inter-SemiBold.ttf	22	624	Picture & Sound
@@ -353,6 +355,9 @@ Inter-SemiBold.ttf	24	880	Press once to return to your home screen.
 Inter-Medium.ttf	24	185	Preview
 Inter-Medium.ttf	24	586	Preview changes before you apply them.
 Inter-Medium.ttf	24	736	Preview changes before you apply them.
+Inter-Medium.ttf	31	600	Profiles
+Inter-SemiBold.ttf	24	348	Profiles
+Inter-SemiBold.ttf	30	900	Profiles
 Inter-Medium.ttf	31	380	Purple
 Inter-Medium.ttf	20	142	Recents
 Inter-SemiBold.ttf	27	864	Recommended on Netflix
@@ -427,6 +432,7 @@ Inter-SemiBold.ttf	24	690	Start Using Home+
 Inter-Medium.ttf	26	1300	Starting the Home+ service…
 Inter-Medium.ttf	31	380	Stays Still
 Inter-Medium.ttf	24	232	Strong
+Inter-Medium.ttf	31	600	Switch to This Profile
 Inter-Medium.ttf	29	310	TV Settings
 Inter-Medium.ttf	35	360	TV Settings
 Inter-SemiBold.ttf	44	900	TV Settings
@@ -473,7 +479,6 @@ Inter-Medium.ttf	31	600	Unpair
 Inter-SemiBold.ttf	30	900	Unpair Stremio Origin?
 Inter-Medium.ttf	31	600	Use Deutsch
 Inter-SemiBold.ttf	30	900	Use Home+ in Deutsch?
-Inter-Medium.ttf	31	600	Use Their Accounts
 Inter-Bold.ttf	34	1580	Use the arrows to preview your app tiles.
 Inter-SemiBold.ttf	24	1580	Use the arrows to preview your app tiles.
 Inter-Medium.ttf	24	650	Use your TV’s original home screen.
@@ -494,6 +499,7 @@ Inter-Medium.ttf	24	760	What you’re partway through on your server.
 Inter-Medium.ttf	24	760	What you’re partway through, with your Trakt progress.
 Inter-Medium.ttf	24	760	What’s popular on your streaming apps.
 Inter-Medium.ttf	24	760	Whose accounts these are, and who else is here.
+Inter-Bold.ttf	52	1500	Who’s Watching?
 Inter-SemiBold.ttf	30	900	Wi-Fi
 Inter-Medium.ttf	24	760	With no key pressed, all but the focused tile dims.
 Inter-Medium.ttf	24	760	With their own accounts and their own Continue Watching.

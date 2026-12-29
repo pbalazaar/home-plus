@@ -79,7 +79,7 @@ test('qml sizes: the overlay\'s lists and sheets are Home+\'s', () => {
     ['hintAlpha', 'HINT_ALPHA'], ['textStatic', 'TEXT_STATIC'], ['textSecondary', 'TEXT_SECONDARY'], ['textTertiary', 'TEXT_TERTIARY']]) {
     assert.equal(prop(q), define(c), `${q} is ${c}`);
   }
-  assert.match(C, /T\("Picture Mode"\) : T\("Inputs"\)/, 'Home+ calls its list Picture Mode');
+  assert.match(C, /T\("Picture Mode"\) : people \? T\("Profiles"\) : T\("Inputs"\)/, 'Home+ calls its list Picture Mode');
   assert.match(QML, /"Picture Mode" : "Inputs"/, 'and so does the overlay');
 });
 
@@ -200,7 +200,7 @@ test('qml sizes: Large Text grows the Control Center\'s and Recents\' words by t
     ['a control\'s name', `${define('CC_TITLE_PX')} + ${names} * view.large`, 'text_render(S.f_semi, CC_BIG(CC_TITLE_PX), title,'],
     ['a control\'s value (in its pill, and under a small one as it changes)', `18 + ${names} * view.large`, 'text_render(S.f_medium, CC_BIG(18), value,', 2],
     ['Reset', `24 + ${names} * view.large`, 'text_fit(S.f_semi, CC_BIG(24), 24, T("Reset"),'],
-    ['a list\'s title', `24 + ${names} * view.large`, 'text_fit(S.f_semi, CC_BIG(24), 24, S.cc.list == 1 ?'],
+    ['a list\'s title', `24 + ${names} * view.large`, 'text_fit(S.f_semi, CC_BIG(24), 24, kind == 1 ?'],
     ['the gallery\'s title', `24 + ${names} * view.large`, 'text_fit(S.f_semi, CC_BIG(24), 24, T("Add a Control"),'],
     ['a list\'s rows', `view.listPx + ${rows} * view.large`, 'text_fit(S.f_medium, LIST_BIG(CC_LIST_PX), CC_LIST_PX, name,'],
     ['a row\'s tick or detail', `(parent.it.ticked ? view.listPx : view.detailPx) + ${rows} * view.large`, 'text_fit(S.f_medium, LIST_BIG(px), px, val,'],
