@@ -36,6 +36,7 @@ async function mockServer(route) {
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  server.unref(); /* a test that fails before it closes this one still ends, and says so */
   return {
     base: `http://127.0.0.1:${server.address().port}`,
     hits,
