@@ -1,5 +1,5 @@
-/* Home+ native: the people of the household, each with their own sign-ins and Continue Watching. The service keeps them
- * (service/src/people.h) and says who there is with who's signed in; here are their pictures, "Who's Watching?" and
+/* Home+ native: the people of the household, each with their own sign-ins, Continue Watching and Home+ as they've made
+ * it. The service keeps them (service/src/people.h) and says who there is with who's signed in; here are their pictures, "Who's Watching?" and
  * Settings -> Accounts -> Profiles. Picking one is as on an Apple TV: a tab of the Control Center (cc.c, cc_list.c), and that
  * question as the TV comes on. With one person, none of it shows but "Add Profile". */
 #include <math.h>
@@ -66,12 +66,30 @@ static void turned(void)
         if (S.zone == ZONE_RAIL) S.zone = ZONE_GRID;
     }
     if (yt) yt->feat = yt->feat_subs = 0;
+    /* Home+ is as they've made it: until theirs is in, nothing done here is saved as their layout (save_layout) */
+    S.layout_loaded = S.moving = S.access_pending = 0;
+    S.people.mine++;
+    S.wall_req++;
+    S.cc.shown = S.cc.asked;
+    S.focus = 0;
+    if (S.zone != ZONE_TOP || !S.cc.open) S.zone = ZONE_GRID;
     watch_turned();
 }
+
+void prefs_ask(void) { net_get_json("/api/prefs", TAG_PREFS, 0, S.people.mine); }
+void layout_ask(void) { net_get_json("/api/layout", TAG_LAYOUT, 0, S.people.mine); }
 
 /* ...and what's the new one's is asked for */
 static void ask_all(void)
 {
+    S.people.mine++;
+    S.access_pending = 0; /* (its answer would be to an earlier question) */
+    prefs_ask();
+    layout_ask();
+    apps_ask(); /* (with their wallpaper, and their inputs' row) */
+    language_ask();
+    cc_ask(CC_QUIET);
+    for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1; /* (what's shown for an app is a setting) */
     rail_request(SRC_STREMIO);
     if (want_source() > SRC_STREMIO) rail_request(want_source());
     watch_again();
@@ -203,7 +221,7 @@ void people_row(void)
         settings_line(T("Choose Profile on Wake"), S.people.no_choice ? T("Off") : T("On"), ACT_PERSON_CHOICE, 0, 0,
                       T("Asks who\xE2\x80\x99s watching when the TV comes on."));
     }
-    else settings_line(T("Add Profile"), "", ACT_PERSON_NAME, ACCOUNT_PEOPLE, 1, T("With their own accounts and their own Continue Watching."));
+    else settings_line(T("Add Profile"), "", ACT_PERSON_NAME, ACCOUNT_PEOPLE, 1, T("With their own accounts, settings and Continue Watching."));
 }
 
 void people_page(int page, int index)
@@ -226,7 +244,7 @@ void people_page(int page, int index)
     } else {
         if (page == PAGE_PERSON) index = 0;
         sheet_open(T("Profiles"));
-        sheet_body(T("Everyone has their own accounts and their own Continue Watching.\nApps and settings are shared."));
+        sheet_body(T("Everyone has their own accounts, apps, look and settings.\nThe Home button and the TV\xE2\x80\x99s own settings are shared."));
         for (int i = 0; i < S.people.n; i++)
             sheet_add_choice(S.people.who[i].name, ACT_PERSON, 0, S.people.who[i].id, !strcmp(S.people.who[i].id, S.people.now));
         if (S.people.n < PEOPLE_MAX) sheet_add(T("Add Profile"), ACT_PERSON_NAME, 0, 0);
@@ -292,7 +310,7 @@ void people_action(Action act, int arg, const char *id)
         if (!arg) { /* asks first */
             text_fmt(text, sizeof text, T("Remove %s?"), p->name);
             sheet_open(text);
-            sheet_body(T("Their sign-ins leave this TV. Their accounts stay as they are."));
+            sheet_body(T("Their sign-ins and settings leave this TV. Their accounts stay as they are."));
             sheet_add(T("Remove"), ACT_PERSON_REMOVE, 1, 1);
             sheet_add(T("Cancel"), ACT_UP, 0, 0);
             S.sheet.index = 1; /* Cancel first, so a stray OK keeps them */
@@ -339,7 +357,7 @@ void people_picture(int i, float cx, float cy, float d, Uint8 a)
     r_image(*t, cx - tw / 2, cy - th / 2, tw, th, 255, 255, 255, a, 0);
 }
 
-/* A switch is said in the top bar for a moment, beside the picture, as tvOS does */
+/* A switch is said in the top bar for a moment, beside the picture, as tvOS does; and with the focus there, what OK opens */
 void people_tell(void)
 {
     if (people_on()) S.people.told_until = (SDL_GetTicks() + TOLD_MS) | 1;
@@ -347,8 +365,17 @@ void people_tell(void)
 
 Tex *people_told_name(int *w, int *h)
 {
-    static int size;
+    static int size, ow, oh;
+    static Tex *opens;
+    static unsigned seen;
     Person *p = current();
+    if (S.people.told_what) {
+        static int at;
+        if (lang_stale(&seen) || at != S.large_text) tex_free(&opens), at = S.large_text;
+        if (!opens) opens = text_fit(S.f_semi, LIST_BIG(26), 26, T("Control Center"), 360, &ow, &oh);
+        *w = ow, *h = oh;
+        return opens;
+    }
     if (size != S.large_text) {
         for (int i = 0; i < S.people.n; i++) tex_free(&S.people.who[i].tex);
         size = S.large_text;
@@ -402,7 +429,9 @@ void choose_update(float dt, int *anim)
 {
     Uint32 now = SDL_GetTicks();
     if (S.people.told_until && (Sint32)(now - S.people.told_until) >= 0) S.people.told_until = 0;
-    spring(&S.people.told, &S.people.told_v, S.people.told_until && !S.cc.open ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : 0.4f, 1.0f, dt, anim);
+    int says = S.cc.open || S.recents.open || S.sheet.open ? 0 : S.zone == ZONE_TOP ? 2 : S.people.told_until ? 1 : 0;
+    if (says) S.people.told_what = says == 2; /* (as it goes, it says what it said) */
+    spring(&S.people.told, &S.people.told_v, says ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : 0.4f, 1.0f, dt, anim);
     if (!S.people.choosing) return;
     for (int i = 0; i < choices(); i++) {
         Person *p = i < S.people.n ? &S.people.who[i] : NULL;
@@ -419,13 +448,14 @@ void choose_key(SDL_Keycode k)
 void choose_ok(void)
 {
     if (!S.recents.open) return;
-    S.recents.open = 0; /* (animates out: sw_update clears it) */
     if (S.people.index >= S.people.n) {
+        S.recents.open = 0; /* (animates out: sw_update clears it) */
         people_add();
         return;
     }
     people_use(S.people.who[S.people.index].id);
     people_tell();
+    watch_greet();
 }
 
 const char *choose_says(void)

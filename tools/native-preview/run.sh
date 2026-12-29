@@ -218,6 +218,7 @@ people() { # family profiles: the picture in the top bar, the Control Center's t
   shot people-who "......R" 4600
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES"
   shot people-who-ok "......RO" 5000
+  shot people-who-home "" 2500
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES" HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'
   shot people-who-xl "......R" 4600
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'

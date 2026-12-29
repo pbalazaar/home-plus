@@ -436,7 +436,7 @@ void run_action(Action act, int arg, const char *id)
         char body[48];
         shelf_set_details(next);
         snprintf(body, sizeof body, "{\"topShelfDetails\":\"%s\"}", pref[next]);
-        net_post("/api/prefs", body, TAG_PREFS);
+        net_post_for("/api/prefs", body, TAG_PREFS, 0, S.people.mine);
         settings_again();
         break;
     }

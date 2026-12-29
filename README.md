@@ -108,7 +108,7 @@ If [Homecraft](https://github.com/mbenitez343/homecraft) is installed, the notic
 
 **Magic Remote pointer:** Home+ opens with D-pad navigation and the pointer hidden. Move the remote deliberately to point and click. Pressing an arrow hands control back to the keys: then OK presses what the keys focused, wherever the cursor happens to be. Moving the pointer a short way gives it control again.
 
-From the top row, press **Up** to reach the time and your profile picture at the top right, as on tvOS; **OK** on them opens the Control Center. Its last tab is one Continue Watching row from every account you're signed in to (Stremio, Trakt, Jellyfin, Plex and Emby), last watched first: **OK** on a title opens its app, and in Jellyfin and Stremio Origin the title itself. On Stremio, Jellyfin, Plex or Emby, Up goes into Continue Watching first, as the chevron above the dock shows.
+**To open the Control Center**, press **Up** from the top row until the time and your profile picture at the top right light up, then **OK**, or **Up** once more. They say "Control Center" while they have the focus. The remote's Settings button can open it from anywhere (see below). Its last tab is one Continue Watching row from every account you're signed in to (Stremio, Trakt, Jellyfin, Plex and Emby), last watched first: **OK** on a title opens its app, and in Jellyfin and Stremio Origin the title itself. On Stremio, Jellyfin, Plex or Emby, Up goes into Continue Watching first, as the chevron above the dock shows.
 
 The remote's own **Settings** and **Input** keys open LG's menus, and apps never receive them. Where Home+ can catch them (on the C3 by itself; elsewhere, and with [Home Chooser](#with-home-chooser) installed on webOS 6 to 9, with LG Input Hook: see [Home button](#home-button)), **Settings → Remote & Startup** can give them to Home+. **Settings Button** makes the Settings key open the Control Center, over Home+ and over any other app or input too, where it opens on top of what's playing and the video carries on underneath (see below). **Input Button** makes the Input key open the Control Center's inputs on their own: **OK** switches to one, and **Back** or the Input key again closes them.
 
@@ -180,13 +180,13 @@ Sign in under **Settings → Accounts**, or hold **OK** on the app and choose **
 Pressing **OK** on a Jellyfin card plays the title in the Jellyfin app ([how](#jellyfin)), and so does a Stremio card in [Stremio Origin](#stremio-origin). On other cards it opens the app: apps on LG TVs can't be opened at a specific title from outside, so a notification names the title, ready to pick from the app's own Continue Watching.
 
 ### Family profiles
-Everyone who uses the TV can have their own sign-ins and their own Continue Watching.
+Everyone who uses the TV can have their own Home+: their sign-ins and Continue Watching, their apps' order and which are hidden, App Tiles, wallpaper, Accessibility, Control Center, language, and the rest of Home+'s settings.
 
 1. Go to **Settings → Accounts → Add Profile** (or the Control Center's profiles tab) and scan the QR code. On your phone, type the new person's name and, the first time, yours.
-2. The picture beside the clock is now that of whoever is using the TV: their initial on their colour. To switch, open the Control Center, press **Up** to its tabs and **Left** to the first one, and choose a profile. The name shows beside the clock for a moment.
-3. Once you've switched to someone, sign in to their services under **Settings → Accounts**. A new person starts with the Stremio account that was signed in, as families often share it; you can sign them out of it.
+2. The picture beside the clock is now that of whoever is using the TV: their initial on their colour. To switch, open the Control Center, press **Up** to its tabs and **Left** to the first one, and choose a profile. Home+ becomes theirs, and opens on their Continue Watching; **Back** goes to their home screen. With nothing to continue, it goes there by itself.
+3. Once you've switched to someone, sign in to their services under **Settings → Accounts**. A new person starts with Home+ as it is at that moment, and with the Stremio account that was signed in, as families often share it; you can sign them out of it. What either changes from then on is theirs alone.
 
-When the TV comes on, Home+ asks **Who's Watching?** the first time it's in front; **Back** goes on as the last person. To stop it asking, turn off **Settings → Accounts → Choose Profile on Wake**. Names, colours and removing someone are under **Settings → Accounts → Profiles**. Apps, their order, wallpaper and the other settings are everyone's. There's no lock: anyone at the TV can switch.
+When the TV comes on, Home+ asks **Who's Watching?** the first time it's in front; **Back** goes on as the last person. To stop it asking, turn off **Settings → Accounts → Choose Profile on Wake**. Names, colours and removing someone are under **Settings → Accounts → Profiles**. What belongs to the TV stays the same for everyone: the Home button and the remote's keys, update checks, the TMDB key, and LG's own settings, except Audio Guidance, which goes with each person's **Spoken guidance**. There's no lock: anyone at the TV can switch.
 
 Home+ switches its own lists only. Each app still opens as whoever is signed in inside it, or on its own "who's watching" screen. If the Jellyfin app is signed in as someone else, Home+ opens it without playing the title and says so, to keep your progress apart.
 
@@ -325,7 +325,7 @@ Home+ shows the album's landscape photos in mixed order, each once before any co
 
 ## Home button
 
-**Learn Your Remote** highlights the physical buttons using [LG’s 2023 C3 Magic Remote drawing](https://www.lg.com/us/support/pdf/remotes/2023-Magic-Remote-MR23.pdf). Shortcut keys can differ by model and region. The guide shows the current assignments. To reach Control Center with the arrows, move up until the clock has focus, then press OK. When a carousel is visible, the first Up selects a title.
+**Learn Your Remote** highlights the physical buttons using [LG’s 2023 C3 Magic Remote drawing](https://www.lg.com/us/support/pdf/remotes/2023-Magic-Remote-MR23.pdf). Shortcut keys can differ by model and region. The guide shows the current assignments. To reach Control Center with the arrows, move up until the clock has focus, then press OK, or Up once more. When a carousel is visible, the first Up selects a title.
 
 **Accessibility** changes the Home+ interface. Easy to Read shows four apps per row with names, a stronger focus outline and high contrast. Calm reduces motion and transparency and stops automatic rotation. Easy to Navigate uses five apps per row, slower button repeat and a longer hold. Spoken guidance is opt-in and requires the TV’s speech service. Pointer sensitivity adjusts how much movement switches control from the arrows to the pointer.
 

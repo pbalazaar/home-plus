@@ -125,6 +125,11 @@ static void changed(void)
     emit("language");
 }
 
+void language_person(void)
+{
+    if (use_due()) changed();
+}
+
 cJSON *language_state(void)
 {
     cJSON *cfg = config_read(), *o = cJSON_CreateObject();

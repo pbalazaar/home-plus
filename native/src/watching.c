@@ -8,6 +8,7 @@
 #include "home.h"
 
 #define GROW 0.08f /* the card in focus, wider by */
+#define GREET_MS 3000
 #define PIC_W (CW_W + CW_W / 12)
 
 typedef __typeof__(S.watch.it[0]) Title;
@@ -51,7 +52,7 @@ void watch_clear(void)
     if (!S.watch.on) return;
     for (int i = 0; i < S.recents.n; i++) words_free(i), pic_free(i);
     memset(S.watch.it, 0, sizeof S.watch.it);
-    S.watch.on = S.watch.moved = 0;
+    S.watch.on = S.watch.moved = S.watch.greet = 0;
     S.watch.asked++; /* an answer on its way is nobody's */
     S.watch.pics++;
 }
@@ -80,6 +81,12 @@ void watch_open(void)
     sw_open_empty();
     S.watch.on = 1;
     ask();
+}
+
+void watch_greet(void)
+{
+    watch_open();
+    S.watch.greet = SDL_GetTicks() | 1;
 }
 
 /* The service has another list than it gave */
@@ -177,6 +184,8 @@ void watch_answer(Result *r)
         S.recents.failed = 1;
     }
     S.recents.loading = 0;
+    if (S.watch.greet && !S.recents.n) S.recents.open = 0; /* nothing to go on with: on to the home screen */
+    S.watch.greet = 0;
     cJSON_Delete(o);
 }
 
@@ -215,6 +224,7 @@ static void words(int i)
 void watch_update(float dt, int *anim)
 {
     if (!S.watch.on) return;
+    if (S.watch.greet && (Sint32)(SDL_GetTicks() - S.watch.greet) > GREET_MS) S.watch.greet = 0, S.recents.open = 0; /* (a server that's slow to answer) */
     if (S.recents.open)
         for (int i = 0; i < S.recents.n; i++) {
             Title *it = &S.watch.it[i];

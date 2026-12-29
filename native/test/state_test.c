@@ -2784,6 +2784,8 @@ static void test_tabs(void)
     cc_list_key(SDLK_DOWN);
     cc_activate();
     check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"2\"}") && !S.cc.open && S.people.told_until, "OK on another switches, closes it and says the name in the top bar");
+    check(S.watch.on && S.recents.open, "and opens their Continue Watching");
+    sw_reset();
     answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("2"));
     fake_ticks += 5000;
     int anim = 0;
@@ -2808,6 +2810,46 @@ static void test_tabs(void)
     check(live_tex == before, "nothing of the tabs is left");
 }
 
+/* A switch: all of Home+ is the other's, and nothing of the one before comes late or is saved as theirs */
+static int seen_ask[4], first_gen;
+static void settings_asks(int tag, int index, int generation, const char *body)
+{
+    (void)index, (void)body;
+    seen_ask[0] += tag == TAG_PREFS, seen_ask[1] += tag == TAG_LAYOUT, seen_ask[2] += tag == TAG_APPS, seen_ask[3] += tag == TAG_CONTROL;
+    if (tag == TAG_PREFS) first_gen = generation;
+}
+
+static void test_people_settings(void)
+{
+    people_apps();
+    answer(TAG_ACCOUNTS, 0, S.people.turn, 200, TWO("1"));
+    answer(TAG_PREFS, 0, S.people.mine, 200, "{\"iconLook\":\"clear\",\"largeText\":2,\"highContrast\":true}");
+    answer(TAG_LAYOUT, 0, S.people.mine, 200, "{\"order\":[\"" YOUTUBE_APP "\"],\"hidden\":[]}");
+    check(S.icon_look == LOOK_CLEAR && S.large_text == 2 && !strcmp(item_app(0)->id, YOUTUBE_APP), "Home+ as Anna has made it");
+    int before = S.people.mine, wall = S.wall_req, sent = posts_sent;
+    S.focus = 2;
+    home_asked = settings_asks;
+    people_use("2");
+    save_layout();
+    check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"2\"}"), "her apps aren't saved as Bea's");
+    check(!seen_ask[0] && !seen_ask[1], "nothing's asked for till the service has Bea's in place");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("2"));
+    home_asked = NULL;
+    check(seen_ask[0] == 1 && seen_ask[1] == 1 && seen_ask[2] == 1 && seen_ask[3] == 1 && S.wall_req != wall, "then all of it, once");
+    answer(TAG_PREFS, 0, before, 200, "{\"iconLook\":\"tinted\",\"largeText\":1}");
+    answer(TAG_LAYOUT, 0, before, 200, "{\"order\":[\"io.strem.tv\"],\"hidden\":[]}");
+    check(S.icon_look == LOOK_CLEAR && !S.layout_loaded, "a late answer about Anna's isn't taken");
+    answer(TAG_PREFS, 0, first_gen, 200, "{\"iconLook\":\"dark\"}");
+    answer(TAG_LAYOUT, 0, S.people.mine, 200, "{\"order\":[],\"hidden\":[\"" YOUTUBE_APP "\"]}");
+    check(S.icon_look == LOOK_DARK && !S.large_text && !S.high_contrast, "Bea's look and Accessibility");
+    check(S.layout_loaded && strcmp(item_app(0)->id, YOUTUBE_APP) && !S.focus, "and her apps, from the first");
+    sent = posts_sent;
+    save_layout();
+    check(posts_sent == sent + 1, "which she can change");
+    S.large_text = S.high_contrast = 0;
+    reset();
+}
+
 /* "Who's Watching?" as the TV comes on */
 static void test_choosing(void)
 {
@@ -2821,18 +2863,45 @@ static void test_choosing(void)
     check(S.people.index == 0, "nothing before the first");
     sw_key(SDLK_RIGHT);
     check(S.people.index == 1 && !strcmp(choose_says(), "Bea"), "Right goes to the next");
+    int sent = posts_sent;
     sw_ok();
-    check(!strcmp(posted, "{\"use\":\"2\"}") && !strcmp(people_name(), "Bea"), "OK switches");
-    watch_frames(200);
-    check(!S.people.choosing && !strcmp(posted, "{\"chosen\":7}"), "and gone, it says that it's answered");
+    check(posts_sent == sent + 2 && S.people.busy && !strcmp(people_name(), "Bea"), "OK switches");
+    check(!S.people.choosing && !strcmp(posted, "{\"chosen\":7}"), "and it says that it's answered");
+    check(S.recents.open && S.watch.on && S.recents.loading, "her Continue Watching takes the question's place");
     answer(TAG_PEOPLE, 0, S.people.asked, 200, ASKS("2", "7"));
     check(!S.people.choosing, "an answer from before that doesn't ask again");
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("2", TITLE("stremio", "s2", "")));
+    fake_ticks += 10000;
+    watch_frames(200);
+    check(S.recents.open && S.recents.n == 1, "her titles stay until Back");
+    sw_key(SDLK_ESCAPE);
+    watch_frames(200);
+    check(!S.recents.open && S.zone == ZONE_GRID && !S.focus, "and then her home screen, from its first app");
     people_say(ASKS("2", "8"));
     check(S.people.choosing && S.people.index == 1, "the next time the TV comes on does");
     sw_key(SDLK_ESCAPE);
-    int sent = posts_sent;
+    sent = posts_sent;
     watch_frames(200);
     check(!S.people.choosing && posts_sent == sent + 1 && !strcmp(posted, "{\"chosen\":8}") && !strcmp(people_name(), "Bea"), "Back goes on as before");
+
+    /* whoever has nothing to go on with, or a server that doesn't answer: the home screen */
+    people_say(ASKS("2", "20"));
+    sw_ok();
+    check(!S.people.busy && asked.tag == TAG_WATCHING, "the same one again: their list is asked for at once");
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("2", ""));
+    check(!S.recents.open, "none: it goes by itself");
+    watch_frames(200);
+    people_say(ASKS("2", "21"));
+    sw_ok();
+    watch_frames(5);
+    check(S.recents.open, "it waits for an answer");
+    fake_ticks += 3500;
+    watch_frames(200);
+    check(!S.recents.open && !S.watch.on, "for three seconds");
+    watch_open();
+    answer(TAG_WATCHING, 0, S.watch.asked, 200, THEIRS("2", ""));
+    check(S.recents.open, "opened by hand it says that there's nothing");
+    sw_reset();
 
     S.sheet.open = 1, S.sheet.page = PAGE_SIGNIN;
     people_say(ASKS("2", "9"));
@@ -2907,6 +2976,7 @@ int main(void)
     test_watching();
     test_people();
     test_tabs();
+    test_people_settings();
     test_choosing();
     test_people_random();
     test_art_leak_and_bounds();

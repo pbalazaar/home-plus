@@ -49,6 +49,7 @@ static int app_index(const char *id)
 
 void save_layout(void)
 {
+    if (!S.layout_loaded && S.people.turn) return; /* (another person has just come into use: these are still the apps of the one before) */
     /* order = what's on screen, then hidden apps (their position doesn't matter). An HDMI input in the inputs' row
      * isn't on screen but keeps its place: after the app it followed before */
     static char old[MAX_APPS][ID_LEN];

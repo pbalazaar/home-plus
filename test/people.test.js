@@ -66,7 +66,7 @@ async function household(config, before = () => undefined, more = {}) {
 
 const TWO = { stremioAuthKey: 'a', people: { now: '1', last: 2, list: [{ id: '1', name: 'Anna', color: 0 }, { id: '2', name: 'Bea', color: 1, own: { stremioAuthKey: 'b' } }] } };
 
-test('people: someone is added on a phone, starts with the household\'s Stremio, and signing them out leaves it to the other', { skip }, async () => {
+test('people: someone is added on a phone, starts with the household\'s Stremio and Home+ as it is, and signing them out leaves it to the other', { skip }, async () => {
   const h = await household({ stremioAuthKey: 'a', stremioEmail: 'us@example.com', plex: { token: 'p' }, layout: { order: ['netflix'], hidden: [] } });
   try {
     assert.deepEqual((await h.get('/api/accounts')).json.people, { now: '1', list: [] }, 'one person, as before');
@@ -87,8 +87,8 @@ test('people: someone is added on a phone, starts with the household\'s Stremio,
     assert.deepEqual(now.people, { now: '2', list: [{ id: '1', name: 'Anna', color: 0 }, { id: '2', name: '<Bea>', color: 1 }] });
     assert.deepEqual([now.stremio.connected, now.plex.connected], [true, false], 'Stremio is the household\'s, Plex is Anna\'s');
     const c = h.config();
-    assert.deepEqual([c.stremioAuthKey, c.plex, c.people.list[0].own], ['a', undefined, { stremioAuthKey: 'a', stremioEmail: 'us@example.com', plex: { token: 'p' } }]);
-    assert.deepEqual(c.layout, { order: ['netflix'], hidden: [] }, 'the apps are everyone\'s');
+    assert.deepEqual([c.stremioAuthKey, c.plex, c.people.list[0].own], ['a', undefined, { stremioAuthKey: 'a', stremioEmail: 'us@example.com', plex: { token: 'p' }, layout: { order: ['netflix'], hidden: [] } }]);
+    assert.deepEqual(c.layout, { order: ['netflix'], hidden: [] }, 'the apps are as they were');
 
     const again = (await h.post('/api/keys/open', { for: 'person', id: '2' })).json;
     page = await phone(again.url);
@@ -212,6 +212,57 @@ test('people: switches, lists and slow answers in random order: no title ever un
       assert.deepEqual(names(await h.get('/api/watching')), [film[id]]);
       assert.equal(h.config().stremioAuthKey, { 1: 'a', 2: 'b', 3: 'c' }[id]);
     }
+  } finally {
+    await h.done();
+  }
+});
+
+test('people: Home+ is as each has made it: apps, looks, Accessibility, Control Center, language, wallpaper', { skip }, async () => {
+  const picture = (fill) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0x04, 0x38, 0x07, 0x80, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.alloc(64, fill), Buffer.from([0xff, 0xd9])]);
+  const h = await household(TWO, undefined, { HOMEPLUS_PREVIEW_AUDIO_GUIDANCE: 'off', HOMEPLUS_LOCALES_DIR: path.join(__dirname, '../native/assets/locales') });
+  const kept = (name) => path.join(h.dir, 'config', name);
+  const all = async () => {
+    const [prefs, layout, control, language, wall] = await Promise.all(['/api/prefs', '/api/layout', '/api/control', '/api/language', '/api/wallpaper'].map((p) => h.get(p)));
+    return { look: prefs.json.iconLook, large: prefs.json.largeText, spoken: prefs.json.spoken, ask: prefs.json.chooseProfile, order: layout.json.order,
+      controls: control.json.controls.map((c) => c.id), language: language.json.choice, wall: wall.json.path };
+  };
+  try {
+    fs.writeFileSync(kept('wallpaper.jpg'), picture(1));
+    await h.post('/api/prefs', { iconLook: 'clear', largeText: 2, spoken: true, chooseProfile: false });
+    await h.post('/api/layout', { order: ['netflix'], hidden: ['youtube'] });
+    await h.post('/api/control', { action: 'layout', controls: [{ id: 'power', size: 'small' }] });
+    await h.post('/api/language', { language: 'it' });
+    const anna = await all();
+    assert.deepEqual([anna.look, anna.large, anna.spoken, anna.order, anna.language], ['clear', 2, true, ['netflix'], 'it']);
+    assert.match(anna.wall, /^\/wallpaper\//);
+
+    await h.use('2');
+    await until(async () => (await all()).spoken === false, 3000, 'Bea had no spoken guidance: the TV\'s is off');
+    const bea = await all();
+    assert.deepEqual([bea.look, bea.large, bea.ask, bea.order, bea.language, bea.wall], [undefined, undefined, false, [], 'auto', ''], 'nothing of Anna\'s, but the TV\'s own');
+    assert.ok(bea.controls.length > anna.controls.length, 'the controls Home+ comes with');
+    fs.writeFileSync(kept('wallpaper-2.jpg'), picture(2));
+    await h.post('/api/prefs', { iconLook: 'dark', chooseProfile: true });
+    await h.post('/api/layout', { order: ['youtube'], hidden: [] });
+
+    await h.use('1');
+    await until(async () => (await all()).spoken === true, 3000, 'Anna\'s is on again');
+    assert.deepEqual(await all(), Object.assign({}, anna, { ask: true }), 'all as she left it');
+
+    /* someone new has it all as it is, and changes theirs alone */
+    const open = (await h.post('/api/keys/open', { for: 'person' })).json;
+    await phone(open.url, { name: 'Carlo' });
+    assert.deepEqual(await all(), Object.assign({}, anna, { ask: true }));
+    assert.ok(h.has('wallpaper-3.jpg'));
+    await h.post('/api/wallpaper', { remove: true });
+    await h.post('/api/prefs', { iconLook: 'tinted', spoken: false });
+    await h.again();
+    assert.deepEqual([(await all()).look, (await all()).wall], ['tinted', ''], 'and it\'s his after a restart');
+    await h.use('1');
+    await until(async () => (await all()).spoken === true, 3000, 'Anna\'s guidance');
+    assert.deepEqual(await all(), Object.assign({}, anna, { ask: true }));
+    await h.post('/api/people', { remove: '2' });
+    assert.ok(!h.has('wallpaper-2.jpg') && h.has('wallpaper.jpg'), 'her picture goes with her');
   } finally {
     await h.done();
   }

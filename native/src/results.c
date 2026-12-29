@@ -39,7 +39,7 @@ int handle_result(Result *r)
         updates_result(r);
         break;
     case TAG_LAYOUT:
-        if (r->status == 200) parse_layout(r->body);
+        if (r->status == 200 && r->generation == S.people.mine) parse_layout(r->body);
         break;
     case TAG_STATUS: {
         int step = S.setup;
@@ -155,7 +155,7 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"keys\"")) net_get_json("/api/keys", TAG_KEYS_STATUS, 0, S.people.turn); /* pasted on a phone */
         if (r->body && strstr(r->body, "\"people\"")) people_changed(); /* someone was added on a phone, or another is in use */
         if (r->body && strstr(r->body, "\"language\"")) language_ask(); /* the TV's changed, or one was picked over another app */
-        if (r->body && strstr(r->body, "\"prefs\"")) net_get_json("/api/prefs", TAG_PREFS, 0, 0); /* TV Audio Guidance changed */
+        if (r->body && strstr(r->body, "\"prefs\"")) prefs_ask(); /* TV Audio Guidance changed */
         if (r->body && strstr(r->body, "\"featured\"")) /* an app's Top Shelf changed (YouTube's subscriptions): asked again when on show */
             for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
         if (r->body && strstr(r->body, "\"continue\"")) { /* what it gave at once was from before: there's another list */
@@ -264,6 +264,7 @@ int handle_result(Result *r)
     }
     case TAG_ACCESS:
     case TAG_PREFS:
+        if (r->generation != S.people.mine) break; /* (of whoever was in use before) */
         if (r->tag == TAG_ACCESS) S.access_pending = 0;
         if (r->status == 200) {
             cJSON *o = cJSON_Parse(r->body);
@@ -319,10 +320,11 @@ int handle_result(Result *r)
             toast(*reason ? reason : r->tag == TAG_ACCESS ? T("Couldn’t save this accessibility setting") :
                   T("Couldn\xE2\x80\x99t save Top Shelf Details"), 3500);
             cJSON_Delete(error);
-            net_get_json("/api/prefs", TAG_PREFS, 0, 0);
+            prefs_ask();
         }
         break;
     case TAG_RECS: /* Hide (or Show) Recommendations saved: that app's Top Shelf asks again; not saved: the service's list */
+        if (r->generation != S.people.mine) break;
         if (r->status == 200) {
             cJSON *o = cJSON_Parse(r->body);
             if (o) recs_parse(o);
@@ -331,7 +333,7 @@ int handle_result(Result *r)
             if (a) a->feat_refresh = 1;
         } else {
             toast(T("Couldn\xE2\x80\x99t save that"), 3500);
-            net_get_json("/api/prefs", TAG_PREFS, 0, 0);
+            prefs_ask();
         }
         break;
     case TAG_ACCOUNTS:

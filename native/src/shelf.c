@@ -500,7 +500,7 @@ void recs_toggle(App *a)
     cJSON *o = cJSON_CreateObject(), *ids = cJSON_AddArrayToObject(o, "hiddenRecommendations");
     for (int i = 0; i < S.nrecs_hidden; i++) cJSON_AddItemToArray(ids, cJSON_CreateString(S.recs_hidden[i]));
     char *body = cJSON_PrintUnformatted(o);
-    net_post("/api/prefs", body, TAG_RECS);
+    net_post_for("/api/prefs", body, TAG_RECS, 0, S.people.mine);
     free(body);
     cJSON_Delete(o);
     copy_id(S.recs_app, a->id);

@@ -481,12 +481,14 @@ typedef struct {
             int pic_state;           /* 0 idle, 1 loading, 2 ready, 3 there's none */
             int worded, mw, mh, hw, hh;
         } it[MAX_WATCH];
+        Uint32 greet;                /* opened by itself, at this time: it goes by itself if there's nothing to show */
     } watch;
 
     /* The household (people.c): none, or two and more */
     struct {
         char now[16], pick[16], open[16]; /* whose sign-ins are in use; the one picked, till the service has them in place; whose sheet it is */
         int n, turn;                 /* turn: bumps with whoever's in use: an answer to a question from before isn't theirs */
+        int mine;                    /* their settings and layout were last asked for: an answer to an earlier question isn't taken */
         int asked, busy, again;      /* the last question's number; a change is on its way; ask again after it */
         struct {
             char id[16], name[120];
@@ -502,6 +504,7 @@ typedef struct {
         float add_s, add_v;          /* Add Profile's focus there */
         Uint32 told_until;           /* after a switch the top bar says the name, until then */
         float told, told_v;
+        int told_what;               /* what it says: the name, or (1) what OK opens there */
     } people;
 
     struct {
@@ -849,6 +852,7 @@ void draw_switcher(void);
 
 /* watching.c: what recents.c does for apps, for titles */
 void watch_open(void);
+void watch_greet(void); /* after a profile is chosen: their titles, or the home screen if they have none */
 void watch_again(void);
 void watch_answer(Result *r);
 void watch_picture(Result *r);
@@ -868,6 +872,8 @@ const char *people_name(void);
 void people_read(const cJSON *o);
 void people_changed(void);
 void people_use(const char *id);
+void prefs_ask(void);  /* this person's settings, */
+void layout_ask(void); /* and their apps */
 void people_answer(Result *r);
 void on_people(Result *r);
 void people_row(void);

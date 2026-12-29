@@ -21,7 +21,7 @@ State S;
 void request_data(void)
 {
     S.asked_all_at = SDL_GetTicks() | 1;
-    if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
+    if (!S.layout_loaded) layout_ask();
     accounts_ask(); /* (before the lists, which can keep every worker waiting for a server) */
     apps_ask();
     rail_request(SRC_STREMIO);
@@ -29,7 +29,7 @@ void request_data(void)
     net_get_json("/api/system", TAG_SYSTEM, 0, 0);
     net_get_json("/api/home", TAG_HOME, 0, 0);
     net_events(TAG_EVENTS); /* the Settings key, through the service (once) */
-    net_get_json("/api/prefs", TAG_PREFS, 0, 0);
+    prefs_ask();
     language_ask(); /* (changed while Home+ was away: what it says is made again in that one) */
     /* the Control Center's controls, quietly (1), so their glyphs are made at rest (cc_warm), not as it opens */
     if (!S.cc.n) cc_ask(CC_QUIET);
@@ -558,7 +558,7 @@ int main(int argc, char **argv)
             accounts_ask();
             apps_ask();
             rail_request(SRC_STREMIO);
-            if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
+            if (!S.layout_loaded) layout_ask();
         }
         if (shot || rest_ms) homeplus_preview_input(now - start);
         if (S.toast_tex) { /* redraw only while fading in or out, not at 60 fps while it sits still */

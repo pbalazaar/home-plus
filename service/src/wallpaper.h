@@ -28,6 +28,12 @@ typedef struct {
 Wallpaper *wallpaper_new(const WallpaperOpts *opts);
 void wallpaper_free(Wallpaper *w);
 
+/* Each person has their own (people.h): from now on it's this one's. from: they have the one that person has, till they change
+ * it. gone: their file goes. */
+void wallpaper_person(Wallpaper *w, const char *id);
+void wallpaper_person_new(Wallpaper *w, const char *id, const char *from);
+void wallpaper_person_gone(Wallpaper *w, const char *id);
+
 int wallpaper_is_set(Wallpaper *w);
 cJSON *wallpaper_status(Wallpaper *w);                             /* {"set":bool,"path":"/wallpaper/<version>" or ""}; caller frees */
 LangProblem *wallpaper_save(Wallpaper *w, const void *data, size_t len); /* NULL: kept; else why not (caller frees) */

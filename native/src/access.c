@@ -100,7 +100,7 @@ static void save(cJSON *o)
     char *body = cJSON_PrintUnformatted(o);
     if (body) {
         S.access_pending = 1;
-        net_post("/api/prefs", body, TAG_ACCESS);
+        net_post_for("/api/prefs", body, TAG_ACCESS, 0, S.people.mine);
         free(body);
     }
     cJSON_Delete(o);

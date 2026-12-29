@@ -74,6 +74,7 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx);
  * remote or its menus isn't in it yet. NULL when there's none (none read yet, the controls on show or the language
  * changed since). Caller owns. */
 cJSON *control_last(Control *ctrl);
+void control_person(Control *ctrl); /* another person is in use: the controls are theirs */
 
 /* Executes a Control Center action ("powerOff", "screenOff", "sound", "sleepTimer",
  * "pictureMode", "eyeComfort", "input", "run", "layout", "reset").

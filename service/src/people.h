@@ -1,4 +1,5 @@
-/* Home+'s service: the people of the household, each with their own sign-ins. The one in use has theirs where config.json
+/* Home+'s service: the people of the household, each with their own sign-ins and their own Home+ (settings,
+ * Accessibility, the apps' order, the Control Center, the language, the wallpaper). The one in use has theirs where config.json
  * has always had them, at the top, so every module reads them as before, and so does an older Home+; the others' are put
  * away with their name:
  *   "people": {"now": "2", "last": 3, "list": [{"id": "1", "name": "...", "color": 0, "own": {"plex": {...}, ...}}, {"id": "2", ...}]}
@@ -21,9 +22,9 @@ cJSON *people_json(const cJSON *cfg);        /* {"now", "list": [{"id", "name", 
 char *people_name(const char *typed);
 
 /* These change cfg. 0, or -1 with *err (the caller frees it) and cfg as it was. */
-int people_use(cJSON *cfg, const char *id, LangProblem **err);                  /* its sign-ins at the top, those there put away */
-/* Someone new, not in use yet. mine: the name of whoever is here already, wanted with the first one added. They start with the
- * Stremio sign-in of the one in use, which a household shares, and no other. */
+int people_use(cJSON *cfg, const char *id, LangProblem **err);                  /* what's theirs at the top, what was there put away */
+/* Someone new, not in use yet. mine: the name of whoever is here already, wanted with the first one added. They start with
+ * Home+ as it is for the one in use, and with that one's Stremio sign-in, which a household shares, and no other. */
 int people_add(cJSON *cfg, const char *mine, const char *name, LangProblem **err);
 int people_rename(cJSON *cfg, const char *id, const char *name, LangProblem **err);
 int people_color(cJSON *cfg, const char *id, int color, LangProblem **err);

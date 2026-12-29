@@ -177,6 +177,7 @@ void cc_list_ok(void)
         } else {
             people_use(S.people.who[i].id);
             people_tell();
+            watch_greet();
         }
     } else {
         cc_close();

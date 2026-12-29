@@ -1236,6 +1236,12 @@ static void state_finish(StateJob *j)
     else cJSON_Delete(st);
 }
 
+void control_person(Control *ctrl)
+{
+    ctrl->changes++;
+    drop_kept(ctrl);
+}
+
 cJSON *control_last(Control *ctrl)
 {
     if (!ctrl || !ctrl->alive || !ctrl->kept || strcmp(ctrl->kept->lang, lang_tag()) != 0) return NULL;

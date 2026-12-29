@@ -349,7 +349,7 @@ static char *render_person_form(const KeysPage *kp, const char *mine, const char
     sb_puts(&sb, "</h2>\n");
     if (!kp->person[0]) {
         sb_puts(&sb, "  <p>");
-        sb_append_esc(&sb, tr("Everyone has their own accounts and their own Continue Watching. Apps and settings are shared."));
+        sb_append_esc(&sb, tr("Everyone has their own accounts, apps, look and settings. The Home button and the TV’s own settings are shared."));
         sb_puts(&sb, "</p>\n");
     }
     if (wants_mine) append_name(&sb, tr("Name of whoever uses this TV now"), "mine", mine);
@@ -1243,7 +1243,7 @@ void keys_close(KeysPage *kp)
 
 void keys_person_changed(KeysPage *kp)
 {
-    if (keys_is_open(kp) && kp->mode == PAGE_EMBY) keys_close(kp);
+    if (keys_is_open(kp) && (kp->mode == PAGE_EMBY || kp->mode == PAGE_WALLPAPER)) keys_close(kp);
 }
 
 void keys_free(KeysPage *kp)

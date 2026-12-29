@@ -80,7 +80,7 @@ cJSON *accounts_status(void)
 
 /* ------------------------------------------------------------------ the people of the household */
 
-/* config.json has the sign-ins of the one in use now: each part lets go of what it had of the one before. What's on its way
+/* config.json has the sign-ins and settings of the one in use now: each part lets go of what it had of the one before. What's on its way
  * for them is dropped as it comes (people_turn). The lists go last, as those waited for are asked for at once. */
 static void switched(const char *was, const char *now)
 {
@@ -94,6 +94,11 @@ static void switched(const char *was, const char *now)
     plex_switched(S.plex);
     emby_switched(S.emby);
     youtube_switched(S.youtube, was, now);
+    prefs_person();
+    wallpaper_person(S.wallpaper, now);
+    immich_person(S.immich);
+    control_person(S.control);
+    language_person();
     shelf_person();
 }
 
@@ -122,6 +127,7 @@ LangProblem *person_use(const char *id)
         cJSON_Delete(cfg);
         return NULL;
     }
+    prefs_leaving(cfg);
     int rc = people_use(cfg, id, &err);
     return person_saved(cfg, rc, err);
 }
@@ -130,9 +136,11 @@ LangProblem *person_add(const char *mine, const char *name)
 {
     LangProblem *err = NULL;
     cJSON *cfg = config_read();
+    prefs_leaving(cfg);
     int rc = people_add(cfg, mine, name, &err);
     if (rc == 0) {
         char *id = strdup(people_last(cfg));
+        wallpaper_person_new(S.wallpaper, id, people_now(cfg));
         rc = people_use(cfg, id, &err); /* (what's next is signing them in) */
         free(id);
     }
@@ -162,6 +170,7 @@ LangProblem *person_remove(const char *id)
     int rc = 0;
     if (!strcmp(people_now(cfg), id) && people_other(cfg)) {
         char *other = strdup(people_other(cfg));
+        prefs_leaving(cfg);
         rc = people_use(cfg, other, &err);
         free(other);
     }
@@ -170,6 +179,7 @@ LangProblem *person_remove(const char *id)
     if (!err) {
         youtube_person_gone(S.youtube, id);
         shelf_person_gone(id);
+        wallpaper_person_gone(S.wallpaper, id);
     }
     return err;
 }
@@ -669,6 +679,9 @@ void parts_new(void)
     S.plex = plex_new(S.loop, S.work, NULL);
     S.emby = emby_new(S.loop, S.work, NULL);
     S.wallpaper = wallpaper_new(&(WallpaperOpts){ .changed = on_wallpaper });
+    cJSON *cfg = config_read();
+    wallpaper_person(S.wallpaper, people_now(cfg));
+    cJSON_Delete(cfg);
     S.immich = immich_new(&(ImmichOpts){
         .loop = S.loop, .work = S.work, .wallpaper = S.wallpaper, .in_front = home_shown, .busy = phone_page_open,
     });

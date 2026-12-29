@@ -56,10 +56,41 @@ static void test_names(void)
     }
 }
 
+/* Home+ as each has made it goes with them; what's the TV's stays */
+static void test_settings(void)
+{
+    static const char TV[] = "\"homeMode\":\"watch\",\"tmdbKey\":\"k\",\"onboarded\":true,";
+    char want[1200];
+    LangProblem *err = NULL;
+    snprintf(want, sizeof want, "{%s\"prefs\":{\"iconLook\":\"clear\",\"largeText\":2,\"chooseProfile\":false},\"layout\":{\"order\":[\"a\"]},"
+             "\"controlCenter\":[1],\"language\":\"it\",\"immich\":{\"key\":\"i\"},\"plex\":1}", TV);
+    cJSON *cfg = cJSON_Parse(want);
+    CHECK(!people_add(cfg, "Anna", "Bea", &err) && !people_use(cfg, "2", &err), "someone new");
+    CHECK(js_get(js_get(cfg, "prefs"), "largeText") && js_get(cfg, "layout") && js_get(cfg, "controlCenter") && js_get(cfg, "immich")
+          && !strcmp(js_str(cfg, "language"), "it") && !js_get(cfg, "plex"), "starts with Home+ as it was, not with Anna's Plex");
+    js_set(cfg, "prefs", cJSON_Parse("{\"iconLook\":\"dark\",\"chooseProfile\":true}"));
+    js_set(cfg, "language", cJSON_CreateString("fr"));
+    cJSON_DeleteItemFromObject(cfg, "layout");
+    cJSON_DeleteItemFromObject(cfg, "immich");
+    CHECK(!people_use(cfg, "1", &err), "back to Anna");
+    cJSON *people = cJSON_DetachItemFromObject(cfg, "people");
+    snprintf(want, sizeof want, "{%s\"prefs\":{\"iconLook\":\"clear\",\"largeText\":2,\"chooseProfile\":true},\"layout\":{\"order\":[\"a\"]},"
+             "\"controlCenter\":[1],\"language\":\"it\",\"immich\":{\"key\":\"i\"},\"plex\":1}", TV);
+    CHECK(same(cfg, want), "all of it as she left it, but whether the TV asks who's watching");
+    cJSON_AddItemToObject(cfg, "people", people);
+    CHECK(!people_use(cfg, "2", &err) && !js_get(cfg, "layout") && !js_get(cfg, "immich") && !js_get(js_get(cfg, "prefs"), "largeText")
+          && !strcmp(js_str(js_get(cfg, "prefs"), "iconLook"), "dark") && !strcmp(js_str(cfg, "language"), "fr"), "and Bea's as she did");
+    cJSON_DeleteItemFromObject(cfg, "prefs");
+    CHECK(!people_use(cfg, "1", &err) && !js_get(js_get(cfg, "prefs"), "chooseProfile"), "nothing said about asking: it does");
+    js_set((cJSON *)js_get(cfg, "prefs"), "chooseProfile", cJSON_CreateFalse());
+    CHECK(!people_use(cfg, "2", &err) && cJSON_IsFalse(js_get(js_get(cfg, "prefs"), "chooseProfile")), "said, with no preferences of hers");
+    cJSON_Delete(cfg);
+}
+
 static void test_changes(void)
 {
     LangProblem *err = NULL;
-    cJSON *cfg = cJSON_Parse("{\"layout\":1,\"stremioAuthKey\":\"s\",\"stremioEmail\":\"e\",\"plex\":{\"token\":\"p\"},\"traktClientId\":\"c\",\"traktAccess\":\"t\"}");
+    cJSON *cfg = cJSON_Parse("{\"stremioAuthKey\":\"s\",\"stremioEmail\":\"e\",\"plex\":{\"token\":\"p\"},\"traktClientId\":\"c\",\"traktAccess\":\"t\"}");
     char *was = cJSON_PrintUnformatted(cfg);
     CHECK(!people_count(cfg) && !strcmp(people_now(cfg), "1") && !people_other(cfg), "one person, with no name");
     CHECK(refuses(people_add(cfg, "", "Bea", &err), &err, "Type a name") && refuses(people_add(cfg, "Anna", " ", &err), &err, "Type a name")
@@ -68,12 +99,12 @@ static void test_changes(void)
     free(was);
 
     CHECK(!people_add(cfg, "Anna", "Bea", &err), "a second one");
-    CHECK(same(cfg, "{\"layout\":1,\"stremioAuthKey\":\"s\",\"stremioEmail\":\"e\",\"plex\":{\"token\":\"p\"},\"traktClientId\":\"c\",\"traktAccess\":\"t\","
+    CHECK(same(cfg, "{\"stremioAuthKey\":\"s\",\"stremioEmail\":\"e\",\"plex\":{\"token\":\"p\"},\"traktClientId\":\"c\",\"traktAccess\":\"t\","
                "\"people\":{\"now\":\"1\",\"last\":2,\"list\":[{\"id\":\"1\",\"name\":\"Anna\",\"color\":0},"
                "{\"id\":\"2\",\"name\":\"Bea\",\"color\":1,\"own\":{\"stremioAuthKey\":\"s\",\"stremioEmail\":\"e\"}}]}}"), "with Stremio, and nothing else of the first's");
     CHECK(!strcmp(people_last(cfg), "2") && !strcmp(people_other(cfg), "2"), "the last, the other");
     CHECK(!people_use(cfg, "2", &err), "in use");
-    CHECK(same(cfg, "{\"layout\":1,\"stremioAuthKey\":\"s\",\"stremioEmail\":\"e\",\"traktClientId\":\"c\","
+    CHECK(same(cfg, "{\"stremioAuthKey\":\"s\",\"stremioEmail\":\"e\",\"traktClientId\":\"c\","
                "\"people\":{\"now\":\"2\",\"last\":2,\"list\":[{\"id\":\"1\",\"name\":\"Anna\",\"color\":0,\"own\":{\"stremioAuthKey\":\"s\","
                "\"stremioEmail\":\"e\",\"plex\":{\"token\":\"p\"},\"traktAccess\":\"t\"}},{\"id\":\"2\",\"name\":\"Bea\",\"color\":1}]}}"),
           "their sign-ins at the top, the first's put away, everyone's where they were");
@@ -111,6 +142,7 @@ int main(void)
 {
     test_names();
     test_changes();
+    test_settings();
     cJSON *odd = cJSON_Parse("{\"people\":{\"now\":\"9\",\"list\":[{\"id\":\"1\",\"own\":3},7,{\"id\":\"2\",\"own\":{\"plex\":1}}]},\"plex\":2}");
     CHECK(!people_use(odd, "2", NULL) && js_get(odd, "plex")->valueint == 1 && people_use(odd, "x", NULL) == -1, "a file someone changed");
     cJSON_Delete(odd);

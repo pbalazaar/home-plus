@@ -138,12 +138,15 @@ void language_use(void);                      /* at start: before anything is sa
 void language_watch(void);                    /* the TV's menu language, now and as it changes */
 cJSON *language_state(void);                  /* the caller frees it */
 LangProblem *language_set(const cJSON *body); /* NULL, or why not (the caller frees it) */
+void language_person(void);                   /* another person is in use: theirs */
 
 /* prefs.c */
 typedef void (*PrefsCb)(cJSON *prefs, const LangProblem *err, void *ctx); /* prefs is the callback's to free; NULL with err */
 cJSON *prefs_now(void);                                       /* as they stand, spoken guidance as the TV has it */
 LangProblem *prefs_set(const cJSON *changes);                 /* NULL, or why not (the caller frees it) */
 void prefs_save(const cJSON *changes, PrefsCb cb, void *ctx); /* spoken guidance is tried first */
+void prefs_leaving(cJSON *cfg);                               /* before another person comes into use: spoken guidance is written down as it is */
+void prefs_person(void);                                      /* ...and once they have: theirs */
 cJSON *prefs_for_overlay(const cJSON *prefs, void *ctx);      /* those the Control Center over other apps goes by */
 int prefs_want_frames(const cJSON *prefs, void *ctx);         /* its glass shows the video */
 

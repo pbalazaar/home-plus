@@ -10,10 +10,13 @@
 
 #define NAME_LETTERS 24
 
-/* A person's own. All else is everyone's: the apps' order, settings, the wallpaper, keys, servers' addresses. */
-static const char *const OWN[] = {
-    "stremioAuthKey", "stremioEmail", "traktAccess", "traktRefresh", "traktExpires", "youtubeAccess", "youtubeRefresh",
-    "youtubeExpires", "jellyfin", "plex", "emby",
+/* A person's own: their sign-ins, and Home+ as they've made it (the wallpaper's file is wallpaper.c's). start: someone new
+ * starts with what the one in use has. All else is the TV's: the Home button and the remote's keys, updates, TMDB's key, the
+ * apps' and servers' addresses. */
+static const struct { const char *key; int start; } OWN[] = {
+    { "stremioAuthKey", 1 }, { "stremioEmail", 1 }, { "traktAccess", 0 }, { "traktRefresh", 0 }, { "traktExpires", 0 },
+    { "youtubeAccess", 0 }, { "youtubeRefresh", 0 }, { "youtubeExpires", 0 }, { "jellyfin", 0 }, { "plex", 0 }, { "emby", 0 },
+    { "prefs", 1 }, { "layout", 1 }, { "controlCenter", 1 }, { "language", 1 }, { "immich", 1 },
 };
 #define OWN_COUNT (sizeof OWN / sizeof *OWN)
 
@@ -92,17 +95,27 @@ static int refused(LangProblem **err, LangProblem *why)
 
 static int unknown(LangProblem **err) { return refused(err, problem_raw("no such person")); }
 
+/* "Who's Watching?" is asked before anyone is: whether it is stays the TV's, though it's kept with the preferences */
+#define TV_PREF "chooseProfile"
+
 int people_use(cJSON *cfg, const char *id, LangProblem **err)
 {
     cJSON *to = find(cfg, id), *from = find(cfg, people_now(cfg));
     if (!to) return unknown(err);
     if (to == from) return 0;
+    cJSON *asks = cJSON_DetachItemFromObjectCaseSensitive((cJSON *)js_get(cfg, "prefs"), TV_PREF);
     cJSON *mine = cJSON_CreateObject(), *theirs = cJSON_DetachItemFromObjectCaseSensitive(to, "own");
     for (size_t i = 0; i < OWN_COUNT; i++) {
-        cJSON *v = cJSON_DetachItemFromObjectCaseSensitive(cfg, OWN[i]);
-        if (v) cJSON_AddItemToObject(mine, OWN[i], v);
-        v = cJSON_DetachItemFromObjectCaseSensitive(theirs, OWN[i]);
-        if (v) cJSON_AddItemToObject(cfg, OWN[i], v);
+        cJSON *v = cJSON_DetachItemFromObjectCaseSensitive(cfg, OWN[i].key);
+        if (v) cJSON_AddItemToObject(mine, OWN[i].key, v);
+        v = cJSON_DetachItemFromObjectCaseSensitive(theirs, OWN[i].key);
+        if (v) cJSON_AddItemToObject(cfg, OWN[i].key, v);
+    }
+    cJSON *prefs = (cJSON *)js_get(cfg, "prefs");
+    cJSON_DeleteItemFromObjectCaseSensitive(prefs, TV_PREF);
+    if (asks) {
+        if (!cJSON_IsObject(prefs)) js_set(cfg, "prefs", prefs = cJSON_CreateObject());
+        cJSON_AddItemToObject(prefs, TV_PREF, asks);
     }
     cJSON_Delete(theirs);
     if (from) js_set(from, "own", mine);
@@ -164,9 +177,9 @@ int people_add(cJSON *cfg, const char *mine, const char *name, LangProblem **err
         snprintf(id, sizeof id, "%d", ++last);
         js_set(people, "last", cJSON_CreateNumber(last));
         cJSON *own = cJSON_AddObjectToObject(put(cfg, id, is), "own");
-        for (size_t i = 0; i < 2; i++) { /* (Stremio's two) */
-            const cJSON *v = js_get(cfg, OWN[i]);
-            if (v) cJSON_AddItemToObject(own, OWN[i], cJSON_Duplicate(v, 1));
+        for (size_t i = 0; i < OWN_COUNT; i++) {
+            const cJSON *v = OWN[i].start ? js_get(cfg, OWN[i].key) : NULL;
+            if (v) cJSON_AddItemToObject(own, OWN[i].key, cJSON_Duplicate(v, 1));
         }
         rc = 0;
     }

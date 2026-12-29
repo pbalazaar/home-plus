@@ -456,7 +456,10 @@ void on_key_down(SDL_KeyboardEvent *e)
     switch (k) {
     case SDLK_LEFT: move_focus(-1, 0); break;
     case SDLK_RIGHT: move_focus(1, 0); break;
-    case SDLK_UP: move_focus(0, -1); break;
+    case SDLK_UP:
+        if (S.zone == ZONE_TOP && !e->repeat) cc_open(), snd_play(SND_SELECT, focus_x()); /* there's nothing above the top bar but this */
+        else move_focus(0, -1);
+        break;
     case SDLK_DOWN: move_focus(0, 1); break;
     /* colour keys: Recents, Settings, the focused app's options, move it (again: done) */
     case WEBOS_KEY_RED: if (!S.moving) sw_open(); break;
