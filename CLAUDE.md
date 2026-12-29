@@ -143,28 +143,29 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   first frame back moves every animation to its end (`S.settle`). Then it comes into focus over `BACK_MS` (700 ms,
   `back_in()`, `draw.c`): the scene's blurred, dimmed backdrop over it clears, easing out gently (not with Reduce
   Motion: it's there at once).
-  The inputs' row (`inputs.c`, `ZONE_INPUTS`; Settings → Display & OLED → Inputs Row, prefs `inputsRow`, off unless
-  `true`): Live TV and the inputs with something plugged in, as glass capsules between the Top Shelf and the dock.
-  With the row on, the service lists them first in `/api/apps` (`apps_list_with_inputs()`, `service/src/apps.c`:
-  `input: true`, `device`, `active`, `listed`; from the Control Center's list, `control_inputs()`, of eim's
-  `getAllInputStatus`, waited for 2 s at most), and in Recents, which is of the same list; with it off, none, so the
-  list and the dock are as before the row (a change of `inputsRow` emits `apps`). `service/src/inputs.c` asks eim, one
+  Settings → Display & OLED → Inputs has four modes: Off (both prefs off or absent, the usual app grid), Row
+  (`inputsRow`, glass capsules for Live TV and connected inputs between the Top Shelf and the dock), Tiles
+  (`inputsGrid`, Live TV, all physical HDMI ports and detected downstream devices in the app grid), and Both.
+  The service lists these first in `/api/apps` (`apps_list_with_inputs()`, `service/src/apps.c`): `input: true` for
+  capsules (`inputs.c`, `ZONE_INPUTS`), `hdmiGrid: true` for input tiles, both on one record in Both. Physical HDMI
+  tiles use LG's port icons when available. The inputs come from the Control Center's `control_inputs()` list of
+  eim's `getAllInputStatus`, waited for 2 s at most. Changing either pref emits `apps`. `service/src/inputs.c` asks eim, one
   call at a time for all who wait. An answer that comes later is kept (10 s, for one request) and the event `apps`
   sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would have the launcher ask forever; after a
   timeout (which `luna_call()` answers with `returnValue: false`) nothing is sent. A refusal within the wait still
   gives Live TV, which is from the app list. A change it sees (it follows eim too) makes the call under way and a kept
   answer old (`start_over()`): eim is asked anew, at once for those who still wait, else with the next request.
   In `S.apps` the launcher has what webOS lists first, in its order, an HDMI input among them (`listed`, at `place`)
-  whether it's plugged in (a capsule, out of the grid) or not (a tile), and after them the inputs it doesn't list (Live
-  TV, `visible: false` on the C3; a player behind a receiver). While the first are the same (`apps_sig`), an answer
-  changes all of it in place (`update_app()`): no rebuild and no icon asked again. `row` is an input's place in the row.
-  `save_layout()` puts a listed input that's in the row back after the id it followed, so it's a tile in its old place
-  once the row is off; one hidden as a tile stays out of the row. Capsules that don't fit scroll
+  whether it's plugged in or not, and after them the inputs it doesn't list (Live TV, `visible: false` on the C3;
+  a player behind a receiver). While the first are the same (`apps_sig`), unchanged slots keep their pictures
+  (`update_app()`); rebuilt input slots ask for their icons, and each icon response must match its slot's request.
+  `row` is an input's place in the row. `save_layout()` keeps the positions of inputs absent from the grid;
+  an input hidden as a tile stays out of the row, too. Capsules that don't fit scroll
   (`S.input_first`, `input_show()`), with ‹ › where there are more. Up from the
   top row goes to the capsule above, Up again to the Top Shelf's carousel (or the clock), Down back; OK opens the
   input. With the row on, the Top Shelf's words end above it (`SHELF_FOOT`, `shelf.c`). A device turned on or off while Home+ is up
-  changes the row at once: the service subscribes to `getAllInputStatus` and, with the row on, sends the event `apps`
-  for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
+  changes the inputs: the service subscribes to `getAllInputStatus` and, with either location on, sends the event
+  `apps` for a change in what's plugged in or its names, on which the launcher asks `/api/apps` again. An input's name (`title`; one name, never the port's
   and the device's together) is what's plugged into its port (`spdProductDescription`), else LG's name for the port. A port with devices behind it
   keeps LG's name: on the C3 `spdProductDescription` is then the device's in use ("PS5" for a soundbar "HW-Q990F"). A
   device behind another on the port (`add_inputs_behind()`, `control.c`: the Control Center's list has them too, see

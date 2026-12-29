@@ -676,6 +676,16 @@ static void test_inputs_row(void)
     cap_free(&cap);
     CHECK(bus.eim_calls == 0, "eim asked %d times", bus.eim_calls);
 
+    cJSON_AddTrueToObject(cJSON_GetObjectItem(cfg, "prefs"), "inputsGrid");
+    config_write(cfg);
+    cJSON_Delete(bus.eim_resp);
+    bus.eim_resp = cJSON_Parse(SAYS(
+        "{\"id\":\"HDMI_1\",\"appId\":\"com.webos.app.hdmi1\",\"label\":\"Nintendo Switch\",\"hdmiPlugIn\":false,\"spdProductDescription\":\"Old device\"},"
+        "{\"id\":\"HDMI_2\",\"appId\":\"com.webos.app.hdmi2\",\"label\":\"\",\"hdmiPlugIn\":false}"));
+    apps_list_with_inputs(apps, cap_json_cb, &cap);
+    CHECK_LIST(cap.res, "com.webos.app.livetv=Live TV; com.webos.app.hdmi1=Nintendo Switch; com.webos.app.hdmi2=HDMI 2; netflix=Netflix; ");
+    cap_free(&cap);
+
     apps_free(apps);
     inputs_free(inputs);
     luna_set_test_hooks(NULL);

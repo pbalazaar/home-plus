@@ -274,7 +274,8 @@ int handle_result(Result *r)
             S.reduce_transparency = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceTransparency"));
             S.cc_blur_video = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "ccBlurVideo"));
             S.people.no_choice = o && cJSON_IsFalse(cJSON_GetObjectItem(o, "chooseProfile"));
-            S.inputs_off = !(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsRow"))); /* (off unless turned on) */
+            S.inputs_off = !(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsRow")));
+            S.inputs_grid = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsGrid"));
             if (S.napps) inputs_rebuild(), rebuild_items_keep(); /* (turned off or on in Settings, maybe over another app) */
             double dm = jnum(o, "dimMinutes"), om = jnum(o, "offMinutes"); /* -1: never */
             S.idle_dim_ms = dm > 0 ? (Uint32)(dm * 60000) : dm < 0 ? IDLE_NEVER : 0;
@@ -371,7 +372,7 @@ int handle_result(Result *r)
         on_wall_next(r);
         break;
     case TAG_ICON:
-        if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0; /* (an old list's) */
+        if (r->index < 0 || r->index >= S.napps || r->generation != S.apps[r->index].icon_gen) return 0; /* (an old slot's) */
         {
             App *a = &S.apps[r->index];
             if (r->prep) icon_apply(a, r->prep); /* (worked out as it arrived: prepare_icon) */

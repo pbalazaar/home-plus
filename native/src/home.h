@@ -243,12 +243,14 @@ typedef struct {
     float ink_ref, ink_span;      /* the luminance its logo stood out from (-1: none), and the most it did */
     float ink_tint;               /* its logo is grey or white on a coloured icon: on a dark tile it takes that colour */
     int icon_state, art_state; /* 0 idle, 1 loading, 2 ready, 3 failed */
+    int icon_gen;           /* the request belonging to this slot's icon */
     int feat; /* a streaming service with popular titles (TMDB): 0 not asked, 1 asking, 2 yes, 3 no */
     int feat_refresh; /* saved detail preferences need fresh cards, after any request already on its way */
     int feat_recs;    /* its last carousel was its own recommendations (it publishes some: Hide Recommendations) */
     int feat_subs;    /* ... or the owner's YouTube subscriptions (nothing to hide: Settings -> Accounts signs out) */
     int removable, deleted; /* it can be deleted from the TV; it was, and the app list hasn't caught up */
     int input, active;      /* Live TV or an input in use: a capsule of the inputs' row (inputs.c); the one in front last */
+    int hdmi_grid;          /* input shown in the grid independently of the row */
     int listed;             /* ...that webOS lists as an app to show: a tile while the row is off */
     int row;                /* ...its place among the inputs (S.apps has a listed one where webOS lists its app) */
     char device[64];        /* ...and what's plugged in ("PS5") */
@@ -257,6 +259,7 @@ typedef struct {
     int inw, inh, idw, idh;
     int lw, lh, bw, bh;
     float s, sv; /* focus animation 0..1, and its spring velocity */
+    float in_s, in_sv; /* the capsule can be on screen at the same time as the tile */
 } App;
 
 /* A title in the Top Shelf carousel: Continue Watching, or popular on a streaming service */
@@ -342,6 +345,7 @@ typedef struct {
 
     App apps[MAX_APPS];
     int napps, generation; /* generation: bumps when the app list is rebuilt */
+    int icon_gen;          /* incremented for each icon request */
     Uint64 apps_sig;
     int apps_sig_n;
     int items[MAX_APPS + 1], nitems; /* indices into apps; -1 = "Hidden" tile */
@@ -371,7 +375,7 @@ typedef struct {
     int focus, zone; /* ZONE_* */
     int inputs[MAX_INPUTS], ninputs, input_index; /* the inputs' row: indices into apps; its focus (ZONE_INPUTS) */
     int input_first;                /* the first capsule on show: more than fit, the row moves along with the focus */
-    int inputs_off;                 /* Settings -> Display -> Inputs Row is off (prefs inputsRow; off unless true) */
+    int inputs_off, inputs_grid;    /* Display -> Inputs: row off and grid off unless enabled */
     int top_col; /* the column the top bar was entered from */
     float top_s, top_v;
 

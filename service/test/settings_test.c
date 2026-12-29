@@ -1161,20 +1161,33 @@ static void test_22b_inputs_row(void)
     cJSON *res = get_state(st);
     const cJSON *row = find_row(res, "display", "inputsRow");
     CHECK_STR(str_of(row, "kind"), "step", "t22b kind");
-    CHECK_STR(str_of(row, "label"), "Inputs Row", "t22b label");
+    CHECK_STR(str_of(row, "label"), "Inputs", "t22b label");
     CHECK_STR(str_of(row, "value"), "Off", "t22b off until it's asked for");
-    CHECK_STR(str_of(row, "desc"), "Live TV and the inputs in use, above your apps.", "t22b desc");
+    CHECK_STR(str_of(row, "desc"), "No inputs row or extra input tiles.", "t22b Off description");
     cJSON_Delete(res);
 
     CHECK(!do_act(st, "inputsRow", 1).has_err, "t22b on");
     CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(e.cfg, "prefs"), "inputsRow")),
           "t22b true is what turns it on");
     res = get_state(st);
-    CHECK_STR(str_of(find_row(res, "display", "inputsRow"), "value"), "On", "t22b On");
+    CHECK_STR(str_of(find_row(res, "display", "inputsRow"), "value"), "Row", "t22b Row");
     cJSON_Delete(res);
+    const char *modes[] = { "Tiles", "Both", "Off", "Row" };
+    const char *descs[] = { "Put Live TV and HDMI inputs in the app grid.",
+                            "Show the inputs row and add input tiles to the grid.",
+                            "No inputs row or extra input tiles.",
+                            "Show Live TV and connected inputs above your apps." };
+    for (int i = 0; i < 4; i++) {
+        CHECK(!do_act(st, "inputsRow", 1).has_err, "step inputs");
+        res = get_state(st);
+        row = find_row(res, "display", "inputsRow");
+        CHECK_STR(str_of(row, "value"), modes[i], "inputs mode");
+        CHECK_STR(str_of(row, "desc"), descs[i], "inputs mode description");
+        cJSON_Delete(res);
+    }
     CHECK(!do_act(st, "inputsRow", SETTINGS_DIR_PREV).has_err, "t22b off");
     CHECK(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(e.cfg, "prefs"), "inputsRow")),
-          "t22b two choices: either way is the other one");
+          "t22b left from Row returns to Off");
 
     patch_obj(e.cfg, "{\"prefs\":{\"inputsRow\":1}}");
     res = get_state(st);
