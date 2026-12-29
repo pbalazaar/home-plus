@@ -985,6 +985,45 @@ static void test_cc_slow_control(void)
     reset();
 }
 
+/* The TV's own state isn't the last word when something else was done after it was read. */
+static void test_cc_own_state_from_before(void)
+{
+    static const char *const capture[] = { "Off", "On" };
+    reset();
+    cc_open();
+    answer(TAG_CONTROL, asked.index, asked.generation, 200, stepper_state(capture[0], 0));
+
+    /* a slow control, and a later one answered in full: the slow one is done, and answered, in between */
+    S.cc.index = 0;
+    cc_activate();
+    int slow = asked.generation;
+    cc_post("{\"action\":\"pictureMode\",\"value\":\"vivid\"}");
+    int full = asked.generation;
+    answer(TAG_CONTROL, CC_DO, slow, 200, stepper_state(capture[1], 1));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]) && asked.generation == full, "the slow one is done, with one more on its way");
+    answer(TAG_CONTROL, CC_DO, full, 200, stepper_state(capture[0], 0));
+    int state = asked.generation;
+    check(state > full && asked.index == CC_QUIET, "that one's state was read before the slow one was done: it's asked for again");
+    answer(TAG_CONTROL, CC_QUIET, state, 200, stepper_state(capture[1], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]) && asked.generation == state, "and the slow one's value is on show");
+    cc_activate();
+    full = asked.generation;
+    answer(TAG_CONTROL, CC_DO, full, 200, stepper_state(capture[0], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[0]) && asked.generation == full, "that's settled: the next one answered in full is the last word again");
+
+    /* closed and opened again while a control is on its way: the state asked for then, read before it was done, comes last */
+    cc_activate();
+    full = asked.generation;
+    cc_close();
+    cc_open();
+    int opening = asked.generation;
+    answer(TAG_CONTROL, CC_DO, full, 200, stepper_state(capture[1], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]) && asked.generation == opening, "done, with how the TV is after it: nothing more to ask");
+    answer(TAG_CONTROL, CC_LOOK, opening, 200, stepper_state(capture[0], 0));
+    check(!strcmp(S.cc.it[0].value_s, capture[1]), "the opening's state, from before, doesn't undo it");
+    reset();
+}
+
 /* A control pressed, then held and moved before the TV has done it: the state asked for as the answer comes is from
  * before the list is saved, and doesn't undo the move. (It did, until the save was answered.) */
 static void test_cc_moved_meanwhile(void)
@@ -1016,28 +1055,34 @@ static void test_cc_moved_meanwhile(void)
     reset();
 }
 
-/* A TV with three controls: the first takes long, and the second changes the third. They're pressed, moved and looked
- * at again at random, and it answers in any order, now and then with a refusal, or in full. Once everything is
- * answered, what's on show is how the TV is. */
+/* A TV with three controls, the second of which changes the third. They're pressed, moved and looked at again at random,
+ * and what's asked of it is done, read and answered in any order, now and then refused, or answered in full. Whenever
+ * everything is answered, what's on show is how the TV is. */
 enum { TVC = 3 };
+typedef struct { int index, number, run, saves, full, refused, read, was, value[TVC], order[TVC]; } TvReq;
 static struct {
-    int on;
-    double now;
-    int value[TVC], known[TVC], order[TVC], changes; /* known: as the service has it, for a quick answer */
-    struct { int used, index, number, run, saves, full, refused, read, was; double at; int value[TVC], order[TVC]; } req[64];
+    int on, n, changes, value[TVC], known[TVC], order[TVC]; /* known: as the service has it, for a quick answer */
+    TvReq req[64];                                          /* what's on its way */
 } tv;
 
-static double between(double a, double b) { return a + (b - a) * (rand() / (RAND_MAX + 1.0)); }
+/* Chance, the same on every computer (rand() isn't: an order that went wrong on a Mac never came up in CI) */
+static Uint32 dice;
+static int roll(int sides) /* 0 to sides - 1 */
+{
+    dice ^= dice << 13, dice ^= dice >> 17, dice ^= dice << 5;
+    return (int)(dice % (Uint32)sides);
+}
 
 static void tv_asked(int tag, int index, int generation, const char *body)
 {
     if (!tv.on || tag != TAG_CONTROL) return;
-    int i = 0;
-    while (i < 63 && tv.req[i].used) i++;
-    __typeof__(tv.req[0]) *r = &tv.req[i];
+    if (tv.n == 64) {
+        check(0, "no more than 64 on their way");
+        return;
+    }
+    TvReq *r = &tv.req[tv.n++];
     memset(r, 0, sizeof *r);
-    r->used = 1, r->index = index, r->number = generation, r->run = -1;
-    r->at = tv.now + between(5, 300);
+    r->index = index, r->number = generation, r->run = -1;
     r->was = tv.changes;
     if (!body) return;
     char id[24];
@@ -1053,68 +1098,68 @@ static void tv_asked(int tag, int index, int generation, const char *body)
         for (int k = 0; k < TVC; k++) place += at[k] < at[c];
         r->order[place] = c;
     }
-    r->full = r->saves || rand() % 4 == 0;
-    r->refused = rand() % 12 == 0;
-    r->at = tv.now + (r->run == 0 ? between(200, 2000) : between(5, 120));
+    r->full = r->saves || roll(4) == 0;
+    r->refused = roll(12) == 0;
 }
 
-/* What happens next, before `until` (0: nothing does) */
-static int tv_next(double until)
+/* What r will be answered with: how it is at this moment, or as far as the service knows */
+static void tv_says(TvReq *r, const int *values)
 {
-    int i = -1;
-    for (int k = 0; k < 64; k++)
-        if (tv.req[k].used && tv.req[k].at < until) until = tv.req[k].at, i = k;
-    if (i < 0) return 0;
-    __typeof__(tv.req[0]) *r = &tv.req[i];
-    tv.now = r->at;
-    r->at = tv.now + between(1, 20);
-    if (!r->refused && (r->run >= 0 || r->saves)) { /* the TV does it; the answer comes after, or once it's read how it is */
+    memcpy(r->value, values, sizeof r->value);
+    memcpy(r->order, tv.order, sizeof r->order);
+    r->read = 1;
+}
+
+/* One of those on their way, whichever, goes a step further: the TV does it, how it is then is read, it's answered (0:
+ * there's none) */
+static int tv_next(void)
+{
+    if (!tv.n) return 0;
+    TvReq *r = &tv.req[roll(tv.n)];
+    if (!r->refused && (r->run >= 0 || r->saves)) {
         if (r->run >= 0) tv.known[r->run] = ++tv.value[r->run];
         else memcpy(tv.order, r->order, sizeof tv.order);
         if (r->run == 1) tv.value[2] += 10;
         r->run = -1, r->saves = 0, r->was = ++tv.changes;
-        if (r->full) r->at = tv.now + between(5, 300);
-        else r->read = 1;
+        if (!r->full) tv_says(r, tv.known);
         return 1;
     }
-    if (!r->refused && !r->read) { /* how it is now */
-        memcpy(r->value, tv.value, sizeof r->value), memcpy(r->order, tv.order, sizeof r->order);
-        r->read = r->full = 1;
+    if (!r->refused && !r->read) {
+        if (r->was == tv.changes) memcpy(tv.known, tv.value, sizeof tv.known);
+        tv_says(r, tv.value);
+        r->full = 1;
         return 1;
     }
+    if (roll(3)) return 1; /* (an answer can be long on its way) */
+    TvReq a = *r;
+    *r = tv.req[--tv.n];
     char json[700] = "{", part[160];
-    int *v = r->full ? r->value : tv.known, *o = r->full ? r->order : tv.order;
-    if (!r->full) append(json, sizeof json, "\"quick\":true,");
+    if (!a.full) append(json, sizeof json, "\"quick\":true,");
     append(json, sizeof json, "\"controls\":[");
     for (int c = 0; c < TVC; c++) {
         snprintf(part, sizeof part, "%s{\"id\":\"c%d\",\"kind\":\"stepper\",\"title\":\"C\",\"value\":\"%d\",\"icon\":\"timer\",\"size\":\"small\",\"available\":true}",
-                 c ? "," : "", o[c], v[o[c]]);
+                 c ? "," : "", a.order[c], a.value[a.order[c]]);
         append(json, sizeof json, part);
     }
     append(json, sizeof json, "],\"catalog\":[],\"inputs\":[]}");
-    if (!r->refused && r->full && r->was == tv.changes) memcpy(tv.known, r->value, sizeof tv.known);
-    r->used = 0;
-    answer(TAG_CONTROL, r->index, r->number, r->refused ? 500 : 200, r->refused ? "{}" : json);
+    answer(TAG_CONTROL, a.index, a.number, a.refused ? 500 : 200, a.refused ? "{}" : json);
     return 1;
 }
 
 static void test_cc_random_answers(void)
 {
-    int values = 0, orders = 0, pressed = 0, moved = 0;
+    int values = 0, orders = 0, settled = 0, pressed = 0, moved = 0;
     for (int run = 1; run <= 3000; run++) {
-        srand((unsigned)run);
+        dice = (Uint32)run * 2654435761u; /* (never 0) */
         reset();
         memset(&tv, 0, sizeof tv);
         for (int c = 0; c < TVC; c++) tv.order[c] = c;
         tv.on = 1;
         cc_open();
-        while (tv_next(1e9)) {}
+        while (tv_next()) {}
         for (int k = 0; k < 14; k++) {
-            double then = tv.now + between(20, rand() % 3 ? 300 : 1500);
-            while (tv_next(then)) {}
-            tv.now = then;
-            fake_ticks = 5000 + (Uint32)tv.now;
-            int what = rand() % 8;
+            for (int n = roll(4); n > 0; n--) tv_next();
+            int what = roll(8);
             if (S.cc.picked >= 0) { /* one is held: moved, or put down */
                 if (what < 5) cc_move(what % 2 ? 1 : -1, 0), moved++;
                 else cc_activate(), S.cc.editing = 0;
@@ -1123,23 +1168,25 @@ static void test_cc_random_answers(void)
                 cc_open();
             } else {
                 S.cc.editing = what == 1;
-                S.cc.index = rand() % TVC;
+                S.cc.index = roll(TVC);
                 cc_activate();
                 pressed++;
             }
+            if (k < 13 && (S.cc.picked >= 0 || roll(2))) continue;
+            if (S.cc.picked >= 0) cc_activate();
+            while (tv_next()) {}
+            int value = S.cc.n != TVC, order = 0;
+            for (int i = 0; i < S.cc.n; i++) {
+                int c = S.cc.it[i].id[1] - '0';
+                value |= atoi(S.cc.it[i].value_s) != tv.value[c], order |= c != tv.order[i];
+            }
+            values += value, orders += order, settled++;
         }
-        if (S.cc.picked >= 0) cc_activate();
-        while (tv_next(1e9)) {}
-        int value = S.cc.n != TVC, order = 0;
-        for (int i = 0; i < S.cc.n; i++) {
-            int c = S.cc.it[i].id[1] - '0';
-            value |= atoi(S.cc.it[i].value_s) != tv.value[c], order |= c != tv.order[i];
-        }
-        values += value, orders += order;
     }
     tv.on = 0;
-    char what[160];
-    snprintf(what, sizeof what, "%d presses and %d moves at random: in the end %d values aren't the TV's, and %d lists", pressed, moved, values, orders);
+    char what[180];
+    snprintf(what, sizeof what, "%d presses and %d moves at random: %d of the %d times everything is answered a value isn't the TV's, and %d times the list",
+             pressed, moved, values, settled, orders);
     check(!values && !orders && pressed > 10000 && moved > 3000, what);
     reset();
 }
@@ -2354,6 +2401,7 @@ int main(void)
     test_cc_older_answers();
     test_cc_quick_answers();
     test_cc_slow_control();
+    test_cc_own_state_from_before();
     test_cc_moved_meanwhile();
     test_cc_random_answers();
     test_another_list();

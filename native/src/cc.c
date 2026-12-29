@@ -324,15 +324,22 @@ void cc_post(const char *body)
 /* ...and for its state as it is: CC_LOOK or CC_QUIET */
 void cc_ask(int why) { net_get_json("/api/control", TAG_CONTROL, why, ++S.cc.asked); }
 
-/* What the TV was asked to do (that request's number) is answered, but not with the TV's own state: with the one known
- * so far, a refusal, or too late to be shown. So that's asked for: once the last thing asked is answered, and again if
- * one before it is answered after that. A state asked for already may be from before the change: it isn't taken. */
-void cc_answered(int number)
+/* What the TV was asked to do (that request's number) is answered. own: with the TV's own state, now on show; else with
+ * the one known so far, a refusal, or too late to be shown. The TV's state is asked for once the last thing asked is
+ * answered, and again if one before it is answered after that; not if the last one's answer is that state already, unless
+ * something else was answered while it was on its way: it may have been read before that was done. A state asked for
+ * already may be from before the change: it isn't taken. */
+void cc_answered(int number, int own)
 {
     if (number > S.cc.shown) S.cc.shown = number;
-    if (S.cc.shown < S.cc.posted) return;
+    if (S.cc.shown < S.cc.posted) {
+        S.cc.owed = 1;
+        return;
+    }
+    int settled = own && !S.cc.owed;
+    S.cc.owed = 0;
     S.cc.shown = S.cc.asked;
-    cc_ask(CC_QUIET);
+    if (!settled) cc_ask(CC_QUIET);
 }
 
 void cc_open(void)

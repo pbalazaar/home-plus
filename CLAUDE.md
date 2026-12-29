@@ -214,9 +214,12 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (`shown`) isn't taken, nor is the list in one from before it was last saved (`edited`; `parse_control`, `cc.c`). Once the
   last thing asked of the TV is answered (`posted`), its state is asked for again, and once more for each earlier one
   answered after that: a state read in between may be from before a slower control was done (`cc_answered()`; the
-  overlay's `run()` and `look()` go by the same rule, and its list has its own `edits`). Tests hold a stand-in's answer back
-  until what comes in between has happened (`test/held.js`: `gate()`), and the launcher's are in
-  `native/test/state_test.c`, where one presses, moves and answers at random.
+  overlay's `run()` and `look()` go by the same rule, and its list has its own `edits`). The answer to the last thing can
+  be that state itself ("in full", not `quick`: after a save of the list, say): then it isn't asked for, unless an earlier
+  one was answered while it was on its way (`owed`), as it may have been read before that one was done; and a state asked
+  for before it came isn't taken. Tests hold a stand-in's answer back until what comes in between has happened
+  (`test/held.js`: `gate()`; `hold()` in `tools/qml-check/check.qml`), and the launcher's are in
+  `native/test/state_test.c`. In both, one presses, moves and answers at random, the same orders on every computer.
 - Release checks (`service/src/updates.c`, `/api/updates`; the launcher's `updates.c`):
   Settings → About → Check for Updates, and Automatic Update Checks (off until asked; then daily, an hour after a
   failure). The version asked for is the one in the Homebrew Channel's app list

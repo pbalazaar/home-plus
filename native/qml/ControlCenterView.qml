@@ -383,6 +383,7 @@ FocusScope {
 
     property int runs: 0      // how many were asked of the TV
     property int answered: 0  // the newest of them answered
+    property bool owed: false // one before it was answered while the last is on its way: its answer may be from before that one was done
     property int looks: 0     // how many times its state was asked for after one
 
     // A new state, with what only the opening said; asked: `edits` as it was asked for (moved on since, it isn't shown)
@@ -419,14 +420,17 @@ FocusScope {
             }
             if (!late) answered = turn;
             if (then && !refused) then(r);
-            if ((refused || late || r.quick) && answered === runs) look();
+            if (answered < runs) owed = true;
+            else if (refused || late || r.quick || owed) look();
         });
     }
 
     // The TV's own state, once the last run is answered, and again if one before it is answered after that: a state read
-    // in between may be from before its change, so of two asked for the later one counts (cc.c: cc_answered)
+    // in between may be from before its change, so of two asked for the later one counts. Not after a last one answered
+    // with that state already, unless another was answered while it was on its way (owed) (cc.c: cc_answered)
     function look() {
         var asked = edits, turn = runs, n = ++looks;
+        owed = false;
         host.call("control", { action: "state" }, function (s) {
             if (!closing && turn === runs && n === looks && s.returnValue !== false) take(s, asked);
         });
@@ -554,14 +558,14 @@ FocusScope {
         o.col = -1; o.row = -1; o.w = 1; o.h = 1;
         tiles.append(o);
         listKind = 0;
-        edits++;
-        if (!fit(tiles.count - 1, e.sizes, had + 1)) {
+        if (!fit(tiles.count - 1, e.sizes, had + 1)) { // (nothing changed: an answer on its way is still the list)
             tiles.remove(tiles.count - 1, 1);
             relayout();
             problem = tr("No room for %s", e.title);
             return;
         }
         focusIndex = tiles.count - 1;
+        edits++;
         save();
     }
 
@@ -604,11 +608,11 @@ FocusScope {
             relayout();
         } else if (it.act === "size") {
             if (at < 0 || at >= tiles.count) return;
-            edits++;
             if (!fit(at, [it.arg], placed())) { // it, or one after it, would leave the grid
                 problem = tr("No room for it at that size");
                 return;
             }
+            edits++;
             save();
         } else if (it.act === "remove") {
             if (at < 0 || at >= tiles.count) return;

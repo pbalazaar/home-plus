@@ -132,12 +132,7 @@ Item {
             expect(!v.sheet, "Settings: nothing to choose, no sheet");
             v.back();
             // no room: 28 units fill the seven rows, so nothing grows and nothing's added, and it says so
-            var full = JSON.parse(JSON.stringify(sample));
-            ["soundMode", "brightness", "energySaving", "gameOptimizer"].forEach(function (id) {
-                full.controls.push({ id: id, size: "wide", title: id, kind: "stepper", icon: "controls", value: "", on: null, available: true });
-            });
-            full.controls.push({ id: "recents", size: "small", title: "Recents", kind: "opens", icon: "recents", value: "", on: null, available: true });
-            v.load(full);
+            v.load(filled(withValues({})));
             expect(v.placed() === 15 && v.rows === 7, "28 units: every control on the seven rows (" + v.placed() + " on " + v.rows + ")");
             v.longPress(); v.sheetOk();
             var at = v.find("inputs");
@@ -854,11 +849,103 @@ Item {
         case 148:
             expect(v.problem !== "" && says(v, "network") === "Another Wi-Fi", "refused, it says so and shows how the TV is: " + says(v, "network"));
             break;
-        case 149:
+        case 149: // the orders below are too fine for the clock: the panel's requests are held here, each answered in its turn
+            ownStateFromBefore(v);
+            noRoomMeanwhile(v);
+            anyOrder(v);
+            break;
+        case 150:
             finish();
             break;
         }
     }
+
+    // What the panel asks of the TV from here on waits in the list this gives, until the check answers it (done)
+    function hold(v) {
+        var asked = [];
+        v.host = { call: function (what, body, done) { if (what === "control") asked.push({ body: body, done: done }); } };
+        return asked;
+    }
+
+    // The TV's own state isn't the last word when something else was done after it was read
+    function ownStateFromBefore(v) {
+        var asked = hold(v);
+        v.take(withValues({}), v.edits);
+        press(v, "sound"); // a slow one, and a later one answered in full: the slow one is done, and answered, in between
+        press(v, "sleepTimer");
+        asked[0].done(quick({ sound: "TV Speaker" }));
+        expect(says(v, "sound") === "TV Speaker" && asked.length === 2, "the slow one is done, with one more on its way: " + says(v, "sound"));
+        asked[1].done(withValues({ sleepTimer: "10 min" }));
+        expect(asked.length === 3 && asked[2].body.action === "state", "that one's state was read before the slow one was done: it's asked for again");
+        if (asked.length < 3) return;
+        asked[2].done(withValues({ sound: "TV Speaker", sleepTimer: "10 min" }));
+        expect(says(v, "sound") === "TV Speaker" && asked.length === 3, "and the slow one's value is on show: " + says(v, "sound"));
+        press(v, "sleepTimer");
+        asked[3].done(withValues({ sound: "TV Speaker", sleepTimer: "20 min" }));
+        expect(says(v, "sleepTimer") === "20 min" && asked.length === 4, "that's settled: the next one answered in full is the last word again");
+    }
+
+    // No room for one more, or for one at another size: the list is as it was, so an answer on its way still has it
+    function noRoomMeanwhile(v) {
+        var asked = hold(v);
+        v.take(filled(withValues({})), v.edits);
+        press(v, "sound");
+        v.add({ id: "x", title: "Extra", kind: "stepper", icon: "controls", sizes: ["wide", "small"] });
+        v.openSheet("Inputs", "", [{ label: "Wide", act: "size", arg: "wide" }], 0, "inputs");
+        v.sheetOk();
+        expect(asked.length === 1 && v.problem === "No room for it at that size", "nothing to save: " + v.problem);
+        asked[0].done(filled(withValues({ sound: "TV Speaker" })));
+        expect(says(v, "sound") === "TV Speaker", "the control's answer is shown, though there was no room for something else meanwhile: " + says(v, "sound"));
+    }
+
+    // A TV with three controls, the second of which changes the third (as native/test/state_test.c's, for the launcher).
+    // They're pressed and moved at random, and what's asked of it is done, read and answered in any order, now and then
+    // refused, or answered in full. Whenever everything is answered, what's on show is how the TV is.
+    function anyOrder(v) {
+        var tv = { c0: 0, c1: 0, c2: 0 }, known = { c0: 0, c1: 0, c2: 0 }, list = ["c0", "c1", "c2"];
+        var asked = hold(v), dice = 129, wrong = [], settled = 0; // (129: without `owed` in run() it goes wrong 14 times from there)
+        function roll(sides) { dice = dice * 48271 % 2147483647; return dice % sides; }
+        function state(values, isQuick) {
+            return { quick: isQuick, controls: list.map(function (id) {
+                return { id: id, size: "small", title: id, kind: "stepper", icon: "timer", value: String(values[id]), on: null, available: true };
+            }) };
+        }
+        function next() { // one of those on their way, whichever, goes a step further
+            var i = roll(asked.length), r = asked[i], b = r.body;
+            if (r.refused === undefined) { r.refused = b.action !== "state" && !roll(12); r.full = b.action !== "run" || roll(3) > 0; }
+            if (!r.refused && b.action !== "state" && !r.did) { // the TV does it
+                r.did = true;
+                if (b.action === "layout") list = b.controls.map(function (c) { return c.id; });
+                else known[b.value] = ++tv[b.value];
+                if (b.value === "c1") tv.c2 += 10;
+                if (!r.full) r.says = state(known, true);
+            } else if (!r.refused && !r.says) { // how it is, is read
+                r.says = state(tv, false);
+                for (var id in tv) known[id] = tv[id];
+            } else if (!roll(3)) { // it's answered (an answer can be long on its way)
+                asked.splice(i, 1);
+                r.done(r.refused ? { returnValue: false } : r.says);
+            }
+        }
+        v.take(state(tv, false), v.edits);
+        for (var k = 0; k < 900; k++) {
+            if (asked.length && roll(2)) next();
+            if (v.picked >= 0 && roll(3)) {
+                v.move(roll(2) ? 1 : -1, 0);
+            } else {
+                if (v.picked < 0) { v.editing = !roll(8); v.focusIndex = roll(3); }
+                v.ok(); // pressed, picked up, or put down
+            }
+            if (v.picked >= 0 || roll(3)) continue;
+            while (asked.length) next();
+            settled++;
+            var shows = order(v).map(function (id) { return id + " " + says(v, id); }).join(), is = list.map(function (id) { return id + " " + tv[id]; }).join();
+            if (shows !== is) wrong.push(shows + " (it's " + is + ")");
+        }
+        expect(settled > 150 && !wrong.length, wrong.length + " of the " + settled + " times everything is answered, what's on show isn't how the TV is: " + wrong[0]);
+    }
+
+    function press(v, id) { v.focusIndex = v.find(id); v.ok(); }
 
     function withValues(values) { // the sample, with other values (inputs: the ports)
         var state = JSON.parse(JSON.stringify(sample));
@@ -866,6 +953,13 @@ Item {
         if (values.inputs) state.inputs = values.inputs.map(function (name) {
             return { appId: "com.webos.app." + name.toLowerCase().replace(" ", ""), label: name, device: name === "HDMI 1" ? "PS5" : "", plugged: true };
         });
+        return state;
+    }
+    function filled(state) { // ...with more controls, until the grid is full: 28 units, seven rows
+        ["soundMode", "brightness", "energySaving", "gameOptimizer"].forEach(function (id) {
+            state.controls.push({ id: id, size: "wide", title: id, kind: "stepper", icon: "controls", value: "", on: null, available: true });
+        });
+        state.controls.push({ id: "recents", size: "small", title: "Recents", kind: "opens", icon: "recents", value: "", on: null, available: true });
         return state;
     }
     function quick(values) { // the same, as the service answers an action at once
