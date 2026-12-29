@@ -610,13 +610,72 @@ cJSON *control_input_launch(const char *id)
     return p;
 }
 
+/* If listApps omits the tuner, share one lookup across both views on the service loop.
+ * The built-in tuner stays the same for the service lifetime, so webOS's yes or no is kept. A timeout or an error of the
+ * bus's also has returnValue false, but it's no answer about the tuner: the next one who wants to know asks again. */
+typedef struct LiveCheck {
+    ControlBoolCb cb;
+    void *ctx;
+    struct LiveCheck *next;
+} LiveCheck;
+
+static int tuner_present = -1;
+static LiveCheck *tuner_waiters;
+
+/* webOS says no by naming the app ("Invalid appId specified OR Unsupported Application Type: <id>"). The other failures
+ * name the call or the service at most. */
+static int says_no_tuner(const cJSON *reply)
+{
+    return cJSON_IsFalse(js_get(reply, "returnValue")) && strstr(luna_error(reply, ""), CONTROL_LIVE_TV) != NULL;
+}
+
+static void on_live_info(const cJSON *reply, void *ctx)
+{
+    (void)ctx;
+    const cJSON *ok = js_get(reply, "returnValue");
+    const char *id = js_str(js_get(reply, "appInfo"), "id");
+    if (says_no_tuner(reply)) tuner_present = 0;
+    if (cJSON_IsTrue(ok) && !strcmp(id, CONTROL_LIVE_TV)) tuner_present = 1;
+
+    LiveCheck *check = tuner_waiters;
+    tuner_waiters = NULL;
+    while (check) {
+        LiveCheck *next = check->next;
+        check->cb(tuner_present == 1, check->ctx);
+        free(check);
+        check = next;
+    }
+}
+
+void control_check_live_tv(int listed, ControlBoolCb cb, void *ctx)
+{
+    if (listed) { cb(1, ctx); return; }
+    if (tuner_present >= 0) { cb(tuner_present, ctx); return; }
+    LiveCheck *check = malloc(sizeof *check);
+    if (!check) { cb(0, ctx); return; }
+    *check = (LiveCheck){ cb, ctx, tuner_waiters };
+    tuner_waiters = check;
+    if (check->next) return;
+    if (!luna_call(LUNA_APPMGR_C "/getAppInfo", "{\"id\":\"" CONTROL_LIVE_TV "\"}", 2000, on_live_info, NULL))
+        on_live_info(NULL, NULL);
+}
+
+/* From listApps's answer: 1 if it has Live TV, 0 if it hasn't, -1 if it lists no apps (webOS isn't up yet, or didn't answer) */
 static int has_live_tv(const cJSON *apps_resp)
 {
     const cJSON *a = NULL;
     cJSON_ArrayForEach(a, js_get(apps_resp, "apps")) {
         if (strcmp(js_str(a, "id"), CONTROL_LIVE_TV) == 0) return 1;
     }
-    return 0;
+    return cJSON_GetArraySize(js_get(apps_resp, "apps")) ? 0 : -1;
+}
+
+/* With no list there's nothing the tuner is missing from: webOS isn't asked about it, and it isn't shown this time */
+static void check_live_tv_in(const cJSON *apps_resp, ControlBoolCb cb, void *ctx)
+{
+    int listed = has_live_tv(apps_resp);
+    if (listed < 0) cb(0, ctx);
+    else control_check_live_tv(listed, cb, ctx);
 }
 
 cJSON *control_inputs(const cJSON *eim, int live_tv)
@@ -936,8 +995,7 @@ struct StateJob {
     cJSON *sleep_r;
     int64_t sleep_at; /* when it came: the timer has run on since */
     cJSON *eim;
-    int live_tv;      /* whether webOS has Live TV; -1: apps says */
-    cJSON *apps;
+    int live_tv;      /* whether webOS has Live TV */
     cJSON *pic;
     SettingDesc pic_desc;
 
@@ -962,7 +1020,6 @@ static void state_job_free(StateJob *j)
     cJSON_Delete(j->sound);
     cJSON_Delete(j->sleep_r);
     cJSON_Delete(j->eim);
-    cJSON_Delete(j->apps);
     cJSON_Delete(j->pic);
     desc_free(&j->pic_desc);
     free(j->avail);
@@ -1227,9 +1284,6 @@ static void state_finish(StateJob *j)
         if (cb) cb(NULL, "control closed", cb_ctx);
         return;
     }
-    if (j->live_tv < 0) j->live_tv = has_live_tv(j->apps);
-    cJSON_Delete(j->apps); /* (hundreds of KB) */
-    j->apps = NULL;
     cJSON *st = state_json(ctrl, j);
     keep_or_free(ctrl, j);
     if (cb) cb(st, NULL, cb_ctx);
@@ -1348,11 +1402,16 @@ static void on_state_eim(const cJSON *p, void *ctx)
     state_step_done(j);
 }
 
-static void on_state_apps(const cJSON *p, void *ctx)
+static void on_state_live(int live_tv, void *ctx)
 {
     StateJob *j = ctx;
-    j->apps = p ? cJSON_Duplicate(p, 1) : NULL;
+    j->live_tv = live_tv;
     state_step_done(j);
+}
+
+static void on_state_apps(const cJSON *p, void *ctx)
+{
+    check_live_tv_in(p, on_state_live, ctx);
 }
 
 static void on_state_pic(const cJSON *p, void *ctx)
@@ -1432,8 +1491,8 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx)
         if (find_entry(ctrl, js_str(cJSON_GetArrayItem(j->placed, i), "id"), &at)) j->placed_at[at] = i;
     }
 
-    j->live_tv = ctrl->live_tv ? ctrl->live_tv(ctrl->config_ctx) : -1;
-    j->pending = 1 + 6; /* a guard, and the calls every state makes */
+    int listed = ctrl->live_tv ? ctrl->live_tv(ctrl->config_ctx) : -1;
+    j->pending = 1 + 7; /* a guard, the calls every state makes, and whether there's Live TV */
 
     cJSON *empty = cJSON_CreateObject();
     luna_ask(LUNA_CONN "/getStatus", empty, on_state_net, j);
@@ -1445,10 +1504,8 @@ void control_state(Control *ctrl, ControlJsonCb cb, void *ctx)
 
     luna_ask(LUNA_TIMER "/getRemainTime", empty, on_state_sleep, j);
     luna_ask(LUNA_EIM "/getAllInputStatus", empty, on_state_eim, j);
-    if (j->live_tv < 0) {
-        j->pending++;
-        luna_ask(LUNA_APPMGR_C "/listApps", empty, on_state_apps, j);
-    }
+    if (listed < 0) luna_ask(LUNA_APPMGR_C "/listApps", empty, on_state_apps, j);
+    else control_check_live_tv(listed, on_state_live, j);
 
     const char *pic_keys[2] = { "pictureMode", "eyeComfortMode" };
     cJSON *pic_p = make_get_settings_params("picture", pic_keys, 2);
@@ -1553,7 +1610,6 @@ typedef struct {
     cJSON *next; /* and what it's set to */
     int live_tv;
     cJSON *eim;
-    cJSON *apps;
     char *refused; /* what tvpower said to Screen Off */
 } ActJob;
 
@@ -1603,7 +1659,6 @@ static void act_job_free(ActJob *j)
     cJSON_Delete(j->cur);
     cJSON_Delete(j->next);
     cJSON_Delete(j->eim);
-    cJSON_Delete(j->apps);
     ctrl_unref(j->ctrl);
     free(j);
 }
@@ -1846,7 +1901,7 @@ static void on_eye_get_reply(const cJSON *r, void *ctx)
 static void on_input_parts_done(ActJob *j)
 {
     if (--j->pending > 0) return;
-    cJSON *list = control_inputs(j->eim, j->live_tv >= 0 ? j->live_tv : has_live_tv(j->apps));
+    cJSON *list = control_inputs(j->eim, j->live_tv);
     int found = 0;
     const cJSON *it = NULL;
     cJSON_ArrayForEach(it, list) {
@@ -1873,11 +1928,16 @@ static void on_input_eim(const cJSON *r, void *ctx)
     on_input_parts_done(j);
 }
 
-static void on_input_apps(const cJSON *r, void *ctx)
+static void on_input_live(int live_tv, void *ctx)
 {
     ActJob *j = ctx;
-    j->apps = r ? cJSON_Duplicate(r, 1) : NULL;
+    j->live_tv = live_tv;
     on_input_parts_done(j);
+}
+
+static void on_input_apps(const cJSON *r, void *ctx)
+{
+    check_live_tv_in(r, on_input_live, ctx);
 }
 
 /* run */
@@ -2095,11 +2155,12 @@ static void act(Control *ctrl, const char *action, const cJSON *value,
     if (strcmp(action, "input") == 0) {
         ActJob *j = act_job_new(ctrl, value, cb, ctx);
         if (!j) return;
-        j->live_tv = ctrl->live_tv ? ctrl->live_tv(ctrl->config_ctx) : -1;
-        j->pending = j->live_tv < 0 ? 3 : 2; /* a guard, and one or two calls */
+        int listed = ctrl->live_tv ? ctrl->live_tv(ctrl->config_ctx) : -1;
+        j->pending = 3; /* a guard, the inputs, and whether there's Live TV */
         cJSON *empty = cJSON_CreateObject();
         luna_ask(LUNA_EIM "/getAllInputStatus", empty, on_input_eim, j);
-        if (j->live_tv < 0) luna_ask(LUNA_APPMGR_C "/listApps", empty, on_input_apps, j);
+        if (listed < 0) luna_ask(LUNA_APPMGR_C "/listApps", empty, on_input_apps, j);
+        else control_check_live_tv(listed, on_input_live, j);
         cJSON_Delete(empty);
         on_input_parts_done(j);
         return;

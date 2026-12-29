@@ -152,7 +152,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   call at a time for all who wait. An answer that comes later is kept (10 s, for one request) and the event `apps`
   sent: the next `/api/apps` takes it and doesn't ask eim, or a slow eim would have the launcher ask forever; after a
   timeout (which `luna_call()` answers with `returnValue: false`) nothing is sent. A refusal within the wait still
-  gives Live TV, which is from the app list. A change it sees (it follows eim too) makes the call under way and a kept
+  gives Live TV, which is from the app list; missing there, `getAppInfo` is asked about it (`control_check_live_tv()`,
+  `control.c`: once, for this and the Control Center; only an answer that names the app is kept, so after a timeout it's
+  asked again at the next request; no TV that leaves Live TV out is known). A change it sees (it follows eim too) makes the call under way and a kept
   answer old (`start_over()`): eim is asked anew, at once for those who still wait, else with the next request.
   In `S.apps` the launcher has what webOS lists first, in its order, an HDMI input among them (`listed`, at `place`)
   whether it's plugged in (a capsule, out of the grid) or not (a tile), and after them the inputs it doesn't list (Live

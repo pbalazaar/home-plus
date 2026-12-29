@@ -56,6 +56,58 @@ test('api: the welcome steps: done once finished or skipped; an install that ans
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'config', 'config.json'), 'utf8')).onboarded, true, 'kept in config.json');
 });
 
+test('api: Live TV missing from listApps needs confirmation from getAppInfo', async (t) => {
+  const tv = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-tuner-'));
+  t.after(() => fs.rmSync(tv, { recursive: true, force: true, maxRetries: 5 }));
+  fs.writeFileSync(path.join(tv, 'apps.txt'), 'netflix|Netflix');
+  const id = 'com.webos.app.livetv';
+  for (const found of [false, true]) {
+    const log = path.join(tv, String(found) + '.log');
+    const service = await startService(tv, {
+      HOMEPLUS_PREVIEW_LUNA_LOG: log,
+      HOMEPLUS_PREVIEW_UNLISTED_LIVE_TV: '1',
+      HOMEPLUS_PREVIEW_APP_VERSIONS: JSON.stringify(found ? { [id]: '1.0' } : {})
+    });
+    try {
+      await service.call('POST', '/api/prefs', { body: { inputsRow: true } });
+      const { apps } = (await service.call('GET', '/api/apps')).json;
+      const { inputs } = (await service.call('GET', '/api/control')).json;
+      assert.equal(apps.some((app) => app.id === id && app.input), found);
+      assert.equal(inputs.some((input) => input.appId === id), found);
+      if (found) {
+        const opened = await service.call('POST', '/api/control', { body: { action: 'input', value: id } });
+        assert.equal(opened.status, 200);
+      }
+      const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+      assert.equal(calls.filter((c) => c.uri.endsWith('/getAppInfo') && c.params?.id === id).length, 1);
+    } finally { await service.stop(); }
+  }
+});
+
+test('api: Live TV is found once webOS answers, after a lookup that timed out', async (t) => {
+  const tv = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-tuner-'));
+  t.after(() => fs.rmSync(tv, { recursive: true, force: true, maxRetries: 5 }));
+  fs.writeFileSync(path.join(tv, 'apps.txt'), 'netflix|Netflix');
+  const id = 'com.webos.app.livetv', log = path.join(tv, 'luna.log');
+  const service = await startService(tv, {
+    HOMEPLUS_PREVIEW_LUNA_LOG: log,
+    HOMEPLUS_PREVIEW_LUNA_SILENT: '/getAppInfo$',
+    HOMEPLUS_PREVIEW_LUNA_SILENT_TIMES: '1',
+    HOMEPLUS_PREVIEW_UNLISTED_LIVE_TV: '1',
+    HOMEPLUS_PREVIEW_APP_VERSIONS: JSON.stringify({ [id]: '1.0' })
+  });
+  t.after(() => service.stop());
+  const inRow = async () => (await service.call('GET', '/api/apps')).json.apps.some((app) => app.id === id && app.input);
+  const inControl = async () => (await service.call('GET', '/api/control')).json.inputs.some((input) => input.appId === id);
+  const lookups = () => jsonLines(log).filter((c) => c.uri.endsWith('/getAppInfo') && c.params?.id === id).length;
+  await service.call('POST', '/api/prefs', { body: { inputsRow: true } });
+  assert.deepEqual(await Promise.all([inRow(), inControl()]), [false, false], 'webOS says nothing: not shown');
+  assert.equal(lookups(), 1, 'one lookup for both');
+  assert.equal(await inControl(), true, 'asked again, and there');
+  assert.equal(await inRow(), true);
+  assert.equal(lookups(), 2, 'and the answer is kept');
+});
+
 test('api: everything else needs the token', async () => {
   assert.equal((await call('GET', '/api/apps', { auth: false })).status, 403);
   assert.equal((await call('GET', '/api/apps', { headers: { 'X-Homeplus-Token': 'wrong' } })).status, 403);
