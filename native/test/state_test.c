@@ -2799,6 +2799,10 @@ static void settings_asks(int tag, int index, int generation, const char *body)
 static void test_people_settings(void)
 {
     people_apps();
+    S.focus = S.people.turn = 0;
+    answer(TAG_LAYOUT, 0, S.people.mine, 200, "{\"order\":[\"" YOUTUBE_APP "\"],\"hidden\":[]}");
+    check(!S.focus && !strcmp(item_app(0)->id, YOUTUBE_APP), "as Home+ starts, the focus is on the first app, whichever comes first, the apps or their order");
+    people_apps();
     answer(TAG_ACCOUNTS, 0, S.people.turn, 200, TWO("1"));
     answer(TAG_PREFS, 0, S.people.mine, 200, "{\"iconLook\":\"clear\",\"largeText\":2,\"highContrast\":true}");
     answer(TAG_LAYOUT, 0, S.people.mine, 200, "{\"order\":[\"" YOUTUBE_APP "\"],\"hidden\":[]}");
