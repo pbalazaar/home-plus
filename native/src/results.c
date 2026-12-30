@@ -39,6 +39,7 @@ int handle_result(Result *r)
         updates_result(r);
         break;
     case TAG_LAYOUT:
+        if (r->generation != S.people.mine) break; /* (someone else's: theirs is asked for by itself) */
         if (r->status == 200) parse_layout(r->body);
         if (!S.layout_loaded && !S.next_retry) { /* asked for again by itself, 2 s later, then after twice as long each time (64 s at most) */
             S.next_retry = (SDL_GetTicks() + (2000u << S.layout_tries)) | 1;
@@ -92,6 +93,7 @@ int handle_result(Result *r)
         if (S.service_ok && (Sint32)(S.toast_until - SDL_GetTicks()) > 100000) S.toast_until = SDL_GetTicks();
         break;
     case TAG_STREMIO:
+        if (r->generation != S.people.turn) break; /* (of whoever was in use before) */
         if (r->status == 200) parse_continue(r->body, r->index > SRC_NONE && r->index < SRC_COUNT ? r->index : SRC_STREMIO);
         else if (r->index == S.rail_req) S.rail_req = SRC_NONE;
         break;
@@ -111,6 +113,7 @@ int handle_result(Result *r)
     case TAG_FEATURED:
         S.feat_req = -1;
         if (r->generation != S.generation || r->index < 0 || r->index >= S.napps) return 0;
+        if (S.feat_turn != S.people.turn && !strcmp(S.apps[r->index].id, YOUTUBE_APP)) break; /* someone else's subscriptions */
         if (r->status == 200) parse_featured(r->body, &S.apps[r->index]);
         else S.apps[r->index].feat = 3; /* not this time */
         break;
@@ -121,6 +124,11 @@ int handle_result(Result *r)
         if (r->status == 200) sw_fill(r->body);
         else if (S.recents.loading) S.recents.loading = 0, S.recents.failed = 1;
         break;
+    case TAG_PEOPLE:
+        on_people(r);
+        break;
+    case TAG_FACE:
+        return on_face(r);
     case TAG_DELETED: /* its tile went when you chose Delete: if the TV said no, it comes back */
         if (r->status != 200) {
             cJSON *o = r->body ? cJSON_Parse(r->body) : NULL;
@@ -145,9 +153,10 @@ int handle_result(Result *r)
         if (r->body && strstr(r->body, "\"wake\"") && S.offscreen) S.keys_until = SDL_GetTicks() + 300;
         if (r->body && strstr(r->body, "\"controlCenter\"")) settings_key();
         if (r->body && strstr(r->body, "\"inputs\"")) input_key();
-        if (r->body && strstr(r->body, "\"keys\"")) net_get_json("/api/keys", TAG_KEYS_STATUS, 0, 0); /* pasted on a phone */
+        if (r->body && strstr(r->body, "\"keys\"")) net_get_json("/api/keys", TAG_KEYS_STATUS, 0, S.people.turn); /* pasted on a phone */
+        if (r->body && strstr(r->body, "\"people\"")) people_changed(); /* someone was added on a phone, or another is in use */
         if (r->body && strstr(r->body, "\"language\"")) language_ask(); /* the TV's changed, or one was picked over another app */
-        if (r->body && strstr(r->body, "\"prefs\"")) net_get_json("/api/prefs", TAG_PREFS, 0, 0); /* TV Audio Guidance changed */
+        if (r->body && strstr(r->body, "\"prefs\"")) prefs_ask(); /* TV Audio Guidance changed */
         if (r->body && strstr(r->body, "\"featured\"")) /* an app's Top Shelf changed (YouTube's subscriptions): asked again when on show */
             for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1;
         if (r->body && strstr(r->body, "\"continue\"")) { /* what it gave at once was from before: there's another list */
@@ -255,6 +264,7 @@ int handle_result(Result *r)
     }
     case TAG_ACCESS:
     case TAG_PREFS:
+        if (r->generation != S.people.mine) break; /* (of whoever was in use before) */
         if (r->tag == TAG_ACCESS) S.access_pending = 0;
         if (r->status == 200) {
             cJSON *o = cJSON_Parse(r->body);
@@ -263,6 +273,7 @@ int handle_result(Result *r)
             S.reduce_motion = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceMotion"));
             S.reduce_transparency = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "reduceTransparency"));
             S.cc_blur_video = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "ccBlurVideo"));
+            S.people.no_choice = o && cJSON_IsFalse(cJSON_GetObjectItem(o, "chooseProfile"));
             S.inputs_off = !(o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsRow")));
             S.inputs_grid = o && cJSON_IsTrue(cJSON_GetObjectItem(o, "inputsGrid"));
             if (S.napps) inputs_rebuild(), rebuild_items_keep(); /* (turned off or on in Settings, maybe over another app) */
@@ -310,10 +321,11 @@ int handle_result(Result *r)
             toast(*reason ? reason : r->tag == TAG_ACCESS ? T("Couldn’t save this accessibility setting") :
                   T("Couldn\xE2\x80\x99t save Top Shelf Details"), 3500);
             cJSON_Delete(error);
-            net_get_json("/api/prefs", TAG_PREFS, 0, 0);
+            prefs_ask();
         }
         break;
     case TAG_RECS: /* Hide (or Show) Recommendations saved: that app's Top Shelf asks again; not saved: the service's list */
+        if (r->generation != S.people.mine) break;
         if (r->status == 200) {
             cJSON *o = cJSON_Parse(r->body);
             if (o) recs_parse(o);
@@ -322,7 +334,7 @@ int handle_result(Result *r)
             if (a) a->feat_refresh = 1;
         } else {
             toast(T("Couldn\xE2\x80\x99t save that"), 3500);
-            net_get_json("/api/prefs", TAG_PREFS, 0, 0);
+            prefs_ask();
         }
         break;
     case TAG_ACCOUNTS:

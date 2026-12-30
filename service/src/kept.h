@@ -51,4 +51,10 @@ void kept_again(Kept *k, const char *begins);
 /* Someone signed out: nothing stays, and the file goes at once (its pictures' addresses can have a server's token). */
 void kept_forget(Kept *k);
 
+/* Another person's lists, from their file (NULL: "top-shelf" beside config.json): those here are written to theirs first. Whoever
+ * waits for one gets the other person's. */
+void kept_move(Kept *k, const char *file);
+/* The lists in that file go for good, those on their way to it too. */
+void kept_drop(Kept *k, const char *file);
+
 #endif /* HOMEPLUS_SVC_KEPT_H */

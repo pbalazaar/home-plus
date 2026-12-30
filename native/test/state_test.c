@@ -41,6 +41,7 @@ void r_tex_free(Tex **t)
     tex_freed++;
 }
 
+void text_middle(Font *f, float px, const char *letter, float *x, float *y) { (void)f, (void)px, (void)letter; *x = *y = 0; }
 Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int *out_h)
 {
     (void)f;
@@ -53,6 +54,9 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int
     return r_tex(NULL, w, h);
 }
 
+float top_x(void) { return RIGHT - 200; }
+float top_w(void) { return 200; }
+Tex *gfx_gradient(int vertical, float from, float to) { (void)vertical; (void)from; (void)to; return NULL; }
 Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h)
 {
     (void)minimum;
@@ -108,6 +112,7 @@ void draw_marquee(Tex *t, int tw, int th, float x, float y, float room, Uint8 c,
 void sway(float *dx, float *dy) { *dx = *dy = 0; }
 int app_shown(int i) { (void)i; return 1; }
 
+static void (*home_asked)(int tag, int index, int generation, const char *body); /* (test_people_random) */
 static void tv_asked(int tag, int index, int generation, const char *body); /* (test_cc_random_answers) */
 static void note_asked(const char *path, int tag, int index, int generation)
 {
@@ -170,11 +175,9 @@ void draw_scrims(Uint8 a) { (void)a; }
 void draw_big_tile(App *a, float x, float y, float w, float h, float radius, Uint8 alpha, int shadow, int backdrop, float on_blur)
 { (void)a; (void)x; (void)y; (void)w; (void)h; (void)radius; (void)alpha; (void)shadow; (void)backdrop; (void)on_blur; }
 void ensure_big(App *a) { (void)a; }
-int is_stremio_origin(const App *a) { (void)a; return 0; }
+int is_stremio_origin(const App *a) { return a && !strcmp(a->id, STREMIO_ORIGIN_APP); }
 void net_bump(int tag, int index, int generation) { (void)tag; (void)index; (void)generation; }
-void sw_open(void) {}
-void sw_reset(void) { S.recents.open = 0; }
-void sw_fill(const char *json) { (void)json; }
+void r_backdrop_image(int blur, Uint8 a, Uint8 dim) { (void)blur; (void)a; (void)dim; }
 void on_language(Result *r) { (void)r; }
 void on_origin(Result *r) { (void)r; }
 void design_clear(void) {}
@@ -1194,6 +1197,7 @@ static int roll(int sides) /* 0 to sides - 1 */
 
 static void tv_asked(int tag, int index, int generation, const char *body)
 {
+    if (home_asked) { home_asked(tag, index, generation, body); return; }
     if (!tv.on || tag != TAG_CONTROL) return;
     if (tv.n == 64) {
         check(0, "no more than 64 on their way");
@@ -1518,6 +1522,8 @@ static void test_keys_below_the_first_row(void)
     answer(TAG_CONTROL, CC_LOOK, asked.generation, 200, control_state("small", 0, 0, 1));
     S.cc.index = 0;
     cc_move(0, -1);
+    check(S.cc.open && S.cc.on_tabs, "Up goes to its tabs");
+    cc_tabs_key(SDLK_UP);
     check(!S.cc.open && S.zone == ZONE_GRID && S.focus == 7, "Up out of it: the same");
 
     /* a control that closes it for something else (Recents), which then opens over that tile */
@@ -1553,13 +1559,6 @@ static void test_keys_below_the_first_row(void)
     check(S.cc.open && S.zone == ZONE_TOP, "on the first row the key opens it from the clock too");
     cc_close();
     check(S.zone == ZONE_TOP && S.focus == 2, "and closed, the clock has the focus, as it had before");
-
-    /* The Settings key has the same destination when focus was on Accounts. */
-    S.top_index = TOP_ACCOUNTS;
-    settings_key();
-    check(S.cc.open && S.top_index == TOP_SETTINGS, "Settings from Accounts opens Control Center from the clock");
-    cc_close();
-    check(S.zone == ZONE_TOP && S.top_index == TOP_SETTINGS, "closing Control Center returns focus to the clock");
 
     /* ...and from the clock itself, after one opened below the first row */
     S.zone = ZONE_GRID;
@@ -2631,8 +2630,429 @@ static void test_wallpaper_album(void)
     check(live_tex == 0, "nothing of it is left");
 }
 
+static void frames_go(int n)
+{
+    for (int i = 0; i < n; i++) {
+        int anim = 0;
+        sw_update(0.016f, &anim);
+    }
+}
+
+static void app_add(const char *id, const char *title)
+{
+    App *a = &S.apps[S.napps++];
+    copy_id(a->id, id);
+    snprintf(a->title, sizeof a->title, "%s", title);
+}
+
+/* ------------------------------------------------------------------ the people of the household (people.c) */
+
+#define WHO(id, name) "{\"id\":\"" id "\",\"name\":\"" name "\",\"color\":1}"
+#define PEOPLE(now, list) "{\"people\":{\"now\":\"" now "\",\"list\":[" list "]},\"stremio\":{\"connected\":true}}"
+#define TWO(now) PEOPLE(now, WHO("1", "Anna") "," WHO("2", "Bea"))
+#define THREE(now) PEOPLE(now, WHO("1", "Anna") "," WHO("2", "Bea") "," WHO("3", "Carlo"))
+#define TITLE(id) "{\"id\":\"" id "\",\"name\":\"Name " id "\",\"type\":\"movie\",\"progress\":0.4}"
+#define THEIRS(list) "{\"connected\":true,\"stremio\":true,\"items\":[" list "]}" /* the Top Shelf's Continue Watching */
+
+static void people_apps(void)
+{
+    reset();
+    app_add("io.strem.tv", "Stremio");
+    app_add(YOUTUBE_APP, "YouTube");
+    rebuild_items();
+    S.service_ok = 1;
+}
+
+static void test_people(void)
+{
+    people_apps();
+    int before = live_tex;
+
+    /* one person: as it was */
+    accounts_ask();
+    answer(TAG_ACCOUNTS, 0, asked.generation, 200, "{\"people\":{\"now\":\"1\",\"list\":[]},\"stremio\":{\"connected\":true}}");
+    check(S.accounts_known && !people_on() && S.rail_stremio, "one person, whose accounts are known");
+    rail_request(SRC_STREMIO);
+    answer(TAG_STREMIO, SRC_STREMIO, asked.generation, 200, THEIRS(TITLE("s1")));
+    check(S.nrail == 1, "their titles");
+
+    /* a second one is added on a phone, and is in use */
+    int old_rail = S.people.turn;
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\",\"keys\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, TWO("2"));
+    check(people_on() && !strcmp(people_name(), "Bea") && S.people.turn == old_rail + 1, "the one added is in use");
+    check(!S.nrail && asked.tag == TAG_STREMIO && asked.generation == S.people.turn, "and their titles are asked for");
+    answer(TAG_STREMIO, SRC_STREMIO, old_rail, 200, "{\"connected\":true,\"stremio\":false,\"items\":[]}");
+    check(S.rail_stremio, "an answer about the one before isn't taken");
+    answer(TAG_STREMIO, SRC_STREMIO, old_rail, 200, THEIRS(TITLE("s1")));
+    check(!S.nrail, "nor are their titles");
+    answer(TAG_STREMIO, SRC_STREMIO, S.people.turn, 200, THEIRS(TITLE("s2") "," TITLE("s3")));
+    check(S.nrail == 2 && !strcmp(S.rail[0].id, "s2") && !S.recents.open, "hers are, on the Top Shelf");
+
+    int sent = posts_sent;
+    people_use("2");
+    check(posts_sent == sent, "picking whoever is in use does nothing");
+    people_use("1");
+    check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"1\"}") && !strcmp(people_name(), "Anna"), "a switch, said at once");
+    check(!S.nrail && !S.accounts_known, "with nothing of hers left");
+    asked.tag = 0;
+    rail_request(SRC_STREMIO), accounts_ask();
+    check(!asked.tag, "nothing is asked for while the service changes over");
+    people_use("2"), people_use("1"), people_use("2");
+    check(posts_sent == sent + 1, "nor another change");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
+    check(posts_sent == sent + 2 && !strcmp(posted, "{\"use\":\"2\"}") && S.people.busy && !S.accounts_known, "the last one picked goes next");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("2"));
+    check(!S.people.busy && S.accounts_known && asked.tag == TAG_STREMIO && !strcmp(people_name(), "Bea"), "and then their titles");
+    int turn = S.people.turn;
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, TWO("2"));
+    check(S.people.turn == turn && asked.tag == TAG_ACCOUNTS, "the event about it changes nothing");
+    answer(TAG_STREMIO, SRC_STREMIO, turn, 200, THEIRS(""));
+    check(!S.nrail, "who has no titles");
+
+    /* the service refuses, and says what's true */
+    people_use("1");
+    answer(TAG_PEOPLE, 0, S.people.asked, 0, NULL);
+    check(!S.people.busy && asked.tag == TAG_ACCOUNTS && asked.index == 1, "a change that failed asks who it is");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, TWO("2"));
+    check(!strcmp(people_name(), "Bea") && S.accounts_known && asked.tag == TAG_STREMIO, "and goes back to them");
+
+    /* YouTube's Top Shelf is the owner's of the sign-in */
+    App *yt = app_by_id(YOUTUBE_APP);
+    featured_request(yt);
+    int at = asked.index, gen = asked.generation;
+    people_use("1");
+    answer(TAG_FEATURED, at, gen, 200, "{\"kind\":\"subscriptions\",\"items\":[{\"id\":\"yt:1\",\"name\":\"Hers\"}]}");
+    check(yt->feat == 0 && S.feat_req < 0, "someone else's subscriptions aren't taken");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
+
+    /* Settings */
+    settings_page(PAGE_ACCOUNTS, 0);
+    check(S.sheet.it[0].act == ACT_PEOPLE && strstr(S.sheet.it[0].spoken, "Anna"), "Accounts says whose they are");
+    settings_page(PAGE_PEOPLE, 0);
+    check(S.sheet.n == 4 && S.sheet.it[0].check && !S.sheet.it[1].check, "the two of them, Add Profile and Done");
+    people_action(ACT_PERSON, 0, "2");
+    check(S.sheet.page == PAGE_PERSON && S.sheet.it[0].act == ACT_PERSON_USE && S.sheet.parent == PAGE_PEOPLE && S.sheet.parent_index == 1, "her sheet");
+    S.at_page = PAGE_PERSON, S.at_index = 2;
+    people_action(ACT_PERSON_COLOR, 0, "");
+    check(!strcmp(posted, "{\"id\":\"2\",\"color\":2}") && S.people.who[1].color == 2 && S.sheet.index == 2, "another colour");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
+    check(S.sheet.page == PAGE_PERSON && S.sheet.index == 2, "the sheet stays where it is");
+    S.at_index = 1;
+    people_action(ACT_PERSON_NAME, 1, "");
+    check(!strcmp(posted, "{\"for\":\"person\",\"id\":\"2\"}") && asked.tag == TAG_KEYS, "her name, on a phone");
+    answer(TAG_KEYS, 0, 0, 200, "{\"open\":true}");
+    check(S.sheet.page == PAGE_KEYS && S.sheet.parent == PAGE_PERSON && S.sheet.parent_index == 1, "its QR code");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\",\"keys\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", WHO("1", "Anna") "," WHO("2", "Beatrice")));
+    check(S.sheet.page == PAGE_PERSON && !strcmp(S.sheet.heading, "Beatrice"), "typed, it's back on her sheet");
+    S.at_index = 3;
+    people_action(ACT_PERSON_REMOVE, 0, "");
+    check(S.sheet.page == PAGE_CONFIRM && S.sheet.index == 1 && S.sheet.parent == PAGE_PERSON, "Remove asks first, on Cancel");
+    people_action(ACT_PERSON_REMOVE, 1, "");
+    check(!strcmp(posted, "{\"remove\":\"2\"}"), "then removes her");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, PEOPLE("1", ""));
+    check(!people_on() && S.sheet.page == PAGE_ACCOUNTS && S.sheet.it[S.sheet.n - 1].act == ACT_PERSON_NAME, "one person again: Accounts, with Add Profile");
+    sheet_close();
+    reset();
+    check(live_tex == before, "nothing of them is left");
+}
+
+#define FACED(id, name, picture) "{\"id\":\"" id "\",\"name\":\"" name "\",\"color\":1,\"picture\":\"" picture "\"}"
+
+static void people_say(const char *json)
+{
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, json);
+}
+
+static int face_in(int large, int gen, int ok)
+{
+    unsigned char px[16] = { 0 };
+    Result r = { .tag = TAG_FACE, .index = large, .generation = gen, .status = ok ? 200 : 404 };
+    if (ok) r.rgba = px, r.w = r.h = 2;
+    return handle_result(&r);
+}
+
+/* A picture of their own: asked for once, kept while it's the same, another in its place, the letter when there's none */
+static void test_faces(void)
+{
+    people_apps();
+    int before = live_tex;
+    pictured.n = 0;
+    answer(TAG_ACCOUNTS, 0, S.people.turn, 200, PEOPLE("1", FACED("1", "Anna", "aa") "," WHO("2", "Bea")));
+    __typeof__(S.people.who[0]) *anna = &S.people.who[0];
+    check(pictured.n == 1 && pictured.tag == TAG_FACE && !strcmp(pictured.path, "/face/1/aa") && anna->face_state == 1, "hers is asked for, nobody else's");
+    int gen = anna->face_gen, sent = live_tex;
+    people_picture(0, 0, 0, 40, 255);
+    check(!anna->letter, "no letter for the moment it takes");
+    check(face_in(0, gen, 1) && anna->face && anna->face_state == 2, "it's in");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", WHO("2", "Bea") "," FACED("1", "Annie", "aa")));
+    anna = &S.people.who[1];
+    check(pictured.n == 1 && anna->face && anna->face_gen == gen, "another name, another place: the same picture, not asked for again");
+
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", FACED("1", "Annie", "bb") "," WHO("2", "Bea")));
+    anna = &S.people.who[0];
+    check(pictured.n == 2 && !strcmp(pictured.path, "/face/1/bb") && !anna->face, "another picture");
+    check(!face_in(0, gen, 1) && !anna->face, "the one before comes too late");
+    face_in(0, anna->face_gen, 0);
+    people_picture(0, 0, 0, 40, 255);
+    check(anna->face_state == 3 && anna->letter, "it can't be had: her letter");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", FACED("1", "Annie", "bb") "," WHO("2", "Bea") ));
+    anna = &S.people.who[0];
+    check(pictured.n == 3 && anna->face_state == 1, "it's tried again with the next answer");
+    face_in(0, anna->face_gen, 1);
+
+    /* the first setup's end: the look is saved, setup is over, and whoever set it up stays in use */
+    S.welcome = WELCOME_TILES, S.onboarded = 0, S.preview_look = LOOK_CLEAR;
+    welcome_page(0);
+    check(S.sheet.n == 6 && S.sheet.it[4].act == ACT_FINISH_LOOK && S.sheet.it[5].arg == 1, "Start Using Home+, and Add Family Profiles beside it");
+    welcome_finish();
+    people_first();
+    check(S.onboarded && !strcmp(posted, "{\"for\":\"person\",\"id\":\"\",\"stay\":true}"), "the phone's page, for someone who isn't in use yet");
+    answer(TAG_KEYS, 0, 0, 200, "{\"open\":true}");
+    check(S.sheet.page == PAGE_KEYS && !S.sheet.parent, "Cancel goes to the home screen");
+    int turn = S.people.turn;
+    people_say(PEOPLE("1", FACED("1", "Annie", "bb") "," WHO("2", "Bea") "," WHO("3", "Carlo")));
+    check(S.sheet.page == PAGE_PEOPLE && !S.sheet.parent && S.people.turn == turn, "then who there is, nobody switched");
+    people_action(ACT_PERSON_NAME, 0, "");
+    check(strstr(posted, "\"stay\":true") != NULL, "another one stays out of use too");
+    people_action(ACT_PEOPLE, 0, "");
+    people_action(ACT_PERSON_NAME, 0, "");
+    check(!strstr(posted, "stay"), "later, someone new is in use");
+
+    /* Settings: Remove Picture in Colour's place */
+    settings_page(PAGE_PEOPLE, 0);
+    people_action(ACT_PERSON, 0, "1");
+    check(S.sheet.it[1].act == ACT_PERSON_NO_PICTURE, "with a picture there's no colour to choose");
+    S.at_page = PAGE_PERSON, S.at_index = 1;
+    people_action(ACT_PERSON_NO_PICTURE, 0, "");
+    check(!strcmp(posted, "{\"id\":\"1\",\"picture\":false}"), "Remove Picture");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
+    check(!S.people.who[0].face && S.sheet.page == PAGE_PERSON && S.sheet.it[1].act == ACT_PERSON_COLOR, "gone, and its colour is there again");
+    sheet_close();
+    reset();
+    check(live_tex == before && sent >= before, "no picture is left");
+}
+
+#define ASKS(now, n) "{\"people\":{\"now\":\"" now "\",\"list\":[" WHO("1", "Anna") "," WHO("2", "Bea") "],\"choose\":" n "},\"stremio\":{\"connected\":true}}"
+
+
+/* The Control Center's tabs, and the profiles in the first */
+static void test_tabs(void)
+{
+    people_apps();
+    int before = live_tex;
+    answer(TAG_ACCOUNTS, 0, S.people.turn, 200, TWO("1"));
+    cc_open();
+    check(S.cc.tab == CC_CONTROLS && !S.cc.on_tabs && !S.cc.list, "it opens on its controls");
+    S.cc.on_tabs = 1; /* (Up from the top row: input.c has the keys) */
+    cc_tabs_key(SDLK_LEFT);
+    check(S.cc.tab == CC_PEOPLE && S.cc.list == CC_LIST_PEOPLE && S.cc.list_n == 3 && S.cc.on_tabs, "Left shows the profiles and Add Profile at once");
+    cc_tabs_key(SDLK_LEFT);
+    check(S.cc.tab == CC_PEOPLE, "nothing before the first tab");
+    cc_tabs_key(SDLK_RIGHT);
+    check(S.cc.tab == CC_CONTROLS && !S.cc.list, "Right goes back to the controls");
+    cc_tabs_key(SDLK_RIGHT);
+    check(S.cc.tab == CC_CONTROLS, "nothing after the last");
+    cc_close();
+
+    cc_open();
+    cc_tab(CC_PEOPLE);
+    check(S.cc.list_index == 0, "the one in use has the focus");
+    int sent = posts_sent;
+    cc_list_key(SDLK_DOWN);
+    cc_activate();
+    check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"2\"}") && !S.cc.open && S.people.told_until, "OK on another switches, closes it and says the name in the top bar");
+    check(!S.recents.open, "and opens nothing in its place");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("2"));
+    fake_ticks += 5000;
+    int anim = 0;
+    choose_update(0.016f, &anim);
+    check(!S.people.told_until, "for a moment");
+    cc_open();
+    cc_tab(CC_PEOPLE);
+    cc_list_key(SDLK_UP), cc_list_key(SDLK_UP);
+    check(S.cc.on_tabs, "Up from the first row goes to the tabs");
+    cc_tabs_key(SDLK_UP);
+    check(!S.cc.open, "and Up again closes it");
+    cc_open();
+    cc_tab(CC_PEOPLE);
+    people_say(TWO("1"));
+    check(S.cc.list == CC_LIST_PEOPLE && S.cc.list_val[0] && !S.cc.list_val[1], "someone else in use meanwhile: the tick moves");
+    people_say(PEOPLE("1", ""));
+    check(S.cc.list_n == 1 && S.cc.list_index == 0, "alone again: only Add Profile");
+    cc_activate();
+    check(!strcmp(posted, "{\"for\":\"person\",\"id\":\"\"}"), "which opens the phone's page");
+    cc_close();
+    reset();
+    check(live_tex == before, "nothing of the tabs is left");
+}
+
+/* A switch: all of Home+ is the other's, and nothing of the one before comes late or is saved as theirs */
+static int seen_ask[4], first_gen;
+static void settings_asks(int tag, int index, int generation, const char *body)
+{
+    (void)index, (void)body;
+    seen_ask[0] += tag == TAG_PREFS, seen_ask[1] += tag == TAG_LAYOUT, seen_ask[2] += tag == TAG_APPS, seen_ask[3] += tag == TAG_CONTROL;
+    if (tag == TAG_PREFS) first_gen = generation;
+}
+
+static void test_people_settings(void)
+{
+    people_apps();
+    S.focus = S.people.turn = 0;
+    answer(TAG_LAYOUT, 0, S.people.mine, 200, "{\"order\":[\"" YOUTUBE_APP "\"],\"hidden\":[]}");
+    check(!S.focus && !strcmp(item_app(0)->id, YOUTUBE_APP), "as Home+ starts, the focus is on the first app, whichever comes first, the apps or their order");
+    people_apps();
+    answer(TAG_ACCOUNTS, 0, S.people.turn, 200, TWO("1"));
+    answer(TAG_PREFS, 0, S.people.mine, 200, "{\"iconLook\":\"clear\",\"largeText\":2,\"highContrast\":true}");
+    answer(TAG_LAYOUT, 0, S.people.mine, 200, "{\"order\":[\"" YOUTUBE_APP "\"],\"hidden\":[]}");
+    check(S.icon_look == LOOK_CLEAR && S.large_text == 2 && !strcmp(item_app(0)->id, YOUTUBE_APP), "Home+ as Anna has made it");
+    int before = S.people.mine, wall = S.wall_req, sent = posts_sent;
+    S.focus = 2;
+    home_asked = settings_asks;
+    people_use("2");
+    save_layout();
+    check(posts_sent == sent + 1 && !strcmp(posted, "{\"use\":\"2\"}"), "her apps aren't saved as Bea's");
+    check(!seen_ask[0] && !seen_ask[1], "nothing's asked for till the service has Bea's in place");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("2"));
+    home_asked = NULL;
+    check(seen_ask[0] == 1 && seen_ask[1] == 1 && seen_ask[2] == 1 && seen_ask[3] == 1 && S.wall_req != wall, "then all of it, once");
+    answer(TAG_PREFS, 0, before, 200, "{\"iconLook\":\"tinted\",\"largeText\":1}");
+    answer(TAG_LAYOUT, 0, before, 200, "{\"order\":[\"io.strem.tv\"],\"hidden\":[]}");
+    check(S.icon_look == LOOK_CLEAR && !S.layout_loaded, "a late answer about Anna's isn't taken");
+    answer(TAG_PREFS, 0, first_gen, 200, "{\"iconLook\":\"dark\"}");
+    S.focus = 0;
+    answer(TAG_LAYOUT, 0, S.people.mine, 200, "{\"order\":[],\"hidden\":[\"" YOUTUBE_APP "\"]}");
+    check(S.icon_look == LOOK_DARK && !S.large_text && !S.high_contrast, "Bea's look and Accessibility");
+    check(S.layout_loaded && strcmp(item_app(0)->id, YOUTUBE_APP) && !S.focus, "and her apps, from the first, as the one in focus isn't among them");
+    answer(TAG_LAYOUT, 0, S.people.mine, 200, "{\"order\":[\"" YOUTUBE_APP "\"],\"hidden\":[]}");
+    check(S.focus == 1 && !strcmp(item_app(1)->id, "io.strem.tv"), "one that is keeps the focus, so the Top Shelf stays on it");
+    sent = posts_sent;
+    save_layout();
+    check(posts_sent == sent + 1, "which she can change");
+    S.large_text = S.high_contrast = 0;
+    reset();
+}
+
+/* "Who's Watching?" as the TV comes on */
+static void test_choosing(void)
+{
+    people_apps();
+    S.setup = SETUP_DONE, S.onboarded = 1;
+    answer(TAG_ACCOUNTS, 0, S.people.turn, 200, TWO("1"));
+    check(!S.people.choosing, "nobody asks while it's on");
+    people_say(ASKS("1", "7"));
+    check(S.people.choosing && S.recents.open && S.people.index == 0, "it asks, on the one in use");
+    sw_key(SDLK_LEFT);
+    check(S.people.index == 0, "nothing before the first");
+    sw_key(SDLK_RIGHT);
+    check(S.people.index == 1 && !strcmp(choose_says(), "Bea"), "Right goes to the next");
+    int sent = posts_sent;
+    sw_ok();
+    check(posts_sent == sent + 1 && S.people.busy && !strcmp(people_name(), "Bea"), "OK switches");
+    frames_go(200);
+    check(!S.people.choosing && !strcmp(posted, "{\"chosen\":7}"), "and it says that it's answered");
+    check(!S.recents.open && !S.nrail, "the home screen is there again, with nothing of Anna's");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, ASKS("2", "7"));
+    check(!S.people.choosing, "an answer from before that doesn't ask again");
+    answer(TAG_STREMIO, SRC_STREMIO, S.people.turn, 200, THEIRS(TITLE("s2")));
+    frames_go(200);
+    check(!S.recents.open && S.zone == ZONE_GRID && !strcmp(shelf_app()->id, "io.strem.tv") && !strcmp(S.rail[0].id, "s2"), "and the Top Shelf has her titles, on the app it was on");
+    people_say(ASKS("2", "8"));
+    check(S.people.choosing && S.people.index == 1, "the next time the TV comes on does");
+    sw_key(SDLK_ESCAPE);
+    sent = posts_sent;
+    frames_go(200);
+    check(!S.people.choosing && posts_sent == sent + 1 && !strcmp(posted, "{\"chosen\":8}") && !strcmp(people_name(), "Bea"), "Back goes on as before");
+
+    people_say(ASKS("2", "20"));
+    sent = posts_sent;
+    sw_ok();
+    check(!S.people.busy && !S.recents.open && posts_sent == sent && S.nrail == 1, "the same one again: Home+ as it was");
+    frames_go(200);
+
+    S.sheet.open = 1, S.sheet.page = PAGE_SIGNIN;
+    people_say(ASKS("2", "9"));
+    check(!S.people.choosing && !strcmp(posted, "{\"chosen\":9}"), "a sign-in under way isn't interrupted, now or after it");
+    S.sheet.open = 0, S.sheet.page = 0;
+    people_say(ASKS("2", "10"));
+    people_say(PEOPLE("2", ""));
+    sw_ok();
+    frames_go(200);
+    check(!S.people.choosing, "the others removed while it asks: it still ends");
+    reset();
+}
+
+static struct { int tag, index, gen, use, is; } on_way[64]; /* use: who a change is to; is: whose the answer is, -1: the service hasn't got to it */
+static int n_on_way;
+static void home_asks(int tag, int index, int generation, const char *body)
+{
+    if ((tag != TAG_PEOPLE && tag != TAG_ACCOUNTS && tag != TAG_STREMIO) || n_on_way == 64) return;
+    int use = -1;
+    if (tag == TAG_PEOPLE) sscanf(body, "{\"use\":\"%d", &use), use--;
+    on_way[n_on_way].tag = tag, on_way[n_on_way].index = index, on_way[n_on_way].gen = generation;
+    on_way[n_on_way].use = use, on_way[n_on_way++].is = -1;
+}
+
+/* Switches, changes from outside and answers in any order (the same on every computer): in the end what's on show is of the
+ * one in use, and nothing of anyone else's was ever shown */
+static void test_people_random(void)
+{
+    unsigned seed = 7;
+#define RND(n) ((seed = seed * 1103515245u + 12345u, seed >> 16) % (n))
+    static const char *const status[] = { THREE("1"), THREE("2"), THREE("3") };
+    static const char *const lists[] = { THEIRS(TITLE("s1")), THEIRS(TITLE("s2")), THEIRS(TITLE("s3")) };
+    int bad = 0, wrong = 0;
+    for (int run = 0; run < 300; run++) {
+        people_apps();
+        int now = 0;
+        n_on_way = 0;
+        answer(TAG_ACCOUNTS, 0, S.people.turn, 200, status[0]);
+        home_asked = home_asks;
+        rail_request(SRC_STREMIO);
+        for (int step = 0; step < 60 || n_on_way; step++) {
+            int what = step < 60 ? (int)RND(5) : 4, k = n_on_way ? (int)RND(n_on_way) : -1;
+            if (what == 0) people_use(S.people.who[RND(3)].id);
+            else if (what == 1 && run % 2 && RND(3) == 0) now = (int)RND(3), answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}"); /* over another app */
+            else if (what >= 2 && k >= 0) {
+                __typeof__(on_way[0]) *q = &on_way[k], a;
+                if (q->is < 0) { /* the service gets to it: whose it is, is who's in use now */
+                    int change = q->tag == TAG_PEOPLE;
+                    if (change) now = q->use;
+                    q->is = now;
+                    if (change) answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+                } else { /* its answer arrives */
+                    a = *q;
+                    *q = on_way[--n_on_way];
+                    answer(a.tag, a.index, a.gen, 200, a.tag == TAG_STREMIO ? lists[a.is] : status[a.is]);
+                }
+            }
+            if (!(run % 2) && S.nrail && S.rail[0].id[1] != S.people.now[0]) wrong++; /* (changed from outside, they can come before the event) */
+        }
+        home_asked = NULL;
+        if (S.people.now[0] != '1' + now || !S.accounts_known || S.people.busy || !S.nrail || S.rail[0].id[1] != '1' + now) bad++;
+        sw_reset();
+    }
+    reset();
+    if (wrong || bad) printf("  (%d shown under another name, %d ends wrong)\n", wrong, bad);
+    check(!wrong, "nobody's titles are ever shown under another name");
+    check(!bad, "and in the end they're of the one in use");
+}
+
 int main(void)
 {
+    test_people();
+    test_faces();
+    test_tabs();
+    test_people_settings();
+    test_choosing();
+    test_people_random();
     test_art_leak_and_bounds();
     test_apps_sig_past_4k();
     test_inputs_row();

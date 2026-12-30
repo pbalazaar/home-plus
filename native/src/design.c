@@ -158,12 +158,12 @@ int design_key(SDL_Keycode k)
     }
     if (S.welcome != WELCOME_TILES) return 0;
     if (k == SDLK_UP) S.sheet.index = S.preview_look;
-    else if (k == SDLK_DOWN) S.sheet.index = 4;
+    else if (k == SDLK_DOWN) { if (i < 4) S.sheet.index = 4; }
     else if (k == SDLK_LEFT || k == SDLK_RIGHT) {
         if (i < 4) {
             int next = S.preview_look + (k == SDLK_RIGHT ? 1 : -1);
             if (next >= 0 && next < 4) S.sheet.index = S.preview_look = next;
-        }
+        } else S.sheet.index = k == SDLK_RIGHT ? 5 : 4;
     } else return 0;
     return 1;
 }
@@ -186,8 +186,9 @@ static Box rect(int i)
         return i == 2 ? (Box){666, 830, 360, 72} : (Box){1042, 830, 212, 72};
     }
     if (welcome() && S.welcome == WELCOME_TILES)
-        return i != 4 ? (Box){235 + 370 * i, 320, 340, 205} :
-            S.large_text ? (Box){560, 570, 800, 102} : (Box){674, 580, 572, 82};
+        return i < 4 ? (Box){235 + 370 * i, 320, 340, 205} :
+            S.large_text ? (i == 4 ? (Box){234, 570, 752, 102} : (Box){1010, 570, 676, 102}) :
+            i == 4 ? (Box){430, 580, 552, 82} : (Box){1006, 580, 484, 82};
     return (Box){0};
 }
 
@@ -438,8 +439,11 @@ static void looks(void)
         label(name,b.x+b.w/2,b.y+158,b.w-30,32,1,c);
     }
     int c = button(rect(4),S.sheet.index == 4,41);
-    int width = label(T("Start Using Home+"),933,621,rect(4).w-110,32,1,c);
-    label("→", 972 + width/2,621,46,34,1,c);
+    int mid = rect(4).x + rect(4).w/2, width = label(T("Start Using Home+"),mid-27,621,rect(4).w-110,32,1,c);
+    label("→", mid + 12 + width/2,621,46,34,1,c);
+    c = button(rect(5),S.sheet.index == 5,41);
+    mid = rect(5).x + rect(5).w/2, width = label(T("Add Family Profiles"),mid+22,621,rect(5).w-110,32,1,c);
+    icon(cc_glyph(ICON_PERSON,0),mid - 8 - width/2,621,34,c);
     r_shape(48,758,1824,228,53,0,0,0,175,0,1,1);
     r_shape(48,758,1824,228,53,255,255,255,48,2,1,1);
     for (int j = 0; j < 6; j++) preview_tile(j,S.preview_look,90+298*j,796,248,150,255);

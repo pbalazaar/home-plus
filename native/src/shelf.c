@@ -210,16 +210,18 @@ void featured_request(App *a)
     if (!a->feat) a->feat = 1;
     a->feat_refresh = 0;
     S.feat_req = (int)(a - S.apps);
+    S.feat_turn = S.people.turn;
     net_get_json(path, TAG_FEATURED, S.feat_req, S.generation);
 }
 
 void rail_request(int src)
 {
+    if (S.people.busy) return; /* (another person's sign-ins are being put in place: asked for once they are, people.c) */
     if (src <= SRC_NONE || src >= SRC_COUNT) return; /* (an app's popular titles, SRC_FEATURED, are featured_request()'s) */
     char path[64];
     snprintf(path, sizeof path, "/api/continue?source=%s", SRC_ID[src]);
     S.rail_req = src;
-    net_get_json(path, TAG_STREMIO, src, 0);
+    net_get_json(path, TAG_STREMIO, src, S.people.turn);
 }
 
 /* Empties the carousel (its source signed out), its pictures and texts with it: a picture
@@ -498,7 +500,7 @@ void recs_toggle(App *a)
     cJSON *o = cJSON_CreateObject(), *ids = cJSON_AddArrayToObject(o, "hiddenRecommendations");
     for (int i = 0; i < S.nrecs_hidden; i++) cJSON_AddItemToArray(ids, cJSON_CreateString(S.recs_hidden[i]));
     char *body = cJSON_PrintUnformatted(o);
-    net_post("/api/prefs", body, TAG_RECS);
+    net_post_for("/api/prefs", body, TAG_RECS, 0, S.people.mine);
     free(body);
     cJSON_Delete(o);
     copy_id(S.recs_app, a->id);
@@ -617,7 +619,7 @@ void shelf_load(void)
     int want = want_source();
     if (want && want != SRC_FEATURED && want != S.rail_source && want != S.rail_req && S.service_ok) rail_request(want);
     App *sa = shelf_app();
-    if (sa && !media_source(sa) && S.service_ok && S.feat_req < 0 &&
+    if (sa && !media_source(sa) && S.service_ok && S.feat_req < 0 && !S.people.busy &&
         (sa->feat_refresh || sa->feat == 0 || (sa->feat == 2 && !rail_for(sa))))
         featured_request(sa); /* a streaming service? (the service keeps its list) */
     if (rail_active()) {
@@ -771,9 +773,9 @@ static void draw_app_text(App *a, Uint8 alpha, float dy)
         sub = S.connect_tex[src], sw = S.connect_w[src], sh = S.connect_h[src];
     }
     if (S.zone == ZONE_TOP) { /* while the top bar has focus, the hint is about it */
-        sub = S.top_hint[S.top_index];
-        sw = S.top_hw[S.top_index];
-        sh = S.top_hh[S.top_index];
+        sub = S.top_hint;
+        sw = S.top_hw;
+        sh = S.top_hh;
     }
     draw_hint(sub, sw, sh, LEFT, 340 + a->bh + 10 + dy,
                     (Uint8)(SHELF_DETAIL_ALPHA * alpha / 255 * (1 - fminf(fmaxf(S.cc.t, 0), 1)))); /* the Control Center says what OK does */
@@ -832,7 +834,7 @@ static void draw_large_hints(App *a, Uint8 alpha)
 {
     if (!alpha || S.hide_hints || S.moving || !a || S.zone == ZONE_INPUTS) return;
     if (S.zone == ZONE_TOP) {
-        draw_hint(S.top_hint[S.top_index], S.top_hw[S.top_index], S.top_hh[S.top_index], 100, 520, alpha);
+        draw_hint(S.top_hint, S.top_hw, S.top_hh, 100, 520, alpha);
         return;
     }
     if (S.zone == ZONE_RAIL) {

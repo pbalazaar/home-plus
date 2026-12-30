@@ -77,7 +77,7 @@
 #define OVERVIEW_LINES 4               /* provider synopsis lines in the Top Shelf */
 #define BAR (S.large_text ? 68 : 56)                         /* the clock capsule (34 + 68 = 102, clear of Settings at y=110) */
 #define TOP_Y (S.large_text ? 34 : 52)                       /* where tvOS 26 has it */
-#define TOP_DOT (BAR - 10)             /* its circle: Settings, where tvOS shows the profile picture */
+#define TOP_DOT (BAR - 10)             /* the profile picture at its end, as tvOS's */
 #define SW_W 680                       /* App Switcher cards: the app's tile, large */
 #define SW_H (SW_W * TILE_H / TILE_W)
 #define SW_PITCH (SW_W + 80)
@@ -141,7 +141,8 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_STATUS, TAG_ELEVATE, TAG_RESTART, TAG_UNINSTALL,
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
        TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE, TAG_ACCOUNTS,
-       TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */ };
+       TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */,
+       TAG_PEOPLE, TAG_FACE /* a person's picture (index 1: the large one) */ };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
@@ -150,6 +151,9 @@ enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
 #define YOUTUBE_APP "youtube.leanback.v4" /* its Top Shelf has your subscriptions, signed in */
 #define ACCOUNT_STREMIO_ORIGIN (SRC_COUNT + 3) /* Settings -> Accounts: Home+ paired with Stremio Origin */
 #define STREMIO_ORIGIN_APP "tv.stremioorigin.app" /* a Stremio for webOS that opens a title Home+ names (origin.c) */
+#define ACCOUNT_PEOPLE (SRC_COUNT + 5) /* Settings -> Accounts: its row for the household (people.c) */
+#define PEOPLE_MAX 6 /* the service's PEOPLE_MOST and PEOPLE_COLORS (service/src/people.h) */
+#define KEYS_PERSON (SRC_COUNT + 6) /* the phone's page, opened for a person's name (keys_for) */
 #define KEYS_WALLPAPER (SRC_COUNT + 4) /* the phone's page, opened for a wallpaper: a picture, or an album's link (keys_for) */
 
 /* Control Center, like tvOS's: opened from the clock, its controls float under it on the
@@ -189,6 +193,7 @@ typedef struct {
 /* Settings pages (a sheet's page; 0 = not a Settings page) */
 enum { PAGE_MAIN = 1, PAGE_HOME, PAGE_DISPLAY, PAGE_CC, PAGE_ACCESS, PAGE_ACCOUNTS, PAGE_TV, PAGE_ABOUT, PAGE_CONFIRM, PAGE_SIGNIN, PAGE_ICONS,
        PAGE_WELCOME, PAGE_KEYS, PAGE_GENERAL, PAGE_SO_CODE /* Stremio Origin's code, typed (origin.c) */, PAGE_UPDATES, PAGE_LANGUAGE_OFFER, PAGE_LANGUAGES,
+       PAGE_PEOPLE, PAGE_PERSON /* the household, and one of them (people.c) */,
        PAGE_GUIDE, PAGE_ADVANCED, PAGE_TRIAL, PAGE_PRESETS, PAGE_TEXT, PAGE_FOCUS, PAGE_MOTION, PAGE_MOTOR, PAGE_AUDIO,
        PAGE_HOME_CHOICE };
 
@@ -209,9 +214,14 @@ static const struct {
 #define NTINTS (int)(sizeof TINTS / sizeof TINTS[0])
 static const char *const LOOK_NAME[] = { TN("Default"), TN("Dark"), TN("Clear"), TN("Tinted") };
 #define TINT_INDIGO 6
-/* the top bar: the clock capsule, with Settings in the circle at its end (Recents is
- * Back on the first app, or Red; Inputs are the remote's Input key) */
-enum { TOP_SETTINGS, TOP_ACCOUNTS, TOP_COUNT };
+/* The top bar is one thing, as tvOS's: a capsule with the time and the picture of whoever's in use, which opens the Control
+ * Center (Recents is Back on the first app, or Red; Inputs are the remote's Input key). Open, tabs take the capsule's place:
+ * who's in use, the controls, Continue Watching. */
+enum { CC_PEOPLE, CC_CONTROLS, CC_TABS };
+#define CC_TAB_PITCH (BAR + 8)
+#define CC_TABS_W (BAR + (CC_TABS - 1) * CC_TAB_PITCH)
+/* ...the lists S.cc.list opens in the controls' place: a control's (Picture Mode, Inputs), the gallery, and a tab's */
+enum { CC_LIST_MODES = 1, CC_LIST_INPUTS, CC_LIST_GALLERY, CC_LIST_PEOPLE };
 #define MAX_RUNNING 32
 #define MAX_SYS 16
 
@@ -274,7 +284,8 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_SORT, ACT_HIDE, ACT_DELETE_ASK
                ACT_CC_EDIT, ACT_CC_ADD, ACT_CC_SIZE, ACT_CC_REMOVE, ACT_CC_RESET, ACT_HOME_CHOOSER, ACT_RECS,
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET,
                ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE, ACT_LANGUAGE_OFFER, ACT_LANGUAGE_REPORT, ACT_DESIGN, ACT_ACCESS_STEP, ACT_PRESET,
-               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_WALL_EVERY, ACT_ARTLESS } Action;
+               ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_WALL_EVERY, ACT_ARTLESS,
+               ACT_PEOPLE, ACT_PERSON, ACT_PERSON_USE, ACT_PERSON_CHOICE, ACT_PERSON_NAME, ACT_PERSON_COLOR, ACT_PERSON_REMOVE, ACT_PERSON_NO_PICTURE } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -316,8 +327,8 @@ typedef struct {
     Font *f_medium, *f_semi, *f_bold;
 
     /* top bar: a label under the focused button, and the Top Shelf hint while it has focus */
-    Tex *top_hint[TOP_COUNT];
-    int top_hw[TOP_COUNT], top_hh[TOP_COUNT];
+    Tex *top_hint;
+    int top_hw, top_hh;
     Tex *rail_hint, *rail_browse, *launch_tex; /* "Press OK to open Stremio", and while browsing; "Opening Netflix…" */
     int rail_hint_w, rail_hint_h, rail_browse_w, rail_browse_h, launch_w, launch_h;
     Tex *rail_plays; /* while browsing a paired Stremio Origin's titles: "OK plays" (made when first needed) */
@@ -349,6 +360,7 @@ typedef struct {
     Uint32 rail_next;             /* when it turns to its next title (0: it isn't turning) */
     Uint32 pics_again;            /* when the pictures that couldn't be had are asked for again (0: as soon as they're wanted) */
     int pics_tries;               /* ...how many times in a row that came to nothing */
+    int feat_turn;                /* whose turn it was as that was asked (S.people.turn) */
     int feat_req, tmdb_configured; /* the app whose titles are on the way (-1: none); TMDB set up */
     int rail_trending;            /* SRC_FEATURED: what's trending, not what's on the app */
     char rail_sig[2048];
@@ -358,10 +370,8 @@ typedef struct {
     int inputs[MAX_INPUTS], ninputs, input_index; /* the inputs' row: indices into apps; its focus (ZONE_INPUTS) */
     int input_first;                /* the first capsule on show: more than fit, the row moves along with the focus */
     int inputs_off, inputs_grid;    /* Display -> Inputs: row off and grid off unless enabled */
-    int top_index, top_col; /* the top bar's focus; the column it was entered from */
-    float top_s[TOP_COUNT], top_v[TOP_COUNT];
-    Tex *top_tex[TOP_COUNT];
-    int top_w[TOP_COUNT], top_h[TOP_COUNT];
+    int top_col; /* the column the top bar was entered from */
+    float top_s, top_v;
 
     /* Control Center data from /api/system */
     struct { char id[ID_LEN], label[96]; } settings[MAX_SYS];
@@ -454,6 +464,34 @@ typedef struct {
             int flying;
         } c[MAX_RUNNING];
     } recents;
+
+    /* The household (people.c): none, or two and more */
+    struct {
+        char now[16], pick[16], open[16]; /* whose sign-ins are in use; the one picked, till the service has them in place; whose sheet it is */
+        int n, turn;                 /* turn: bumps with whoever's in use: an answer to a question from before isn't theirs */
+        int mine;                    /* their settings and layout were last asked for: an answer to an earlier question isn't taken */
+        int faces;                   /* pictures asked for so far: each request's number */
+        int asked, busy, again;      /* the last question's number; a change is on its way; ask again after it */
+        struct {
+            char id[16], name[120];
+            int color;
+            Tex *tex, *big, *letter, *initial; /* the name in the top bar, and under a large picture; the picture's letter, small and large */
+            int w, h, bw, bh, lw, lh, iw, ih;
+            float lx, ly, ix, iy;    /* the middle of the letter in its texture */
+            char picture[20];        /* their own picture's version, "": none; as large as the top bar's, and as "Who's Watching?"'s, there while that's open */
+            Tex *face, *face_big;
+            int face_state, face_gen; /* the small one's: 1 on its way, 2 in, 3 it couldn't be had (their letter then); which request it's from */
+            float s, sv;             /* focus, in "Who's Watching?" */
+        } who[PEOPLE_MAX];
+        /* "Who's Watching?" in Recents' place (S.recents), once each time the TV comes on: the service numbers those times
+         * (asks), and this is the last one answered here (answered) */
+        int first_setup;             /* they're being added at the end of the first setup: whoever set Home+ up stays in use */
+        int choosing, index, asks, answered;
+        int no_choice;               /* Settings: it doesn't ask (prefs chooseProfile, on unless false) */
+        float add_s, add_v;          /* Add Profile's focus there */
+        Uint32 told_until;           /* after a switch the top bar says the name, until then */
+        float told, told_v;
+    } people;
 
     struct {
         int open, index, n, tw, th;
@@ -557,6 +595,8 @@ typedef struct {
     Tex *sheet_qr; /* sign-in: the service's QR code, scanned with a phone */
     Tex *chevron;  /* above the dock: Up leads into Continue Watching */
     struct { /* the Control Center */
+        int tab, on_tabs;            /* the tab on show (CC_PEOPLE...), and whether the focus is on the tabs */
+        float tab_p, tab_pv, tab_s, tab_sv; /* the plate under it: where it is, and its focus */
         int open, index, ninputs;    /* index: the focused control (n: the + slot, n + 1: Reset, while editing) */
         float t, tv;
         CCItem it[MAX_CC];
@@ -693,6 +733,7 @@ int text_fmt(char *buf, size_t cap, const char *fmt, ...) __attribute__((format(
 void text_truncate_chars(const char *src, char *dst, size_t cap, int max_chars);
 void append(char *dst, size_t cap, const char *src);
 void copy_id(char *dst, const char *src);
+void first_letter(const char *name, char *out, size_t cap); /* a capital, where there is one */
 int name_cmp(const char *a, const char *b); /* names in alphabetical order, whatever their case and accents */
 int parse_hex(const char *s, Uint8 out[3]);
 const char *jstr(cJSON *o, const char *k);
@@ -788,11 +829,42 @@ void draw_ghost(void);
 /* recents.c */
 void sw_reset(void);
 void sw_open(void);
+void sw_open_empty(void); /* its cards still to come */
 void sw_fill(const char *json);
 void sw_ok(void);
 void sw_update(float dt, int *anim);
 void sw_key(SDL_Keycode k);
 void draw_switcher(void);
+
+/* people.c */
+int people_on(void); /* there's more than one */
+const char *people_name(void);
+void people_read(const cJSON *o);
+void people_changed(void);
+void people_use(const char *id);
+void prefs_ask(void);  /* this person's settings, */
+void layout_ask(void); /* and their apps */
+void people_answer(Result *r);
+void on_people(Result *r);
+int on_face(Result *r);
+void people_row(void);
+void people_page(int page, int index);
+void people_action(Action act, int arg, const char *id);
+void people_picture(int i, float cx, float cy, float d, Uint8 a);
+int people_index(void); /* who's in use, among S.people.who; -1: it's one person's TV */
+void people_add(void);
+void people_first(void);
+void people_tell(void);
+float people_told(void);
+Tex *people_told_name(int *w, int *h);
+void choose_ask(void);
+void choose_done(void);
+void choose_update(float dt, int *anim);
+void choose_key(SDL_Keycode k);
+void choose_ok(void);
+int choose_at(int mx, int my);
+const char *choose_says(void);
+void draw_choosing(float t);
 
 /* cc.c */
 void cc_texts(CCItem *c, const char *title, const char *value);
@@ -824,6 +896,9 @@ void cc_add(int cat);
 void cc_resize(int units);
 void cc_remove(void);
 void cc_activate(void);
+void cc_tab(int tab);
+void cc_tabs_key(SDL_Keycode k);
+int cc_tab_at(int mx, int my);
 Tex *cc_glyph(int icon, int big);
 /* inputs.c */
 void inputs_rebuild(void);
@@ -919,6 +994,7 @@ void welcome_finish(void);
 /* accounts.c */
 void accounts_ask(void);
 void accounts_read(const cJSON *o);
+void accounts_rows(void);
 void on_accounts(Result *r);
 void signin_start(const char *path, int tag, int src);
 void signin_poll(Uint32 now);
@@ -934,6 +1010,7 @@ int stremio_installed(void);
 /* settings.c */
 void settings_page(int page, int index);
 void settings_row(const char *label, const char *value, Action act, int arg, int chevron, int destructive);
+void settings_line(const char *label, const char *value, Action act, int arg, int chevron, const char *desc);
 int settings_steps(Action act);
 int settings_keydown(SDL_Keycode k);
 void settings_enter(void);
@@ -1000,7 +1077,6 @@ void on_wall_next(Result *r);
 void wall_action(int arg);
 
 /* input.c */
-float account_width(void);
 float top_w(void);
 float top_x(void);
 void enter_top(int col);

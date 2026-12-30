@@ -107,8 +107,23 @@ if (process.env.HOMEPLUS_PREVIEW_TRAKT) {
   }).listen(47905, '127.0.0.1');
   process.env.HOMEPLUS_PREVIEW_HTTPS = 'http://127.0.0.1:47905'; /* (what Stremio is asked comes here too) */
 }
+// HOMEPLUS_PREVIEW_PEOPLE: three people share the TV: Anna, whose accounts are in use, Bea with only Stremio and Home+ as she's
+// made it, and Émile with none. Anna and Bea have pictures of their own
+if (process.env.HOMEPLUS_PREVIEW_PEOPLE) {
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  cfg.people = { now: '1', last: 3, list: [{ id: '1', name: 'Anna', color: 0 },
+    { id: '2', name: 'Bea', color: 3, own: { stremioAuthKey: 'preview',
+      prefs: { iconLook: 'tinted', iconTint: 'purple', columns: 5, showNames: true }, layout: { order: ['stremio', YOUTUBE], hidden: [] } } }, { id: '3', name: 'Émile', color: 2, own: {} }] };
+  for (const p of cfg.people.list.slice(0, 2)) { /* (Émile has none: his initial) */
+    const face = fs.readFileSync(path.join(assets, `face-${p.id}.jpg`));
+    fs.writeFileSync(path.join(CONFIG_DIR, `face-${p.id}.jpg`), face);
+    p.picture = require('crypto').createHash('sha1').update(face).digest('hex').slice(0, 16);
+  }
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
+}
 // The Top Shelf's lists from the run before (service/src/kept.c) go with its config
-if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) fs.rmSync(path.join(CONFIG_DIR, 'top-shelf'), { force: true });
+if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) for (const f of ['top-shelf', 'top-shelf-2', 'top-shelf-3']) fs.rmSync(path.join(CONFIG_DIR, f), { force: true });
+if (!process.env.HOMEPLUS_PREVIEW_KEEP_CONFIG) for (const f of ['wallpaper-2.jpg', 'wallpaper-3.jpg']) fs.rmSync(path.join(CONFIG_DIR, f), { force: true });
 // HOMEPLUS_PREVIEW_WALLPAPER: a picture of the owner's own is there already, as a phone sent it (the assets'
 // wallpaper.jpg): behind apps that have no artwork, and behind the apps below the first row. Without it there's
 // none, whatever the run before left.

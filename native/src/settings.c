@@ -116,7 +116,7 @@ int settings_steps(Action act)
     case ACT_HOME_TOGGLE: case ACT_HOME_MODE: case ACT_DEFAULT_HOME: case ACT_STARTUP: case ACT_SETTINGS_KEY: case ACT_INPUT_KEY:
     case ACT_DIM: case ACT_OFF: case ACT_ORBIT: case ACT_CALM: case ACT_SHELF: case ACT_SHELF_DETAILS: case ACT_WALL_EVERY: case ACT_ARTLESS:
     case ACT_UPDATE_AUTO: case ACT_SOUNDS: case ACT_CLOCK: case ACT_REDUCE_MOTION: case ACT_REDUCE_TRANSPARENCY: case ACT_CC_BLUR_VIDEO:
-    case ACT_ACCESS_STEP: case ACT_INPUTS_ROW:
+    case ACT_ACCESS_STEP: case ACT_INPUTS_ROW: case ACT_PERSON_CHOICE:
         return 1;
     default:
         return 0;
@@ -139,6 +139,11 @@ static void row(const char *label, const char *value, Action act, int arg, int c
     if (desc) settings_desc(desc);
 }
 
+void settings_line(const char *label, const char *value, Action act, int arg, int chevron, const char *desc)
+{
+    row(label, value, act, arg, chevron, desc);
+}
+
 /* an account's row: until the service has said who's signed in, "…", and OK does nothing */
 static void account_row(const char *name, const char *value, Action act, int arg, const char *desc)
 {
@@ -149,6 +154,7 @@ static void account_row(const char *name, const char *value, Action act, int arg
  * focus on page index (shown on the right); any other page has focus on its row index. */
 void settings_page(int page, int index)
 {
+    if (page == PAGE_PEOPLE || page == PAGE_PERSON) { people_page(page, index); return; }
     if (page >= PAGE_GUIDE) { design_page(page, index); return; }
     if (page == PAGE_WELCOME) { /* the welcome steps (setup.c): their choices are Settings' own */
         welcome_page(index);
@@ -288,6 +294,7 @@ void settings_page(int page, int index)
         S.sheet.it[5].symbol = cc_glyph(ICON_SOUND, 0);
         break;
     case PAGE_ACCOUNTS:
+        if (people_on()) people_row(); /* whose accounts these are */
         if (S.rail_stremio || stremio_installed())
             account_row("Stremio", S.rail_stremio ? T("Signed In") : T("Not Signed In"), S.rail_stremio ? ACT_ACCOUNT_ASK : ACT_MEDIA_LINK, SRC_STREMIO,
                 T("What you\xE2\x80\x99re partway through, with your Trakt progress."));
@@ -306,6 +313,7 @@ void settings_page(int page, int index)
                 S.youtube_connected ? ACT_ACCOUNT_ASK : S.youtube_configured ? ACT_YOUTUBE_LINK : ACT_KEYS, ACCOUNT_YOUTUBE,
                 T("New videos from your subscriptions, in YouTube\xE2\x80\x99s Top Shelf."));
         row("TMDB", S.tmdb_configured ? T("Set Up") : T("Not Set Up"), ACT_KEYS, 0, 0, T("What\xE2\x80\x99s popular on your streaming apps."));
+        if (!people_on()) people_row();
         sheet_body(T("Each app\xE2\x80\x99s Continue Watching, or what\xE2\x80\x99s popular on it,\nshows when you focus it in the top row."));
         break;
     case PAGE_TV:

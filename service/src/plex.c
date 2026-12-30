@@ -2,6 +2,7 @@
 #include "plex.h"
 #include "http_client.h"
 #include "js.h"
+#include "people.h"
 #include "lang.h"
 #include "service.h"
 #include "util.h"
@@ -341,7 +342,13 @@ cJSON *plex_disconnect(Plex *p, LangProblem **err)
         *err = problem_raw(CONFIG_NOT_WRITTEN);
         return NULL;
     }
+    plex_switched(p);
+    return plex_status(p);
+}
 
+void plex_switched(Plex *p)
+{
+    if (!p || p->destroyed) return;
     if (p->poll_timer) {
         loop_timer_cancel(p->loop, p->poll_timer);
         p->poll_timer = 0;
@@ -357,7 +364,6 @@ cJSON *plex_disconnect(Plex *p, LangProblem **err)
         p->cache_items = NULL;
     }
     p->cache_at = 0;
-    return plex_status(p);
 }
 
 /* ------------------------------------------------------------------ server discovery & finish */
@@ -740,13 +746,14 @@ typedef struct {
     Plex *p;
     PlexStatusCb cb;
     void *user_ctx;
+    unsigned turn; /* who's in use (people_turn) */
 } StartPinCtx;
 
 static void on_create_pin_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     StartPinCtx *sc = ctx;
     Plex *p = sc->p;
-    if (p->destroyed) {
+    if (p->destroyed || sc->turn != people_turn()) {
         if (sc->cb) sc->cb(loop, NULL, "cancelled", sc->user_ctx);
         plex_unref(p);
         free(sc);
@@ -807,6 +814,7 @@ int plex_start_link(Plex *p, PlexStatusCb cb, void *ctx)
 
     StartPinCtx *sc = calloc(1, sizeof *sc);
     if (!sc) return -1;
+    sc->turn = people_turn();
     sc->p = p;
     plex_ref(p);
     sc->cb = cb;

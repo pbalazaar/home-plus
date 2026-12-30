@@ -21,7 +21,7 @@ State S;
 void request_data(void)
 {
     S.asked_all_at = SDL_GetTicks() | 1;
-    if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
+    if (!S.layout_loaded) layout_ask();
     accounts_ask(); /* (before the lists, which can keep every worker waiting for a server) */
     apps_ask();
     rail_request(SRC_STREMIO);
@@ -29,7 +29,7 @@ void request_data(void)
     net_get_json("/api/system", TAG_SYSTEM, 0, 0);
     net_get_json("/api/home", TAG_HOME, 0, 0);
     net_events(TAG_EVENTS); /* the Settings key, through the service (once) */
-    net_get_json("/api/prefs", TAG_PREFS, 0, 0);
+    prefs_ask();
     language_ask(); /* (changed while Home+ was away: what it says is made again in that one) */
     /* the Control Center's controls, quietly (1), so their glyphs are made at rest (cc_warm), not as it opens */
     if (!S.cc.n) cc_ask(CC_QUIET);
@@ -100,10 +100,11 @@ int update(float dt)
         spring(a ? &a->s : &S.special_s, a ? &a->sv : &S.special_v, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
     }
     inputs_update(dt, &anim, on, resp, damp);
-    for (int i = 0; i < TOP_COUNT; i++) {
-        int f = S.zone == ZONE_TOP && S.top_index == i && !S.cc.open; /* open, focus is in the Control Center */
-        spring(&S.top_s[i], &S.top_v[i], f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
-    }
+    int up = S.zone == ZONE_TOP && !S.cc.open; /* open, focus is in the Control Center */
+    spring(&S.top_s, &S.top_v, up ? on : 0.0f, up ? resp : 0.35f, up ? damp : 0.7f, dt, &anim);
+    int tabs = S.cc.open && S.cc.on_tabs;
+    spring(&S.cc.tab_p, &S.cc.tab_pv, (float)S.cc.tab, S.reduce_motion ? 0.15f : 0.35f, 0.85f, dt, &anim);
+    spring(&S.cc.tab_s, &S.cc.tab_sv, tabs ? on : 0.0f, tabs ? resp : 0.35f, tabs ? damp : 0.7f, dt, &anim);
     /* The clock and controls share the same critically damped motion. */
     spring(&S.cc.t, &S.cc.tv, S.cc.open ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : S.cc.open ? 0.42f : 0.3f, 1.0f, dt, &anim);
     if (S.cc.marquee && S.cc.open) anim = 1; /* a long name is scrolling */
@@ -111,7 +112,7 @@ int update(float dt)
     int cc_vis = S.cc.open || S.cc.t > 0.004f;
     for (int i = 0; i < S.cc.n; i++) {
         CCItem *c = &S.cc.it[i];
-        int f = S.cc.open && S.cc.index == i && !S.cc.list;
+        int f = S.cc.open && S.cc.index == i && !S.cc.list && !S.cc.on_tabs;
         spring(&c->s, &c->sv, f ? on : 0.0f, f ? resp : 0.35f, f ? damp : 0.7f, dt, &anim);
         if (c->shake) {
             if (tick - c->shake < 450) { if (cc_vis) anim = 1; }
@@ -148,6 +149,7 @@ int update(float dt)
         spring(&S.sheet.scroll, &S.sheet.scroll_v, (float)S.sheet.first, 0.5f, 1.0f, dt, &anim);
     }
     sw_update(dt, &anim);
+    choose_update(dt, &anim);
     if (S.ghost.on) {
         spring(&S.ghost.t, &S.ghost.tv, 0, 0.32f, 1.0f, dt, &anim);
         if (S.ghost.t <= 0.002f) S.ghost.on = 0;
@@ -159,10 +161,10 @@ int update(float dt)
      * carousel's titles count as focus only while you step through them: the Top
      * Shelf turning by itself moves nothing */
     int layer = S.recents.open ? 2 : S.sheet.open ? 1 : S.cc.open ? 3 : 0; /* home, a sheet, Recents, Control Center */
-    int key = layer == 2 ? 2000000 + S.recents.index * 2 + S.recents.close_all
+    int key = layer == 2 ? 2000000 + (S.people.choosing ? S.people.index : S.recents.index * 2 + S.recents.close_all)
             : layer == 1 ? 1000000 + (S.sheet.split && S.sheet.side ? 1000 + S.sheet.cat : S.sheet.index)
-            : layer == 3 ? 3000000 + (S.cc.list ? 1000 + S.cc.list * 100 + S.cc.list_index : S.cc.index)
-                         : S.zone * 100000 + S.focus * 1000 + S.top_index * 100 + (S.zone == ZONE_RAIL ? S.rail_index : 0) +
+            : layer == 3 ? 3000000 + (S.cc.on_tabs ? 9000 + S.cc.tab : S.cc.list ? 1000 + S.cc.list * 100 + S.cc.list_index : S.cc.index)
+                         : S.zone * 100000 + S.focus * 1000 + (S.zone == ZONE_RAIL ? S.rail_index : 0) +
                                (S.zone == ZONE_INPUTS ? S.input_index : 0);
     if (key != S.focus_key) {
         /* a tick when a key moved focus: not when a layer opens or closes, nor
@@ -262,10 +264,8 @@ static int load_assets(void)
         return 0;
     }
     home_texts();
-    S.top_tex[TOP_SETTINGS] = gfx_icon(ICON_CONTROLS, 64); /* the Control Center's glyph: drawn at 30 px, 64 stays sharp */
     S.cc.picked = S.cc.ran = -1; /* the controls come from the service (their glyphs are made when first drawn) */
     S.chevron = gfx_icon(ICON_CHEVRON, 64);
-    S.top_w[TOP_SETTINGS] = S.top_h[TOP_SETTINGS] = 30;
     return 1;
 }
 
@@ -473,7 +473,8 @@ int main(int argc, char **argv)
                     if (e.wheel.y < 0 && S.sheet.index < S.sheet.n - 1) S.sheet.index++;
                     else if (e.wheel.y > 0 && S.sheet.index > 0) S.sheet.index--;
                 } else if (S.cc.open) {
-                    if (S.cc.list) cc_list_key(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP);
+                    if (S.cc.on_tabs) cc_tabs_key(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP);
+                    else if (S.cc.list) cc_list_key(e.wheel.y < 0 ? SDLK_DOWN : SDLK_UP);
                     else cc_move(0, e.wheel.y < 0 ? 1 : -1);
                 } else move_focus(0, e.wheel.y < 0 ? 1 : -1);
                 break;
@@ -557,7 +558,7 @@ int main(int argc, char **argv)
             accounts_ask();
             apps_ask();
             rail_request(SRC_STREMIO);
-            if (!S.layout_loaded) net_get_json("/api/layout", TAG_LAYOUT, 0, 0);
+            if (!S.layout_loaded) layout_ask();
         }
         if (shot || rest_ms) homeplus_preview_input(now - start);
         if (S.toast_tex) { /* redraw only while fading in or out, not at 60 fps while it sits still */

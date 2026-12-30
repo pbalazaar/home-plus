@@ -374,9 +374,26 @@ static void kept_whose(const char *key, char sha1[41], void *ctx)
 
 static void kept_changed(const char *key, void *ctx) { emit(!strncmp(key, "app:", 4) ? "featured" : "continue"); }
 
+/* A person's file: the first one's is the one there was before anyone else. NULL: kept.c's own */
+static const char *person_file(const char *id, char *path, size_t cap)
+{
+    const char *dir = config_dir_path();
+    if (!strcmp(id, PEOPLE_FIRST) || !dir) return NULL;
+    return snprintf(path, cap, "%s/top-shelf-%s", dir, id) < (int)cap ? path : NULL;
+}
+
+static const char *now_file(char *path, size_t cap)
+{
+    cJSON *cfg = config_read();
+    const char *file = person_file(people_now(cfg), path, cap);
+    cJSON_Delete(cfg);
+    return file;
+}
+
 static Kept *shelf_kept(void)
 {
-    if (!shelf) shelf = kept_new(&(KeptOpts){ .loop = S.loop, .work = S.work, .ask = kept_ask, .whose = kept_whose, .changed = kept_changed,
+    char path[1100];
+    if (!shelf) shelf = kept_new(&(KeptOpts){ .loop = S.loop, .file = now_file(path, sizeof path), .work = S.work, .ask = kept_ask, .whose = kept_whose, .changed = kept_changed,
                                               /* (the tests don't wait a minute) */
                                               .write_ms = env_int("HOMEPLUS_LISTS_WRITE_MS", 0),
                                               .retry_ms = env_int("HOMEPLUS_LISTS_RETRY_MS", 0),
@@ -394,6 +411,20 @@ cJSON *shelf_title(const char *source, const char *id)
     }
     cJSON_Delete(list);
     return title;
+}
+
+void shelf_person(void)
+{
+    char path[1100];
+    if (shelf) kept_move(shelf, now_file(path, sizeof path));
+}
+
+void shelf_person_gone(const char *id)
+{
+    char path[1100];
+    const char *file = person_file(id, path, sizeof path);
+    if (!file && snprintf(path, sizeof path, "%s/top-shelf", config_dir_path()) < (int)sizeof path) file = path;
+    if (file) kept_drop(shelf_kept(), file);
 }
 
 void shelf_again(void) { kept_again(shelf_kept(), "app:"); }

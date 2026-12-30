@@ -205,6 +205,7 @@ void welcome_page(int index)
         sheet_open(T("Choose your look"));
         for (int l = LOOK_DEFAULT; l <= LOOK_TINTED; l++) sheet_add(T(LOOK_NAME[l]), ACT_ICON_LOOK, l, 0);
         sheet_add(T("Start Using Home+"), ACT_FINISH_LOOK, 0, 0);
+        sheet_add(T("Add Family Profiles"), ACT_FINISH_LOOK, 1, 0);
         break;
     default: welcome_finish(); return;
     }

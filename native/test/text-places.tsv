@@ -20,7 +20,6 @@ Inter-Medium.ttf	31	600	Accessibility
 Inter-Medium.ttf	35	360	Accessibility
 Inter-Medium.ttf	40	600	Accessibility
 Inter-SemiBold.ttf	24	388	Accessibility
-Inter-SemiBold.ttf	24	396	Accessibility
 Inter-SemiBold.ttf	44	900	Accessibility
 Inter-SemiBold.ttf	52	900	Accessibility
 Inter-Medium.ttf	24	555	Accessibility  ›  Presets
@@ -29,6 +28,14 @@ Inter-Medium.ttf	35	360	Accounts
 Inter-SemiBold.ttf	44	900	Accounts
 Inter-Medium.ttf	31	600	Acknowledgements
 Inter-SemiBold.ttf	30	900	Acknowledgements
+Inter-Medium.ttf	31	600	Add Family Profiles
+Inter-Medium.ttf	40	600	Add Family Profiles
+Inter-SemiBold.ttf	24	374	Add Family Profiles
+Inter-SemiBold.ttf	24	566	Add Family Profiles
+Inter-Medium.ttf	24	244	Add Profile
+Inter-Medium.ttf	24	300	Add Profile
+Inter-Medium.ttf	31	600	Add Profile
+Inter-SemiBold.ttf	30	900	Add Profile
 Inter-SemiBold.ttf	24	632	Add a Control
 Inter-Medium.ttf	31	600	Advanced Settings
 Inter-Medium.ttf	40	839	Advanced Settings
@@ -49,6 +56,7 @@ Inter-Medium.ttf	26	1300	Arrows move it  ·  OK puts it down
 Inter-Medium.ttf	26	1300	Asking Google for a code…
 Inter-Medium.ttf	26	1300	Asking Plex for a code…
 Inter-Medium.ttf	26	1300	Asking Trakt for a code…
+Inter-Medium.ttf	24	760	Asks who’s watching when the TV comes on.
 Inter-Medium.ttf	31	600	Audio & Hints
 Inter-Medium.ttf	38	839	Audio & Hints
 Inter-Medium.ttf	31	380	Automatic
@@ -60,7 +68,6 @@ Inter-Medium.ttf	24	475	Back
 Inter-SemiBold.ttf	24	360	Back
 Inter-Medium.ttf	31	474	Blue
 Inter-Medium.ttf	31	600	Blur Over Video
-Inter-Medium.ttf	31	380	Both
 Inter-Medium.ttf	20	142	Brightness
 Inter-Medium.ttf	41	754	Browse Continue Watching
 Inter-Medium.ttf	31	600	Calm
@@ -77,6 +84,7 @@ Inter-Medium.ttf	31	600	Check for Updates
 Inter-Medium.ttf	24	760	Check for a newer Home+ release.
 Inter-Medium.ttf	24	335	Choose
 Inter-Medium.ttf	31	600	Choose Another Picture
+Inter-Medium.ttf	31	600	Choose Profile on Wake
 Inter-Bold.ttf	34	622	Choose a preset
 Inter-SemiBold.ttf	30	900	Choose a preset
 Inter-Medium.ttf	26	1060	Choose what your buttons open and how your TV starts.
@@ -144,6 +152,7 @@ Inter-Medium.ttf	31	380	Every 15 Minutes
 Inter-Medium.ttf	31	380	Every Day
 Inter-Medium.ttf	40	470	Every Day
 Inter-Medium.ttf	26	900x6	Every remote key so far is one Home+ knows.
+Inter-Medium.ttf	26	900x8	Everyone has their own accounts, apps, look and settings.\nThe Home button and the TV’s own settings are shared.
 Inter-Medium.ttf	24	300	Expert (Bright)
 Inter-Medium.ttf	24	300	Expert (Dark)
 Inter-Medium.ttf	24	282	Explore buttons
@@ -210,6 +219,7 @@ Inter-SemiBold.ttf	24	292	Input
 Inter-Medium.ttf	31	600	Input Button
 Inter-Medium.ttf	40	529	Input Button
 Inter-Medium.ttf	31	600	Inputs
+Inter-Medium.ttf	40	778	Inputs
 Inter-SemiBold.ttf	24	348	Inputs
 Inter-Medium.ttf	26	900x8	Its Continue Watching leaves the Top Shelf until you sign in again.
 Inter-Medium.ttf	26	900x8	Its titles still play from where you left off.\nPlay From Beginning asks to pair again.
@@ -247,7 +257,9 @@ Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens this title in Netf
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens this video in YouTube
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK plays  ·  Hold OK for options
 Inter-Medium.ttf	24	300	Live TV
+Inter-Medium.ttf	26	308	Live TV
 Inter-SemiBold.ttf	20	420	Live TV
+Inter-SemiBold.ttf	26	248	Live TV
 Inter-SemiBold.ttf	26	420	Live TV
 Inter-Medium.ttf	26	1060	Looking after the screen while Home+ is on it.
 Inter-Medium.ttf	32	1010	Looking after the screen while Home+ is on it.
@@ -257,6 +269,8 @@ Inter-Medium.ttf	38	839	Motion
 Inter-Medium.ttf	31	600	Move
 Inter-Medium.ttf	31	600	Move to Front
 Inter-SemiBold.ttf	26	248	Music
+Inter-Medium.ttf	31	600	Name and Picture
+Inter-SemiBold.ttf	30	900	Name and Picture
 Inter-Medium.ttf	26	1300	Netflix’s recommendations are hidden
 Inter-Medium.ttf	31	600	New Picture
 Inter-Medium.ttf	40	645	New Picture
@@ -264,7 +278,6 @@ Inter-Medium.ttf	24	736	New videos from your subscriptions, in YouTube’s Top S
 Inter-Medium.ttf	24	760	New videos from your subscriptions, in YouTube’s Top Shelf.
 Inter-Medium.ttf	31	600	Next Picture
 Inter-Medium.ttf	40	600	Next Picture
-Inter-Medium.ttf	24	660	No inputs row or extra input tiles.
 Inter-Medium.ttf	24	760	No inputs row or extra input tiles.
 Inter-Medium.ttf	26	912	No room  ·  Hold OK on one for options
 Inter-Medium.ttf	31	380	Not Connected
@@ -344,7 +357,9 @@ Inter-SemiBold.ttf	24	880	Press once to return to your home screen.
 Inter-Medium.ttf	24	185	Preview
 Inter-Medium.ttf	24	586	Preview changes before you apply them.
 Inter-Medium.ttf	24	736	Preview changes before you apply them.
-Inter-Medium.ttf	24	660	Put Live TV and HDMI inputs in the app grid.
+Inter-Medium.ttf	31	600	Profiles
+Inter-SemiBold.ttf	24	348	Profiles
+Inter-SemiBold.ttf	30	900	Profiles
 Inter-Medium.ttf	24	760	Put Live TV and HDMI inputs in the app grid.
 Inter-Medium.ttf	20	142	Recents
 Inter-SemiBold.ttf	27	864	Recommended on Netflix
@@ -356,8 +371,10 @@ Inter-Medium.ttf	24	790	Remote & Startup  ›  Learn Your Remote
 Inter-Medium.ttf	31	600	Remote Controls
 Inter-Medium.ttf	38	839	Remote Controls
 Inter-Medium.ttf	31	600	Remove
+Inter-SemiBold.ttf	30	900	Remove Bea?
 Inter-Medium.ttf	31	600	Remove Home+
 Inter-SemiBold.ttf	30	900	Remove Home+?
+Inter-Medium.ttf	31	600	Remove Picture
 Inter-Medium.ttf	31	600	Remove Wallpaper
 Inter-Medium.ttf	40	600	Remove Wallpaper
 Inter-Medium.ttf	31	600	Report a Wrong Line
@@ -375,6 +392,7 @@ Inter-Medium.ttf	26	900x8	Scan this with your phone to report a wrong line in th
 Inter-Medium.ttf	26	900x8	Scan this with your phone to say how Home+ runs on this TV.\nThe form is on GitHub, with your Home+ version filled in.\nIt needs a GitHub account.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand choose a picture, or paste an Immich album’s share link.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand sign in to your Emby server.
+Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand type a name. You can add a picture too.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to\ngithub.com/pbalazaar/home-plus
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to plex.tv/link\nand enter the code below.
 Inter-SemiBold.ttf	30	900	Send a Picture from Your Phone
@@ -390,12 +408,9 @@ Inter-Medium.ttf	31	569	Settings Button
 Inter-Medium.ttf	31	600	Settings Button
 Inter-Medium.ttf	40	479	Settings Button
 Inter-Bold.ttf	42	860	Settings button
-Inter-Medium.ttf	24	660	Show Live TV and connected inputs above your apps.
 Inter-Medium.ttf	24	760	Show Live TV and connected inputs above your apps.
 Inter-Medium.ttf	31	600	Show Recommendations
 Inter-Medium.ttf	24	448	Show app names
-Inter-Medium.ttf	24	660	Show the inputs row and add input tiles to the grid.
-Inter-Medium.ttf	24	760	Show the inputs row and add input tiles to the grid.
 Inter-Medium.ttf	31	600	Sign In to Emby
 Inter-Medium.ttf	31	600	Sign Out
 Inter-SemiBold.ttf	30	900	Sign Out of Stremio?
@@ -417,11 +432,12 @@ Inter-SemiBold.ttf	24	444	Standard
 Inter-SemiBold.ttf	24	482	Standard
 Inter-Medium.ttf	31	600	Start Using Home+
 Inter-Medium.ttf	40	600	Start Using Home+
-Inter-SemiBold.ttf	24	462	Start Using Home+
-Inter-SemiBold.ttf	24	690	Start Using Home+
+Inter-SemiBold.ttf	24	442	Start Using Home+
+Inter-SemiBold.ttf	24	642	Start Using Home+
 Inter-Medium.ttf	26	1300	Starting the Home+ service…
 Inter-Medium.ttf	31	380	Stays Still
 Inter-Medium.ttf	24	232	Strong
+Inter-Medium.ttf	31	600	Switch to This Profile
 Inter-Medium.ttf	29	310	TV Settings
 Inter-Medium.ttf	35	360	TV Settings
 Inter-SemiBold.ttf	44	900	TV Settings
@@ -432,13 +448,13 @@ Inter-Medium.ttf	24	448	Text size
 Inter-Medium.ttf	24	760	Text size, contrast, app labels and transparency.
 Inter-Medium.ttf	26	900x7	That wasn’t it.
 Inter-Medium.ttf	26	1060	The Control Center over other apps.
-Inter-Medium.ttf	26	1300	The Home+ service isn’t responding. Restart the TV, or reinstall Home+.
 Inter-Medium.ttf	24	760	The clock at the top right.
 Inter-Medium.ttf	26	1300	The code expired. Try again.
 Inter-Medium.ttf	26	900x7	The four digits at the top of Stremio Origin’s screen.
 Inter-Medium.ttf	26	900x8	The four digits at the top of Stremio Origin’s screen.
 Inter-Medium.ttf	24	760	The guide, the source and new releases, on your phone.
 Inter-Medium.ttf	24	760	The picture moves a pixel every minute.
+Inter-Medium.ttf	26	900x8	Their sign-ins and settings leave this TV. Their accounts stay as they are.
 Inter-Medium.ttf	24	760	Then the screen fades to black. A key wakes it.
 Inter-Medium.ttf	26	900x8	This Home+ has a new app ID, and the one it replaces is still installed.\nUninstall the old one, com.github.pmiraka.homeplus, then try again.\nNot with its Remove Home+: that deletes your settings and sign-ins.
 Inter-Medium.ttf	26	900x8	This TV can’t show the Control Center over other apps, so its Settings and Input buttons stay LG’s.
@@ -488,8 +504,11 @@ Inter-Medium.ttf	24	736	What you’re partway through on your server.
 Inter-Medium.ttf	24	760	What you’re partway through on your server.
 Inter-Medium.ttf	24	760	What you’re partway through, with your Trakt progress.
 Inter-Medium.ttf	24	760	What’s popular on your streaming apps.
+Inter-Medium.ttf	24	760	Whose accounts these are, and who else is here.
+Inter-Bold.ttf	52	1500	Who’s Watching?
 Inter-SemiBold.ttf	30	900	Wi-Fi
 Inter-Medium.ttf	24	760	With no key pressed, all but the focused tile dims.
+Inter-Medium.ttf	24	760	With their own accounts, settings and Continue Watching.
 Inter-Medium.ttf	24	856	You can change this later in Home Chooser.
 Inter-SemiBold.ttf	24	856	You can change this later in Home Chooser.
 Inter-Medium.ttf	24	856	You can change this later in Settings → Remote & Startup.

@@ -1,6 +1,7 @@
 /* Home+ native service: Jellyfin Quick Connect, Continue Watching, and PlayNow. See jellyfin.h. */
 #include "jellyfin.h"
 #include "js.h"
+#include "people.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -50,6 +51,7 @@ struct Jellyfin {
     LoopTimerId poll_timer;
     WorkId poll_wid;
     uint64_t poll_gen;
+    char app_user[256]; /* jellyfin_app_user() */
     int link_poll_ms;
 
     JellyfinPlayId next_play_id;
@@ -124,6 +126,13 @@ Jellyfin *jellyfin_new(Loop *loop, WorkPool *work, const MediaHooks *hooks)
 }
 
 static void play_cancel_all(Jellyfin *jf);
+
+const char *jellyfin_app_user(const Jellyfin *jf) { return jf ? jf->app_user : ""; }
+
+void jellyfin_switched(Jellyfin *jf)
+{
+    if (jf && !jf->destroyed) media_server_switched(jf->server);
+}
 
 void jellyfin_free(Jellyfin *jf)
 {
@@ -426,6 +435,7 @@ typedef struct {
     char name[256];
     JellyfinStatusCb cb;
     void *user_ctx;
+    unsigned turn; /* who's in use (people_turn) */
 } StartLinkCtx;
 
 static void start_link_free(StartLinkCtx *sc)
@@ -439,7 +449,7 @@ static void on_initiate_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     StartLinkCtx *sc = ctx;
     Jellyfin *jf = sc->jf;
-    if (jf->destroyed) {
+    if (jf->destroyed || sc->turn != people_turn()) {
         if (sc->cb) sc->cb(loop, NULL, "cancelled", sc->user_ctx);
         start_link_free(sc);
         return;
@@ -515,7 +525,7 @@ static void on_start_link_discover(Loop *loop, const MediaDiscovered *servers,
 {
     StartLinkCtx *sc = ctx;
     Jellyfin *jf = sc->jf;
-    if (jf->destroyed) {
+    if (jf->destroyed || sc->turn != people_turn()) {
         if (sc->cb) sc->cb(loop, NULL, "cancelled", sc->user_ctx);
         start_link_free(sc);
         return;
@@ -541,6 +551,7 @@ int jellyfin_start_link(Jellyfin *jf, JellyfinStatusCb cb, void *ctx)
 
     StartLinkCtx *sc = calloc(1, sizeof *sc);
     if (!sc) return -1;
+    sc->turn = people_turn();
     sc->jf = jf;
     jf_ref(jf);
     sc->cb = cb;
@@ -949,6 +960,17 @@ static void play_on_sessions_timer(Loop *loop, void *ctx)
     play_fetch_sessions(loop, pr);
 }
 
+/* The app on this TV may be signed in as another of the household: the title would go on in their list */
+static int is_others(const PlayRun *pr, const cJSON *session)
+{
+    const char *user = js_str(session, "UserId");
+    if (!*user || !strcasecmp(user, pr->acct.user_id)) return 0;
+    cJSON *cfg = config_read();
+    int more = people_count(cfg) > 1;
+    cJSON_Delete(cfg);
+    return more;
+}
+
 static void play_on_sessions_resp(Loop *loop, const HttpJsonResp *resp, int signed_out, void *ctx)
 {
     PlayRun *pr = ctx;
@@ -989,6 +1011,12 @@ static void play_on_sessions_resp(Loop *loop, const HttpJsonResp *resp, int sign
         }
     }
 
+    if (open_count == 1 && matched && is_others(pr, matched)) {
+        snprintf(pr->jf->app_user, sizeof pr->jf->app_user, "%s", js_str(matched, "UserName"));
+        play_say(pr, "the app is signed in as someone else: not played");
+        play_finish(loop, pr, JELLYFIN_OTHERS);
+        return;
+    }
     if (open_count == 1 && matched) {
         snprintf(pr->session_id, sizeof pr->session_id, "%s", js_str(matched, "Id"));
         snprintf(pr->session_client, sizeof pr->session_client, "%s", js_str(matched, "Client"));

@@ -43,6 +43,7 @@ LangProblem *prefs_set(const cJSON *b)
 
 typedef struct {
     cJSON *changes;
+    unsigned turn; /* whose they are (people_turn) */
     PrefsCb cb;
     void *ctx;
 } Save;
@@ -50,7 +51,7 @@ typedef struct {
 static void saved(Save *s, const LangProblem *why, int superseded)
 {
     LangProblem *err = NULL;
-    if (!why && !superseded) why = err = prefs_set(s->changes);
+    if (!why && !superseded && s->turn == people_turn()) why = err = prefs_set(s->changes);
     s->cb(why ? NULL : prefs_now(), why, s->ctx);
     problem_free(err);
     cJSON_Delete(s->changes);
@@ -68,6 +69,7 @@ void prefs_save(const cJSON *changes, PrefsCb cb, void *ctx)
 {
     Save *s = calloc(1, sizeof *s);
     s->changes = cJSON_Duplicate(changes, 1);
+    s->turn = people_turn();
     s->cb = cb;
     s->ctx = ctx;
     const cJSON *spoken = js_get(changes, "spoken");
@@ -77,6 +79,34 @@ void prefs_save(const cJSON *changes, PrefsCb cb, void *ctx)
     }
     cJSON *cfg = config_read();
     speech_set_spoken(S.speech, cJSON_IsTrue(spoken), cfg, on_spoken, s);
+    cJSON_Delete(cfg);
+}
+
+/* Someone else's are in use (cfg has them): spoken guidance as they had it, which is the TV's own switch, and the glass of a
+ * panel that's open. */
+static void spoken_said(int err, const LangProblem *why, int superseded, void *ctx)
+{
+    if (err && !superseded) log_msg("spoken guidance: %s", problem_message(why));
+    emit("prefs");
+}
+
+void prefs_leaving(cJSON *cfg)
+{
+    int tv = speech_tv_audio_guidance(S.speech);
+    cJSON *prefs = (cJSON *)js_get(cfg, "prefs");
+    if (tv < 0 || (tv == 0 && !js_yes(js_get(prefs, "spoken")))) return;
+    if (!cJSON_IsObject(prefs)) js_set(cfg, "prefs", prefs = cJSON_CreateObject());
+    js_set(prefs, "spoken", cJSON_CreateBool(tv));
+}
+
+void prefs_person(void)
+{
+    cJSON *cfg = config_read();
+    const cJSON *prefs = js_get(cfg, "prefs");
+    int tv = speech_tv_audio_guidance(S.speech), spoken = js_yes(js_get(prefs, "spoken"));
+    if (tv >= 0 && tv != spoken) speech_set_spoken(S.speech, spoken, cfg, spoken_said, NULL);
+    overlay_set_frame_blur(S.overlay, js_yes(js_get(prefs, "ccBlurVideo")));
+    overlay_sync_frames(S.overlay, prefs);
     cJSON_Delete(cfg);
 }
 

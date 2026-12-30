@@ -116,7 +116,7 @@ int next_wake_ms(void)
                       snd_active() ? (now + 1000) | 1 : 0,
                       visible && !S.orbit_off ? (now + (60000 - now % 60000)) | 1 : 0, page,
                       visible && S.rest_asked && now - S.last_input < REST_MS ? (S.last_input + REST_MS) | 1 : 0,
-                      S.launching ? (S.launch_at + 10000) | 1 : 0,
+                      S.launching ? (S.launch_at + 10000) | 1 : 0, visible ? S.people.told_until : 0,
                       S.recents.open && S.recents.empty_at ? (S.recents.empty_at + 500) | 1 : 0,
                       S.recents.zooming ? (S.recents.zoom_at + 10000) | 1 : 0 };
     int wait = -1;

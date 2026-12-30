@@ -90,6 +90,11 @@ cJSON *emby_status(Emby *emby)
     return media_server_status(emby->server);
 }
 
+void emby_switched(Emby *emby)
+{
+    if (emby && !emby->destroyed) media_server_switched(emby->server);
+}
+
 /* ------------------------------------------------------------------ URL normalization */
 
 /* The address typed, down to the folder the server is in: what's before "web" (its own pages), and without the "emby"

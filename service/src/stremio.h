@@ -39,6 +39,9 @@ void stremio_login(Stremio *st, const char *email, const char *password,
 
 /* Signs out here at once (credentials, cache, the code on show), then tells Stremio (best effort) and
  * calls back with the status once it has answered. */
+/* Another person is in use (their sign-in is in config.json by now): nothing of the one before stays here. */
+void stremio_switched(Stremio *st);
+
 void stremio_sign_out(Stremio *st, StremioStatusCb cb, void *ctx);
 
 /* Fetches Stremio's own Continue Watching list (60 s cache; with an error, the last one, or NULL if there's none). */

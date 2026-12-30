@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key
+# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key|people
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -190,7 +190,37 @@ album_wallpaper() { # the wallpaper from an Immich album: a phone sends its shar
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_IMMICH=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
   shot wallpaper-album-xl "UODDDDRODODDDDDDO" 6400
 }
+people() { # family profiles: the picture in the top bar, the Control Center's tab, a switch, "Who's Watching?" as the TV comes
+           # on, the household in Settings; Extra Large, strong focus, High Contrast
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1
+  shot people-home "" 2500
+  shot people-clock "......UU" 4200
+  shot people-controls "......UUO" 4600
+  shot people-tabs "......UUO..UL" 5200
+  shot people-tab "......UUO..ULDD" 5600
+  shot people-accounts "UUODDDDRODDDDDO" 5600
+  shot people-list "UUODDDDRODDDDDOO" 6000
+  shot people-person "UUODDDDRODDDDDOODO" 6600
+  shot people-remove "UUODDDDRODDDDDOODODDDO" 7400
+  shot people-name "UUODDDDRODDDDDOODODO" 7400
+  shot people-switch "......UUO..ULDDO" 6000
+  WAKES='{"getPowerState":[[100,{"state":"Active"}],[300,{"state":"Active Standby"}],[600,{"state":"Active"}]]}'
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES"
+  shot people-who "......R" 4600
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES"
+  shot people-who-ok "......RO" 6000
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES" HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'
+  shot people-who-xl "......R" 4600
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'
+  shot people-tab-xl "......UUO..ULDD" 5600
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_PREFS='{"highContrast":true}'
+  shot people-tabs-contrast "......UUO..UL" 5200
+  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1
+  shot people-one "......UUO..UL" 5200
+  shot people-first "UUODDDDRODDDDDODDDDDD" 7400
+}
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
+  people) people; exit 0 ;;
   inputs) inputs_row; exit 0 ;;
   updates)
     UPDATE_LOG="$OUT/update-actions.jsonl"
@@ -374,7 +404,6 @@ shot input-key-row "DRI" 3600
 shot input-key-back "DRI....B" 4200
 shot sheet "H" 3500
 shot topbar "U" 3000
-shot topbar-accounts "URO" 3500
 shot control-center "UO" 3600
 shot cc-picture "UODDLDO" 4400
 shot cc-editing "UOHO" 4800
@@ -438,6 +467,7 @@ shot jellyfin-card-ok "......UO" 3400
 # Continue Watching, then the clock)
 shot signout-ask "UUODDDDRODDDDDOO" 6400
 # Emby's Continue Watching; and signing in to it, from its app's menu: on a phone, from a QR code
+people
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_EMBY=1
 shot emby "" 4500
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin HOMEPLUS_PREVIEW_EMBY=1 HOMEPLUS_KEYS_HOST=192.168.1.23
@@ -594,6 +624,9 @@ service HOMEPLUS_PREVIEW_FRESH=1
 shot first-run-tiles "O.DO......RR" 5200
 shot first-run-done "O.DO......RRDO" 6200
 node -e 'const c = require(process.argv[1]); if (!c.onboarded || c.prefs.iconLook !== "clear") process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
+service HOMEPLUS_PREVIEW_FRESH=1
+shot first-run-family "O.DO......DR" 5200
+shot first-run-family-phone "O.DO......DRO" 7000
 # LG Input Hook doesn't start, with Home+'s binds in it: Remote & Startup says that the Settings and Input keys are LG's,
 # OK on one says why it stays so (and leaves the binds), and Restore LG Defaults takes them away all the same
 no_hook

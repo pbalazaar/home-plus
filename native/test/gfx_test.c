@@ -185,6 +185,28 @@ static void kept(Font *f, Font *g)
     expect(!live && !K.n, "and all of them go");
 }
 
+/* The middle of a letter is that of what's drawn of it (people_picture() puts it in the middle of a circle) */
+static void middles(Font *f)
+{
+    for (const char *c = "AHBTMZ"; *c; c++) {
+        char letter[2] = { *c };
+        float x, y;
+        int w, h, x0 = 9999, x1 = 0, y0 = 9999, y1 = 0;
+        kept_forget(NULL);
+        Tex *t = text_render(f, 92, letter, 0, &w, &h);
+        for (int i = 0; i < w * h; i++) {
+            if (last[i] < 128) continue;
+            if (i % w < x0) x0 = i % w;
+            if (i % w > x1) x1 = i % w;
+            if (i / w < y0) y0 = i / w;
+            if (i / w > y1) y1 = i / w;
+        }
+        text_middle(f, 92, letter, &x, &y);
+        expect(fabsf(x - (x0 + x1 + 1) / 2.0f) < 0.8f && fabsf(y - (y0 + y1 + 1) / 2.0f) < 1.3f, letter);
+        r_tex_free(&t);
+    }
+}
+
 int main(int argc, char **argv)
 {
     char path[1024];
@@ -199,6 +221,7 @@ int main(int argc, char **argv)
     glyphs();
     cuts(f);
     kept(f, g);
+    middles(f);
     Tex *t = text_render(f, 26, "Of a font that goes", 0, NULL, NULL);
     r_tex_free(&t);
     font_free(f);

@@ -9,6 +9,7 @@
 
 #include "http_client.h"
 #include "js.h"
+#include "people.h"
 #include "util.h"
 
 #define DEFAULT_TRAKT_API "https://api.trakt.tv"
@@ -42,6 +43,8 @@ struct TraktJob {
     WorkId wid;
     uint64_t poll_gen;
     uint64_t was; /* the sign-in a list was asked for (struct Trakt's sign_in) */
+    unsigned turn; /* a code's: who was in use as it was asked for (people_turn) */
+    char *refresh; /* a list's sign-in being renewed: with this, which Trakt takes once */
 
     TraktStatusCb status_cb;
     void *user_ctx;
@@ -181,8 +184,8 @@ static int token_fits(const cJSON *tok_json, const char *name)
 
 /* 0, or -1 when config.json can't be written. Trakt gives new tokens once, for a code that's approved and for a refresh
  * token as it's used: those of a code wait until they can be saved, and a refresh is asked for only while
- * config_writable(). */
-static int save_tokens(Trakt *t, const cJSON *tok_json)
+ * config_writable(). renewed: the refresh token they're for, whose sign-in may be put away by now (NULL: a code's). */
+static int save_tokens(Trakt *t, const cJSON *tok_json, const char *renewed)
 {
     const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tok_json, "access_token"));
     const char *ref = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(tok_json, "refresh_token"));
@@ -190,16 +193,19 @@ static int save_tokens(Trakt *t, const cJSON *tok_json)
     if (exp_s <= 0) exp_s = 86400.0;
     int64_t expires_ms = clock_now_ms() + js_to_int64(exp_s * 1000.0);
 
-    cJSON *cfg = config_read();
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "traktAccess");
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "traktRefresh");
-    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "traktExpires");
-    cJSON_AddStringToObject(cfg, "traktAccess", acc ? acc : "");
-    if (ref) cJSON_AddStringToObject(cfg, "traktRefresh", ref);
-    cJSON_AddNumberToObject(cfg, "traktExpires", (double)expires_ms);
+    cJSON *cfg = config_read(), *own = renewed ? people_holder(cfg, "traktRefresh", renewed) : cfg;
+    if (!own) own = cfg;
+    cJSON_DeleteItemFromObjectCaseSensitive(own, "traktAccess");
+    cJSON_DeleteItemFromObjectCaseSensitive(own, "traktRefresh");
+    cJSON_DeleteItemFromObjectCaseSensitive(own, "traktExpires");
+    cJSON_AddStringToObject(own, "traktAccess", acc ? acc : "");
+    if (ref) cJSON_AddStringToObject(own, "traktRefresh", ref);
+    cJSON_AddNumberToObject(own, "traktExpires", (double)expires_ms);
+    int theirs = own != cfg;
     int rc = config_write(cfg);
     cJSON_Delete(cfg);
     if (rc != 0) return -1;
+    if (theirs) return 0;
 
     cJSON_Delete(t->cache_items);
     t->cache_items = NULL;
@@ -288,14 +294,19 @@ static int sign_out(Trakt *t)
     int rc = config_write(cfg);
     cJSON_Delete(cfg);
     if (rc != 0) return -1;
+    trakt_switched(t);
+    return 0;
+}
 
+void trakt_switched(Trakt *t)
+{
+    if (!t) return;
     t->sign_in++;
     cancel_poll_jobs(t);
     t->has_pending = 0;
     cJSON_Delete(t->cache_items);
     t->cache_items = NULL;
     t->cache_at = 0;
-    return 0;
 }
 
 cJSON *trakt_disconnect(Trakt *t, LangProblem **err)
@@ -319,7 +330,7 @@ static void schedule_poll(Trakt *t)
 /* The code was approved, for these tokens. While they can't be saved they're kept, and the code stays on show. */
 static void on_approved(Trakt *t, const cJSON *tokens)
 {
-    if (save_tokens(t, tokens) != 0) {
+    if (save_tokens(t, tokens, NULL) != 0) {
         log_msg("trakt: poll error %s", CONFIG_NOT_WRITTEN);
         if (!t->unsaved) t->unsaved = cJSON_Duplicate(tokens, 1);
         schedule_poll(t);
@@ -408,6 +419,10 @@ static void on_device_code_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
 {
     (void)loop;
     TraktJob *j = ctx;
+    if (j->t && j->turn != people_turn()) { /* a code for someone who isn't in use any more */
+        job_unlink(j->t, j);
+        j->t = NULL;
+    }
     if (j->aborted || !j->t) { /* trakt_free(): whoever asked still hears back */
         if (j->status_cb) j->status_cb(NULL, "cancelled", j->user_ctx);
         free(j);
@@ -490,6 +505,7 @@ void trakt_start_device(Trakt *t, TraktStatusCb cb, void *ctx)
         return;
     }
     j->kind = JOB_DEVICE_CODE;
+    j->turn = people_turn();
     j->status_cb = cb;
     j->user_ctx = ctx;
     snprintf(j->client_id, sizeof j->client_id, "%s", cid);
@@ -606,6 +622,7 @@ static void list_answer(TraktJob *j, const cJSON *items, const char *err)
     cJSON *list = items ? cJSON_Duplicate(items, 1) : NULL;
     Waiter *w = j->waiters;
     job_unlink(j->t, j);
+    free(j->refresh);
     free(j);
     while (w) {
         Waiter *next = w->next;
@@ -640,12 +657,12 @@ static void on_list_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
         return;
     }
     Trakt *t = j->t;
-    if (resp->err != HTTP_OK) {
-        list_failed(j, request_error(resp));
-        return;
-    }
     if (j->was != t->sign_in) { /* signed out (or in again) while Trakt answered: what it said isn't kept */
         list_empty(j);
+        return;
+    }
+    if (resp->err != HTTP_OK) {
+        list_failed(j, request_error(resp));
         return;
     }
     if (resp->status == 401) {
@@ -694,18 +711,28 @@ static void on_renewal_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     }
     Trakt *t = j->t;
     j->wid = 0;
+    const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(resp->json, "access_token"));
+    int renewed = resp->err == HTTP_OK && resp->status == 200 && acc && acc[0] && token_fits(resp->json, "access_token") &&
+                  token_fits(resp->json, "refresh_token");
+    if (j->was != t->sign_in) {
+        /* Another person came into use while Trakt answered: the tokens are kept for whoever they're of, as Trakt gives them
+         * once. Is that the one in use again, the list goes on as theirs. Signed out (or in again), they're nobody's. */
+        cJSON *cfg = config_read(), *own = people_holder(cfg, "traktRefresh", j->refresh);
+        int here = own == cfg, away = own && !here;
+        cJSON_Delete(cfg);
+        if (away && renewed && save_tokens(t, resp->json, j->refresh) == 0) log_msg("trakt: token refreshed, of someone not in use");
+        if (!here) {
+            list_empty(j);
+            return;
+        }
+        j->was = t->sign_in;
+    }
     if (resp->err != HTTP_OK) {
         list_failed(j, request_error(resp));
         return;
     }
-    if (j->was != t->sign_in) { /* signed out (or in again) while Trakt answered: these tokens aren't kept */
-        list_empty(j);
-        return;
-    }
-    const char *acc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(resp->json, "access_token"));
-    if (resp->status == 200 && acc && acc[0] && token_fits(resp->json, "access_token") &&
-        token_fits(resp->json, "refresh_token")) {
-        if (save_tokens(t, resp->json) != 0) {
+    if (renewed) {
+        if (save_tokens(t, resp->json, j->refresh) != 0) {
             list_failed(j, CONFIG_NOT_WRITTEN);
             return;
         }
@@ -714,11 +741,14 @@ static void on_renewal_resp(Loop *loop, HttpJsonResp *resp, void *ctx)
     } else { /* the old token is tried: a 401 signs out */
         log_msg("trakt: refresh failed %d", resp->status);
     }
+    free(j->refresh);
+    j->refresh = NULL;
     list_fetch(j);
 }
 
 static void list_renew(TraktJob *j, const char *refresh)
 {
+    j->refresh = refresh ? strdup(refresh) : NULL;
     cJSON *body = cJSON_CreateObject();
     if (refresh) cJSON_AddStringToObject(body, "refresh_token", refresh);
     if (j->client_id[0]) cJSON_AddStringToObject(body, "client_id", j->client_id);
@@ -749,8 +779,11 @@ void trakt_playback(Trakt *t, TraktPlaybackCb cb, void *ctx)
         return;
     }
     *w = (Waiter){ cb, ctx, NULL };
+    cJSON *cfg = config_read();
     for (TraktJob *j = t->jobs; j; j = j->next) {
-        if (j->kind != JOB_LIST || j->was != t->sign_in) continue;
+        /* (or this sign-in is being renewed since before someone else was in use for a while) */
+        if (j->kind != JOB_LIST || (j->was != t->sign_in && !(j->refresh && !strcmp(j->refresh, js_str(cfg, "traktRefresh"))))) continue;
+        cJSON_Delete(cfg);
         Waiter **last = &j->waiters;
         while (*last) last = &(*last)->next;
         *last = w;
@@ -759,6 +792,7 @@ void trakt_playback(Trakt *t, TraktPlaybackCb cb, void *ctx)
 
     TraktJob *j = calloc(1, sizeof *j);
     if (!j) {
+        cJSON_Delete(cfg);
         free(w);
         if (cb) cb(NULL, "out of memory", ctx);
         return;
@@ -768,7 +802,6 @@ void trakt_playback(Trakt *t, TraktPlaybackCb cb, void *ctx)
     j->waiters = w;
     job_link(t, j);
 
-    cJSON *cfg = config_read();
     snprintf(j->client_id, sizeof j->client_id, "%s", js_str(cfg, "traktClientId"));
     snprintf(j->client_secret, sizeof j->client_secret, "%s", js_str(cfg, "traktClientSecret"));
     snprintf(j->access_token, sizeof j->access_token, "%s", js_str(cfg, "traktAccess"));

@@ -1,5 +1,6 @@
 /* Home+ native service: the owner's wallpaper. See wallpaper.h. */
 #include "wallpaper.h"
+#include "people.h"
 #include "util.h"
 
 #include <errno.h>
@@ -16,12 +17,12 @@
 #define MIN_H 360
 #define ALBUM_SIDE   8192          /* an album's, whose server doesn't cut it: what the launcher opens (native/src/net.c), */
 #define ALBUM_PIXELS (3840 * 2160) /* ...and no more pixels than the largest artwork it opens has (33 MB decoded) */
-#define NAME  "wallpaper.jpg"
 
 struct Wallpaper {
     char *dir; /* NULL: config_dir_path(), looked up when it's needed */
     void (*changed)(void *ctx);
     void *ctx;
+    char person[16];  /* whose it is; "": the first one's */
     char version[17]; /* the one there, as last looked at; "" for none */
     int looked;       /* it has been looked for */
 };
@@ -96,12 +97,19 @@ static void hash_of(const void *data, size_t len, char out[17])
     out[16] = '\0';
 }
 
-static int file_path(const Wallpaper *w, char *out, size_t cap)
+/* The first person's is the one there was before anyone else */
+static int person_path(const Wallpaper *w, const char *id, char *out, size_t cap)
 {
+    int first = !*id || !strcmp(id, PEOPLE_FIRST);
     const char *dir = w->dir ? w->dir : config_dir_path();
     if (!dir) return -1;
-    int n = snprintf(out, cap, "%s/%s", dir, NAME);
+    int n = snprintf(out, cap, "%s/wallpaper%s%s.jpg", dir, first ? "" : "-", first ? "" : id);
     return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+static int file_path(const Wallpaper *w, char *out, size_t cap)
+{
+    return person_path(w, w->person, out, cap);
 }
 
 static int album_size(int w, int h)
@@ -169,6 +177,32 @@ void wallpaper_free(Wallpaper *w)
     if (!w) return;
     free(w->dir);
     free(w);
+}
+
+void wallpaper_person(Wallpaper *w, const char *id)
+{
+    snprintf(w->person, sizeof w->person, "%s", id);
+    w->looked = 0;
+}
+
+/* A second name for the same file, at once and with nothing written, whatever its size: a save puts another file in a name's
+ * place and leaves the other name's. A disk that has no such names gets a copy. */
+void wallpaper_person_new(Wallpaper *w, const char *id, const char *from)
+{
+    char is[2048], to[2048];
+    if (person_path(w, from, is, sizeof is) < 0 || person_path(w, id, to, sizeof to) < 0 || !strcmp(is, to)) return;
+    if (unlink(to) < 0 && errno != ENOENT) return;
+    if (link(is, to) == 0 || errno == ENOENT) return;
+    size_t n = 0;
+    char *buf = read_file_all(is, WALLPAPER_ALBUM_BYTES, &n);
+    if (buf && write_file_atomic(to, buf, n, 0600) < 0) log_msg("wallpaper: not copied: %s", strerror(errno));
+    free(buf);
+}
+
+void wallpaper_person_gone(Wallpaper *w, const char *id)
+{
+    char path[2048];
+    if (strcmp(id, w->person) && person_path(w, id, path, sizeof path) == 0) unlink(path);
 }
 
 int wallpaper_is_set(Wallpaper *w)

@@ -48,8 +48,8 @@ void cc_text_size(void)
     }
     tex_free(&S.cc.edit_hint), tex_free(&S.cc.move_hint), tex_free(&S.cc.no_room), tex_free(&S.cc.reset); /* (made as drawn) */
     cc_problem(NULL);
-    if (S.cc.list == 1 || S.cc.list == 2) cc_list_texts();
-    else if (S.cc.list == 3) S.cc.list = 0;
+    if (S.cc.list == CC_LIST_GALLERY) S.cc.list = 0;
+    else if (S.cc.list) cc_list_texts();
 }
 
 static int cc_icon(const char *name)
@@ -344,9 +344,10 @@ void cc_answered(int number, int own)
 
 void cc_open(void)
 {
-    if (S.zone == ZONE_TOP) S.top_index = TOP_SETTINGS; /* the panel comes from the clock, not Accounts */
     S.cc.open = 1;
-    S.cc.editing = S.cc.list = S.cc.list_only = 0;
+    S.cc.editing = S.cc.list = S.cc.list_only = S.cc.on_tabs = 0;
+    S.cc.tab = CC_CONTROLS;
+    if (S.cc.t < 0.01f) S.cc.tab_p = CC_CONTROLS, S.cc.tab_pv = 0;
     cc_problem(NULL);
     S.cc.picked = S.cc.ran = -1;
     int net = cc_find("network"); /* nearest the clock, and harmless (unlike Power Off) */
@@ -362,7 +363,7 @@ void cc_close(void)
         S.cc.picked = -1;
         cc_save();
     }
-    S.cc.open = S.cc.editing = S.cc.list = S.cc.list_only = 0;
+    S.cc.open = S.cc.editing = S.cc.list = S.cc.list_only = S.cc.on_tabs = 0;
     if (S.cc.from_row) { /* a key opened it below the first row (settings_key()): the tile there has the focus again */
         S.cc.from_row = 0;
         S.zone = ZONE_GRID;
@@ -418,7 +419,7 @@ static void cc_move_picked(int dx, int dy)
     cc_pack();
 }
 
-/* the nearest control that way (they come in three sizes); up past the top row: the clock */
+/* the nearest control that way (they come in three sizes); up past the top row: the tabs */
 void cc_move(int dx, int dy)
 {
     if (S.cc.picked >= 0) {
@@ -440,7 +441,54 @@ void cc_move(int dx, int dy)
         if (d < best_d) best_d = d, best = i;
     }
     if (best >= 0) S.cc.index = best, S.cc.focus_at = SDL_GetTicks(), cc_problem(NULL); /* what went wrong goes with the focus */
-    else if (dy < 0 && !S.cc.editing) cc_close();
+    else if (dy < 0 && !S.cc.editing) S.cc.on_tabs = 1;
+}
+
+/* ---- its tabs, as tvOS's: Left and Right show another at once, Down (and OK) goes into it, Up and Back close it all */
+
+static float tab_x(float i) { return RIGHT - CC_TABS_W + BAR / 2.0f + i * CC_TAB_PITCH; }
+
+void cc_tab(int tab)
+{
+    if (tab < 0 || tab >= CC_TABS || tab == S.cc.tab) return;
+    if (tab == CC_CONTROLS) S.cc.list = 0;
+    else cc_list_open(CC_LIST_PEOPLE);
+    S.cc.tab = tab;
+}
+
+void cc_tabs_key(SDL_Keycode k)
+{
+    if (k == SDLK_LEFT || k == SDLK_RIGHT) cc_tab(S.cc.tab + (k == SDLK_RIGHT ? 1 : -1));
+    else if (k == SDLK_DOWN) S.cc.on_tabs = 0;
+    else if (k == SDLK_UP || is_back(k)) cc_close();
+}
+
+/* The tab under the pointer, or -1 */
+int cc_tab_at(int mx, int my)
+{
+    if (my < TOP_Y || my >= TOP_Y + BAR) return -1;
+    for (int i = 0; i < CC_TABS; i++)
+        if (fabsf(mx - tab_x((float)i)) <= CC_TAB_PITCH / 2.0f) return i;
+    return -1;
+}
+
+/* The capsule's glass becomes theirs, and its picture the first of them */
+static void draw_tabs(float a)
+{
+    float cy = TOP_Y + BAR / 2.0f, x = RIGHT - CC_TABS_W, s = S.cc.tab_s, g = fminf(fmaxf(s, 0), 1);
+    float d = TOP_DOT + 8 * s, px = tab_x(S.cc.tab_p);
+    Uint8 al = (Uint8)(255 * a);
+    panel(0, x, TOP_Y, CC_TABS_W, BAR, BAR / 2.0f, 1, 0, a);
+    if (g > 0.01f) r_shadow(px - d / 2, cy - d / 2, d, d, d / 2, 14, 5, 0.35f * g * a);
+    r_shape(px - d / 2, cy - d / 2, d, d, d / 2, 245, 245, 247, (Uint8)(al * ((S.high_contrast ? 0.45f : 0.26f) * (1 - g) + g)), 0, 1, 1);
+    if (S.strong_focus && S.cc.on_tabs) r_shape(px - d / 2 - 7, cy - d / 2 - 7, d + 14, d + 14, d / 2 + 7, 255, 255, 255, al, 4, 1, 1);
+    float on = fmaxf(0, 1 - fabsf(S.cc.tab_p - CC_CONTROLS)) * g, is = TOP_DOT * 0.62f;
+    Uint8 c = (Uint8)(255 - 227 * on);
+    r_image(cc_glyph(ICON_CONTROLS, 0), tab_x(CC_CONTROLS) - is / 2, cy - is / 2, is, is, c, c, c, al, 0);
+    /* the picture, from the capsule's end to its tab: inside the plate while it's there */
+    float from = top_x() + top_w() - 5 - TOP_DOT / 2.0f, to = tab_x(CC_PEOPLE), in = S.reduce_motion ? 1 : fminf(fmaxf(S.cc.t, 0), 1);
+    float shown = (1 - S.scrolled) * (1 - in) + in, inside = fmaxf(0, 1 - fabsf(S.cc.tab_p - CC_PEOPLE));
+    people_picture(people_index(), from + (to - from) * in, cy, TOP_DOT - 8 * in + 6 * inside * g * in, (Uint8)(255 * shown * (S.reduce_motion ? a : 1)));
 }
 
 /* While the Control Center is being edited, or its last row is over the dock, the home screen steps
@@ -482,7 +530,7 @@ static int cc_cat(const char *id)
 /* holding OK: Edit Controls; while editing, the focused control's sizes and Remove */
 void cc_long_press(void)
 {
-    if (S.cc.list || S.cc.picked >= 0) return;
+    if (S.cc.list || S.cc.on_tabs || S.cc.picked >= 0) return;
     if (!S.cc.editing) {
         sheet_open(T("Control Center"));
         sheet_add(T("Edit Controls"), ACT_CC_EDIT, 0, 0);
@@ -567,6 +615,10 @@ void cc_remove(void)
 
 void cc_activate(void)
 {
+    if (S.cc.on_tabs) {
+        S.cc.on_tabs = 0;
+        return;
+    }
     if (S.cc.list) {
         cc_list_ok();
         return;
@@ -649,6 +701,7 @@ void draw_control_center(void)
     float dim = cc_dim(); /* (also behind the gallery: still editing) */
     if (dim > 0.002f) r_fill(0, 0, 0, (Uint8)(255 * dim)); /* editing, or a row over the dock: the home screen steps back */
     float scale, dx, dy;
+    draw_tabs(cc_fade(open));
     cc_transform(&scale, &dx, &dy);
     r_transform(scale, dx, dy);
     float ti = cc_fade(open) * (1 - lt); /* a list takes the controls' place */
@@ -680,7 +733,7 @@ void draw_control_center(void)
         if (lift > 0.01f) r_shadow(rx, ry, rw, rh, rad, 18, 8, 0.4f * lift * ti);
         panel(0, rx, ry, rw, rh, rad, 1, k, ti);
         if (g > 0.01f) r_shape(rx, ry, rw, rh, rad, 245, 245, 247, (Uint8)(255 * ti * g), 0, 1, 1);
-        if (S.strong_focus && i == S.cc.index) {
+        if (S.strong_focus && i == S.cc.index && !S.cc.on_tabs) {
             r_shape(rx-6,ry-6,rw+12,rh+12,rad+6,0,0,0,(Uint8)(255*ti),6,1,1);
             r_shape(rx-8,ry-8,rw+16,rh+16,rad+8,255,255,255,(Uint8)(255*ti),4,1,1);
         }
@@ -702,7 +755,7 @@ void draw_control_center(void)
             if (disc) cc_disc(ix + is / 2, cy, is * 1.4f, g, ti);
             r_image(cc_glyph(c->icon, 0), ix, cy - is / 2, is, is, gr, gg, gb, ca, 0);
             float vh = c->value ? c->vh : 0, ty = cy - (c->th + vh) / 2;
-            Uint32 since = i == S.cc.index && S.cc.open && !S.cc.editing ? S.cc.focus_at : 0; /* only the focused one scrolls */
+            Uint32 since = i == S.cc.index && S.cc.open && !S.cc.editing && !S.cc.on_tabs ? S.cc.focus_at : 0; /* only the focused one scrolls */
             draw_marquee(c->title, c->tw, c->th, tx, ty, room, col, ca, since);
             draw_marquee(c->value, c->vw, c->vh, tx, ty + c->th, room, col, (Uint8)(TEXT_SECONDARY * ca / 255), since);
         } else { /* Small: the glyph; a stepper's new value shows under it for a moment */

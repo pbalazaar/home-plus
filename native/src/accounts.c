@@ -10,12 +10,12 @@
  * it's known, as the layout is. Nobody signs in or out here before that, so the answer taken is never older than a change. */
 void accounts_ask(void)
 {
-    if (!S.accounts_known) net_get_json("/api/accounts", TAG_ACCOUNTS, 0, 0);
+    if (!S.accounts_known && !S.people.busy) net_get_json("/api/accounts", TAG_ACCOUNTS, 0, S.people.turn);
 }
 
 /* Settings' Accounts, if it's on show, says so: its rows, or the page beside the list. The focus stays on the account it's
  * on: one that's signed in without its app being installed has a row only now. */
-static void accounts_rows(void)
+void accounts_rows(void)
 {
     if (!S.sheet.open || !S.sheet.split) return;
     if (S.sheet.page == PAGE_MAIN && S.sheet.cat_page[S.sheet.cat] == PAGE_ACCOUNTS) settings_page(PAGE_MAIN, S.sheet.cat);
@@ -50,13 +50,15 @@ void accounts_read(const cJSON *o)
         for (int i = 0; i < S.napps; i++) if (S.apps[i].feat == 3) S.apps[i].feat = 0;
     S.tmdb_configured = tmdb;
     if (S.accounts_known) return;
+    people_read(o);
     S.accounts_known = 1;
     accounts_rows();
 }
 
 void on_accounts(Result *r)
 {
-    cJSON *o = r->status == 200 && !S.accounts_known ? cJSON_Parse(r->body) : NULL;
+    if (r->index) { people_answer(r); return; } /* (asked on the event "people") */
+    cJSON *o = r->status == 200 && !S.accounts_known && r->generation == S.people.turn ? cJSON_Parse(r->body) : NULL;
     if (o) accounts_read(o);
     cJSON_Delete(o);
 }
@@ -298,7 +300,7 @@ void on_keys(Result *r)
     if (!o || !cJSON_IsTrue(cJSON_GetObjectItem(o, "open"))) {
         char msg[400];
         const char *why = o ? jstr(o, "errorText") : "";
-        if (S.keys_for == KEYS_WALLPAPER) /* (a picture's page has no keys: the service's reason, as it says it) */
+        if (S.keys_for == KEYS_WALLPAPER || S.keys_for == KEYS_PERSON) /* (their pages have no keys: the service's reason, as it says it) */
             text_fmt(msg, sizeof msg, "%s", why[0] ? why : T("Couldn\xE2\x80\x99t open the page for your phone"));
         else if (why[0]) text_fmt(msg, sizeof msg, T("Couldn\xE2\x80\x99t open the keys page: %s"), why);
         else text_fmt(msg, sizeof msg, "%s", T("Couldn\xE2\x80\x99t open the keys page"));
@@ -315,6 +317,10 @@ void on_keys(Result *r)
         sheet_open(T("Send a Picture from Your Phone"));
         sheet_body(T("Scan this with your phone, on the same network as the TV,\n"
                      "and choose a picture, or paste an Immich album\xE2\x80\x99s share link."));
+    } else if (S.keys_for == KEYS_PERSON) { /* (people.c) */
+        parent = S.at_page, parent_index = S.at_index;
+        sheet_open(S.people.open[0] ? T("Name and Picture") : T("Add Profile"));
+        sheet_body(T("Scan this with your phone, on the same network as the TV,\nand type a name. You can add a picture too."));
     } else if (S.keys_for == SRC_EMBY) {
         char title[64];
         text_fmt(title, sizeof title, T("Connect %s"), SRC_NAME[SRC_EMBY]);
@@ -341,7 +347,7 @@ void on_keys(Result *r)
  * and Emby's is done */
 void on_keys_status(Result *r)
 {
-    cJSON *o = r->status == 200 ? cJSON_Parse(r->body) : NULL;
+    cJSON *o = r->status == 200 && r->generation == S.people.turn ? cJSON_Parse(r->body) : NULL;
     if (!o) return;
     int tmdb = cJSON_IsTrue(cJSON_GetObjectItem(o, "tmdb")), trakt = cJSON_IsTrue(cJSON_GetObjectItem(o, "trakt"));
     int youtube = cJSON_IsTrue(cJSON_GetObjectItem(o, "youtube")), jellyfin = cJSON_IsTrue(cJSON_GetObjectItem(o, "jellyfin"));
@@ -355,7 +361,7 @@ void on_keys_status(Result *r)
     S.youtube_configured = youtube;
     if (emby && !S.src_connected[SRC_EMBY] && want_source() == SRC_EMBY) rail_request(SRC_EMBY); /* just signed in */
     S.src_connected[SRC_EMBY] = emby;
-    if (S.sheet.open && S.sheet.page == PAGE_KEYS && S.keys_for != KEYS_WALLPAPER) { /* (a picture's page closes on the "wallpaper" event: on_wallpaper) */
+    if (S.sheet.open && S.sheet.page == PAGE_KEYS && S.keys_for != KEYS_WALLPAPER && S.keys_for != KEYS_PERSON) { /* (theirs close on the events "wallpaper" and "people") */
         int jf_saved = S.keys_for == SRC_JELLYFIN && jellyfin && tmdb == had_tmdb && trakt == had_trakt && youtube == had_youtube;
         const char *said = jf_saved ? T("Jellyfin server saved") : T("Keys saved");
         char connected[64];

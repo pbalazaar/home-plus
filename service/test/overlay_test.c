@@ -736,14 +736,19 @@ static void test_08_capture_bright_same_dark_and_waiters(Loop *loop)
     cJSON_Delete(wait_r.json);
 
     /* Video goes dark (luma < 24): frame.png removed, waiter woken with picture=false */
-    EvRes dark_r = { 0 };
-    snprintf(ask, sizeof ask, "{\"event\":\"frame\",\"after\":%d}", n3);
-    ask_j = cJSON_Parse(ask);
-    overlay_event(ov, ask_j, on_ev_res, &dark_r);
-    cJSON_Delete(ask_j);
-
     f.cap_mode = 1; /* dark PNG */
-    pump_until(loop, &dark_r.done, 1000);
+    EvRes dark_r = { 0 };
+    for (int i = 0; i < 3; i++) { /* a moving frame taken just before may still come first: the panel then asks again */
+        snprintf(ask, sizeof ask, "{\"event\":\"frame\",\"after\":%d}", n3);
+        ask_j = cJSON_Parse(ask);
+        overlay_event(ov, ask_j, on_ev_res, &dark_r);
+        cJSON_Delete(ask_j);
+        pump_until(loop, &dark_r.done, 1000);
+        if (!dark_r.done || !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(dark_r.json, "picture"))) break;
+        n3 = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(dark_r.json, "n"));
+        cJSON_Delete(dark_r.json);
+        dark_r = (EvRes){ 0 };
+    }
     CHECK(dark_r.done && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(dark_r.json, "picture")), "t8 dark clears glass");
     cJSON_Delete(dark_r.json);
 

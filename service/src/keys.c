@@ -1,5 +1,5 @@
 /* Home+ native service: the keys page, served on the local network while the TV shows its QR code.
- * It takes the keys, or Emby's sign-in, or the wallpaper: a picture, or an Immich album's share link. */
+ * It takes the keys, or Emby's sign-in, or the wallpaper: a picture, or an Immich album's share link, or a person's name and picture. */
 #include "keys.h"
 
 #include <arpa/inet.h>
@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "faces.h"
 #include "http_server.h"
 #include "qr.h"
 #include "util.h"
@@ -20,6 +21,7 @@
 #define KEYS_DEFAULT_TTL_MS (10LL * 60 * 1000)
 #define KEYS_CLOSE_SOON_MS  500
 #define KEYS_MAX_BODY       8192            /* a form; the picture may be WALLPAPER_MAX_BYTES */
+#define KEYS_PERSON_BODY    (320 * 1024)    /* two names and two small pictures, as text (FACE_BYTES) */
 #define KEYS_REQUEST_MS     (5 * 60 * 1000) /* a photo over slow Wi-Fi takes a while */
 
 #define KEYS_EXTRA_HEADERS  "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
@@ -40,10 +42,14 @@ typedef struct KeysFormData {
     char *emby_user;
     char *emby_password; /* untrimmed: spaces may be part of a password */
     char *immich_link;
+    char *mine;
+    char *mine_picture;
+    char *name;
+    char *picture;
 } KeysFormData;
 
 /* What the page is open for. */
-typedef enum { PAGE_KEYS, PAGE_EMBY, PAGE_WALLPAPER } PageMode;
+typedef enum { PAGE_KEYS, PAGE_EMBY, PAGE_WALLPAPER, PAGE_PERSON } PageMode;
 
 typedef struct KeysWaiter {
     HttpReq *req; /* NULL if client disconnected before completion */
@@ -67,6 +73,8 @@ struct KeysPage {
     char secret[33]; /* 16 random bytes as 32 lowercase hex chars */
     char url[320]; /* http://<host>:<port>/<secret> */
     PageMode mode;
+    char person[16]; /* whose name it asks for, "": someone new */
+    int stay;        /* ...who isn't in use at once */
     int emby_suggest_done;
     uint64_t emby_suggest_gen;
     char *emby_suggested; /* NULL until one is found */
@@ -324,6 +332,148 @@ static char *render_emby_form(const char *server, const char *user)
     return sb_take(&sb);
 }
 
+static void append_name(StrBuf *sb, const char *label, const char *field, const char *value)
+{
+    sb_puts(sb, "  <label>");
+    sb_append_esc(sb, label);
+    sb_printf(sb, "<input name=\"%s\" value=\"", field);
+    sb_append_esc(sb, value ? value : "");
+    sb_puts(sb, "\" required maxlength=\"24\" autocomplete=\"off\" autocapitalize=\"words\"></label>\n");
+}
+
+/* A picture for them, if they like: the script puts it in the form's own field, so one press of Save sends it all */
+static void append_face(StrBuf *sb, const char *field)
+{
+    sb_puts(sb, "  <label>");
+    sb_append_esc(sb, tr("Picture (optional)"));
+    sb_printf(sb, "<input type=\"file\" accept=\"image/*\" data-for=\"%s\"></label>\n"
+                  "  <div id=\"%s-avatars\" hidden><p>", field, field);
+    sb_append_esc(sb, tr("Or choose an avatar"));
+    sb_printf(sb, "</p></div>\n"
+                  "  <canvas id=\"%s-shown\" class=\"face\" width=\"%d\" height=\"%d\" hidden></canvas>\n"
+                  "  <p class=\"err\" id=\"%s-note\"></p>\n  <input type=\"hidden\" name=\"%s\" id=\"%s\">\n",
+              field, FACE_SIDE, FACE_SIDE, field, field, field);
+}
+
+/* A photo is cut to a square on the phone, as the TV shows it, and made as small as the TV needs it: of a tall one, more is
+ * left out below than above, where a face is. The avatars are the phone's own emoji on a colour, drawn there too: to the TV each
+ * is a picture like any other, and none is in Home+'s package. */
+static const char FACE_SCRIPT[] =
+    ";\n"
+    "  var AVATARS = [['\\uD83E\\uDD8A', '#5b8def'], ['\\uD83D\\uDC3C', '#3fa66b'], ['\\uD83E\\uDD81', '#2f9aa8'], ['\\uD83D\\uDC31', '#a463d9'],\n"
+    "    ['\\uD83D\\uDC36', '#e0893a'], ['\\uD83D\\uDC38', '#e0679a'], ['\\uD83D\\uDC35', '#d9b23c'], ['\\uD83E\\uDD84', '#6d6bd6'],\n"
+    "    ['\\uD83D\\uDC19', '#3b7fc4'], ['\\uD83E\\uDD89', '#5a7d52'], ['\\uD83E\\uDD16', '#d2604f'], ['\\uD83D\\uDC7D', '#54506e']];\n"
+    "  function avatar(ctx, side, one) {\n"
+    "    var shade = ctx.createLinearGradient(0, 0, 0, side), size, y = side / 2;\n"
+    "    ctx.fillStyle = one[1];\n"
+    "    ctx.fillRect(0, 0, side, side);\n"
+    "    shade.addColorStop(0, 'rgba(255,255,255,.28)');\n"
+    "    shade.addColorStop(1, 'rgba(0,0,0,.16)');\n"
+    "    ctx.fillStyle = shade;\n"
+    "    ctx.fillRect(0, 0, side, side);\n"
+    "    ctx.fillStyle = '#000';\n"
+    "    ctx.font = Math.round(side * 0.58) + 'px sans-serif';\n"
+    "    ctx.textAlign = 'center';\n"
+    "    ctx.textBaseline = 'middle';\n"
+    "    size = ctx.measureText(one[0]);\n"
+    "    if (size.actualBoundingBoxAscent) y += (size.actualBoundingBoxAscent - size.actualBoundingBoxDescent) / 2; /* (the middle of what's drawn) */\n"
+    "    ctx.fillText(one[0], side / 2, y);\n"
+    "  }\n"
+    "  function chosen(file) {\n"
+    "    var id = file.getAttribute('data-for'), canvas = document.getElementById(id + '-shown');\n"
+    "    var field = document.getElementById(id), note = document.getElementById(id + '-note');\n"
+    "    var row = document.getElementById(id + '-avatars');\n"
+    "    function done() {\n"
+    "      field.value = canvas.toDataURL('image/jpeg', 0.88).split(',')[1] || '';\n"
+    "      canvas.hidden = false;\n"
+    "    }\n"
+    "    function offer(one) {\n"
+    "      var button = document.createElement('button'), small = document.createElement('canvas');\n"
+    "      button.type = 'button';\n"
+    "      button.className = 'avatar';\n"
+    "      button.setAttribute('aria-label', one[0]);\n"
+    "      small.width = small.height = 112;\n"
+    "      avatar(small.getContext('2d'), 112, one);\n"
+    "      button.appendChild(small);\n"
+    "      button.onclick = function () {\n"
+    "        turn++;\n"
+    "        file.value = '';\n"
+    "        note.textContent = '';\n"
+    "        avatar(canvas.getContext('2d'), canvas.width, one);\n"
+    "        done();\n"
+    "      };\n"
+    "      row.appendChild(button);\n"
+    "    }\n"
+    "    var turn = 0; /* (a photo still being opened when an avatar is picked, or another photo, isn't wanted any more) */\n"
+    "    if (canvas.getContext) {\n"
+    "      for (var i = 0; i < AVATARS.length; i++) offer(AVATARS[i]);\n"
+    "      row.hidden = false;\n"
+    "    }\n"
+    "    file.onchange = function () {\n"
+    "      var photo = file.files && file.files[0], mine = ++turn;\n"
+    "      field.value = '';\n"
+    "      note.textContent = '';\n"
+    "      canvas.hidden = true;\n"
+    "      if (!photo) return;\n"
+    "      if (!canvas.getContext || !window.URL || !URL.createObjectURL) { note.textContent = say.old; return; }\n"
+    "      var img = new Image(), at = URL.createObjectURL(photo);\n"
+    "      img.onerror = function () { URL.revokeObjectURL(at); if (mine === turn) note.textContent = say.unread; };\n"
+    "      img.onload = function () {\n"
+    "        var w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h), ctx = canvas.getContext('2d');\n"
+    "        URL.revokeObjectURL(at);\n"
+    "        if (mine !== turn) return;\n"
+    "        if (!side) { note.textContent = say.unread; return; }\n"
+    "        ctx.fillStyle = '#fff'; /* (behind a picture that's clear in places) */\n"
+    "        ctx.fillRect(0, 0, canvas.width, canvas.height);\n"
+    "        ctx.imageSmoothingQuality = 'high';\n"
+    "        ctx.drawImage(img, Math.floor((w - side) / 2), Math.floor((h - side) / 3), side, side, 0, 0, canvas.width, canvas.height);\n"
+    "        done();\n"
+    "      };\n"
+    "      img.src = at;\n"
+    "    };\n"
+    "  }\n"
+    "  var files = document.querySelectorAll('input[type=file]');\n"
+    "  for (var i = 0; i < files.length; i++) { files[i].value = ''; chosen(files[i]); } /* (Back shows the page as it was left) */\n"
+    "})();</script>";
+
+static void sb_append_js(StrBuf *sb, const char *json);
+
+/* A name: someone's new one, or someone new's, and whoever is here already is asked for theirs with the first one added */
+static char *render_person_form(const KeysPage *kp, const char *mine, const char *name)
+{
+    char now[128] = "";
+    int wants_mine = 0;
+    kp->opts.person_asked(kp->person, now, sizeof now, &wants_mine, kp->opts.ctx);
+    StrBuf sb;
+    sb_init(&sb);
+    sb_puts(&sb, "\n<form method=\"post\">\n  <h2>");
+    sb_append_esc(&sb, kp->person[0] ? tr("Name and Picture") : tr("Add Profile"));
+    sb_puts(&sb, "</h2>\n");
+    if (!kp->person[0]) {
+        sb_puts(&sb, "  <p>");
+        sb_append_esc(&sb, tr("Everyone has their own accounts, apps, look and settings. The Home button and the TV’s own settings are shared."));
+        sb_puts(&sb, "</p>\n");
+    }
+    if (wants_mine) {
+        append_name(&sb, tr("Name of whoever uses this TV now"), "mine", mine);
+        append_face(&sb, "minePicture");
+    }
+    append_name(&sb, kp->person[0] ? tr("Name") : tr("Name of the new person"), "name", name ? name : now);
+    append_face(&sb, "picture");
+    sb_puts(&sb, "  <button>");
+    sb_append_esc(&sb, tr("Save"));
+    sb_puts(&sb, "</button>\n</form>\n<script>(function () {\n  var say = ");
+    cJSON *say = cJSON_CreateObject();
+    cJSON_AddStringToObject(say, "unread", tr("This page can\xE2\x80\x99t open that picture. Try another one."));
+    cJSON_AddStringToObject(say, "old", tr("This browser can\xE2\x80\x99t prepare the picture. Try another browser."));
+    char *json = cJSON_PrintUnformatted(say);
+    sb_append_js(&sb, json ? json : "{}");
+    sb_puts(&sb, FACE_SCRIPT);
+    free(json);
+    cJSON_Delete(say);
+    return sb_take(&sb);
+}
+
 static char *render_closing(void)
 {
     StrBuf sb;
@@ -508,6 +658,8 @@ static char *render_page(const char *title, const KeysNote *notes, size_t nnotes
         "input[type=file]{font:15px -apple-system,system-ui,sans-serif}canvas{display:block;width:100%;margin:16px 0 8px;border-radius:12px}\n"
         "button{margin-top:20px;width:100%;padding:14px;font-size:17px;font-weight:600;border:0;border-radius:12px;background:#f5f5f7;color:#1c1c1e}\n"
         "button:disabled{opacity:.4}[hidden]{display:none}\n"
+        ".face{width:128px;height:128px;border-radius:50%}\n"
+        "button.avatar{display:inline-block;width:56px;height:56px;margin:4px 8px 4px 0;padding:0;border-radius:50%;background:none;overflow:hidden;vertical-align:top}.avatar canvas{width:56px;height:56px;margin:0;border-radius:50%}\n"
         ".ok{color:#5ad17a}.err{color:#ff6a5f}\n"
         "</style></head><body><h1>Home+</h1>");
     for (size_t i = 0; i < nnotes; i++) {
@@ -544,6 +696,10 @@ static void form_free(KeysFormData *f)
         free(f->emby_password);
     }
     free(f->immich_link);
+    free(f->mine);
+    free(f->mine_picture);
+    free(f->name);
+    free(f->picture);
     memset(f, 0, sizeof *f);
 }
 
@@ -609,7 +765,7 @@ static void form_parse(const char *body, size_t body_len, KeysFormData *out)
 {
     memset(out, 0, sizeof *out);
     /* One too large counts as empty (the server keeps none of one that is) */
-    if (!body || body_len == 0 || body_len > KEYS_MAX_BODY) return;
+    if (!body || body_len == 0 || body_len > KEYS_PERSON_BODY) return;
     if (body[0] == '?') { /* (as URLSearchParams takes it) */
         body++;
         body_len--;
@@ -643,6 +799,10 @@ static void form_parse(const char *body, size_t body_len, KeysFormData *out)
             else if (strcmp(k, "embyUser") == 0) slot = &out->emby_user;
             else if (strcmp(k, "embyPassword") == 0) { slot = &out->emby_password; trim = 0; }
             else if (strcmp(k, "immichLink") == 0) slot = &out->immich_link;
+            else if (strcmp(k, "mine") == 0) slot = &out->mine;
+            else if (strcmp(k, "minePicture") == 0) slot = &out->mine_picture;
+            else if (strcmp(k, "name") == 0) slot = &out->name;
+            else if (strcmp(k, "picture") == 0) slot = &out->picture;
             if (slot && !*slot) *slot = trim ? dup_trimmed(v, vl) : dup_raw(v, vl);
         }
         sb_free(&kb);
@@ -1052,6 +1212,41 @@ static void handle_picture(KeysPage *kp, HttpReq *req, int is_post)
     close_soon(kp);
 }
 
+/* A person's name and picture. The launcher hears of a change as it's kept; the event "keys" says that the page has done its job. */
+static void handle_person(KeysPage *kp, HttpReq *req, int is_post)
+{
+    if (kp->mode != PAGE_PERSON) {
+        send_html(req, 404, "Not found");
+        return;
+    }
+    KeysFormData form;
+    memset(&form, 0, sizeof form);
+    KeysNote note = { 0, NULL };
+    int saved = 0;
+    if (is_post) {
+        size_t len = 0;
+        const char *body = http_req_body(req, &len);
+        form_parse(body, len, &form);
+        LangProblem *err = http_req_body_large(req) ? problem("The picture is too large")
+            : kp->opts.person_save(kp->person, form.mine ? form.mine : "", form.mine_picture ? form.mine_picture : "",
+                                   form.name ? form.name : "", form.picture ? form.picture : "", kp->stay, kp->opts.ctx);
+        saved = !err;
+        note.ok = saved;
+        note.text = err ? lang_shown(err) : strdup(tr("Saved. It\xE2\x80\x99s on your TV now."));
+        problem_free(err);
+    }
+    char *form_html = saved ? render_closing() : render_person_form(kp, form.mine, form.name);
+    char *html = render_page("Home+", note.text ? &note : NULL, note.text ? 1 : 0, form_html);
+    send_html(req, 200, html);
+    free(html);
+    free(form_html);
+    free(note.text);
+    form_free(&form);
+    if (!saved) return;
+    if (kp->opts.emit) kp->opts.emit("keys", kp->opts.ctx);
+    close_soon(kp);
+}
+
 /* Whoever hasn't the page's link is told so before anything they send is read. The rest of a request may be seconds on
  * its way (a picture), and the TV may open the page for something else meanwhile: it keeps which one it was sent to. */
 static void on_http_headers(HttpReq *req, void *ctx)
@@ -1072,6 +1267,11 @@ static void on_http_req(HttpReq *req, void *ctx)
 
     if (sent_to == PAGE_WALLPAPER) {
         handle_picture(kp, req, is_post);
+        return;
+    }
+
+    if (sent_to == PAGE_PERSON) {
+        handle_person(kp, req, is_post);
         return;
     }
 
@@ -1163,6 +1363,11 @@ void keys_close(KeysPage *kp)
     kp->url[0] = '\0';
 }
 
+void keys_person_changed(KeysPage *kp)
+{
+    if (keys_is_open(kp) && (kp->mode == PAGE_EMBY || kp->mode == PAGE_WALLPAPER)) keys_close(kp);
+}
+
 void keys_free(KeysPage *kp)
 {
     if (!kp) return;
@@ -1188,6 +1393,13 @@ void keys_free(KeysPage *kp)
     free(kp);
 }
 
+int keys_open_person(KeysPage *kp, const char *id, int stay, LangProblem **out_err)
+{
+    if (kp) kp->stay = stay;
+    if (kp) snprintf(kp->person, sizeof kp->person, "%s", id ? id : "");
+    return keys_open(kp, "person", out_err);
+}
+
 int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err)
 {
     if (out_err) *out_err = NULL;
@@ -1205,8 +1417,9 @@ int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err)
     kp->mode = !wanted ? PAGE_KEYS
              : strcmp(wanted, "emby") == 0 ? PAGE_EMBY
              : strcmp(wanted, "wallpaper") == 0 && kp->opts.wallpaper_save ? PAGE_WALLPAPER
+             : strcmp(wanted, "person") == 0 && kp->opts.person_save ? PAGE_PERSON
              : PAGE_KEYS;
-    size_t max_body = kp->mode == PAGE_WALLPAPER ? WALLPAPER_MAX_BYTES : KEYS_MAX_BODY;
+    size_t max_body = kp->mode == PAGE_WALLPAPER ? WALLPAPER_MAX_BYTES : kp->mode == PAGE_PERSON ? KEYS_PERSON_BODY : KEYS_MAX_BODY;
     kp->emby_suggest_gen++;
     free(kp->emby_suggested);
     kp->emby_suggested = NULL;

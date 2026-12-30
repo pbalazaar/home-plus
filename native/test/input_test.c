@@ -63,8 +63,14 @@ void cc_move(int dx, int dy) { (void)dx; (void)dy; }
 void cc_save(void) {}
 void cc_pack(void) {}
 void cc_close(void) {}
+void cc_open(void) {}
 int cc_rect(int i, float *x, float *y, float *w, float *h) { (void)i; (void)x; (void)y; (void)w; (void)h; return 0; }
 void sw_open(void) {}
+float people_told(void) { return 0; }
+void cc_tab(int tab) { S.cc.tab = tab; }
+void cc_tabs_key(SDL_Keycode k) { (void)k; }
+int cc_tab_at(int mx, int my) { (void)mx; (void)my; return -1; }
+int choose_at(int mx, int my) { (void)mx; (void)my; return -1; }
 void open_settings_sheet(void) {}
 void open_app_sheet(void) {}
 void save_layout(void) {}
@@ -336,20 +342,13 @@ int main(void)
     move_focus(0, -1);
     check(S.zone == ZONE_TOP, "without titles, one Up reaches the clock");
     move_focus(1, 0);
-    check(S.top_index == TOP_ACCOUNTS, "Right from the clock reaches Accounts");
-    float account_x, account_y, account_w, account_h;
-    focus_rect(&account_x, &account_y, &account_w, &account_h);
-    check(account_x == top_x() + top_w() && account_w == account_width() && account_h == BAR,
-          "Accounts owns the right-hand focus rectangle");
-    S.cc.t = 1;
-    check(account_width() == 0 && top_x() + top_w() == RIGHT,
-          "the fully open Control Center restores the old clock geometry");
-    S.cc.t = 0;
     move_focus(-1, 0);
-    check(S.top_index == TOP_SETTINGS, "Left from Accounts returns to the clock");
-    check(pointer_at(top_x() + top_w() + account_width() / 2, TOP_Y + BAR / 2, 1) &&
-          S.top_index == TOP_ACCOUNTS, "the account circle has its own pointer target");
-    check(pointer_at(top_x() + 24, TOP_Y + BAR / 2, 1) && S.top_index == TOP_SETTINGS, "the clock opens Control Center");
+    check(S.zone == ZONE_TOP, "Left and Right stay on it: it's one thing, the time and the picture");
+    float bar_x, bar_y, bar_w, bar_h;
+    focus_rect(&bar_x, &bar_y, &bar_w, &bar_h);
+    check(bar_x == top_x() && bar_w == top_w() && bar_x + bar_w == RIGHT && bar_h == BAR, "the whole of it has the focus");
+    check(pointer_at(RIGHT - 20, TOP_Y + BAR / 2, 1) && S.zone == ZONE_TOP && pointer_at(top_x() + 24, TOP_Y + BAR / 2, 1),
+          "and is one target for the pointer");
     /* the inputs' row (Settings -> Display & OLED -> Inputs Row): between the dock and the carousel */
     move_focus(0, 1);
     S.zone = ZONE_GRID;

@@ -721,12 +721,23 @@ void immich_next(Immich *im, ImmichDoneFn done, void *ctx)
     cJSON_Delete(cfg);
 }
 
-int immich_forget(Immich *im)
+static void anew(Immich *im)
 {
-    if (!im) return 0;
     drop(im);
     im->unseen = im->failed = 0;
     im->not_before = im->seen_at = 0;
+}
+
+void immich_person(Immich *im)
+{
+    anew(im);
+    look_in(im, LOOK_MS); /* (it stops by itself where there's no album) */
+}
+
+int immich_forget(Immich *im)
+{
+    if (!im) return 0;
+    anew(im);
     cJSON *cfg = read_config(im);
     int rc = config_unread(cfg) ? -1 : 0;
     if (js_get(cfg, "immich")) {

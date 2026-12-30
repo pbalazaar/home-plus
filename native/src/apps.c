@@ -131,7 +131,16 @@ void parse_layout(const char *json)
     S.layout_tries = 0;
     if (S.napps) { /* the apps arrived first (the requests race): put them in this order now */
         inputs_rebuild();
-        rebuild_items();
+        App *fa = S.people.turn ? item_app(S.focus) : NULL; /* someone else's: the Top Shelf stays on the app it's on, if that's in their first row */
+        if (fa) {
+            char at[ID_LEN];
+            copy_id(at, fa->id);
+            rebuild_items_keep();
+            fa = item_app(S.focus);
+            if (!fa || strcmp(fa->id, at) || S.focus >= COLS) S.focus = 0;
+        } else {
+            rebuild_items();
+        }
         S.shelf_cur = S.page_app = S.prev_app = -1;
     }
 }

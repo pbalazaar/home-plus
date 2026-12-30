@@ -50,6 +50,11 @@ void youtube_start_device(YouTube *yt, YouTubeJsonCb cb, void *ctx);
 /* Signs out locally, keeps OAuth client, emits "featured", and revokes token at Google in background.
  * Returns caller-owned status JSON, or NULL with caller-owned *err when config.json can't be written: then it's still
  * signed in. */
+/* Another person is in use (their sign-in is in config.json by now): was and now are their ids. Each one's list stays here,
+ * out of the way: Google counts what a new one costs. */
+void youtube_switched(YouTube *yt, const char *was, const char *now);
+void youtube_person_gone(YouTube *yt, const char *id);
+
 cJSON *youtube_disconnect(YouTube *yt, LangProblem **err);
 
 /* 1 while its list is still to come: signed in, and none is in yet in this run. */

@@ -6,6 +6,7 @@
 #include "state.h"
 
 #include "about.h"
+#include "faces.h"
 #include "js.h"
 #include "service.h"
 #include "util.h"
@@ -216,6 +217,21 @@ static void continue_watching(HttpReq *req, const cJSON *body)
 static void accounts(HttpReq *req, const cJSON *body)
 {
     reply(req, 200, accounts_status());
+}
+
+/* The household: {"use": id}, {"remove": id}, {"id": ..., "color": n}, {"id": ..., "picture": false} (their initial again), {"chosen": n} ("Who's Watching?" is answered). A name and a picture come from a phone (/api/keys/open). The answer is
+ * who there is, and whose accounts are signed in now. */
+static void people(HttpReq *req, const cJSON *body)
+{
+    LangProblem *why = NULL;
+    const cJSON *color = js_get(body, "color"), *asked = js_get(body, "chosen");
+    if (cJSON_IsNumber(asked)) person_chosen(js_to_int(asked->valuedouble));
+    if (*js_str(body, "use")) why = person_use(js_str(body, "use"));
+    else if (*js_str(body, "remove")) why = person_remove(js_str(body, "remove"));
+    else if (cJSON_IsNumber(color)) why = person_color(js_str(body, "id"), js_to_int(color->valuedouble));
+    else if (cJSON_IsFalse(js_get(body, "picture"))) why = person_no_picture(js_str(body, "id"));
+    if (why) fail(req, why);
+    else reply(req, 200, accounts_status());
 }
 
 static void featured(HttpReq *req, const cJSON *body)
@@ -490,7 +506,8 @@ static void keys(HttpReq *req, const cJSON *body)
 static void open_keys(HttpReq *req, const cJSON *body)
 {
     LangProblem *why = NULL;
-    if (keys_open(S.keys, js_str(body, "for"), &why) == 0) {
+    const char *what = js_str(body, "for");
+    if ((!strcmp(what, "person") ? keys_open_person(S.keys, js_str(body, "id"), cJSON_IsTrue(js_get(body, "stay")), &why) : keys_open(S.keys, what, &why)) == 0) {
         keys(req, body);
         return;
     }
@@ -823,6 +840,7 @@ static const Route ROUTES[] = {
     { "/api/stremio", 0, continue_watching },
     { "/api/continue", 0, continue_watching },
     { "/api/accounts", 0, accounts },
+    { "/api/people", 0, people },
     { "/api/featured", 0, featured },
     { "/api/overlay", 1, overlay },
     { "/api/control", 0, control },
@@ -945,6 +963,21 @@ static void wallpaper_picture(HttpReq *req, const char *version)
     free(jpeg);
 }
 
+/* A person's: /face/<id>/<version> */
+static void face_picture(HttpReq *req, const char *which)
+{
+    char id[16];
+    size_t len = 0, n = strcspn(which, "/");
+    uint8_t *jpeg = NULL;
+    if (which[n] && n < sizeof id) {
+        snprintf(id, sizeof id, "%.*s", (int)n, which);
+        jpeg = face_load(id, which + n + 1, &len);
+    }
+    if (jpeg) http_reply(req, 200, "image/jpeg", "Cache-Control: no-store\r\n", jpeg, len);
+    else http_reply_empty(req, 404);
+    free(jpeg);
+}
+
 static int allowed(HttpReq *req)
 {
     if (!http_req_is_local(req)) return 0;
@@ -981,6 +1014,10 @@ void api_handle(HttpReq *req, void *ctx)
     }
     if ((rest = after(url, "/wallpaper/"))) {
         wallpaper_picture(req, rest);
+        return;
+    }
+    if ((rest = after(url, "/face/"))) {
+        face_picture(req, rest);
         return;
     }
     int art = (rest = after(url, "/art/")) != NULL;

@@ -57,6 +57,27 @@ for i, (base, height, colour) in enumerate([(650, 60, (118, 72, 112)), (740, 80,
              for x in range(0, WW + 8, 8)]
     d.polygon([(0, WH)] + ridge + [(WW, WH)], fill=colour)
 wall.save(f"{out}/wallpaper.jpg", quality=90)
+# Two people's own pictures, as their phone sends them (harness.js: HOMEPLUS_PREVIEW_PEOPLE): a dog, and a cat, at 4 times the size
+for name, back, coat, dark, up in (("face-1", (126, 186, 214), (214, 150, 88), (128, 78, 40), False),
+                                   ("face-2", (240, 178, 150), (92, 92, 108), (52, 52, 64), True)):
+    im = Image.new("RGB", (1024, 1024), back)
+    d = ImageDraw.Draw(im)
+    d.ellipse([190, 780, 834, 1400], fill=coat)
+    for s in (-1, 1):  # its ears: a cat's stand up
+        x = lambda v: 512 + s * v
+        if up:
+            d.polygon([(x(300), 470), (x(270), 150), (x(60), 330)], fill=coat)
+            d.polygon([(x(255), 400), (x(240), 230), (x(120), 330)], fill=(226, 150, 150))
+        else:
+            d.ellipse(sorted((x(230), x(390))) [:1] + [270] + sorted((x(230), x(390)))[1:] + [680], fill=dark)
+    d.ellipse([222, 250, 802, 850], fill=coat)
+    d.ellipse([362, 560, 662, 810], fill=(250, 240, 228))
+    for s in (-1, 1):
+        d.ellipse([512 + s * 130 - 44, 450, 512 + s * 130 + 44, 550], fill=(24, 22, 26))
+        d.ellipse([512 + s * 130 - 4, 466, 512 + s * 130 + 24, 494], fill=(255, 255, 255))
+        d.arc([512 + min(0, s * 90), 640, 512 + max(0, s * 90), 730], 0, 180, fill=(24, 22, 26), width=12)
+    d.ellipse([456, 580, 568, 656], fill=(24, 22, 26))
+    im.resize((256, 256), Image.LANCZOS).save(f"{out}/{name}.jpg", quality=88)
 # Two photos of an Immich album, as its server makes them for a viewer (harness.js: HOMEPLUS_PREVIEW_IMMICH): 1440 on
 # the short side, one 16:9 and one 4:3, which the launcher cuts to the screen
 for name, (w, h), top, foot, land in (

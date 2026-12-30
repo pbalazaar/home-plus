@@ -322,6 +322,14 @@ void run_action(Action act, int arg, const char *id)
         net_post("/api/keys/open", arg == SRC_EMBY ? "{\"for\":\"emby\"}" : arg == KEYS_WALLPAPER ? "{\"for\":\"wallpaper\"}" : "{}", TAG_KEYS);
         if (S.at_page != PAGE_CONFIRM) settings_again();
         break;
+    case ACT_PEOPLE:
+    case ACT_PERSON:
+    case ACT_PERSON_USE:
+    case ACT_PERSON_CHOICE:
+    case ACT_PERSON_NAME:
+    case ACT_PERSON_COLOR:
+    case ACT_PERSON_NO_PICTURE:
+    case ACT_PERSON_REMOVE: people_action(act, arg, id); break; /* (people.c) */
     case ACT_WALLPAPER: wall_action(arg); break; /* Settings' Wallpaper row and its sheet (wallpaper.c) */
     case ACT_WALL_EVERY: { /* how often another photo comes from the wallpaper's album (the service keeps to it) */
         static const int every[] = { 15, 60, 1440 };
@@ -404,6 +412,7 @@ void run_action(Action act, int arg, const char *id)
     case ACT_ICON_LOOK: { /* the tiles behind the sheet change as it's picked */
         static const char *const pref[] = { "default", "dark", "clear", "tinted" };
         char body[40];
+        int family = act == ACT_FINISH_LOOK && arg;
         if (act == ACT_FINISH_LOOK) arg = S.preview_look;
         if (S.at_page == PAGE_WELCOME && act == ACT_ICON_LOOK) {
             S.preview_look = arg;
@@ -415,6 +424,7 @@ void run_action(Action act, int arg, const char *id)
         net_post("/api/prefs", body, 0);
         if (act == ACT_FINISH_LOOK) welcome_finish();
         else settings_again();
+        if (family) people_first();
         break;
     }
     case ACT_ICON_TINT: { /* OK steps to the next colour; a click picks the one under the pointer */
@@ -434,7 +444,7 @@ void run_action(Action act, int arg, const char *id)
         char body[48];
         shelf_set_details(next);
         snprintf(body, sizeof body, "{\"topShelfDetails\":\"%s\"}", pref[next]);
-        net_post("/api/prefs", body, TAG_PREFS);
+        net_post_for("/api/prefs", body, TAG_PREFS, 0, S.people.mine);
         settings_again();
         break;
     }

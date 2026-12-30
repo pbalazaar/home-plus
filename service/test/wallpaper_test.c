@@ -336,6 +336,41 @@ static void test_save_and_remove(const char *dir)
     wallpaper_free(w);
 }
 
+/* Each person's is a file of their own: someone new has the one there was, until either changes theirs. */
+static void test_people(const char *dir)
+{
+    Wallpaper *w = make(dir);
+    size_t len1, len2;
+    Kind k = BASELINE;
+    k.fill = 99;
+    uint8_t *first = jpeg(1920, 1080, BASELINE, &len1), *second = jpeg(1280, 720, k, &len2);
+    char p1[64];
+    wallpaper_person_new(w, "3", "1");
+    CHECK(count_entries(dir) == 0, "none to start with: nor has someone new");
+    wallpaper_person(w, "1");
+    CHECK(wallpaper_save(w, first, len1) == NULL, "saved");
+    snprintf(p1, sizeof p1, "%s", status_path(w));
+    wallpaper_person_new(w, "2", "1");
+    wallpaper_person_new(w, "2", "1");
+    changes = 0;
+    wallpaper_person(w, "2");
+    CHECK(strcmp(status_path(w), p1) == 0 && count_entries(dir) == 2, "the same picture, under their name");
+    CHECK(wallpaper_save(w, second, len2) == NULL && strcmp(status_path(w), p1) != 0, "another of their own");
+    wallpaper_person(w, "1");
+    CHECK(strcmp(status_path(w), p1) == 0, "leaves the first one's");
+    CHECK(wallpaper_remove(w) == 0 && status_path(w)[0] == '\0', "removed");
+    wallpaper_person(w, "2");
+    CHECK(status_path(w)[0] != '\0', "and theirs is still there");
+    wallpaper_person_gone(w, "2");
+    CHECK(count_entries(dir) == 1, "not taken from whoever is in use");
+    wallpaper_person(w, "1");
+    wallpaper_person_gone(w, "2");
+    CHECK(count_entries(dir) == 0 && changes == 2, "gone with them; a switch isn't a change");
+    free(first);
+    free(second);
+    wallpaper_free(w);
+}
+
 /* A picture turned down, and why: said on the phone, so it can be in its language. */
 static int turned_down(Wallpaper *w, const void *data, size_t len, const char *why)
 {
@@ -522,6 +557,7 @@ int main(void)
     test_cut_text();
     test_none(dir);
     test_save_and_remove(dir);
+    test_people(dir);
     test_turned_down(dir);
     test_what_isnt_one(dir);
     test_album(dir);

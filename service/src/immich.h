@@ -45,6 +45,7 @@ void immich_use(Immich *im, const char *link, ImmichWantedFn wanted, void *wante
 void immich_next(Immich *im, ImmichDoneFn done, void *ctx); /* the next picture, now; asked for twice, it's one */
 int immich_forget(Immich *im);                              /* no album any more; the picture stays. -1: not written */
 char *immich_album(Immich *im);                             /* its name (it may be ""), or NULL with no album; caller frees */
+void immich_person(Immich *im);                             /* another person is in use: the album is theirs, or there's none */
 void immich_seen(Immich *im);                               /* Home+ came to the front */
 
 /* ---- its pieces, for the tests */

@@ -274,6 +274,44 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (reported, not refused); four scenes differ between two runs of one build and say nothing about a change:
   `back-focus` (taken 10 ms after the return), `first-run-add-keys`, `signin-emby` and `wallpaper-phone` (their QR
   code's link is random).
+- The top bar is one capsule, as tvOS's: the time and the picture of whoever is in use (`draw_clock()`, `people_picture()`; a grey
+  figure for one person's TV). OK opens it. Opened, the Control Center has two tabs there (`cc_tab()`, `draw_tabs()`, `cc.c`): `CC_PEOPLE`, a list of
+  `cc_list.c`'s, and `CC_CONTROLS` (it opens there). Up from the controls' top row goes to the tabs (`S.cc.on_tabs`), and Up or Back from there closes it;
+  it closed it from the top row up to 0.35.1. The panel over other apps (`native/qml/`) has no tabs.
+- Family profiles (`people.c` in the service and in the launcher; `GET`/`POST /api/people`, the event `people`): each
+  person has their own sign-ins (Stremio, Trakt, Plex, Jellyfin, Emby, YouTube), kept lists and Home+ (`OWN[]`: `prefs`,
+  `layout`, `controlCenter`, `language`, `immich`; and a wallpaper file, `wallpaper-<id>.jpg`, the first one's `wallpaper.jpg`).
+  All else in config.json is the TV's (Home button, remote keys, updates, TMDB's key, client ids), and so is prefs
+  `chooseProfile`, which `people_use()` carries over. The one in use has theirs at config.json's top, where every module (and an
+  older Home+) reads them; the others' are put away in `people.list[].own`. Nothing of theirs is asked for: a TV with six
+  people costs what one does. A new person starts with a copy of Home+ as it is and the Stremio sign-in of the one in use (the
+  wallpaper is a second name for the same file, `link()`: a save replaces a name's file, never what's in it). Spoken guidance is
+  the TV's switch: `prefs_leaving()` writes it down, `prefs_person()` sets it as the next one had it. A new setting is a
+  person's own if it's in `prefs`; one kept elsewhere in config.json is the TV's unless `OWN[]` names it.
+  A switch counts `people_turn()` up: an answer for the one before is neither kept as the new one's nor acted on, but
+  a renewed token (Trakt's refresh tokens are good once) is saved for whoever it belongs to (`people_holder()`). In the
+  launcher it's `S.people.turn`, and one switch is asked at a time (`busy`, `pick`). Their settings and layout are asked for
+  once the service has them in place (`ask_all()`), numbered by `S.people.mine`; until the layout is in, `save_layout()` saves nothing.
+  Jellyfin plays as whoever is signed in inside its app: `jellyfin_play_on_tv()` compares the session's user first, and
+  with another's only opens the app and says so. Stremio Origin has people of its own, which Home+ doesn't follow yet.
+  "Who's Watching?" (`draw_choosing()`, `people.c`; in Recents' place, `S.people.choosing`): the service counts the times the TV comes
+  on (`came_on`, `parts.c`; the event `on` of `home.c`'s, at the boot script's `startup` and out of standby) with two people or more,
+  unless prefs `chooseProfile` is `false`, and gives the number as `people.choose` until `POST /api/people {"chosen": n}` or a change of
+  who's in use. Something under way in the launcher (a sign-in, a QR code, Move) isn't interrupted: `choose_ask()` then answers for them.
+  A switch is said in the top bar for 2.8 s (`people_tell()`). Choosing one goes to the home screen and opens nothing of its own (the owner asked for that): the Top
+  Shelf shows their titles in place of the ones before, on the same app if that's in their first row, else on their first app (`parse_layout()`).
+  With one person nothing shows but Add Profile. Preview: `HOMEPLUS_PREVIEW_PEOPLE=1`, `HOMEPLUS_PREVIEW_SCENE=people`.
+  A person's own picture (`faces.c`): the phone's page cuts a photo to a 256x256 JPEG, or draws an avatar (the phone's own emoji on a
+  colour, so none is in the package), and sends it as base64 in the name's form: `face-<id>.jpg` beside config.json, its version
+  in `people.list[].picture`, served at `/face/<id>/<version>`. The launcher keeps each at 64 px (`face`) and has the 224 px ones
+  only while "Who's Watching?" is open (`face_big`); one that can't be had is the initial.
+  The first setup's last step has Add Family Profiles beside Start Using Home+ (`people_first()`): setup is done by then, and the page is
+  opened with `stay`, so whoever set Home+ up stays in use (elsewhere someone new comes into use, to sign in).
+  Tried on the C3 on 2026-12-30: two people, switches from the tab and from Settings, "Who's Watching?" at a power-on, about 60 fps while
+  switching. Later that day, with pictures: photos (a sideways one too) and an avatar in every place, replaced and removed, a wallpaper each,
+  Add Family Profiles in the first setup; 59 to 60 fps over ten quick switches with pictures or without, a new picture on screen within
+  0.5 s of its save. Not tried there: different Continue Watching lists, the page on a real phone, a power-on with pictures, a first setup
+  on a TV where nobody has a name yet.
 - Wallpaper (`service/src/wallpaper.c`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):
   one picture of the owner's own, which the Top Shelf shows where the glow was: on the page of an app with no
   artwork, and behind a title of such an app that has no picture (`PIC_WALL`, `page_wall()` in `shelf.c`), drawn as
