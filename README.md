@@ -11,7 +11,7 @@
 <details>
 <summary><b>Watch the longer tour in full HD</b> (38 seconds)</summary>
 
-https://github.com/user-attachments/assets/e945f866-1fd3-4218-80ca-9e66e0691349
+https://github.com/user-attachments/assets/b7514626-b8fb-4b74-9152-2544ebb529c2
 
 </details>
 
@@ -34,7 +34,7 @@ Set as your home screen, it's there after the TV starts, the Home button goes to
   <img src="docs/banner.jpg" alt="Home+ on an LG TV: Prime Video's recommendations with Full Top Shelf Details over the dock's apps as clear glass tiles" width="100%">
 </p>
 
-*Home+ drew these screenshots on a computer, from a real LG C3's apps, icons and titles, some arranged or saved earlier for the picture. The people in the profiles are made up, the Control Center over video shows the overlay over a still frame, and Jellyfin uses sample library artwork.*
+*Home+ drew these screenshots on a computer, from a real LG C3's apps, icons and titles, some arranged or saved earlier for the picture. The people in the profiles are made up, with their wallpapers and what they're partway through, and so are the YouTube video and the devices on the TV's inputs. The Control Center over video shows the overlay over a still frame.*
 
 > **Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex, Emby, Immich or TMDB.** Home+ uses the TMDB API but is not endorsed or certified by TMDB. Home+ is an independent project. tvOS and Liquid Glass are Apple's names for Apple's designs; Home+ only borrows the look. It runs on **rooted** TVs and uses Stremio's, Trakt's and Plex's web APIs unofficially. Use it at your own risk.
 
@@ -79,7 +79,9 @@ Home+ is in the [Homebrew Channel's app list](https://repo.webosbrew.org/apps/co
 
 To install a release by hand instead, download `com.github.pbalazaar.homeplus_<version>_all.ipk` from [Releases](../../releases) and install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) (Apps → Install) or `ares-install`.
 
-**What the first start does:** Home+ asks the Homebrew Channel for the root access its background service needs, restarts that service and links its boot script into the Homebrew Channel's startup scripts, so it's ready every time the TV starts. You'll see "Setting Up Home+" for a few seconds. The welcome screen offers **Accessibility** and a language picker before setup. Choose what Home opens, then use Left and Right to preview tiles for your apps. **Start Using Home+** saves the look. You can also skip setup and change these choices later in Settings.
+**What the first start does:** Home+ asks the Homebrew Channel for the root access its background service needs, restarts that service and links its boot script into the Homebrew Channel's startup scripts, so it's ready every time the TV starts. You'll see "Setting Up Home+" for a few seconds. The welcome screen offers **Accessibility** and a language picker before setup. Choose what Home opens, then use Left and Right to preview tiles for your apps. **Start Using Home+** saves the look, and so does **Add Family Profiles**, which goes on to [the others who use the TV](#family-profiles). You can also skip setup and change these choices later in Settings.
+
+![The first setup: what the Home button opens, then the look of your apps and Add Family Profiles](docs/screenshots/setup.jpg)
 
 With Home Chooser installed, **Home+** asks it to confirm your choice. **Not Now** leaves your current launcher alone. Without Home Chooser, switching from LG Home to Home+ starts a 60-second check. Choose **Keep Home+**, **Restore LG Home** or **Give Me More Time**. Back or a timeout restores LG Home.
 
@@ -164,6 +166,10 @@ luna-send -n 1 luna://com.github.pbalazaar.homeplus.service/control '{"action":"
 ![App Tiles in Settings, with Tinted's colours](docs/screenshots/app-icons-settings.jpg)
 
 With Tinted on, ten colours appear under the four looks: **Left** and **Right** pick one, and the tiles behind the menu change as you go (with the pointer, click one).
+
+![TV inputs as a row of capsules above the apps, and as tiles among them](docs/screenshots/inputs.jpg)
+
+**Inputs** (in Display & OLED) puts Live TV and the TV's HDMI inputs on the home screen: as a **Row** of glass capsules above your apps, with a green dot on the one you used last, as **Tiles** among the apps, or **Both**.
 
 ### Languages
 
@@ -313,6 +319,8 @@ Signed in to YouTube, its Top Shelf shows new videos from the channels you subsc
 Home+ asks Google only to view your YouTube account. It takes up to 200 of your subscriptions and each one's three newest videos, and shows the 15 newest. A project may spend 10,000 units a day and each channel costs one or two, so the list is fetched when you focus YouTube, no more than every 30 minutes (less often with many subscriptions). **Settings → Accounts → YouTube** signs out; YouTube's Top Shelf then shows its own recommendations again, or what's trending if you've hidden them.
 
 ### Wallpaper
+
+![A wallpaper of your own behind the apps, here as clear glass tiles](docs/screenshots/wallpaper.jpg)
 
 A picture of your own shows in two places. An app with no artwork of its own (the Homebrew Channel, a browser, LG's apps with their stock backgrounds) shows a glow taken from its icon in the Top Shelf, and your picture takes the glow's place. And once you move below the top row, it's behind your apps (dimmed, so they stand out), in place of the Top Shelf's picture, blurred. To send one:
 1. On the TV, go to **Settings → Display & OLED → Wallpaper** and scan the QR code with your phone, on the same network as the TV.
