@@ -456,10 +456,7 @@ void on_key_down(SDL_KeyboardEvent *e)
     switch (k) {
     case SDLK_LEFT: move_focus(-1, 0); break;
     case SDLK_RIGHT: move_focus(1, 0); break;
-    case SDLK_UP:
-        if (S.zone == ZONE_TOP && !e->repeat) cc_open(), snd_play(SND_SELECT, focus_x()); /* there's nothing above the top bar but this */
-        else move_focus(0, -1);
-        break;
+    case SDLK_UP: move_focus(0, -1); break;
     case SDLK_DOWN: move_focus(0, 1); break;
     /* colour keys: Recents, Settings, the focused app's options, move it (again: done) */
     case WEBOS_KEY_RED: if (!S.moving) sw_open(); break;
@@ -556,12 +553,10 @@ int pointer_at(int mx, int my, int apply)
 {
     if (S.recents.open) {
         if (S.recents.zooming) return 0;
-        if (S.people.choosing || S.watch.on) { /* a person, or a title */
-            int i = S.people.choosing ? choose_at(mx, my) : watch_at(mx, my);
-            if (i < 0) return 0;
-            if (apply && S.people.choosing) S.people.index = i;
-            else if (apply && S.recents.index != i) S.recents.index = i, S.watch.moved = 1;
-            return 1;
+        if (S.people.choosing) {
+            int i = choose_at(mx, my);
+            if (i >= 0 && apply) S.people.index = i;
+            return i >= 0;
         }
         if (!S.recents.n) return 0;
         float bx = (W - 360) / 2.0f, by = H - SAFE_Y - SHEET_BH; /* Close All */

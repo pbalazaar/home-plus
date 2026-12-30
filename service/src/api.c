@@ -232,11 +232,6 @@ static void people(HttpReq *req, const cJSON *body)
     else reply(req, 200, accounts_status());
 }
 
-static void watching(HttpReq *req, const cJSON *body)
-{
-    shelf_watching(on_answer, later(req));
-}
-
 static void featured(HttpReq *req, const cJSON *body)
 {
     char *app = http_req_query_param(req, "app");
@@ -843,7 +838,6 @@ static const Route ROUTES[] = {
     { "/api/continue", 0, continue_watching },
     { "/api/accounts", 0, accounts },
     { "/api/people", 0, people },
-    { "/api/watching", 0, watching },
     { "/api/featured", 0, featured },
     { "/api/overlay", 1, overlay },
     { "/api/control", 0, control },

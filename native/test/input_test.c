@@ -63,12 +63,9 @@ void cc_move(int dx, int dy) { (void)dx; (void)dy; }
 void cc_save(void) {}
 void cc_pack(void) {}
 void cc_close(void) {}
-static int cc_opened;
-void cc_open(void) { cc_opened++; }
+void cc_open(void) {}
 int cc_rect(int i, float *x, float *y, float *w, float *h) { (void)i; (void)x; (void)y; (void)w; (void)h; return 0; }
 void sw_open(void) {}
-void watch_open(void) {}
-int watch_at(int mx, int my) { (void)mx; (void)my; return -1; }
 float people_told(void) { return 0; }
 void cc_tab(int tab) { S.cc.tab = tab; }
 void cc_tabs_key(SDL_Keycode k) { (void)k; }
@@ -272,19 +269,6 @@ int main(void)
     ke.repeat = 1;
     on_key_down(&ke);
     check(S.focus == 3, "standard repeat honours each arrow");
-
-    /* Up again on the top bar opens the Control Center, but not Up held down on the way there */
-    int zone = S.zone;
-    S.zone = ZONE_TOP;
-    ke.keysym.sym = SDLK_UP;
-    on_key_down(&ke);
-    check(!cc_opened && S.zone == ZONE_TOP, "Up held down stops at the top bar");
-    ke.repeat = 0;
-    on_key_down(&ke);
-    check(cc_opened == 1, "a new press opens the Control Center");
-    ke.keysym.sym = SDLK_RIGHT;
-    ke.repeat = 1;
-    S.zone = zone;
 
     for (int cols = 4; cols <= 6; cols++) {
         S.columns = cols;

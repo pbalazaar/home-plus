@@ -260,11 +260,6 @@ static int icon_inside(int kind, float x, float y)
         float el = sqrtf((x * 1.95f) * (x * 1.95f) + y * y);
         return fabsf(el - 0.40f) < T * 0.55f || fabsf(fabsf(y) - 0.20f) < T * 0.38f;
     }
-    case ICON_PLAY: { /* a triangle with round corners, its weight in the middle */
-        const float l = -0.17f, r = 0.30f, h = 0.27f, round = 0.07f; /* its corners' centres */
-        if (x >= l && x <= r && fabsf(y) <= h * (r - x) / (r - l)) return 1;
-        return sd_segment(x, y, l, -h, r, 0) < round || sd_segment(x, y, l, h, r, 0) < round || sd_segment(x, y, l, -h, l, h) < round;
-    }
     }
     return 0;
 }
@@ -851,6 +846,39 @@ Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int
     return t;
 }
 
+/* How far down a line's box its letters stand (the box fits every font used) */
+static int line_box(Font *f, float px, const Glyph *gl, int m, int *h)
+{
+    int asc, desc, gap;
+    stbtt_GetFontVMetrics(&f->info, &asc, &desc, &gap);
+    float scale = stbtt_ScaleForMappingEmToPixels(&f->info, px), top = asc * scale, bottom = desc * scale;
+    for (int i = 0; i < m; i++) {
+        if (gl[i].f == f) continue;
+        stbtt_GetFontVMetrics(&gl[i].f->info, &asc, &desc, &gap);
+        top = fmaxf(top, asc * gl[i].scale);
+        bottom = fminf(bottom, desc * gl[i].scale);
+    }
+    *h = (int)ceilf(top - bottom) + 4;
+    return (int)roundf(top) + 2;
+}
+
+/* The middle of one letter in its texture (text_render's), to put it in the middle of something: across, what's drawn of it;
+ * down, the font's capitals, so that an accent or a tail doesn't move it */
+void text_middle(Font *f, float px, const char *letter, float *x, float *y)
+{
+    Glyph gl[1];
+    float pos[2];
+    const char *s = letter;
+    int c = f && *letter ? utf8_next(&s) : 0, h, x0 = 0, y0 = 0, x1 = 0, y1 = 0, cap = 0;
+    *x = *y = 0;
+    if (!c) return;
+    layout_line(f, px, &c, 1, gl, pos);
+    stbtt_GetGlyphBox(&gl[0].f->info, gl[0].g, &x0, &y0, &x1, &y1);
+    *x = pos[0] + 1 + (x0 + x1) / 2.0f * gl[0].scale;
+    if (gl[0].f == f) y0 = 0, stbtt_GetCodepointBox(&f->info, 'H', &cap, &cap, &cap, &y1);
+    *y = line_box(f, px, gl, 1, &h) - (y0 + y1) / 2.0f * gl[0].scale;
+}
+
 static Tex *render_words(Font *f, float px, const char *utf8, int max_w, int *was_cut)
 {
     int src[MAX_CPS + 1], n = 0;
@@ -887,19 +915,7 @@ static Tex *render_words(Font *f, float px, const char *utf8, int max_w, int *wa
         layout_line(f, px, cps, m, gl, pos);
     }
 
-    /* the line box fits every font used */
-    int asc, desc, gap;
-    stbtt_GetFontVMetrics(&f->info, &asc, &desc, &gap);
-    float scale = stbtt_ScaleForMappingEmToPixels(&f->info, px), top = asc * scale, bottom = desc * scale;
-    for (int i = 0; i < m; i++) {
-        if (gl[i].f == f) continue;
-        stbtt_GetFontVMetrics(&gl[i].f->info, &asc, &desc, &gap);
-        top = fmaxf(top, asc * gl[i].scale);
-        bottom = fminf(bottom, desc * gl[i].scale);
-    }
-    int w = (int)ceilf(pos[m]) + 4;
-    int h = (int)ceilf(top - bottom) + 4;
-    int baseline = (int)roundf(top) + 2;
+    int w = (int)ceilf(pos[m]) + 4, h, baseline = line_box(f, px, gl, m, &h);
     unsigned char *cov = calloc((size_t)w * h, 1);
     if (!cov) return NULL;
     unsigned char stack_g[4096], *heap_g = NULL;

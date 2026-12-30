@@ -49,7 +49,7 @@ int people_index(void)
 /* ------------------------------------------------------------------ whose it all is */
 
 /* Another person came into use: what's on show and was theirs goes, and what's still on its way for them is dropped as it
- * comes (S.people.turn, S.signin_gen, S.watch.asked). */
+ * comes (S.people.turn, S.signin_gen). */
 static void turned(void)
 {
     S.people.turn++;
@@ -71,9 +71,7 @@ static void turned(void)
     S.people.mine++;
     S.wall_req++;
     S.cc.shown = S.cc.asked;
-    S.focus = 0;
-    if (S.zone != ZONE_TOP || !S.cc.open) S.zone = ZONE_GRID;
-    watch_turned();
+    if (S.zone != ZONE_TOP || !S.cc.open) S.zone = ZONE_GRID; /* (on the same app, if it's in their first row too: parse_layout) */
 }
 
 void prefs_ask(void) { net_get_json("/api/prefs", TAG_PREFS, 0, S.people.mine); }
@@ -92,7 +90,6 @@ static void ask_all(void)
     for (int i = 0; i < S.napps; i++) if (S.apps[i].feat) S.apps[i].feat_refresh = 1; /* (what's shown for an app is a setting) */
     rail_request(SRC_STREMIO);
     if (want_source() > SRC_STREMIO) rail_request(want_source());
-    watch_again();
 }
 
 /* Who there is, as the service says it in "people" */
@@ -174,7 +171,6 @@ static void take(const cJSON *o)
     if (news) accounts_read(o);
     else people_read(o);
     if (news) ask_all();
-    else if (S.watch.again) watch_again();
     sheets_again(1);
 }
 
@@ -337,7 +333,7 @@ void people_picture(int i, float cx, float cy, float d, Uint8 a)
     if (i < 0 || i >= S.people.n) {
         r_shape(x, y, d, d, d / 2, 112, 114, 124, a, 0, 1, 1);
         float is = d * (i < 0 ? 0.66f : 0.5f);
-        r_image(cc_glyph(i < 0 ? ICON_PERSON : ICON_PLUS, d > 100), cx - is / 2, cy - is / 2, is, is, 255, 255, 255, a, 0);
+        r_image(cc_glyph(i < 0 ? ICON_PERSON : ICON_PLUS, d > 100), cx - is / 2, cy - is * (i < 0 ? 0.54f : 0.5f), is, is, 255, 255, 255, a, 0); /* (the figure lies a little low in its glyph) */
         return;
     }
     Person *p = &S.people.who[i];
@@ -349,15 +345,16 @@ void people_picture(int i, float cx, float cy, float d, Uint8 a)
         char first[8];
         first_letter(p->name, first, sizeof first);
         *t = text_render(S.f_semi, large ? 92 : 34, first, 0, w, h);
+        text_middle(S.f_semi, large ? 92 : 34, first, large ? &p->ix : &p->lx, large ? &p->iy : &p->ly);
     }
     if (!shade) shade = gfx_gradient(1, 0, 1);
     r_shape(x, y, d, d, d / 2, c[0], c[1], c[2], a, 0, 1, 1);
     r_image(shade, x, y, d, d, 255, 255, 255, (Uint8)(a * 0.32f), d / 2);
     float k = d / (large ? FACE : 62), tw = *w * k, th = *h * k;
-    r_image(*t, cx - tw / 2, cy - th / 2, tw, th, 255, 255, 255, a, 0);
+    r_image(*t, cx - (large ? p->ix : p->lx) * k, cy - (large ? p->iy : p->ly) * k, tw, th, 255, 255, 255, a, 0);
 }
 
-/* A switch is said in the top bar for a moment, beside the picture, as tvOS does; and with the focus there, what OK opens */
+/* A switch is said in the top bar for a moment, beside the picture, as tvOS does */
 void people_tell(void)
 {
     if (people_on()) S.people.told_until = (SDL_GetTicks() + TOLD_MS) | 1;
@@ -365,17 +362,8 @@ void people_tell(void)
 
 Tex *people_told_name(int *w, int *h)
 {
-    static int size, ow, oh;
-    static Tex *opens;
-    static unsigned seen;
+    static int size;
     Person *p = current();
-    if (S.people.told_what) {
-        static int at;
-        if (lang_stale(&seen) || at != S.large_text) tex_free(&opens), at = S.large_text;
-        if (!opens) opens = text_fit(S.f_semi, LIST_BIG(26), 26, T("Control Center"), 360, &ow, &oh);
-        *w = ow, *h = oh;
-        return opens;
-    }
     if (size != S.large_text) {
         for (int i = 0; i < S.people.n; i++) tex_free(&S.people.who[i].tex);
         size = S.large_text;
@@ -429,9 +417,7 @@ void choose_update(float dt, int *anim)
 {
     Uint32 now = SDL_GetTicks();
     if (S.people.told_until && (Sint32)(now - S.people.told_until) >= 0) S.people.told_until = 0;
-    int says = S.cc.open || S.recents.open || S.sheet.open ? 0 : S.zone == ZONE_TOP ? 2 : S.people.told_until ? 1 : 0;
-    if (says) S.people.told_what = says == 2; /* (as it goes, it says what it said) */
-    spring(&S.people.told, &S.people.told_v, says ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : 0.4f, 1.0f, dt, anim);
+    spring(&S.people.told, &S.people.told_v, S.people.told_until && !S.cc.open ? 1.0f : 0.0f, S.reduce_motion ? 0.15f : 0.4f, 1.0f, dt, anim);
     if (!S.people.choosing) return;
     for (int i = 0; i < choices(); i++) {
         Person *p = i < S.people.n ? &S.people.who[i] : NULL;
@@ -448,14 +434,13 @@ void choose_key(SDL_Keycode k)
 void choose_ok(void)
 {
     if (!S.recents.open) return;
+    S.recents.open = 0; /* (animates out: sw_update clears it) */
     if (S.people.index >= S.people.n) {
-        S.recents.open = 0; /* (animates out: sw_update clears it) */
         people_add();
         return;
     }
     people_use(S.people.who[S.people.index].id);
     people_tell();
-    watch_greet();
 }
 
 const char *choose_says(void)

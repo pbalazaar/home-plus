@@ -113,7 +113,7 @@ if (process.env.HOMEPLUS_PREVIEW_PEOPLE) {
   const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
   cfg.people = { now: '1', last: 3, list: [{ id: '1', name: 'Anna', color: 0 },
     { id: '2', name: 'Bea', color: 3, own: { stremioAuthKey: 'preview',
-      prefs: { iconLook: 'tinted', iconTint: 'purple', columns: 5, showNames: true }, layout: { order: [YOUTUBE, 'netflix'], hidden: [] } } }, { id: '3', name: 'Émile', color: 2, own: {} }] };
+      prefs: { iconLook: 'tinted', iconTint: 'purple', columns: 5, showNames: true }, layout: { order: ['stremio', YOUTUBE], hidden: [] } } }, { id: '3', name: 'Émile', color: 2, own: {} }] };
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg));
 }
 // The Top Shelf's lists from the run before (service/src/kept.c) go with its config

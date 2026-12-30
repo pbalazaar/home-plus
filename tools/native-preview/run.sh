@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders native Home+ screenshots into preview/native-*.png using the harness.
-# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key|watching|people
+# HOMEPLUS_PREVIEW_SCENE=inputs|updates|remote|remote-default|remote-startup|remote-chooser|remote-hook|webos-4|pointer-entry|about|language|large-text|wallpaper|settings-key|people
 #   runs just that workflow.
 # HOMEPLUS_PREVIEW_DEFAULT_HOME=supported|unsupported|failure models default-home support.
 # HOMEPLUS_PREVIEW_OUT: another folder for them (tools/test.sh uses a fresh one).
@@ -190,19 +190,6 @@ album_wallpaper() { # the wallpaper from an Immich album: a phone sends its shar
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_IMMICH=1 HOMEPLUS_PREVIEW_WALLPAPER=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
   shot wallpaper-album-xl "UODDDDRODODDDDDDO" 6400
 }
-watching() { # every account's Continue Watching as one row, from the Control Center's last tab; with nobody signed in; Extra Large
-  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1
-  shot watching-tab "......UUO..UR" 5200
-  shot watching-row "......UUO..URD" 5400
-  shot watching "......UUO..URO" 6200
-  shot watching-next "......UUO..URO....RR" 7200
-  shot watching-ok "......UUO..URO....O" 6400
-  shot watching-back "......UUO..URO....B" 6800
-  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2}'
-  shot watching-xl "......UUO..URO" 6200
-  service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=signin
-  shot watching-nobody "......UO..URO" 6200
-}
 people() { # family profiles: the picture in the top bar, the Control Center's tab, a switch, "Who's Watching?" as the TV comes
            # on, the household in Settings; Extra Large, strong focus, High Contrast
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1
@@ -221,8 +208,7 @@ people() { # family profiles: the picture in the top bar, the Control Center's t
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES"
   shot people-who "......R" 4600
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES"
-  shot people-who-ok "......RO" 5000
-  shot people-who-home "" 2500
+  shot people-who-ok "......RO" 6000
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_SUBSCRIPTIONS="$WAKES" HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'
   shot people-who-xl "......R" 4600
   service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_PEOPLE=1 HOMEPLUS_PREVIEW_PREFS='{"largeText":2,"strongFocus":true}'
@@ -235,7 +221,6 @@ people() { # family profiles: the picture in the top bar, the Control Center's t
 }
 case "${HOMEPLUS_PREVIEW_SCENE:-}" in
   people) people; exit 0 ;;
-  watching) watching; exit 0 ;;
   inputs) inputs_row; exit 0 ;;
   updates)
     UPDATE_LOG="$OUT/update-actions.jsonl"
@@ -482,7 +467,6 @@ shot jellyfin-card-ok "......UO" 3400
 # Continue Watching, then the clock)
 shot signout-ask "UUODDDDRODDDDDOO" 6400
 # Emby's Continue Watching; and signing in to it, from its app's menu: on a phone, from a QR code
-watching
 people
 service HOMEPLUS_PREVIEW=1 HOMEPLUS_PREVIEW_MEDIA=1 HOMEPLUS_PREVIEW_EMBY=1
 shot emby "" 4500

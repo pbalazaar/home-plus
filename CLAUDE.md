@@ -274,17 +274,9 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   (reported, not refused); four scenes differ between two runs of one build and say nothing about a change:
   `back-focus` (taken 10 ms after the return), `first-run-add-keys`, `signin-emby` and `wallpaper-phone` (their QR
   code's link is random).
-- Continue Watching from every account (`watching.c`, `shelf_watching()` in `service/src/shelf.c`, `GET /api/watching`):
-  the Control Center's last tab (a button beside the clock opened Settings' Accounts there up to 0.35.0). A row from the left, as
-  the Apple TV app's: the card in focus is the first whole one (`watch_place()`), but where the row ends. Its cards lie in Recents'
-  place: `S.recents` has their springs and whether it's open, so what waits for Recents waits for it too, and
-  `S.watch.on` tells the two apart. Only the cards on screen have words, and they and the next ones pictures. OK does what it does on a
-  title's card in its app's Top Shelf. Preview: `HOMEPLUS_PREVIEW_SCENE=watching`. Not tried on a TV yet.
 - The top bar is one capsule, as tvOS's: the time and the picture of whoever is in use (`draw_clock()`, `people_picture()`; a grey
-  figure for one person's TV), and "Control Center" between them while it has the focus (`told_what`). OK opens it, or Up again (a new
-  press: Up held down stops there, `input.c`). Opened, the Control Center has three tabs there (`cc_tab()`, `draw_tabs()`, `cc.c`): `CC_PEOPLE`,
-  `CC_CONTROLS` (it opens there) and `CC_WATCHING`. The first and last are lists of `cc_list.c`'s (`CC_LIST_PEOPLE`,
-  `CC_LIST_WATCHING`). Up from the controls' top row goes to the tabs (`S.cc.on_tabs`), and Up or Back from there closes it;
+  figure for one person's TV). OK opens it. Opened, the Control Center has two tabs there (`cc_tab()`, `draw_tabs()`, `cc.c`): `CC_PEOPLE`, a list of
+  `cc_list.c`'s, and `CC_CONTROLS` (it opens there). Up from the controls' top row goes to the tabs (`S.cc.on_tabs`), and Up or Back from there closes it;
   it closed it from the top row up to 0.35.1. The panel over other apps (`native/qml/`) has no tabs.
 - Family profiles (`people.c` in the service and in the launcher; `GET`/`POST /api/people`, the event `people`): each
   person has their own sign-ins (Stremio, Trakt, Plex, Jellyfin, Emby, YouTube), kept lists and Home+ (`OWN[]`: `prefs`,
@@ -299,16 +291,15 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   A switch counts `people_turn()` up: an answer for the one before is neither kept as the new one's nor acted on, but
   a renewed token (Trakt's refresh tokens are good once) is saved for whoever it belongs to (`people_holder()`). In the
   launcher it's `S.people.turn`, and one switch is asked at a time (`busy`, `pick`). Their settings and layout are asked for
-  once the service has them in place (`ask_all()`), numbered by `S.people.mine`; until the layout is in, `save_layout()` saves nothing. `/api/watching` says whose list it
-  is (`person`); one of somebody else's is dropped, and asked for again (`S.watch.again`).
+  once the service has them in place (`ask_all()`), numbered by `S.people.mine`; until the layout is in, `save_layout()` saves nothing.
   Jellyfin plays as whoever is signed in inside its app: `jellyfin_play_on_tv()` compares the session's user first, and
   with another's only opens the app and says so. Stremio Origin has people of its own, which Home+ doesn't follow yet.
   "Who's Watching?" (`draw_choosing()`, `people.c`; in Recents' place, `S.people.choosing`): the service counts the times the TV comes
   on (`came_on`, `parts.c`; the event `on` of `home.c`'s, at the boot script's `startup` and out of standby) with two people or more,
   unless prefs `chooseProfile` is `false`, and gives the number as `people.choose` until `POST /api/people {"chosen": n}` or a change of
   who's in use. Something under way in the launcher (a sign-in, a QR code, Move) isn't interrupted: `choose_ask()` then answers for them.
-  A switch is said in the top bar for 2.8 s (`people_tell()`). A profile chosen there or in the Control Center's tab opens their Continue
-  Watching (`watch_greet()`), which goes by itself with nothing to continue or no answer in 3 s; Back is their home screen, from its first app.
+  A switch is said in the top bar for 2.8 s (`people_tell()`). Choosing one goes to the home screen and opens nothing of its own (the owner asked for that): the Top
+  Shelf shows their titles in place of the ones before, on the same app if that's in their first row, else on their first app (`parse_layout()`).
   With one person nothing shows but Add Profile. Preview: `HOMEPLUS_PREVIEW_PEOPLE=1`, `HOMEPLUS_PREVIEW_SCENE=people`.
   Not tried on a TV yet.
 - Wallpaper (`service/src/wallpaper.c`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):

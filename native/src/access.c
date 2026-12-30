@@ -179,8 +179,7 @@ void access_speak(void)
         else if (S.sheet.index >= 0 && S.sheet.index < S.sheet.n) text = S.sheet.it[S.sheet.index].spoken;
     } else if (S.cc.open) {
         int i = S.cc.list_index;
-        if (S.cc.on_tabs) text = S.cc.tab == CC_PEOPLE ? T("Profiles") : S.cc.tab == CC_WATCHING ? T("Continue Watching") : T("Control Center");
-        else if (S.cc.list == CC_LIST_WATCHING) text = T("Continue Watching");
+        if (S.cc.on_tabs) text = S.cc.tab == CC_PEOPLE ? T("Profiles") : T("Control Center");
         else if (S.cc.list == CC_LIST_PEOPLE) text = i < S.people.n ? S.people.who[i].name : T("Add Profile");
         else if (S.cc.list == 1 && i >= 0 && i < S.cc.nmodes) text = S.cc.modes[i].name;
         else if (S.cc.list == 2 && i >= 0 && i < S.cc.ninputs) text = S.cc.inputs[i].name;
@@ -199,7 +198,6 @@ void access_speak(void)
         }
     } else if (S.recents.open) {
         if (S.people.choosing) text = choose_says();
-        else if (S.watch.on) text = watch_says();
         else if (S.recents.close_all) text = T("Close All");
         else if (S.recents.index >= 0 && S.recents.index < S.recents.n) {
             App *a = app_by_id(S.recents.c[S.recents.index].id);

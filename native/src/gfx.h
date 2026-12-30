@@ -17,7 +17,7 @@ enum { ICON_RECENTS, ICON_SETTINGS, ICON_CHEVRON, ICON_CONTROLS, ICON_POWER, ICO
        ICON_SOUND, ICON_TIMER, ICON_INPUT, ICON_ACCESS, ICON_ETHERNET, ICON_PICTURE, ICON_EYE,
        ICON_SOUND_MODE, ICON_BRIGHTNESS, ICON_ENERGY, ICON_GAME, ICON_HDR, ICON_AMBIENT, ICON_CAPTURE, ICON_PLUS,
        ICON_REMOTE, ICON_TILES, ICON_PERSON, ICON_INFO, ICON_TV,
-       ICON_HOME, ICON_SLIDERS, ICON_TEXT, ICON_FOCUS, ICON_STILL, ICON_HAND, ICON_BACK, ICON_GLOBE, ICON_PLAY,
+       ICON_HOME, ICON_SLIDERS, ICON_TEXT, ICON_FOCUS, ICON_STILL, ICON_HAND, ICON_BACK, ICON_GLOBE,
        ICON_COUNT };
 Tex *gfx_icon(int kind, int size);
 
@@ -35,6 +35,7 @@ void font_prefer_tc(int prefer_tc);
  * same font, size and room are the same texture (r_tex_share): a page of Settings made
  * again with one value changed renders that one. The last ones let go are kept for that. */
 Tex *text_render(Font *f, float px, const char *utf8, int max_w, int *out_w, int *out_h);
+void text_middle(Font *f, float px, const char *letter, float *x, float *y);
 /* Lets go of the kept ones nobody shows (Home+ hides). */
 void text_forget(void);
 Tex *text_fit(Font *f, int px, int minimum, const char *s, int limit, int *w, int *h);

@@ -116,7 +116,12 @@ void parse_layout(const char *json)
     S.layout_loaded = 1;
     if (S.napps) { /* the apps arrived first (the requests race): put them in this order now */
         inputs_rebuild();
-        rebuild_items();
+        char at[ID_LEN] = "";
+        App *fa = S.people.turn ? item_app(S.focus) : NULL; /* someone else's: the Top Shelf stays on the app it's on, if that's in their first row */
+        if (fa) copy_id(at, fa->id);
+        rebuild_items_keep();
+        fa = item_app(S.focus);
+        if (at[0] && (!fa || strcmp(fa->id, at) || S.focus >= COLS)) S.focus = 0;
         S.shelf_cur = S.page_app = S.prev_app = -1;
     }
 }

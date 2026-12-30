@@ -452,7 +452,7 @@ void cc_tab(int tab)
 {
     if (tab < 0 || tab >= CC_TABS || tab == S.cc.tab) return;
     if (tab == CC_CONTROLS) S.cc.list = 0;
-    else cc_list_open(tab == CC_PEOPLE ? CC_LIST_PEOPLE : CC_LIST_WATCHING);
+    else cc_list_open(CC_LIST_PEOPLE);
     S.cc.tab = tab;
 }
 
@@ -482,12 +482,9 @@ static void draw_tabs(float a)
     if (g > 0.01f) r_shadow(px - d / 2, cy - d / 2, d, d, d / 2, 14, 5, 0.35f * g * a);
     r_shape(px - d / 2, cy - d / 2, d, d, d / 2, 245, 245, 247, (Uint8)(al * ((S.high_contrast ? 0.45f : 0.26f) * (1 - g) + g)), 0, 1, 1);
     if (S.strong_focus && S.cc.on_tabs) r_shape(px - d / 2 - 7, cy - d / 2 - 7, d + 14, d + 14, d / 2 + 7, 255, 255, 255, al, 4, 1, 1);
-    static const int ICONS[CC_TABS] = { ICON_PERSON, ICON_CONTROLS, ICON_PLAY };
-    for (int i = CC_CONTROLS; i < CC_TABS; i++) {
-        float on = fmaxf(0, 1 - fabsf(S.cc.tab_p - i)) * g, is = TOP_DOT * 0.62f;
-        Uint8 c = (Uint8)(255 - 227 * on);
-        r_image(cc_glyph(ICONS[i], 0), tab_x((float)i) - is / 2, cy - is / 2, is, is, c, c, c, al, 0);
-    }
+    float on = fmaxf(0, 1 - fabsf(S.cc.tab_p - CC_CONTROLS)) * g, is = TOP_DOT * 0.62f;
+    Uint8 c = (Uint8)(255 - 227 * on);
+    r_image(cc_glyph(ICON_CONTROLS, 0), tab_x(CC_CONTROLS) - is / 2, cy - is / 2, is, is, c, c, c, al, 0);
     /* the picture, from the capsule's end to its tab: inside the plate while it's there */
     float from = top_x() + top_w() - 5 - TOP_DOT / 2.0f, to = tab_x(CC_PEOPLE), in = S.reduce_motion ? 1 : fminf(fmaxf(S.cc.t, 0), 1);
     float shown = (1 - S.scrolled) * (1 - in) + in, inside = fmaxf(0, 1 - fabsf(S.cc.tab_p - CC_PEOPLE));
@@ -620,7 +617,7 @@ void cc_activate(void)
 {
     if (S.cc.on_tabs) {
         S.cc.on_tabs = 0;
-        if (S.cc.tab != CC_WATCHING) return; /* (its one row, at once) */
+        return;
     }
     if (S.cc.list) {
         cc_list_ok();

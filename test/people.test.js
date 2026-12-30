@@ -111,24 +111,24 @@ test('people: a switch gives the other\'s last list at once, and an answer for t
   let hold = null;
   const h = await household(TWO, (p, o) => (hold && o.authKey === hold.key ? hold.at(p) : undefined));
   try {
-    assert.deepEqual(names(await h.get('/api/watching')), ['Anna\'s film']);
+    assert.deepEqual(names(await h.get('/api/continue')), ['Anna\'s film']);
     assert.deepEqual((await h.use('2')).json.people.now, '2');
-    const hers = await h.get('/api/watching');
-    assert.deepEqual([names(hers), hers.json.person], [['Bea\'s film'], '2']);
+    const hers = await h.get('/api/continue');
+    assert.deepEqual(names(hers), ['Bea\'s film']);
     await until(() => h.has('top-shelf') && h.has('top-shelf-2'), 3000, 'a file each');
     await h.again();
 
     /* the TV has just come on, and Stremio is slow for both */
     hold = Object.assign(gate('/api/datastoreGet'), { key: 'b' });
-    assert.deepEqual(names(await h.get('/api/watching')), ['Bea\'s film'], 'last time\'s, for whoever was in use');
+    assert.deepEqual(names(await h.get('/api/continue')), ['Bea\'s film'], 'last time\'s, for whoever was in use');
     await hold.reached;
     await h.use('1');
-    assert.deepEqual(names(await h.get('/api/watching')), ['Anna\'s film'], 'and hers as soon as she is');
+    assert.deepEqual(names(await h.get('/api/continue')), ['Anna\'s film'], 'and hers as soon as she is');
     hold.open();
     await sleep(150);
-    for (const p of ['/api/watching', '/api/continue']) assert.deepEqual(names(await h.get(p)), ['Anna\'s film'], `${p}: Bea's late answer isn't Anna's`);
+    assert.deepEqual(names(await h.get('/api/continue')), ['Anna\'s film'], 'Bea\'s late answer isn\'t Anna\'s');
 
-    /* asked for by one, answered once the other is in use: no titles at all */
+    /* asked for by one, answered once the other is in use */
     fs.rmSync(path.join(h.dir, 'config', 'top-shelf-2'));
     await h.again();
     await h.use('2');
@@ -137,13 +137,12 @@ test('people: a switch gives the other\'s last list at once, and an answer for t
     const c = h.config();
     c.stremioAuthKey = 'b';
     fs.writeFileSync(path.join(h.dir, 'config', 'config.json'), JSON.stringify(c));
-    const late = h.get('/api/watching');
+    const late = h.get('/api/continue');
     await hold.reached;
     await h.use('1');
     hold.open();
-    const r = await late;
-    assert.ok(r.json.person === '2' && !names(r).includes('Anna\'s film'), 'it says whose it is');
-    assert.deepEqual(names(await h.get('/api/watching')), ['Anna\'s film']);
+    await late; /* (the launcher drops it: it asked for someone else, S.people.turn) */
+    assert.deepEqual(names(await h.get('/api/continue')), ['Anna\'s film']);
   } finally {
     await h.done();
   }
@@ -178,12 +177,12 @@ test('people: another colour, removed with their sign-ins and lists, and what ca
     assert.equal((await h.post('/api/people', { id: '2', color: 4 })).json.people.list[1].color, 4);
     for (const body of [{ use: '9' }, { remove: '9' }, { id: '2', color: 40 }]) assert.notEqual((await h.post('/api/people', body)).status, 200, JSON.stringify(body));
     await h.use('2');
-    await h.get('/api/watching');
+    await h.get('/api/continue');
     await until(() => h.has('top-shelf-2'), 3000, 'Bea\'s list on disk');
     const left = (await h.post('/api/people', { remove: '2' })).json;
     assert.deepEqual([left.people.now, left.people.list.length], ['1', 1], 'the other is in use');
     assert.ok(!JSON.stringify(h.config()).includes('"b"') && !h.has('top-shelf-2'), 'nothing of hers is left');
-    assert.deepEqual(names(await h.get('/api/watching')), ['Anna\'s film']);
+    assert.deepEqual(names(await h.get('/api/continue')), ['Anna\'s film']);
     assert.notEqual((await h.post('/api/people', { remove: '1' })).status, 200, 'the last one stays');
   } finally {
     await h.done();
@@ -196,20 +195,23 @@ test('people: switches, lists and slow answers in random order: no title ever un
   const people = { now: '1', last: 3, list: [{ id: '1', name: 'Anna' }, { id: '2', name: 'Bea', own: { stremioAuthKey: 'b' } }, { id: '3', name: 'Carlo', own: { stremioAuthKey: 'c' } }] };
   const h = await household({ stremioAuthKey: 'a', people }, async (p) => { if (p.endsWith('datastoreGet')) await sleep(random(12)); });
   const film = { 1: 'Anna\'s film', 2: 'Bea\'s film', 3: 'Carlo\'s film' };
-  const asked = [];
+  const asked = [], turns = ['1'];
   try {
     let now = '1';
     for (let i = 0; i < 250; i++) {
       const what = random(4);
-      if (what === 0) { now = String(1 + random(3)); await h.use(now); }
+      if (what === 0) { now = String(1 + random(3)); turns.push(now); await h.use(now); }
       else if (what === 1) await sleep(random(8));
-      else asked.push(h.get('/api/watching').then((r) => { for (const n of names(r)) assert.equal(n, film[r.json.person]); }));
+      else { /* whoever's in use from its question to its answer: the launcher takes it only if that's one person */
+        const from = turns.length - 1;
+        asked.push(h.get('/api/continue').then((r) => { for (const n of names(r)) assert.ok(turns.slice(from).some((id) => film[id] === n), n); }));
+      }
     }
     await Promise.all(asked);
-    for (const p of ['/api/watching', '/api/continue']) assert.deepEqual(names(await h.get(p)), [film[now]], p);
+    assert.deepEqual(names(await h.get('/api/continue')), [film[now]]);
     for (const id of ['1', '2', '3']) {
       await h.use(id);
-      assert.deepEqual(names(await h.get('/api/watching')), [film[id]]);
+      assert.deepEqual(names(await h.get('/api/continue')), [film[id]]);
       assert.equal(h.config().stremioAuthKey, { 1: 'a', 2: 'b', 3: 'c' }[id]);
     }
   } finally {

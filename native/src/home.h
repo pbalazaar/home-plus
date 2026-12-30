@@ -18,7 +18,6 @@
  *   wallpaper.c a picture of your own, behind apps with no artwork and behind the apps below the first row
  *   inputs.c    the inputs' row: Live TV and the inputs in use, above the dock
  *   shaders.c   the shader programs' compiled form, on its way to the service for the next start
- *   watching.c  every account's Continue Watching as one row: the Control Center's last tab
  *   icon.c      an icon's tile worked out from its pixels, on a network worker (no GPU, nor S) */
 #ifndef HOMEPLUS_HOME_H
 #define HOMEPLUS_HOME_H
@@ -83,11 +82,6 @@
 #define SW_H (SW_W * TILE_H / TILE_W)
 #define SW_PITCH (SW_W + 80)
 #define SW_CY 500                      /* their centre line */
-#define CW_W 520                       /* Continue Watching's cards (watching.c): a row from the left, as the Apple TV app's */
-#define CW_H (CW_W * 9 / 16)
-#define CW_PITCH (CW_W + 40)
-#define CW_Y 380                       /* their top */
-#define CW_WHOLE 3                     /* how many are whole on screen */
 #define SHEET_BH 80                    /* sheet buttons, and the gap between them */
 #define SHEET_GAP 16
 #define SHEET_TINT 16, 16, 20, 135 /* sheets' glass: dark tint, 53% */
@@ -148,7 +142,7 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
        TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE, TAG_ACCOUNTS,
        TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */,
-       TAG_WATCHING /* every account's Continue Watching */, TAG_WATCH_PIC, TAG_PEOPLE };
+       TAG_PEOPLE };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
@@ -223,13 +217,12 @@ static const char *const LOOK_NAME[] = { TN("Default"), TN("Dark"), TN("Clear"),
 /* The top bar is one thing, as tvOS's: a capsule with the time and the picture of whoever's in use, which opens the Control
  * Center (Recents is Back on the first app, or Red; Inputs are the remote's Input key). Open, tabs take the capsule's place:
  * who's in use, the controls, Continue Watching. */
-enum { CC_PEOPLE, CC_CONTROLS, CC_WATCHING, CC_TABS };
+enum { CC_PEOPLE, CC_CONTROLS, CC_TABS };
 #define CC_TAB_PITCH (BAR + 8)
 #define CC_TABS_W (BAR + (CC_TABS - 1) * CC_TAB_PITCH)
 /* ...the lists S.cc.list opens in the controls' place: a control's (Picture Mode, Inputs), the gallery, and a tab's */
-enum { CC_LIST_MODES = 1, CC_LIST_INPUTS, CC_LIST_GALLERY, CC_LIST_PEOPLE, CC_LIST_WATCHING };
+enum { CC_LIST_MODES = 1, CC_LIST_INPUTS, CC_LIST_GALLERY, CC_LIST_PEOPLE };
 #define MAX_RUNNING 32
-#define MAX_WATCH 24 /* the service's most (shelf.c); MAX_RUNNING at most */
 #define MAX_SYS 16
 
 typedef struct {
@@ -471,23 +464,6 @@ typedef struct {
         } c[MAX_RUNNING];
     } recents;
 
-    /* Continue Watching from every account (watching.c): cards in Recents' place, whose springs and names are
-     * recents.c's, with the id of the app that plays each */
-    struct {
-        int on, connected, moved;    /* on: the cards are titles; moved: the focus has, since it opened */
-        int again;                   /* its last answer was of someone not in use: asked for again once it's known who is */
-        int asked, pics;             /* the last question's number, and the pictures' */
-        struct {
-            char id[64], name[200], path[48];
-            int source, movie, season, episode, remaining;
-            float progress, pic_a;
-            Tex *pic, *meta, *hint;
-            int pic_state;           /* 0 idle, 1 loading, 2 ready, 3 there's none */
-            int worded, mw, mh, hw, hh;
-        } it[MAX_WATCH];
-        Uint32 greet;                /* opened by itself, at this time: it goes by itself if there's nothing to show */
-    } watch;
-
     /* The household (people.c): none, or two and more */
     struct {
         char now[16], pick[16], open[16]; /* whose sign-ins are in use; the one picked, till the service has them in place; whose sheet it is */
@@ -499,6 +475,7 @@ typedef struct {
             int color;
             Tex *tex, *big, *letter, *initial; /* the name in the top bar, and under a large picture; the picture's letter, small and large */
             int w, h, bw, bh, lw, lh, iw, ih;
+            float lx, ly, ix, iy;    /* the middle of the letter in its texture */
             float s, sv;             /* focus, in "Who's Watching?" */
         } who[PEOPLE_MAX];
         /* "Who's Watching?" in Recents' place (S.recents), once each time the TV comes on: the service numbers those times
@@ -508,7 +485,6 @@ typedef struct {
         float add_s, add_v;          /* Add Profile's focus there */
         Uint32 told_until;           /* after a switch the top bar says the name, until then */
         float told, told_v;
-        int told_what;               /* what it says: the name, or (1) what OK opens there */
     } people;
 
     struct {
@@ -853,22 +829,6 @@ void sw_ok(void);
 void sw_update(float dt, int *anim);
 void sw_key(SDL_Keycode k);
 void draw_switcher(void);
-
-/* watching.c: what recents.c does for apps, for titles */
-void watch_open(void);
-void watch_greet(void); /* after a profile is chosen: their titles, or the home screen if they have none */
-void watch_again(void);
-void watch_answer(Result *r);
-void watch_picture(Result *r);
-void watch_clear(void);
-void watch_update(float dt, int *anim);
-void watch_key(SDL_Keycode k);
-void watch_ok(void);
-const char *watch_says(void);
-float watch_place(int i);
-int watch_at(int mx, int my);
-void draw_watching(float t);
-void watch_turned(void);
 
 /* people.c */
 int people_on(void); /* there's more than one */
