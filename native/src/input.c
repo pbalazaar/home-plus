@@ -464,7 +464,7 @@ void on_key_down(SDL_KeyboardEvent *e)
     case WEBOS_KEY_YELLOW: if (!S.moving) open_app_sheet(); break;
     case WEBOS_KEY_BLUE:
         if (S.moving) { S.moving = 0; save_layout(); }
-        else if (S.zone == ZONE_GRID && item_app(S.focus)) S.moving = 1;
+        else if (S.zone == ZONE_GRID && item_app(S.focus)) S.moving = layout_ready();
         break;
     default:
         if (is_back(k)) {

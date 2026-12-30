@@ -502,9 +502,20 @@ static void test_http_server(void)
 
         snprintf(url, sizeof url, "http://127.0.0.1:%d/stream-abort", port);
         HttpClientReq req_ab = { .url = url, .timeout_ms = 2000 };
-        CHECK(http_fetch(&req_ab, NULL, &resp) < 0 && resp.err == HTTP_ERR_TRUNCATED,
+        CHECK(http_fetch(&req_ab, NULL, &resp) < 0 && (resp.err == HTTP_ERR_TRUNCATED || resp.err == HTTP_ERR_IO),
               "aborted stream detected as truncated: err=%d (%s)", resp.err, resp.error);
         http_client_resp_free(&resp);
+
+        /* to an HTTP/1.0 client, which isn't told how much is coming: a reset, not an end */
+        fd = tcp_connect_local(port);
+        const char *a10 = "GET /stream-abort HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
+        send_all_raw(fd, a10, strlen(a10));
+        char part[512];
+        ssize_t k;
+        while ((k = recv(fd, part, sizeof part, 0)) > 0) {
+        }
+        CHECK(k < 0 && errno == ECONNRESET, "an HTTP/1.0 stream cut short ends in a reset: %zd %s", k, strerror(errno));
+        close(fd);
     }
 
     /* headersTimeout (200ms) and requestTimeout (400ms) */

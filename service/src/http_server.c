@@ -213,6 +213,12 @@ static void conn_close(HttpReq *req, int fire_on_close)
     conn_cancel_timers(req);
     if (req->fd >= 0) {
         loop_del_fd(req->srv->loop, req->fd);
+        /* An answer cut short ends in a reset: to an HTTP/1.0 client that wasn't told its length (the launcher), a plain
+         * close would say that it's whole */
+        if (req->headers_sent && (req->state != CONN_FINISHING || req->write_off < req->write_buf.len)) {
+            struct linger now = { .l_onoff = 1, .l_linger = 0 };
+            (void)setsockopt(req->fd, SOL_SOCKET, SO_LINGER, &now, sizeof now);
+        }
         if (req->state == CONN_FINISHING && !fire_on_close) {
             /* Drain already-buffered unread client bytes (e.g. rejected 413 body) so close()
              * sends FIN instead of RST and the client reliably reads the response. */

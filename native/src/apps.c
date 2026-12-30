@@ -54,9 +54,19 @@ static int order_index(const char *id)
     return -1;
 }
 
+/* Whether the apps' order can be changed: only once the saved one is in, as saving replaces it (and what's hidden) whole.
+ * Until then it says so, and asks for it again at once. */
+int layout_ready(void)
+{
+    if (S.layout_loaded) return 1;
+    S.next_retry = SDL_GetTicks() | 1;
+    toast(T("Starting the Home+ service\xE2\x80\xA6"), 3000);
+    return 0;
+}
+
 void save_layout(void)
 {
-    if (!S.layout_loaded && S.people.turn) return; /* (another person has just come into use: these are still the apps of the one before) */
+    if (!S.layout_loaded) return;
     /* Keep inputs missing from the grid (disconnected or Off) after the app they followed. */
     static char old[MAX_APPS][ID_LEN];
     int nold = S.norder;
@@ -93,6 +103,7 @@ static int by_name(const void *a, const void *b)
  * them, so its tile is in its place once the row is off. */
 void sort_apps(void)
 {
+    if (!layout_ready()) return;
     int all[MAX_APPS], n = 0;
     for (int i = 0; i < S.napps; i++) if (!S.apps[i].input || S.apps[i].listed || S.apps[i].hdmi_grid) all[n++] = i;
     qsort(all, (size_t)n, sizeof *all, by_name);
@@ -105,7 +116,10 @@ void sort_apps(void)
 void parse_layout(const char *json)
 {
     cJSON *o = cJSON_Parse(json);
-    if (!o) return;
+    if (!cJSON_IsObject(o)) {
+        cJSON_Delete(o);
+        return;
+    }
     cJSON *v;
     S.norder = S.nhidden = 0;
     cJSON_ArrayForEach(v, cJSON_GetObjectItem(o, "order"))
@@ -114,6 +128,7 @@ void parse_layout(const char *json)
         if (cJSON_IsString(v) && S.nhidden < MAX_APPS) snprintf(S.hidden[S.nhidden++], ID_LEN, "%s", v->valuestring);
     cJSON_Delete(o);
     S.layout_loaded = 1;
+    S.layout_tries = 0;
     if (S.napps) { /* the apps arrived first (the requests race): put them in this order now */
         inputs_rebuild();
         App *fa = S.people.turn ? item_app(S.focus) : NULL; /* someone else's: the Top Shelf stays on the app it's on, if that's in their first row */

@@ -470,7 +470,7 @@ static void test_fs_tmp_log_config(void)
     cJSON_Delete(cfg);
     CHECK(stat(config_file_path(), &st) == 0 && (st.st_mode & 0777) == 0600, "config mode 0600");
 
-    /* ...one that's there, but can't be read (here it's too big), isn't written over; a broken one is */
+    /* ...one that's there, but can't be read (here it's too big), isn't written over; a broken one is kept aside */
     CHECK(truncate(config_file_path(), 5 * 1024 * 1024) == 0, "a big config.json");
     cfg = config_read();
     CHECK(cJSON_IsObject(cfg) && cJSON_GetArraySize(cfg) == 0, "it can't be read");
@@ -480,8 +480,23 @@ static void test_fs_tmp_log_config(void)
     cJSON_Delete(cfg);
     CHECK(truncate(config_file_path(), 10) == 0, "a broken one");
     cfg = config_read();
-    CHECK(cJSON_IsObject(cfg) && cJSON_GetArraySize(cfg) == 0 && config_write(cfg) == 0, "is replaced");
+    CHECK(cJSON_IsObject(cfg) && cJSON_GetArraySize(cfg) == 0 && config_write(cfg) == 0, "a new one takes its place");
     cJSON_Delete(cfg);
+    char aside[300];
+    snprintf(aside, sizeof aside, "%s.damaged", config_file_path());
+    CHECK(stat(aside, &st) == 0 && st.st_size == 10 && (st.st_mode & 0777) == 0600, "and it's kept, for its owner alone");
+    /* ...each under a name of its own, five at most: then the last one stays, and isn't written over */
+    static const char *const broken[] = { "[]", "{\"a\":", "\"text\"", "", "{\"plex\"" };
+    for (int i = 0; i < 5; i++) {
+        CHECK(write_file_atomic(config_file_path(), broken[i], strlen(broken[i]), 0644) == 0, "another broken one");
+        cfg = config_read();
+        CHECK(cJSON_IsObject(cfg) && cJSON_GetArraySize(cfg) == 0, "it's taken for none");
+        CHECK(config_write(cfg) == (i < 4 ? 0 : -1), "broken file %d", i + 2);
+        cJSON_Delete(cfg);
+        snprintf(aside, sizeof aside, "%s.damaged-%d", config_file_path(), i + 2);
+        CHECK((stat(aside, &st) == 0) == (i < 4) && (i == 4 || (size_t)st.st_size == strlen(broken[i])), "kept as it was");
+    }
+    CHECK(stat(config_file_path(), &st) == 0 && (size_t)st.st_size == strlen(broken[4]), "the one there's no name for stays");
 
     /* is_root mock seam */
     unsetenv("HOMEPLUS_LUNA_MOCK");

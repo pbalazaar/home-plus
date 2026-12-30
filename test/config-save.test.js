@@ -33,6 +33,30 @@ test('a config.json that Node\'s service kept is read as it read it', async (t) 
   assert.deepEqual([kept.homeMode, kept.prefs.sounds, kept.prefs.clock24, kept.plex.token], ['off', false, false, 't']);
 });
 
+test('a damaged config.json is kept beside the new one, and the log says so without what was in it', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-config-damaged-'));
+  const file = path.join(dir, 'config', 'config.json'), damaged = '{"plex":{"token":"a-secret"},"layout":{"order":["b","a"],';
+  fs.mkdirSync(path.join(dir, 'config'));
+  fs.writeFileSync(path.join(dir, 'apps.txt'), 'netflix|Netflix');
+  fs.writeFileSync(file, damaged, { mode: 0o644 });
+  const svc = await startService(dir, { HOMEPLUS_PREVIEW_KEEP_CONFIG: '1' });
+  t.after(async () => {
+    await svc.stop();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  assert.equal((await svc.call('POST', '/api/prefs', { body: { clock24: true } })).status, 200);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).prefs.clock24, true);
+  assert.equal(fs.readFileSync(`${file}.damaged`, 'utf8'), damaged);
+  assert.equal(fs.statSync(`${file}.damaged`).mode & 0o777, 0o600);
+  const log = fs.readFileSync(path.join(dir, 'service.log'), 'utf8');
+  assert.equal(log.match(/config\.json is damaged/g).length, 1);
+  assert.ok(!log.includes('a-secret'));
+
+  /* one that can't be read (here: too big) is no empty layout: the launcher would save one over it */
+  fs.truncateSync(file, 5 * 1024 * 1024);
+  assert.equal((await svc.call('GET', '/api/layout')).status, 500);
+});
+
 test('a change that can\'t be saved is refused, and changes nothing', { skip: ROOT_USER && 'root writes to a locked folder' }, async (t) => {
   const online = await mockServer(async () => ({ json: {} })); /* Stremio, Google and the media servers */
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-config-save-'));

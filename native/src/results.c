@@ -39,7 +39,12 @@ int handle_result(Result *r)
         updates_result(r);
         break;
     case TAG_LAYOUT:
-        if (r->status == 200 && r->generation == S.people.mine) parse_layout(r->body);
+        if (r->generation != S.people.mine) break; /* (someone else's: theirs is asked for by itself) */
+        if (r->status == 200) parse_layout(r->body);
+        if (!S.layout_loaded && !S.next_retry) { /* asked for again by itself, 2 s later, then after twice as long each time (64 s at most) */
+            S.next_retry = (SDL_GetTicks() + (2000u << S.layout_tries)) | 1;
+            if (S.layout_tries < 5) S.layout_tries++;
+        }
         break;
     case TAG_STATUS: {
         int step = S.setup;

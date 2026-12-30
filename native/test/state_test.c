@@ -534,9 +534,40 @@ static void test_sort_by_name(void)
     reset();
 }
 
+/* Saving replaces the order and what's hidden whole: never before what was saved is known */
+static void test_layout_not_in_yet(void)
+{
+    reset();
+    S.next_retry = 0;
+    S.layout_tries = 0;
+    parse_apps("{\"apps\":[{\"id\":\"b\",\"title\":\"B\"},{\"id\":\"a\",\"title\":\"A\"}]}", 0);
+    int sent = posts_sent;
+    Result r = { 0 };
+    r.tag = TAG_LAYOUT;
+    r.status = 503;
+    handle_result(&r);
+    check(!S.layout_loaded && S.next_retry && S.layout_tries == 1, "a layout that couldn't be had is asked for again");
+    r.status = 200;
+    r.body = (char *)"[]";
+    handle_result(&r);
+    check(!S.layout_loaded, "an answer that's no layout isn't taken for an empty one");
+    sort_apps();
+    save_layout();
+    check(posts_sent == sent && !strcmp(item_app(0)->id, "b"), "nothing is sorted or saved until it's in");
+    check(!layout_ready() && (Sint32)(SDL_GetTicks() - S.next_retry) >= -1, "trying to change it asks at once");
+    r.body = (char *)"{\"order\":[\"b\",\"a\"],\"hidden\":[\"x\"]}";
+    handle_result(&r);
+    check(layout_ready() && !S.layout_tries, "then it's in");
+    sort_apps();
+    check(posts_sent == sent + 1 && !strcmp(item_app(0)->id, "a") && S.nhidden == 1, "and it can be sorted, what's hidden kept");
+    S.next_retry = 0;
+    reset();
+}
+
 static void test_sort_inputs_in_both(void)
 {
     reset();
+    S.layout_loaded = 1;
     S.inputs_off = 0;
     S.inputs_grid = 1;
     parse_apps("{\"apps\":[{\"id\":\"com.webos.app.hdmi1\",\"title\":\"HDMI 1\",\"hdmiGrid\":true},"
@@ -3027,6 +3058,7 @@ int main(void)
     test_inputs_row();
     test_input_icon_replacement();
     test_sort_by_name();
+    test_layout_not_in_yet();
     test_sort_inputs_in_both();
     test_sheet_zero_and_empty_split();
     test_access_preferences();

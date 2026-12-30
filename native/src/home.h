@@ -351,6 +351,7 @@ typedef struct {
     int nrecs_hidden;
     char recs_app[ID_LEN];              /* the app whose Hide (or Show) Recommendations is being saved */
     int layout_loaded;
+    int layout_tries; /* the times it couldn't be had, in a row */
 
     RailItem rail[MAX_RAIL];      /* the Top Shelf carousel */
     int nrail, rail_connected, rail_index, rail_generation;
@@ -956,6 +957,7 @@ void draw_shelf_content(Uint8 alpha, int backdrop);
 /* apps.c */
 void rebuild_items(void);
 void rebuild_items_keep(void);
+int layout_ready(void);
 void save_layout(void);
 void sort_apps(void); /* by name, once: Move and what's installed later change the order as before */
 void parse_layout(const char *json);
