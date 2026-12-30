@@ -325,6 +325,7 @@ void run_action(Action act, int arg, const char *id)
     case ACT_PEOPLE:
     case ACT_PERSON:
     case ACT_PERSON_USE:
+    case ACT_PERSON_CHOICE:
     case ACT_PERSON_NAME:
     case ACT_PERSON_COLOR:
     case ACT_PERSON_NO_PICTURE:

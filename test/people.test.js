@@ -345,3 +345,11 @@ test('people: nobody is asked for alone, or with Choose Profile on Wake off', { 
     for (const h of both) assert.equal(await asks(h), undefined);
   } finally { for (const h of both) await h.done(); }
 });
+
+test('each action people.c handles is handed on to it', () => {
+  const src = path.join(__dirname, '..', 'native', 'src');
+  const read = (f) => fs.readFileSync(path.join(src, f), 'utf8');
+  const actions = read('actions.c');
+  const missing = [...read('people.c').matchAll(/case (ACT_\w+):/g)].map((m) => m[1]).filter((a) => !new RegExp(`case ${a}:`).test(actions));
+  assert.deepEqual(missing, [], 'people.c handles these, but run_action() never hands them on');
+});
