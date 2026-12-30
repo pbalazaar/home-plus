@@ -24,10 +24,10 @@ Set as your home screen, it's there after the TV starts, the Home button goes to
 **Install:** on the TV, open the **Homebrew Channel**, choose **Home+** in its list and press **Install**, then open **Home+**. Changed your mind? **Settings → About → Remove Home+** removes its setup and uninstalls it. More in [Install](#install).
 
 <p align="center">
-  <img src="docs/banner.jpg" alt="Home+ on an LG TV: what's popular on Prime Video with Full Top Shelf Details over the dock's apps as clear glass tiles" width="100%">
+  <img src="docs/banner.jpg" alt="Home+ on an LG TV: Prime Video's recommendations with Full Top Shelf Details over the dock's apps as clear glass tiles" width="100%">
 </p>
 
-*Screenshots show a real LG C3's apps, icons and catalogs; the Control Center over video shows the overlay over a still frame, and Jellyfin uses sample library artwork.*
+*Home+ drew these screenshots on a computer, from a real LG C3's apps, icons and titles, some arranged or saved earlier for the picture. The people in the profiles are made up, the Control Center over video shows the overlay over a still frame, and Jellyfin uses sample library artwork.*
 
 > **Not affiliated with LG, Apple, Google, Stremio, Trakt, Jellyfin, Plex, Emby, Immich or TMDB.** Home+ uses the TMDB API but is not endorsed or certified by TMDB. Home+ is an independent project. tvOS and Liquid Glass are Apple's names for Apple's designs; Home+ only borrows the look. It runs on **rooted** TVs and uses Stremio's, Trakt's and Plex's web APIs unofficially. Use it at your own risk.
 
@@ -183,9 +183,13 @@ Pressing **OK** on a Jellyfin card plays the title in the Jellyfin app ([how](#j
 ### Family profiles
 Everyone who uses the TV can have their own Home+: their sign-ins and Continue Watching, their apps' order and which are hidden, App Tiles, wallpaper, Accessibility, Control Center, language, and the rest of Home+'s settings.
 
+![The profiles in the Control Center](docs/screenshots/profiles.jpg)
+
 1. Go to **Settings → Accounts → Add Profile** (or the Control Center's profiles tab) and scan the QR code. On your phone, type the new person's name and, the first time, yours.
 2. The picture beside the clock is now that of whoever is using the TV: their initial on their colour. To switch, open the Control Center, press **Up** to its tabs and **Left** to the first one, and choose a profile. Home+ becomes theirs, and the Top Shelf's Continue Watching shows their titles.
 3. Once you've switched to someone, sign in to their services under **Settings → Accounts**. A new person starts with Home+ as it is at that moment, and with the Stremio account that was signed in, as families often share it; you can sign them out of it. What either changes from then on is theirs alone.
+
+![Who's Watching?, as the TV comes on](docs/screenshots/whos-watching.jpg)
 
 When the TV comes on, Home+ asks **Who's Watching?** the first time it's in front; **Back** goes on as the last person. To stop it asking, turn off **Settings → Accounts → Choose Profile on Wake**. Names, colours and removing someone are under **Settings → Accounts → Profiles**. What belongs to the TV stays the same for everyone: the Home button and the remote's keys, update checks, the TMDB key, and LG's own settings, except Audio Guidance, which goes with each person's **Spoken guidance**. There's no lock: anyone at the TV can switch.
 

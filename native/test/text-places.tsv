@@ -64,7 +64,6 @@ Inter-Medium.ttf	24	475	Back
 Inter-SemiBold.ttf	24	360	Back
 Inter-Medium.ttf	31	474	Blue
 Inter-Medium.ttf	31	600	Blur Over Video
-Inter-Medium.ttf	31	380	Both
 Inter-Medium.ttf	20	142	Brightness
 Inter-Medium.ttf	41	754	Browse Continue Watching
 Inter-Medium.ttf	31	600	Calm
@@ -107,14 +106,10 @@ Inter-Medium.ttf	26	864	Connect Emby in Settings → Accounts to see Continue Wa
 Inter-Medium.ttf	26	864	Connect Jellyfin in Settings → Accounts to see Continue Watching
 Inter-SemiBold.ttf	30	900	Connect Plex
 Inter-Medium.ttf	26	864	Connect Plex in Settings → Accounts to see Continue Watching
-Inter-Medium.ttf	22	1700	Connect Stremio, Trakt, Jellyfin, Plex, Emby in Settings → Accounts to see Continue Watching
 Inter-SemiBold.ttf	30	900	Connect YouTube
 Inter-Medium.ttf	31	380	Connected
-Inter-Medium.ttf	24	300	Continue Watching
-Inter-SemiBold.ttf	44	1300	Continue Watching
 Inter-Medium.ttf	26	1060	Continue Watching, and what’s popular on your apps.
 Inter-Medium.ttf	29	310	Control Center
-Inter-SemiBold.ttf	26	360	Control Center
 Inter-SemiBold.ttf	30	900	Control Center
 Inter-SemiBold.ttf	38	900	Control Center
 Inter-SemiBold.ttf	44	900	Control Center
@@ -223,6 +218,7 @@ Inter-SemiBold.ttf	24	292	Input
 Inter-Medium.ttf	31	600	Input Button
 Inter-Medium.ttf	40	529	Input Button
 Inter-Medium.ttf	31	600	Inputs
+Inter-Medium.ttf	40	778	Inputs
 Inter-SemiBold.ttf	24	348	Inputs
 Inter-Medium.ttf	26	900x8	Its Continue Watching leaves the Top Shelf until you sign in again.
 Inter-Medium.ttf	26	900x8	Its titles still play from where you left off.\nPlay From Beginning asks to pair again.
@@ -260,7 +256,9 @@ Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens this title in Netf
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK opens this video in YouTube
 Inter-Medium.ttf	26	864	Left and right for more  ·  OK plays  ·  Hold OK for options
 Inter-Medium.ttf	24	300	Live TV
+Inter-Medium.ttf	26	308	Live TV
 Inter-SemiBold.ttf	20	420	Live TV
+Inter-SemiBold.ttf	26	248	Live TV
 Inter-SemiBold.ttf	26	420	Live TV
 Inter-Medium.ttf	26	1060	Looking after the screen while Home+ is on it.
 Inter-Medium.ttf	32	1010	Looking after the screen while Home+ is on it.
@@ -277,7 +275,6 @@ Inter-Medium.ttf	24	736	New videos from your subscriptions, in YouTube’s Top S
 Inter-Medium.ttf	24	760	New videos from your subscriptions, in YouTube’s Top Shelf.
 Inter-Medium.ttf	31	600	Next Picture
 Inter-Medium.ttf	40	600	Next Picture
-Inter-Medium.ttf	24	660	No inputs row or extra input tiles.
 Inter-Medium.ttf	24	760	No inputs row or extra input tiles.
 Inter-Medium.ttf	26	912	No room  ·  Hold OK on one for options
 Inter-Medium.ttf	31	380	Not Connected
@@ -301,11 +298,9 @@ Inter-Medium.ttf	26	1300	OK opens  ·  Up closes
 Inter-Medium.ttf	26	864	OK opens Control Center  ·  Down returns to your apps
 Inter-Medium.ttf	26	864	OK opens Emby
 Inter-Medium.ttf	26	864	OK opens Jellyfin
-Inter-Medium.ttf	26	1300	OK opens Jellyfin
 Inter-Medium.ttf	26	864	OK opens Netflix
 Inter-Medium.ttf	26	864	OK opens Plex
 Inter-Medium.ttf	26	864	OK opens Stremio
-Inter-Medium.ttf	26	1300	OK opens Stremio
 Inter-Medium.ttf	26	864	OK opens YouTube
 Inter-Medium.ttf	26	864	OK opens this title in Netflix
 Inter-Medium.ttf	26	864	OK opens this video in YouTube
@@ -359,12 +354,11 @@ Inter-SemiBold.ttf	24	880	Press once to return to your home screen.
 Inter-Medium.ttf	24	185	Preview
 Inter-Medium.ttf	24	586	Preview changes before you apply them.
 Inter-Medium.ttf	24	736	Preview changes before you apply them.
-Inter-Medium.ttf	24	660	Put Live TV and HDMI inputs in the app grid.
-Inter-Medium.ttf	24	760	Put Live TV and HDMI inputs in the app grid.
-Inter-Medium.ttf	31	380	Purple
 Inter-Medium.ttf	31	600	Profiles
 Inter-SemiBold.ttf	24	348	Profiles
 Inter-SemiBold.ttf	30	900	Profiles
+Inter-Medium.ttf	31	380	Purple
+Inter-Medium.ttf	24	760	Put Live TV and HDMI inputs in the app grid.
 Inter-Medium.ttf	20	142	Recents
 Inter-SemiBold.ttf	27	864	Recommended on Netflix
 Inter-Medium.ttf	29	310	Remote & Startup
@@ -411,12 +405,9 @@ Inter-Medium.ttf	31	569	Settings Button
 Inter-Medium.ttf	31	600	Settings Button
 Inter-Medium.ttf	40	479	Settings Button
 Inter-Bold.ttf	42	860	Settings button
-Inter-Medium.ttf	24	660	Show Live TV and connected inputs above your apps.
 Inter-Medium.ttf	24	760	Show Live TV and connected inputs above your apps.
 Inter-Medium.ttf	31	600	Show Recommendations
 Inter-Medium.ttf	24	448	Show app names
-Inter-Medium.ttf	24	660	Show the inputs row and add input tiles to the grid.
-Inter-Medium.ttf	24	760	Show the inputs row and add input tiles to the grid.
 Inter-Medium.ttf	31	600	Sign In to Emby
 Inter-Medium.ttf	31	600	Sign Out
 Inter-SemiBold.ttf	30	900	Sign Out of Stremio?
