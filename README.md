@@ -3,10 +3,10 @@
 **A home screen replacement for rooted LG webOS TVs**, with Continue Watching from Plex, Jellyfin, Emby and Stremio, a profile for everyone in the family, and no ads.
 
 <p align="center">
-  <img src="docs/screenshots/homeplus-demo.gif" alt="Home+ on an LG C3: navigating apps, Recents, Control Center, and two-pane Settings, with Prime Video" width="800" height="450">
+  <img src="docs/screenshots/homeplus-demo.gif" alt="Home+ asks Who's Watching?, then shows the home screens of three people, each with their own titles, wallpaper and app tiles, with the Control Center and the switch between profiles" width="800" height="450">
 </p>
 
-*Recorded on an LG C3. [Watch the MP4](docs/screenshots/homeplus-demo.mp4).*
+*Home+ drew this demo on a computer, from a real LG C3's apps, icons and titles. The people in it are made up. [Watch the MP4](docs/screenshots/homeplus-demo.mp4).*
 
 [![Latest release](https://img.shields.io/github/v/release/pbalazaar/home-plus)](https://github.com/pbalazaar/home-plus/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/pbalazaar/home-plus/ci.yml?branch=main&label=CI)](https://github.com/pbalazaar/home-plus/actions/workflows/ci.yml)
