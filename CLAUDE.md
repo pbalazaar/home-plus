@@ -301,7 +301,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   A switch is said in the top bar for 2.8 s (`people_tell()`). Choosing one goes to the home screen and opens nothing of its own (the owner asked for that): the Top
   Shelf shows their titles in place of the ones before, on the same app if that's in their first row, else on their first app (`parse_layout()`).
   With one person nothing shows but Add Profile. Preview: `HOMEPLUS_PREVIEW_PEOPLE=1`, `HOMEPLUS_PREVIEW_SCENE=people`.
-  Not tried on a TV yet.
+  Tried on the C3 on 2026-12-30: two people, switches from the tab and from Settings, "Who's Watching?" at a power-on, about 60 fps while
+  switching. Not tried there: different Continue Watching lists, a wallpaper each.
 - Wallpaper (`service/src/wallpaper.c`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):
   one picture of the owner's own, which the Top Shelf shows where the glow was: on the page of an app with no
   artwork, and behind a title of such an app that has no picture (`PIC_WALL`, `page_wall()` in `shelf.c`), drawn as
