@@ -304,11 +304,14 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   A person's own picture (`faces.c`): the phone's page cuts a photo to a 256x256 JPEG, or draws an avatar (the phone's own emoji on a
   colour, so none is in the package), and sends it as base64 in the name's form: `face-<id>.jpg` beside config.json, its version
   in `people.list[].picture`, served at `/face/<id>/<version>`. The launcher keeps each at 64 px (`face`) and has the 224 px ones
-  only while "Who's Watching?" is open (`face_big`); one that can't be had is the initial. Not tried on a TV yet.
+  only while "Who's Watching?" is open (`face_big`); one that can't be had is the initial.
   The first setup's last step has Add Family Profiles beside Start Using Home+ (`people_first()`): setup is done by then, and the page is
   opened with `stay`, so whoever set Home+ up stays in use (elsewhere someone new comes into use, to sign in).
   Tried on the C3 on 2026-12-30: two people, switches from the tab and from Settings, "Who's Watching?" at a power-on, about 60 fps while
-  switching. Not tried there: different Continue Watching lists, a wallpaper each.
+  switching. Later that day, with pictures: photos (a sideways one too) and an avatar in every place, replaced and removed, a wallpaper each,
+  Add Family Profiles in the first setup; 59 to 60 fps over ten quick switches with pictures or without, a new picture on screen within
+  0.5 s of its save. Not tried there: different Continue Watching lists, the page on a real phone, a power-on with pictures, a first setup
+  on a TV where nobody has a name yet.
 - Wallpaper (`service/src/wallpaper.c`, the launcher's `wallpaper.c`; design: `docs/plans/2026-12-18-wallpaper-design.md`):
   one picture of the owner's own, which the Top Shelf shows where the glow was: on the page of an app with no
   artwork, and behind a title of such an app that has no picture (`PIC_WALL`, `page_wall()` in `shelf.c`), drawn as
