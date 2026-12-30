@@ -1256,11 +1256,17 @@ static int config_set_aside(const char *p)
     for (int i = 1; i <= CONFIG_DAMAGED_MOST; i++) {
         if (i == 1) snprintf(kept, sizeof kept, "%s.damaged", p);
         else snprintf(kept, sizeof kept, "%s.damaged-%d", p, i);
-        struct stat st;
-        if (lstat(kept, &st) == 0) continue; /* (never over an earlier one) */
-        if (errno != ENOENT) return -1;
-        (void)chmod(p, 0600);
-        if (rename(p, kept) != 0) return -1;
+        if (link(p, kept) != 0) { /* (a link, not a rename: never over an earlier one) */
+            if (errno == EEXIST) continue;
+            return -1;
+        }
+        (void)chmod(kept, 0600);
+        if (unlink(p) != 0) {
+            int why = errno;
+            (void)unlink(kept);
+            errno = why;
+            return -1;
+        }
         log_msg("config.json is damaged: it's kept as %s, and Home+ starts with new settings", kept);
         return 0;
     }
