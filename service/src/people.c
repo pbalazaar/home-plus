@@ -57,6 +57,7 @@ cJSON *people_json(const cJSON *cfg)
         cJSON_AddStringToObject(it, "id", js_str(p, "id"));
         cJSON_AddStringToObject(it, "name", js_str(p, "name"));
         cJSON_AddNumberToObject(it, "color", color_of(p));
+        if (*js_str(p, "picture")) cJSON_AddStringToObject(it, "picture", js_str(p, "picture"));
         cJSON_AddItemToArray(list, it);
     }
     return o;
@@ -206,6 +207,15 @@ int people_color(cJSON *cfg, const char *id, int color, LangProblem **err)
     cJSON *p = find(cfg, id);
     if (!p || color < 0 || color >= PEOPLE_COLORS) return unknown(err);
     js_set(p, "color", cJSON_CreateNumber(color));
+    return 0;
+}
+
+int people_picture(cJSON *cfg, const char *id, const char *version, LangProblem **err)
+{
+    cJSON *p = find(cfg, id);
+    if (!p) return unknown(err);
+    if (*version) js_set(p, "picture", cJSON_CreateString(version));
+    else cJSON_DeleteItemFromObjectCaseSensitive(p, "picture");
     return 0;
 }
 

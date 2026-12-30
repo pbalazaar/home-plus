@@ -48,9 +48,10 @@ typedef struct {
     void (*wallpaper_album)(const char *link, KeysStillOpenFn still_open, void *still_open_ctx,
                             KeysDoneCb done, void *done_ctx, void *ctx);
 
-    /* A name for someone of the household: NULL once it's kept, else why not (the page frees it). mine: the name of whoever is here
-     * already, "" where the page didn't ask. id: whose name it is, "" for someone new. */
-    LangProblem *(*person_name)(const char *id, const char *mine, const char *name, void *ctx);
+    /* A name for someone of the household, and a picture, as the form's text (faces.h; "": none chosen): NULL once they're kept, else
+     * why not (the page frees it). mine: the name of whoever is here already, "" where the page didn't ask. id: whose name it is,
+     * "" for someone new. */
+    LangProblem *(*person_save)(const char *id, const char *mine, const char *mine_picture, const char *name, const char *picture, int stay, void *ctx);
     /* What the page says of them: the name now, "" for someone new, and whether whoever is here needs a name too */
     void (*person_asked)(const char *id, char *name, size_t cap, int *wants_mine, void *ctx);
 
@@ -65,8 +66,8 @@ void keys_free(KeysPage *kp);
  * `wanted`: "emby" for Emby sign-in, "wallpaper" for a picture or an album, NULL or anything else for the API keys.
  * Returns 0 on success, -1 on failure (setting *out_err if non-NULL; caller frees). */
 int keys_open(KeysPage *kp, const char *wanted, LangProblem **out_err);
-/* ...for the name of someone of the household: id, or "" for someone new */
-int keys_open_person(KeysPage *kp, const char *id, LangProblem **out_err);
+/* ...for the name and picture of someone of the household: id, or "" for someone new; stay: whoever is in use stays so, where someone new would be */
+int keys_open_person(KeysPage *kp, const char *id, int stay, LangProblem **out_err);
 
 /* Another person is in use: a page for an account's sign-in was for the one before, and closes. */
 void keys_person_changed(KeysPage *kp);

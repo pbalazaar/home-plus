@@ -270,6 +270,53 @@ test('people: Home+ is as each has made it: apps, looks, Accessibility, Control 
   }
 });
 
+test('people: a picture of their own comes with the name, and what isn\'t a small JPEG is refused', { skip }, async () => {
+  const jpeg = (fill, side = 256) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, side >> 8, side & 255, side >> 8, side & 255, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.alloc(20000, fill), Buffer.from([0xff, 0xd9])]);
+  const h = await household({ stremioAuthKey: 'a' });
+  const list = async () => (await h.get('/api/accounts')).json.people.list;
+  const picture = (id, version) => h.svc.call('GET', `/face/${id}/${version}`);
+  const text = (b) => b.toString('base64');
+  try {
+    let open = (await h.post('/api/keys/open', { for: 'person' })).json;
+    let page = await phone(open.url);
+    assert.match(page, /name="minePicture"[\s\S]*name="picture"/);
+    for (const [bad, why] of [[text(Buffer.from('GIF89a')), /JPEG/], ['%%%', /JPEG/], [text(jpeg(1, 300)), /too large/], [text(Buffer.concat([jpeg(1), Buffer.alloc(200000)])), /too large/], ['A'.repeat(400000), /too large/]]) {
+      page = await phone(open.url, { mine: 'Anna', name: 'Bea', picture: bad });
+      assert.match(page, why);
+      assert.equal(h.config().people, undefined, 'and nobody is added');
+    }
+    page = await phone(open.url, { mine: 'Anna', minePicture: text(jpeg(1)), name: 'Bea', picture: '' });
+    assert.match(page, /It’s on your TV now/);
+    let [anna, bea] = await list();
+    assert.match(anna.picture, /^[0-9a-f]{16}$/);
+    assert.deepEqual([bea.name, bea.picture], ['Bea', undefined]);
+    assert.equal((await picture(1, anna.picture)).status, 200);
+    for (const at of ['1/0000000000000000', `2/${anna.picture}`, '1/', '1', `../config.json/${anna.picture}`, '..%2f1/x']) assert.equal((await h.svc.call('GET', `/face/${at}`)).status, 404, at);
+    open = (await h.post('/api/keys/open', { for: 'person', stay: true })).json;
+    await phone(open.url, { name: 'Carlo' });
+    const three = (await h.get('/api/accounts')).json.people;
+    assert.deepEqual([three.now, three.list.map((p) => p.name)], ['2', ['Anna', 'Bea', 'Carlo']], 'from the first setup: whoever is in use stays so');
+    await h.post('/api/people', { remove: '3' });
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(h.dir, 'config', 'face-1.jpg')).mode & 0o777, 0o600);
+
+    const edit = async (form) => { open = (await h.post('/api/keys/open', { for: 'person', id: '1' })).json; return phone(open.url, form); };
+    await edit({ name: 'Annie', picture: '' });
+    assert.deepEqual((await list())[0], { id: '1', name: 'Annie', color: anna.color, picture: anna.picture }, 'no other picture chosen: hers stays');
+    await edit({ name: 'Annie', picture: text(jpeg(2)) });
+    const other = (await list())[0].picture;
+    assert.notEqual(other, anna.picture);
+    assert.equal((await picture(1, anna.picture)).status, 404);
+    await h.again();
+    assert.equal((await picture(1, other)).status, 200, 'after a restart too');
+    assert.equal((await h.post('/api/people', { id: '1', picture: false })).json.people.list[0].picture, undefined);
+    assert.ok(!h.has('face-1.jpg'));
+    assert.notEqual((await h.post('/api/people', { id: '9', picture: false })).status, 200);
+    await edit({ name: 'Annie', picture: text(jpeg(3)) });
+    await h.post('/api/people', { remove: '1' });
+    assert.ok(!h.has('face-1.jpg'), 'it goes with her');
+  } finally { await h.done(); }
+});
+
 /* "Who's Watching?": the power state webOS gives, a wake 1.5 s and one 3 s after the start */
 const wakes = (on) => ({ HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify({ getPowerState: on }) });
 const WAKE = wakes([[0, { state: 'Active' }], [1000, { state: 'Active Standby' }], [1500, { state: 'Active' }], [3000, { state: 'Active Standby' }], [3500, { state: 'Active' }]]);

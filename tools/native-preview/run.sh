@@ -624,6 +624,9 @@ service HOMEPLUS_PREVIEW_FRESH=1
 shot first-run-tiles "O.DO......RR" 5200
 shot first-run-done "O.DO......RRDO" 6200
 node -e 'const c = require(process.argv[1]); if (!c.onboarded || c.prefs.iconLook !== "clear") process.exit(1)' "$HOMEPLUS_CONFIG_DIR/config.json"
+service HOMEPLUS_PREVIEW_FRESH=1
+shot first-run-family "O.DO......DR" 5200
+shot first-run-family-phone "O.DO......DRO" 7000
 # LG Input Hook doesn't start, with Home+'s binds in it: Remote & Startup says that the Settings and Input keys are LG's,
 # OK on one says why it stays so (and leaves the binds), and Restore LG Defaults takes them away all the same
 no_hook

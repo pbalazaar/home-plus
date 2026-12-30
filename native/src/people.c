@@ -12,6 +12,8 @@
 #define TOLD_MS 2800  /* how long the top bar says a name after a switch */
 #define FACE 196      /* "Who's Watching?": a picture, */
 #define FACE_PITCH 264 /* from one to the next, */
+#define FACE_SMALL 64 /* a picture of their own as large as the top bar and the list draw one, */
+#define FACE_LARGE 224 /* ...and that question, on the one in focus */
 #define FACE_Y 540    /* and their centre line */
 
 typedef __typeof__(S.people.who[0]) Person;
@@ -92,11 +94,55 @@ static void ask_all(void)
     if (want_source() > SRC_STREMIO) rail_request(want_source());
 }
 
-/* Who there is, as the service says it in "people" */
+static void face_ask(Person *p, int large)
+{
+    char path[64];
+    int size = large ? FACE_LARGE : FACE_SMALL;
+    snprintf(path, sizeof path, "/face/%s/%s", p->id, p->picture);
+    if (!large) p->face_state = 1, p->face_gen = ++S.people.faces;
+    net_get_image(path, TAG_FACE, large, p->face_gen, 0, size, size, PRIO_NOW);
+}
+
+/* The large ones, for as long as "Who's Watching?" is there; the small ones stand in until they're in */
+static void faces_large(int on)
+{
+    for (int i = 0; i < S.people.n; i++) {
+        Person *p = &S.people.who[i];
+        if (on && p->picture[0] && p->face_state != 3 && !p->face_big) face_ask(p, 1);
+        if (on || !p->picture[0]) continue;
+        net_drop(TAG_FACE, 1, p->face_gen);
+        tex_free(&p->face_big);
+    }
+}
+
+/* One asked for at a version from before is nobody's now (1: the screen may change) */
+int on_face(Result *r)
+{
+    for (int i = 0; i < S.people.n; i++) {
+        Person *p = &S.people.who[i];
+        if (!p->picture[0] || p->face_gen != r->generation) continue;
+        if (r->index) {
+            if (!S.people.choosing) return 0;
+            tex_free(&p->face_big);
+            p->face_big = result_tex(r);
+        } else {
+            tex_free(&p->face);
+            p->face = result_tex(r);
+            p->face_state = p->face ? 2 : 3;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* Who there is, as the service says it in "people". A picture that's still theirs stays on show. */
 void people_read(const cJSON *o)
 {
     cJSON *all = cJSON_GetObjectItem(o, "people"), *v;
     if (!all) return;
+    Person old[PEOPLE_MAX];
+    int had = S.people.n;
+    memcpy(old, S.people.who, sizeof old);
     for (int i = 0; i < S.people.n; i++) {
         Person *p = &S.people.who[i];
         tex_free(&p->tex), tex_free(&p->big), tex_free(&p->letter), tex_free(&p->initial);
@@ -111,6 +157,22 @@ void people_read(const cJSON *o)
         text_fmt(p->name, sizeof p->name, "%s", jstr(v, "name"));
         int color = (int)jnum(v, "color");
         p->color = color >= 0 && color < PEOPLE_MAX ? color : 0;
+        snprintf(p->picture, sizeof p->picture, "%s", jstr(v, "picture"));
+        for (int i = 0; i < had && p->picture[0]; i++) {
+            Person *o = &old[i];
+            if (strcmp(o->id, p->id) || strcmp(o->picture, p->picture)) continue;
+            p->face = o->face, p->face_big = o->face_big, p->face_state = o->face_state, p->face_gen = o->face_gen;
+            o->face = o->face_big = NULL, o->picture[0] = 0;
+        }
+    }
+    for (int i = 0; i < had; i++) {
+        if (old[i].picture[0]) net_drop(TAG_FACE, -1, old[i].face_gen);
+        tex_free(&old[i].face), tex_free(&old[i].face_big);
+    }
+    for (int i = 0; i < S.people.n; i++) { /* (one that couldn't be had is tried again) */
+        Person *p = &S.people.who[i];
+        if (p->picture[0] && (!p->face_state || p->face_state == 3)) face_ask(p, 0);
+        if (p->picture[0] && S.people.choosing && !p->face_big) face_ask(p, 1);
     }
     if (S.people.index > S.people.n) S.people.index = S.people.n;
     if (S.cc.list == CC_LIST_PEOPLE) cc_list_texts();
@@ -126,13 +188,18 @@ void people_changed(void)
     else net_get_json("/api/accounts", TAG_ACCOUNTS, 1, ++S.people.asked);
 }
 
+static void send(const char *body)
+{
+    S.people.busy = 1;
+    net_post_for("/api/people", body, TAG_PEOPLE, 0, ++S.people.asked);
+}
+
 static void post(const char *what, const char *id, int color)
 {
     char body[64];
     if (color >= 0) snprintf(body, sizeof body, "{\"id\":\"%s\",\"color\":%d}", id, color);
     else snprintf(body, sizeof body, "{\"%s\":\"%s\"}", what, id);
-    S.people.busy = 1;
-    net_post_for("/api/people", body, TAG_PEOPLE, 0, ++S.people.asked);
+    send(body);
 }
 
 /* Someone picked: their name is lit at once, and their lists come once the service has their sign-ins in place. Another
@@ -152,7 +219,8 @@ static void sheets_again(int saved)
     int page = S.sheet.open ? S.sheet.page : 0;
     if (page == PAGE_KEYS && S.keys_for == KEYS_PERSON) { /* a name came from the phone */
         S.keys_for = SRC_NONE;
-        if (S.people.open[0]) settings_page(S.sheet.parent, S.sheet.parent_index);
+        if (S.people.first_setup) settings_page(PAGE_PEOPLE, 0);
+        else if (S.people.open[0]) settings_page(S.sheet.parent, S.sheet.parent_index);
         else settings_page(PAGE_ACCOUNTS, 0); /* someone new, in use now: their sign-ins are next */
         toast(T("Saved"), 3000);
     } else if (page == PAGE_PEOPLE || page == PAGE_PERSON) {
@@ -227,8 +295,9 @@ void people_page(int page, int index)
         sheet_open(p->name);
         S.sheet.wide = 1;
         if (strcmp(p->id, S.people.now)) settings_row(T("Switch to This Profile"), "", ACT_PERSON_USE, 0, 0, 0);
-        settings_row(T("Change Name"), "", ACT_PERSON_NAME, 1, 1, 0);
-        settings_row(T("Colour"), T(COLORS[p->color].name), ACT_PERSON_COLOR, 0, 0, 0);
+        settings_row(T("Name and Picture"), "", ACT_PERSON_NAME, 1, 1, 0);
+        if (p->picture[0]) settings_row(T("Remove Picture"), "", ACT_PERSON_NO_PICTURE, 0, 0, 0); /* (their initial, on a colour) */
+        else settings_row(T("Colour"), T(COLORS[p->color].name), ACT_PERSON_COLOR, 0, 0, 0);
         settings_row(T("Remove"), "", ACT_PERSON_REMOVE, 0, 1, 1);
         sheet_add(T("Done"), ACT_UP, 0, 0);
         S.sheet.page = PAGE_PERSON;
@@ -246,7 +315,7 @@ void people_page(int page, int index)
         if (S.people.n < PEOPLE_MAX) sheet_add(T("Add Profile"), ACT_PERSON_NAME, 0, 0);
         sheet_add(T("Done"), ACT_UP, 0, 0);
         S.sheet.page = PAGE_PEOPLE;
-        S.sheet.parent = PAGE_ACCOUNTS;
+        S.sheet.parent = S.people.first_setup ? 0 : PAGE_ACCOUNTS; /* (Done goes to the home screen then) */
     }
     if (index > 0 && index < S.sheet.n) S.sheet.index = index;
 }
@@ -256,24 +325,35 @@ static void name_page(void)
 {
     char body[64];
     S.keys_for = KEYS_PERSON;
-    snprintf(body, sizeof body, "{\"for\":\"person\",\"id\":\"%s\"}", S.people.open);
+    snprintf(body, sizeof body, "{\"for\":\"person\",\"id\":\"%s\"%s}", S.people.open, S.people.first_setup ? ",\"stay\":true" : "");
     net_post("/api/keys/open", body, TAG_KEYS);
 }
 
 /* Add Profile, from the home screen: its page goes back there */
 void people_add(void)
 {
+    S.people.first_setup = 0;
     S.people.open[0] = 0;
     S.at_page = S.at_index = 0;
+    name_page();
+}
+
+/* Add Family Profiles, at the end of the first setup: the same page, then who there is, to add another */
+void people_first(void)
+{
+    S.people.open[0] = 0;
+    S.at_page = S.at_index = 0;
+    S.people.first_setup = 1;
     name_page();
 }
 
 void people_action(Action act, int arg, const char *id)
 {
     Person *p = person(S.people.open);
-    char text[200];
+    char text[200], body[64];
     switch (act) {
     case ACT_PEOPLE:
+        S.people.first_setup = 0;
         settings_page(PAGE_PEOPLE, 0);
         break;
     case ACT_PERSON:
@@ -291,6 +371,7 @@ void people_action(Action act, int arg, const char *id)
         break;
     case ACT_PERSON_NAME: /* typed on a phone (1: another name for this one) */
         if (!arg || arg == ACCOUNT_PEOPLE) S.people.open[0] = 0;
+        if (arg == ACCOUNT_PEOPLE) S.people.first_setup = 0;
         name_page();
         settings_again();
         break;
@@ -301,6 +382,12 @@ void people_action(Action act, int arg, const char *id)
         }
         settings_again();
         break;
+    case ACT_PERSON_NO_PICTURE:
+        if (p && !S.people.busy) {
+            snprintf(body, sizeof body, "{\"id\":\"%s\",\"picture\":false}", p->id);
+            send(body);
+        }
+        break; /* (the page is made again as the answer comes) */
     case ACT_PERSON_REMOVE:
         if (!p) break;
         if (!arg) { /* asks first */
@@ -324,7 +411,7 @@ void people_action(Action act, int arg, const char *id)
 
 /* ------------------------------------------------------------------ on screen */
 
-/* A person's picture, as tvOS makes one: the first letter of the name on their colour, lit from above; d wide around cx, cy.
+/* A person's picture: their own, or as tvOS makes one, the first letter of the name on their colour, lit from above; d wide around cx, cy.
  * i: their place; -1, one person's TV: a figure; S.people.n: a plus, for someone new. */
 void people_picture(int i, float cx, float cy, float d, Uint8 a)
 {
@@ -339,6 +426,12 @@ void people_picture(int i, float cx, float cy, float d, Uint8 a)
     Person *p = &S.people.who[i];
     const Uint8 *c = COLORS[p->color].rgb;
     int large = d > 100;
+    if (p->picture[0] && p->face_state != 3) {
+        const Tex *face = large && p->face_big ? p->face_big : p->face;
+        if (face) r_image(face, x, y, d, d, 255, 255, 255, a, d / 2);
+        else r_shape(x, y, d, d, d / 2, c[0], c[1], c[2], a, 0, 1, 1); /* (no letter for the moment it takes) */
+        return;
+    }
     Tex **t = large ? &p->initial : &p->letter;
     int *w = large ? &p->iw : &p->lw, *h = large ? &p->ih : &p->lh;
     if (!*t) {
@@ -397,6 +490,7 @@ void choose_ask(void)
     sw_open_empty();
     S.recents.loading = 0;
     S.people.choosing = 1;
+    faces_large(1);
     S.people.index = people_index() < 0 ? 0 : people_index();
 }
 
@@ -404,6 +498,7 @@ void choose_ask(void)
 void choose_done(void)
 {
     char body[40];
+    if (S.people.choosing) faces_large(0);
     S.people.choosing = 0;
     if (!S.people.asks || S.people.answered == S.people.asks) return;
     S.people.answered = S.people.asks;

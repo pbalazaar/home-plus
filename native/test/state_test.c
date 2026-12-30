@@ -2728,13 +2728,88 @@ static void test_people(void)
     check(live_tex == before, "nothing of them is left");
 }
 
-#define ASKS(now, n) "{\"people\":{\"now\":\"" now "\",\"list\":[" WHO("1", "Anna") "," WHO("2", "Bea") "],\"choose\":" n "},\"stremio\":{\"connected\":true}}"
+#define FACED(id, name, picture) "{\"id\":\"" id "\",\"name\":\"" name "\",\"color\":1,\"picture\":\"" picture "\"}"
 
 static void people_say(const char *json)
 {
     answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
     answer(TAG_ACCOUNTS, 1, S.people.asked, 200, json);
 }
+
+static int face_in(int large, int gen, int ok)
+{
+    unsigned char px[16] = { 0 };
+    Result r = { .tag = TAG_FACE, .index = large, .generation = gen, .status = ok ? 200 : 404 };
+    if (ok) r.rgba = px, r.w = r.h = 2;
+    return handle_result(&r);
+}
+
+/* A picture of their own: asked for once, kept while it's the same, another in its place, the letter when there's none */
+static void test_faces(void)
+{
+    people_apps();
+    int before = live_tex;
+    pictured.n = 0;
+    answer(TAG_ACCOUNTS, 0, S.people.turn, 200, PEOPLE("1", FACED("1", "Anna", "aa") "," WHO("2", "Bea")));
+    __typeof__(S.people.who[0]) *anna = &S.people.who[0];
+    check(pictured.n == 1 && pictured.tag == TAG_FACE && !strcmp(pictured.path, "/face/1/aa") && anna->face_state == 1, "hers is asked for, nobody else's");
+    int gen = anna->face_gen, sent = live_tex;
+    people_picture(0, 0, 0, 40, 255);
+    check(!anna->letter, "no letter for the moment it takes");
+    check(face_in(0, gen, 1) && anna->face && anna->face_state == 2, "it's in");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", WHO("2", "Bea") "," FACED("1", "Annie", "aa")));
+    anna = &S.people.who[1];
+    check(pictured.n == 1 && anna->face && anna->face_gen == gen, "another name, another place: the same picture, not asked for again");
+
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", FACED("1", "Annie", "bb") "," WHO("2", "Bea")));
+    anna = &S.people.who[0];
+    check(pictured.n == 2 && !strcmp(pictured.path, "/face/1/bb") && !anna->face, "another picture");
+    check(!face_in(0, gen, 1) && !anna->face, "the one before comes too late");
+    face_in(0, anna->face_gen, 0);
+    people_picture(0, 0, 0, 40, 255);
+    check(anna->face_state == 3 && anna->letter, "it can't be had: her letter");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", FACED("1", "Annie", "bb") "," WHO("2", "Bea") ));
+    anna = &S.people.who[0];
+    check(pictured.n == 3 && anna->face_state == 1, "it's tried again with the next answer");
+    face_in(0, anna->face_gen, 1);
+
+    /* the first setup's end: the look is saved, setup is over, and whoever set it up stays in use */
+    S.welcome = WELCOME_TILES, S.onboarded = 0, S.preview_look = LOOK_CLEAR;
+    welcome_page(0);
+    check(S.sheet.n == 6 && S.sheet.it[4].act == ACT_FINISH_LOOK && S.sheet.it[5].arg == 1, "Start Using Home+, and Add Family Profiles beside it");
+    welcome_finish();
+    people_first();
+    check(S.onboarded && !strcmp(posted, "{\"for\":\"person\",\"id\":\"\",\"stay\":true}"), "the phone's page, for someone who isn't in use yet");
+    answer(TAG_KEYS, 0, 0, 200, "{\"open\":true}");
+    check(S.sheet.page == PAGE_KEYS && !S.sheet.parent, "Cancel goes to the home screen");
+    int turn = S.people.turn;
+    people_say(PEOPLE("1", FACED("1", "Annie", "bb") "," WHO("2", "Bea") "," WHO("3", "Carlo")));
+    check(S.sheet.page == PAGE_PEOPLE && !S.sheet.parent && S.people.turn == turn, "then who there is, nobody switched");
+    people_action(ACT_PERSON_NAME, 0, "");
+    check(strstr(posted, "\"stay\":true") != NULL, "another one stays out of use too");
+    people_action(ACT_PEOPLE, 0, "");
+    people_action(ACT_PERSON_NAME, 0, "");
+    check(!strstr(posted, "stay"), "later, someone new is in use");
+
+    /* Settings: Remove Picture in Colour's place */
+    settings_page(PAGE_PEOPLE, 0);
+    people_action(ACT_PERSON, 0, "1");
+    check(S.sheet.it[1].act == ACT_PERSON_NO_PICTURE, "with a picture there's no colour to choose");
+    S.at_page = PAGE_PERSON, S.at_index = 1;
+    people_action(ACT_PERSON_NO_PICTURE, 0, "");
+    check(!strcmp(posted, "{\"id\":\"1\",\"picture\":false}"), "Remove Picture");
+    answer(TAG_PEOPLE, 0, S.people.asked, 200, TWO("1"));
+    check(!S.people.who[0].face && S.sheet.page == PAGE_PERSON && S.sheet.it[1].act == ACT_PERSON_COLOR, "gone, and its colour is there again");
+    sheet_close();
+    reset();
+    check(live_tex == before && sent >= before, "no picture is left");
+}
+
+#define ASKS(now, n) "{\"people\":{\"now\":\"" now "\",\"list\":[" WHO("1", "Anna") "," WHO("2", "Bea") "],\"choose\":" n "},\"stremio\":{\"connected\":true}}"
+
 
 /* The Control Center's tabs, and the profiles in the first */
 static void test_tabs(void)
@@ -2942,6 +3017,7 @@ static void test_people_random(void)
 int main(void)
 {
     test_people();
+    test_faces();
     test_tabs();
     test_people_settings();
     test_choosing();

@@ -142,7 +142,7 @@ enum { TAG_APPS = 1, TAG_LAYOUT, TAG_STREMIO, TAG_MEDIA_LINK, TAG_MEDIA_STATUS, 
        TAG_PREFS, TAG_ACCESS, TAG_EVENTS, TAG_DELETED, TAG_KEYS, TAG_KEYS_STATUS, TAG_RECS, TAG_YOUTUBE_LINK, TAG_YOUTUBE_STATUS,
        TAG_SO_PAIR, TAG_SO_STATUS, TAG_SO_CODE, TAG_UPDATES, TAG_UPDATE_ACTION, TAG_LANGUAGE, TAG_ACCOUNTS,
        TAG_WALLPAPER /* what the service says about the wallpaper */, TAG_WALL /* its picture */, TAG_WALL_NEXT /* Next Picture */,
-       TAG_PEOPLE };
+       TAG_PEOPLE, TAG_FACE /* a person's picture (index 1: the large one) */ };
 
 /* Media sources: each one's Continue Watching is the Top Shelf of its own app */
 enum { SRC_NONE, SRC_STREMIO, SRC_JELLYFIN, SRC_PLEX, SRC_EMBY, SRC_COUNT };
@@ -285,7 +285,7 @@ typedef enum { ACT_NONE, ACT_MOVE, ACT_FRONT, ACT_SORT, ACT_HIDE, ACT_DELETE_ASK
                ACT_YOUTUBE_LINK, ACT_YOUTUBE_UNLINK, ACT_SO_PAIR, ACT_SO_DIGIT, ACT_SO_CANCEL, ACT_SO_FORGET,
                ACT_ABOUT_CODE, ACT_ABOUT_NOTICES, ACT_LANGUAGES, ACT_LANGUAGE, ACT_LANGUAGE_OFFER, ACT_LANGUAGE_REPORT, ACT_DESIGN, ACT_ACCESS_STEP, ACT_PRESET,
                ACT_TRIAL, ACT_GUIDE, ACT_FINISH_LOOK, ACT_REMOTE_RESET, ACT_WALLPAPER, ACT_WALL_EVERY, ACT_ARTLESS,
-               ACT_PEOPLE, ACT_PERSON, ACT_PERSON_USE, ACT_PERSON_CHOICE, ACT_PERSON_NAME, ACT_PERSON_COLOR, ACT_PERSON_REMOVE } Action;
+               ACT_PEOPLE, ACT_PERSON, ACT_PERSON_USE, ACT_PERSON_CHOICE, ACT_PERSON_NAME, ACT_PERSON_COLOR, ACT_PERSON_REMOVE, ACT_PERSON_NO_PICTURE } Action;
 
 /* First run: the service has to be running and elevated (root, via Homebrew
  * Channel) before Home+ can list apps. Each step that can fail has a screen. */
@@ -469,6 +469,7 @@ typedef struct {
         char now[16], pick[16], open[16]; /* whose sign-ins are in use; the one picked, till the service has them in place; whose sheet it is */
         int n, turn;                 /* turn: bumps with whoever's in use: an answer to a question from before isn't theirs */
         int mine;                    /* their settings and layout were last asked for: an answer to an earlier question isn't taken */
+        int faces;                   /* pictures asked for so far: each request's number */
         int asked, busy, again;      /* the last question's number; a change is on its way; ask again after it */
         struct {
             char id[16], name[120];
@@ -476,10 +477,14 @@ typedef struct {
             Tex *tex, *big, *letter, *initial; /* the name in the top bar, and under a large picture; the picture's letter, small and large */
             int w, h, bw, bh, lw, lh, iw, ih;
             float lx, ly, ix, iy;    /* the middle of the letter in its texture */
+            char picture[20];        /* their own picture's version, "": none; as large as the top bar's, and as "Who's Watching?"'s, there while that's open */
+            Tex *face, *face_big;
+            int face_state, face_gen; /* the small one's: 1 on its way, 2 in, 3 it couldn't be had (their letter then); which request it's from */
             float s, sv;             /* focus, in "Who's Watching?" */
         } who[PEOPLE_MAX];
         /* "Who's Watching?" in Recents' place (S.recents), once each time the TV comes on: the service numbers those times
          * (asks), and this is the last one answered here (answered) */
+        int first_setup;             /* they're being added at the end of the first setup: whoever set Home+ up stays in use */
         int choosing, index, asks, answered;
         int no_choice;               /* Settings: it doesn't ask (prefs chooseProfile, on unless false) */
         float add_s, add_v;          /* Add Profile's focus there */
@@ -840,12 +845,14 @@ void prefs_ask(void);  /* this person's settings, */
 void layout_ask(void); /* and their apps */
 void people_answer(Result *r);
 void on_people(Result *r);
+int on_face(Result *r);
 void people_row(void);
 void people_page(int page, int index);
 void people_action(Action act, int arg, const char *id);
 void people_picture(int i, float cx, float cy, float d, Uint8 a);
 int people_index(void); /* who's in use, among S.people.who; -1: it's one person's TV */
 void people_add(void);
+void people_first(void);
 void people_tell(void);
 float people_told(void);
 Tex *people_told_name(int *w, int *h);

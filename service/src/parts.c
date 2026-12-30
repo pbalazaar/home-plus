@@ -2,6 +2,7 @@
  * who answers it. */
 #include "state.h"
 
+#include "faces.h"
 #include "js.h"
 #include "luna_bus.h"
 #include "service.h"
@@ -132,27 +133,64 @@ LangProblem *person_use(const char *id)
     return person_saved(cfg, rc, err);
 }
 
-LangProblem *person_add(const char *mine, const char *name)
+/* The file first: config.json never names one that isn't there */
+static int put_picture(cJSON *cfg, const char *id, const uint8_t *jpeg, size_t len, LangProblem **err)
 {
-    LangProblem *err = NULL;
+    char version[17];
+    if (!jpeg) return 0;
+    if (face_save(id, jpeg, len, version) == 0) return people_picture(cfg, id, version, err);
+    *err = problem("Couldn’t save the picture");
+    return -1;
+}
+
+LangProblem *person_add(const char *mine, const char *mine_picture, const char *name, const char *picture, int stay)
+{
+    uint8_t *my_jpeg = NULL, *jpeg = NULL;
+    size_t my_len = 0, len = 0;
+    LangProblem *err = face_read_form(mine_picture, &my_jpeg, &my_len);
+    if (!err) err = face_read_form(picture, &jpeg, &len);
+    if (err) {
+        free(my_jpeg);
+        return err;
+    }
     cJSON *cfg = config_read();
+    int first = !people_count(cfg);
     prefs_leaving(cfg);
     int rc = people_add(cfg, mine, name, &err);
+    if (rc == 0 && first) rc = put_picture(cfg, PEOPLE_FIRST, my_jpeg, my_len, &err);
+    if (rc == 0) rc = put_picture(cfg, people_last(cfg), jpeg, len, &err);
+    free(my_jpeg);
+    free(jpeg);
     if (rc == 0) {
         char *id = strdup(people_last(cfg));
         wallpaper_person_new(S.wallpaper, id, people_now(cfg));
-        rc = people_use(cfg, id, &err); /* (what's next is signing them in) */
+        if (!stay) rc = people_use(cfg, id, &err); /* (what's next is signing them in) */
         free(id);
     }
     return person_saved(cfg, rc, err);
 }
 
-LangProblem *person_rename(const char *id, const char *name)
+LangProblem *person_edit(const char *id, const char *name, const char *picture)
+{
+    uint8_t *jpeg = NULL;
+    size_t len = 0;
+    LangProblem *err = face_read_form(picture, &jpeg, &len);
+    if (err) return err;
+    cJSON *cfg = config_read();
+    int rc = people_rename(cfg, id, name, &err);
+    if (rc == 0) rc = put_picture(cfg, id, jpeg, len, &err);
+    free(jpeg);
+    return person_saved(cfg, rc, err);
+}
+
+LangProblem *person_no_picture(const char *id)
 {
     LangProblem *err = NULL;
     cJSON *cfg = config_read();
-    int rc = people_rename(cfg, id, name, &err);
-    return person_saved(cfg, rc, err);
+    int rc = people_picture(cfg, id, "", &err);
+    err = person_saved(cfg, rc, err);
+    if (!err) face_gone(id);
+    return err;
 }
 
 LangProblem *person_color(const char *id, int color)
@@ -180,13 +218,14 @@ LangProblem *person_remove(const char *id)
         youtube_person_gone(S.youtube, id);
         shelf_person_gone(id);
         wallpaper_person_gone(S.wallpaper, id);
+        face_gone(id);
     }
     return err;
 }
 
-static LangProblem *keys_person_name(const char *id, const char *mine, const char *name, void *ctx)
+static LangProblem *keys_person_save(const char *id, const char *mine, const char *mine_picture, const char *name, const char *picture, int stay, void *ctx)
 {
-    return *id ? person_rename(id, name) : person_add(mine, name);
+    return *id ? person_edit(id, name, picture) : person_add(mine, mine_picture, name, picture, stay);
 }
 
 static void keys_person_asked(const char *id, char *name, size_t cap, int *wants_mine, void *ctx)
@@ -690,7 +729,7 @@ void parts_new(void)
         .jellyfin_server_url = keys_jellyfin_url, .emby_connected = keys_emby, .tmdb_set_key = keys_set_tmdb,
         .trakt_setup = keys_set_trakt, .youtube_setup = keys_set_youtube, .jellyfin_set_server = keys_set_jellyfin,
         .emby_suggest = keys_find_emby, .emby_sign_in = keys_sign_in_emby, .wallpaper_save = keys_save_wallpaper,
-        .wallpaper_album = keys_use_album, .person_name = keys_person_name, .person_asked = keys_person_asked, .emit = on_emit,
+        .wallpaper_album = keys_use_album, .person_save = keys_person_save, .person_asked = keys_person_asked, .emit = on_emit,
     });
     int extras = 0;
     const ControlExtra *extra = ambient_controls(S.ambient, &extras);

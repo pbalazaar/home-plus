@@ -92,8 +92,10 @@ cJSON *accounts_status(void);             /* {"stremio","trakt","jellyfin",...}:
  * as someone new does, brings their sign-ins and their lists: the launcher hears "people". */
 LangProblem *person_use(const char *id);
 void person_chosen(int asked); /* "Who's Watching?", asked for the TV's coming on number `asked`, is answered */
-LangProblem *person_add(const char *mine, const char *name);
-LangProblem *person_rename(const char *id, const char *name);
+/* A picture is a form's text (faces.h), "" for none sent: whoever has one keeps it */
+LangProblem *person_add(const char *mine, const char *mine_picture, const char *name, const char *picture, int stay); /* stay: not in use yet */
+LangProblem *person_edit(const char *id, const char *name, const char *picture);
+LangProblem *person_no_picture(const char *id);
 LangProblem *person_color(const char *id, int color);
 LangProblem *person_remove(const char *id);
 LangProblem *config_save(const cJSON *c); /* NULL once config.json is written, else why it isn't (the caller frees it) */

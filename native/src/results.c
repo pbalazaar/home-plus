@@ -122,6 +122,8 @@ int handle_result(Result *r)
     case TAG_PEOPLE:
         on_people(r);
         break;
+    case TAG_FACE:
+        return on_face(r);
     case TAG_DELETED: /* its tile went when you chose Delete: if the TV said no, it comes back */
         if (r->status != 200) {
             cJSON *o = r->body ? cJSON_Parse(r->body) : NULL;

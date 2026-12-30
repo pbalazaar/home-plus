@@ -16,7 +16,7 @@
 
 int people_count(const cJSON *cfg);          /* 0 while nobody has been added */
 const char *people_now(const cJSON *cfg);    /* the id of the one in use */
-cJSON *people_json(const cJSON *cfg);        /* {"now", "list": [{"id", "name", "color"}]}: nobody's sign-ins; the caller frees it */
+cJSON *people_json(const cJSON *cfg);        /* {"now", "list": [{"id", "name", "color", "picture"?}]}: nobody's sign-ins; the caller frees it */
 
 /* A name as it's kept: trimmed, on one line, 24 letters at most; "" if nothing's left. The caller frees it. */
 char *people_name(const char *typed);
@@ -28,6 +28,7 @@ int people_use(cJSON *cfg, const char *id, LangProblem **err);                  
 int people_add(cJSON *cfg, const char *mine, const char *name, LangProblem **err);
 int people_rename(cJSON *cfg, const char *id, const char *name, LangProblem **err);
 int people_color(cJSON *cfg, const char *id, int color, LangProblem **err);
+int people_picture(cJSON *cfg, const char *id, const char *version, LangProblem **err); /* their own (faces.h); "": none, their initial */
 int people_remove(cJSON *cfg, const char *id, LangProblem **err);               /* not the one in use, nor the last */
 
 const char *people_last(const cJSON *cfg);   /* the one added last */

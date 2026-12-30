@@ -20,7 +20,6 @@ Inter-Medium.ttf	31	600	Accessibility
 Inter-Medium.ttf	35	360	Accessibility
 Inter-Medium.ttf	40	600	Accessibility
 Inter-SemiBold.ttf	24	388	Accessibility
-Inter-SemiBold.ttf	24	396	Accessibility
 Inter-SemiBold.ttf	44	900	Accessibility
 Inter-SemiBold.ttf	52	900	Accessibility
 Inter-Medium.ttf	24	555	Accessibility  ›  Presets
@@ -29,9 +28,14 @@ Inter-Medium.ttf	35	360	Accounts
 Inter-SemiBold.ttf	44	900	Accounts
 Inter-Medium.ttf	31	600	Acknowledgements
 Inter-SemiBold.ttf	30	900	Acknowledgements
+Inter-Medium.ttf	31	600	Add Family Profiles
+Inter-Medium.ttf	40	600	Add Family Profiles
+Inter-SemiBold.ttf	24	374	Add Family Profiles
+Inter-SemiBold.ttf	24	566	Add Family Profiles
 Inter-Medium.ttf	24	244	Add Profile
 Inter-Medium.ttf	24	300	Add Profile
 Inter-Medium.ttf	31	600	Add Profile
+Inter-SemiBold.ttf	30	900	Add Profile
 Inter-SemiBold.ttf	24	632	Add a Control
 Inter-Medium.ttf	31	600	Advanced Settings
 Inter-Medium.ttf	40	839	Advanced Settings
@@ -75,8 +79,6 @@ Inter-Medium.ttf	31	600	Cancel
 Inter-Medium.ttf	40	600	Cancel
 Inter-Medium.ttf	31	600	Change Album or Picture
 Inter-Medium.ttf	40	600	Change Album or Picture
-Inter-Medium.ttf	31	600	Change Name
-Inter-SemiBold.ttf	30	900	Change Name
 Inter-Medium.ttf	24	760	Check daily and show a notice when an update is available.
 Inter-Medium.ttf	31	600	Check for Updates
 Inter-Medium.ttf	24	760	Check for a newer Home+ release.
@@ -97,7 +99,6 @@ Inter-Medium.ttf	40	600	Clear
 Inter-SemiBold.ttf	24	310	Clear
 Inter-Medium.ttf	31	600	Clock
 Inter-Medium.ttf	31	288	Close All
-Inter-Medium.ttf	31	600	Colour
 Inter-Medium.ttf	31	380	Compact
 Inter-Medium.ttf	31	600	Compatibility Report
 Inter-SemiBold.ttf	30	900	Compatibility Report
@@ -268,6 +269,8 @@ Inter-Medium.ttf	38	839	Motion
 Inter-Medium.ttf	31	600	Move
 Inter-Medium.ttf	31	600	Move to Front
 Inter-SemiBold.ttf	26	248	Music
+Inter-Medium.ttf	31	600	Name and Picture
+Inter-SemiBold.ttf	30	900	Name and Picture
 Inter-Medium.ttf	26	1300	Netflix’s recommendations are hidden
 Inter-Medium.ttf	31	600	New Picture
 Inter-Medium.ttf	40	645	New Picture
@@ -357,7 +360,6 @@ Inter-Medium.ttf	24	736	Preview changes before you apply them.
 Inter-Medium.ttf	31	600	Profiles
 Inter-SemiBold.ttf	24	348	Profiles
 Inter-SemiBold.ttf	30	900	Profiles
-Inter-Medium.ttf	31	380	Purple
 Inter-Medium.ttf	24	760	Put Live TV and HDMI inputs in the app grid.
 Inter-Medium.ttf	20	142	Recents
 Inter-SemiBold.ttf	27	864	Recommended on Netflix
@@ -372,6 +374,7 @@ Inter-Medium.ttf	31	600	Remove
 Inter-SemiBold.ttf	30	900	Remove Bea?
 Inter-Medium.ttf	31	600	Remove Home+
 Inter-SemiBold.ttf	30	900	Remove Home+?
+Inter-Medium.ttf	31	600	Remove Picture
 Inter-Medium.ttf	31	600	Remove Wallpaper
 Inter-Medium.ttf	40	600	Remove Wallpaper
 Inter-Medium.ttf	31	600	Report a Wrong Line
@@ -389,7 +392,7 @@ Inter-Medium.ttf	26	900x8	Scan this with your phone to report a wrong line in th
 Inter-Medium.ttf	26	900x8	Scan this with your phone to say how Home+ runs on this TV.\nThe form is on GitHub, with your Home+ version filled in.\nIt needs a GitHub account.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand choose a picture, or paste an Immich album’s share link.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand sign in to your Emby server.
-Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand type a name.
+Inter-Medium.ttf	26	900x8	Scan this with your phone, on the same network as the TV,\nand type a name. You can add a picture too.
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to\ngithub.com/pbalazaar/home-plus
 Inter-Medium.ttf	26	900x8	Scan this with your phone, or go to plex.tv/link\nand enter the code below.
 Inter-SemiBold.ttf	30	900	Send a Picture from Your Phone
@@ -429,8 +432,8 @@ Inter-SemiBold.ttf	24	444	Standard
 Inter-SemiBold.ttf	24	482	Standard
 Inter-Medium.ttf	31	600	Start Using Home+
 Inter-Medium.ttf	40	600	Start Using Home+
-Inter-SemiBold.ttf	24	462	Start Using Home+
-Inter-SemiBold.ttf	24	690	Start Using Home+
+Inter-SemiBold.ttf	24	442	Start Using Home+
+Inter-SemiBold.ttf	24	642	Start Using Home+
 Inter-Medium.ttf	26	1300	Starting the Home+ service…
 Inter-Medium.ttf	31	380	Stays Still
 Inter-Medium.ttf	24	232	Strong
