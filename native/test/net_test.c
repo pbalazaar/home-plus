@@ -114,6 +114,18 @@ static int serve(void *arg)
     } else if (!strcmp(path, "/trickle")) {
         send_all(fd, "HTTP/1.0 200 OK\r\n\r\n", 19);
         for (int i = 0; i < 300 && send(fd, "x", 1, MSG_NOSIGNAL) == 1; i++) SDL_Delay(100);
+    } else if (!strncmp(path, "/short/", 7) || !strncmp(path, "/reset/", 7)) { /* half of a picture: less than was said, or a reset */
+        size_t len = 0;
+        char *body = slurp(path + 7, &len), head[128];
+        int said = path[1] == 's', hn = snprintf(head, sizeof head, said ? "HTTP/1.0 200 OK\r\ncontent-length: %zu\r\n\r\n" : "HTTP/1.0 200 OK\r\n\r\n", len);
+        send_all(fd, head, (size_t)hn);
+        send_all(fd, body, len / 2);
+        free(body);
+        if (!said) {
+            SDL_Delay(100);
+            struct linger now = { 1, 0 };
+            setsockopt(fd, SOL_SOCKET, SO_LINGER, &now, sizeof now);
+        }
     } else if (!strncmp(path, "/img/", 5) || !strncmp(path, "/slow/", 6)) {
         if (path[1] == 's') SDL_Delay(200);
         size_t len = 0;
@@ -258,6 +270,20 @@ static void deadlines(void)
     if (failed) net_result_free(&r);
     net_stats(&s);
     CHECK(s.late == 1, "%d pictures counted too slow, not 1", s.late);
+}
+
+/* (a JPEG that's half there decodes, the rest of it grey) */
+static void cut_short(void)
+{
+    puts("a picture that stops halfway is no picture");
+    static const char *const paths[] = { "/short/420.jpg", "/reset/420.jpg", "/img/420.jpg" };
+    for (int i = 0; i < 3; i++) {
+        net_get_image(paths[i], 25, 0, 1, 0, 0, 0, PRIO_NOW);
+        Result r;
+        int came = take(25, 8000, &r), whole = i == 2;
+        CHECK(came && r.status == (whole ? 200 : 0) && !!r.rgba == whole, "%s: status %d, %s", paths[i], came ? r.status : -1, came && r.rgba ? "a picture" : "none");
+        if (came) net_result_free(&r);
+    }
 }
 
 static void one_decode_at_a_time(void)
@@ -810,6 +836,7 @@ int main(int argc, char **argv)
     actions_get_through();
     pictures_get_through();
     deadlines();
+    cut_short();
     one_decode_at_a_time();
     waiting_one_always_goes();
     decode_allowance();

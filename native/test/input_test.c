@@ -68,6 +68,7 @@ void sw_open(void) {}
 void open_settings_sheet(void) {}
 void open_app_sheet(void) {}
 void save_layout(void) {}
+int layout_ready(void) { return 1; }
 void move_item_to(int to) { (void)to; }
 static int has_titles;
 int rail_active(void) { return has_titles; }

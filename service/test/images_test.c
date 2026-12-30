@@ -270,6 +270,13 @@ static int file_exists(const char *p)
     return stat(p, &st) == 0;
 }
 
+/* A picture whose length was passed on is whole for whoever asked a moment before it's in the cache */
+static int comes_to_exist(const char *p)
+{
+    for (int i = 0; i < 80 && !file_exists(p); i++) usleep(25000);
+    return file_exists(p);
+}
+
 typedef struct {
     char url[128];
     int ok;
@@ -391,7 +398,7 @@ static void test_images_proxy_and_cache(void)
               http_resp_header(&r, "Cache-Control") && strcmp(http_resp_header(&r, "Cache-Control"), "max-age=86400") == 0,
               "ok picture fetched (status=%d err=%s)", r.status, r.error);
         http_client_resp_free(&r);
-        CHECK(file_exists(kept), "picture cached on disk");
+        CHECK(comes_to_exist(kept), "picture cached on disk");
 
         /* Second fetch hits cache (and sets exact Content-Length) */
         CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 200 && r.content_length == 9 &&
@@ -419,6 +426,9 @@ static void test_images_proxy_and_cache(void)
         HttpClientResp r;
         CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 200 && r.body_len == 10, "PNG fetched");
         http_client_resp_free(&r);
+        char kept[320];
+        snprintf(kept, sizeof kept, "%s/%s", cache_dir, p_png + 5);
+        CHECK(comes_to_exist(kept), "PNG cached on disk");
         CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 200 &&
               http_resp_header(&r, "Content-Type") && strcmp(http_resp_header(&r, "Content-Type"), "image/png") == 0,
               "cached PNG detected as image/png");
@@ -503,7 +513,7 @@ static void test_images_proxy_and_cache(void)
         CHECK(http_fetch(&req, NULL, &r) == 0 && r.status == 200 && strcmp(r.body, "thumbnail") == 0,
               "fallback served thumbnail (status=%d body=%s)", r.status, r.body ? r.body : "");
         http_client_resp_free(&r);
-        CHECK(!file_exists(primary_kept) && file_exists(fb_kept), "cached under fallback key only");
+        CHECK(!file_exists(primary_kept) && comes_to_exist(fb_kept), "cached under fallback key only");
     }
 
     /* redirects: any 3xx with a Location, relative too, 4 of them at most; addresses as a browser sends them */

@@ -74,10 +74,11 @@ void run_action(Action act, int arg, const char *id)
     case ACT_RECS: /* the app's own recommendations in its Top Shelf, hidden or back */
         if (chosen) recs_toggle(chosen);
         break;
-    case ACT_MOVE: S.moving = 1; break;
-    case ACT_FRONT: move_item_to(0); save_layout(); break;
+    case ACT_MOVE: S.moving = layout_ready(); break;
+    case ACT_FRONT: if (layout_ready()) move_item_to(0), save_layout(); break;
     case ACT_SORT: /* asks first: the order it replaces can't be had back */
         if (arg) { sort_apps(); break; }
+        if (!layout_ready()) break;
         sheet_open(T("Sort Apps by Name?"));
         sheet_body(T("This replaces the order your apps are in now. You can still move them afterwards."));
         sheet_add(T("Sort by Name"), ACT_SORT, 1, 0);
@@ -110,7 +111,7 @@ void run_action(Action act, int arg, const char *id)
         break;
     }
     case ACT_HIDE:
-        if (a && S.nhidden < MAX_APPS) {
+        if (a && S.nhidden < MAX_APPS && layout_ready()) {
             char msg[200];
             text_fmt(msg, sizeof msg, T("%s is now in Hidden, at the end"), a->title);
             copy_id(S.hidden[S.nhidden++], a->id);
@@ -122,6 +123,7 @@ void run_action(Action act, int arg, const char *id)
         break;
     case ACT_UNHIDE:
     case ACT_UNHIDE_ALL:
+        if (!layout_ready()) break;
         for (int i = 0; i < S.nhidden; i++) {
             if (act == ACT_UNHIDE_ALL || !strcmp(S.hidden[i], chosen->id)) {
                 memmove(&S.hidden[i], &S.hidden[i + 1], (S.nhidden - i - 1) * ID_LEN);

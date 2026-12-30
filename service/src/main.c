@@ -22,6 +22,8 @@
 
 #define THREADS 32                    /* at most: they come as they're needed */
 #define SETTLED_MS (10 * 60 * 1000)
+#define PORT_AGAIN_MS 250             /* a port that's taken is tried again so soon, then after twice as long each time... */
+#define PORT_AGAIN_MOST_MS 4000       /* ...up to this */
 
 static void on_settled(Loop *loop, void *ctx)
 {
@@ -57,6 +59,28 @@ static void on_quiet(void)
 #endif
 }
 
+static int listen_on_port(void)
+{
+    static const HttpServerOpts limits = { .max_body_bytes = 64 * 1024, .headers_timeout_ms = 10000, .request_timeout_ms = 30000,
+                                           .on_headers = api_headers };
+    S.http = http_server_start_opts(S.loop, "127.0.0.1", S.port, &limits, api_handle, NULL);
+    return S.http != NULL;
+}
+
+/* Someone else has the port: the service before this one, still ending, or the old Home+'s till it's uninstalled. Without
+ * it the launcher gets no answer, and nothing starts this one again as long as it runs. */
+static void on_port_again(Loop *loop, void *ctx)
+{
+    static int wait = PORT_AGAIN_MS;
+    if (listen_on_port()) {
+        token_write(); /* (whoever had the port may have written its own) */
+        log_msg("image server listening on %d, which was taken", S.port);
+        return;
+    }
+    wait = wait * 2 < PORT_AGAIN_MOST_MS ? wait * 2 : PORT_AGAIN_MOST_MS;
+    loop_timer_add(loop, wait, 0, on_port_again, NULL);
+}
+
 int main(int argc, char **argv)
 {
     signal(SIGCHLD, SIG_DFL); /* (whoever starts it may have it ignored: how a command ended couldn't be known then) */
@@ -87,10 +111,7 @@ int main(int argc, char **argv)
 
     /* The port first: whoever comes while the rest is made ready waits for the loop, and needn't try again. */
     token_write();
-    const HttpServerOpts limits = { .max_body_bytes = 64 * 1024, .headers_timeout_ms = 10000, .request_timeout_ms = 30000,
-                                    .on_headers = api_headers };
-    S.http = http_server_start_opts(S.loop, "127.0.0.1", S.port, &limits, api_handle, NULL);
-    int taken = errno;
+    int taken = listen_on_port() ? 0 : errno;
     language_use();
     parts_new();
     methods_register();
@@ -98,7 +119,10 @@ int main(int argc, char **argv)
     parts_start();
 
     if (S.http) log_msg("image server listening on %d", S.port);
-    else log_msg("image server error listen: %s 127.0.0.1:%d", strerror(taken), S.port);
+    else {
+        log_msg("image server error listen: %s 127.0.0.1:%d", strerror(taken), S.port);
+        loop_timer_add(S.loop, PORT_AGAIN_MS, 0, on_port_again, NULL);
+    }
 
     loop_timer_add(S.loop, SETTLED_MS, 0, on_settled, NULL);
     luna_ready();
