@@ -1,6 +1,6 @@
 {
   "id": "com.github.pbalazaar.homeplus",
-  "version": "0.35.1",
+  "version": "0.36.0",
   "vendor": "pbalazaar",
   "type": "native",
   "appCategory": ["home"],
