@@ -374,6 +374,9 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   again by itself, every 10 s in the first two minutes and after waits that double up to a minute from then on, until it's whole or
   nobody has wanted it for ten minutes. So a card can be there before its module has a list: OK on it looks its title up in the
   one shown (`shelf_title()`). What changes a list from inside Home+ says so (`shelf_again()`).
+- **An answer cut short** is no answer: the service passes a picture's length on where its server gives one, and ends a reply it can't
+  finish with a reset (`conn_close()`, `http_server.c`), as to the launcher's HTTP/1.0 a plain close says that it's whole. `http_once()`
+  (`net.c`) then says 0, and a title's picture is asked for again as after a 503; one that turned out too large isn't fetched twice (`never`, `images.c`).
 - **Who's signed in** is `GET /api/accounts`, from config.json alone. `/api/continue` says it too, but with no list kept (after a sign-out, an
   update) that waits for the servers. Until the launcher knows (`S.accounts_known`, `accounts.c`), no account is "Not Signed In" and nothing offers a sign-in.
 - **A TV that has just come on** may have no network for some seconds yet, nor its clock set (it says 2023), with last time's
@@ -388,6 +391,9 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   updates has an answer. With nothing on screen moving, the launcher wakes for the clock (each second until it's set) and
   little else, whichever row the focus is in: a spring is at rest as near its target as a float of that size gets (`spring()`,
   `home.h`). Up to 0.33.0 the home screen, scrolled 512 px or more, never was, and drew every frame there (a third of the C3's GPU).
+- A `config.json` that isn't JSON is moved to `config.json.damaged` (`-2` to `-5` for later ones) before anything is saved, and the log says so;
+  one that can't be read is never written over. The launcher changes and saves its layout only once it has the saved one (`layout_ready()`,
+  `apps.c`), as a save replaces it whole; `GET /api/layout` is a 500 while config.json can't be read.
 - `config.json` is saved, and synced to the disk, on the service's one thread. A save that took 50 ms or more is in the log: move it
   only if a TV's log says so, and never by renaming before the data is on the disk, as sign-ins are in it.
 - **Shader programs** are kept compiled for the next start (`programs.c`; `shaders.bin` beside `api-token`, written by the service, `POST /api/shaders`),
@@ -411,6 +417,7 @@ Plan, measurements and what was left alone: `docs/plans/2026-12-25-performance-d
   Every request calls back once and only once, some before the call returns. What an `await` was in JavaScript is a
   callback now, and "An answer that comes late" above holds in each. The rules in full, and every difference from
   0.31.1 that's meant: `docs/plans/2026-12-21-native-service-design.md`.
+- A port that's taken as it starts (the service before it, still ending) is tried again until it's free, every 4 s at most (`main.c`).
 - `main.c` starts it, `parts.c` makes the modules and hands each what it needs, `state.h` is the state they share,
   `api.c` the HTTP routes, `methods.c` the luna ones. `shelf.c` is the Top Shelf's answer, `open.c` opening apps and
   titles, `prefs.c` config.json, `js.c` the few JavaScript rules the answers depend on (numbers as text, trimming,

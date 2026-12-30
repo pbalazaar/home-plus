@@ -20,6 +20,7 @@ typedef struct LruEntry {
     char key[17];
     char *url;
     char *fallback;
+    int never; /* it turned out too large, or broken, once part of it had been passed on: not fetched again */
     struct LruEntry *prev;
     struct LruEntry *next;
 } LruEntry;
@@ -97,6 +98,7 @@ struct ImgJob {
 typedef struct {
     ImgJob *job;
     char *content_type;
+    int64_t length; /* -1: its server doesn't say */
 } BeginMsg;
 
 typedef struct {
@@ -347,7 +349,7 @@ static void on_loop_begin(Loop *loop, void *ctx)
     if (!atomic_load(&j->client_gone) && j->req && http_req_is_open(j->req) && !j->finished) {
         j->sent_headers_loop = 1;
         if (http_reply_begin(j->req, 200, m->content_type,
-                             "Cache-Control: max-age=86400\r\n", -1) != 0) {
+                             "Cache-Control: max-age=86400\r\n", m->length) != 0) {
             j->req = NULL;
             atomic_store(&j->client_gone, 1);
         }
@@ -413,7 +415,6 @@ static int header_ok(const char *v)
 static int worker_on_headers(int status, const HttpRespHeader *headers, size_t nheaders,
                              int64_t content_length, void *ctx)
 {
-    (void)content_length;
     ImgJob *j = ctx;
     j->upstream_status = status;
     const char *ct = http_headers_get(headers, nheaders, "Content-Type");
@@ -444,6 +445,7 @@ static int worker_on_headers(int status, const HttpRespHeader *headers, size_t n
         BeginMsg *m = calloc(1, sizeof *m);
         if (m) {
             m->content_type = strdup((ct && ct[0]) ? ct : "image/jpeg");
+            m->length = content_length;
             m->job = j;
             job_ref(j);
             if (!m->content_type || loop_post(j->loop, on_loop_begin, m) != 0) {
@@ -604,6 +606,9 @@ static void img_work_done(Loop *loop, void *ctx, int cancelled)
     if (req && !http_req_is_open(req)) req = NULL;
 
     if (im) job_unlink(j);
+
+    LruEntry *asked = im && !j->ok && j->sent_headers_worker && j->fail_status == 502 ? lru_find(im, j->key) : NULL;
+    if (asked) asked->never = 1; /* (the launcher asks again for one that was cut short) */
 
     if (j->cached_ok && im && !im->stopping) {
         schedule_trim(im);
@@ -847,5 +852,9 @@ void images_serve(Images *im, HttpReq *req, const char *key)
     lru_unlink(im, e);
     lru_push_front(im, e);
 
+    if (e->never) {
+        http_reply_empty(req, 502);
+        return;
+    }
     start_fetch_or_cached(im, req, e->key, e->url, e->fallback, monotonic_ms(), 0);
 }

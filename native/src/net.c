@@ -139,7 +139,16 @@ static int send_all(int fd, const char *buf, size_t n)
     return 1;
 }
 
-/* j: the job it's for (its deadline, and net_drop can stop it), or NULL */
+/* The Content-Length in the n bytes of an answer's head; -1: it doesn't say */
+static long long told_length(const char *head, size_t n)
+{
+    static const char name[] = "\r\ncontent-length:";
+    for (size_t i = 0; i + sizeof name - 1 <= n; i++)
+        if (head[i] == '\r' && !strncasecmp(head + i, name, sizeof name - 1)) return strtoll(head + i + sizeof name - 1, NULL, 10);
+    return -1;
+}
+
+/* j: the job it's for (its deadline, and net_drop can stop it), or NULL. An answer that was cut short is none (0). */
 static int http_once(const char *path, const char *post_body, size_t blen, const char *tok, size_t max, char **body, size_t *len, Job *j)
 {
     *body = NULL;
@@ -176,6 +185,7 @@ static int http_once(const char *path, const char *post_body, size_t blen, const
     size_t cap = j && j->kind == JOB_IMAGE ? 65536 : 4096, n = 0;
     if (cap > max) cap = max;
     char *buf = malloc(cap + 1);
+    int cut = 0;
     for (;;) {
         if (buf && n == cap) { /* full: room for more, up to max */
             size_t more = cap * 2 < max ? cap * 2 : max;
@@ -196,10 +206,12 @@ static int http_once(const char *path, const char *post_body, size_t blen, const
         }
         struct pollfd p = { fd, POLLIN, 0 };
         int ready = poll(&p, 1, left < quiet ? left : quiet);
-        if (ready < 0 && errno != EINTR) break;
+        if (ready < 0 && errno != EINTR) cut = 1;
+        if (cut) break;
         if (ready <= 0) continue;
         ssize_t k = recv(fd, buf + n, cap - n, 0);
         if (k < 0 && errno == EINTR) continue;
+        cut = k < 0; /* (reset: the service couldn't send the rest) */
         if (k <= 0) break;
         n += k;
         heard = SDL_GetTicks();
@@ -216,6 +228,10 @@ static int http_once(const char *path, const char *post_body, size_t blen, const
     char *sep = strstr(buf, "\r\n\r\n");
     size_t off = sep ? (size_t)(sep + 4 - buf) : n;
     size_t bn = n - off;
+    if (cut || (sep && told_length(buf, off) > (long long)bn)) {
+        free(buf);
+        return 0;
+    }
     memmove(buf, buf + off, bn); /* the body, in the same buffer */
     buf[bn] = 0;
     *body = buf;

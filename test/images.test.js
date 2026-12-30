@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const net = require('net');
 const { mockServer, startService, until } = require('./helpers');
 
 const BIG = 9 * 1024 * 1024; /* more than a picture may be */
@@ -150,6 +151,52 @@ test('images: a server that trickles a picture in is given up on at its deadline
     await s.stop();
     slow.closeAllConnections();
     await new Promise((resolve) => slow.close(resolve));
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+/* as the launcher asks, over HTTP/1.0: what came, and how it ended (an error's code, or '' for a plain end) */
+function get10(p, s) {
+  return new Promise((resolve) => {
+    const got = [];
+    let error = '';
+    const k = net.connect(s.port, '127.0.0.1', () => k.write(`GET ${p} HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Homeplus-Token: ${s.token}\r\n\r\n`));
+    k.on('data', (c) => got.push(c)).on('error', (e) => { error = e.code; }).on('close', () => {
+      const all = Buffer.concat(got).toString('latin1'), end = all.indexOf('\r\n\r\n');
+      const said = /content-length: (\d+)/i.exec(all.slice(0, end));
+      resolve({ status: Number(all.split(' ')[1]), said: said && Number(said[1]), bytes: all.length - end - 4, error });
+    });
+  });
+}
+
+test('images: one whose server hangs up halfway doesn\'t look whole to the launcher, nor is it kept; one too large is fetched once', async () => {
+  let big = 0;
+  const half = http.createServer((req, res) => {
+    if (req.url === '/2') { big++; res.writeHead(200, { 'Content-Type': 'image/jpeg' }); res.end(Buffer.alloc(BIG)); return; }
+    res.writeHead(200, Object.assign({ 'Content-Type': 'image/jpeg' }, req.url === '/0' ? { 'Content-Length': 2000 } : {})); /* (/1: it doesn't say) */
+    res.write(Buffer.alloc(1000));
+    setTimeout(() => res.destroy(), 200);
+  });
+  await new Promise((resolve) => half.listen(0, '127.0.0.1', resolve));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-images-half-'));
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'stremio|Stremio');
+  const s = await startService(d, { HOMEPLUS_PREVIEW_ART: `http://127.0.0.1:${half.address().port}` });
+  try {
+    const items = (await s.call('GET', '/api/continue')).json.items;
+    const pic = (i) => items.find((it) => it.id.endsWith(String(i))).background;
+    const said = await get10(pic(0), s);
+    assert.deepEqual([said.status, said.said, said.bytes < 2000], [200, 2000, true], 'its length is passed on, so what\'s missing shows');
+    const unsaid = await get10(pic(1), s);
+    assert.deepEqual([unsaid.said, unsaid.error], [null, 'ECONNRESET'], 'with no length to go by, the connection is reset');
+    assert.equal((await get10(pic(2), s)).error, 'ECONNRESET');
+    assert.equal((await get10(pic(2), s)).status, 502);
+    assert.equal(big, 1, 'one too large isn\'t downloaded again');
+    const images = path.join(d, 'config', 'images');
+    assert.deepEqual(fs.existsSync(images) ? fs.readdirSync(images) : [], []);
+  } finally {
+    await s.stop();
+    half.closeAllConnections();
+    await new Promise((resolve) => half.close(resolve));
     fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   }
 });

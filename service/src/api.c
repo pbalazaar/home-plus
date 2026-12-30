@@ -728,6 +728,7 @@ static void layout(HttpReq *req, const cJSON *body)
 {
     cJSON *cfg = config_read();
     LangProblem *why = NULL;
+    if (!body && config_unread(cfg)) why = problem_raw("config.json can't be read"); /* (not "no layout": the launcher would save one over it) */
     if (body) {
         js_set(cfg, "layout", new_layout(js_get(body, "order"), js_get(body, "hidden")));
         why = config_save(cfg);

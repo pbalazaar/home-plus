@@ -175,7 +175,8 @@ const char *config_dir_path(void);
 const char *config_file_path(void);
 /* Test seam: clear cached config path so tests changing HOMEPLUS_CONFIG_DIR re-resolve. */
 void config_reset_cache(void);
-/* Reads config.json; always returns a valid cJSON object ({} if it's missing, corrupt, or can't be read). */
+/* Reads config.json; always returns a valid cJSON object ({} if it's missing, damaged, or can't be read). A damaged one
+ * (not JSON, or no object) is moved to config.json.damaged first, so that nothing is written over it. */
 cJSON *config_read(void);
 /* Whether that's what it made of a file that's there but couldn't be read: what's in it isn't known. */
 int config_unread(const cJSON *cfg);

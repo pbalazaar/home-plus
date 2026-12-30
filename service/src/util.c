@@ -1195,6 +1195,8 @@ const char *exe_dir(void)
     return cached_exe_dir;
 }
 
+#define CONFIG_DAMAGED_MOST 5 /* as many damaged ones are kept; after that nothing is saved until one is removed */
+
 static char cached_cfg_dir[PATH_MAX + 8];
 static char cached_cfg_file[PATH_MAX + 24];
 
@@ -1246,6 +1248,26 @@ static void last_counts(cJSON *v)
     }
 }
 
+/* config.json isn't what Home+ writes (a disk that failed, a mistake in an edit by hand): it's kept beside it under a name of
+ * its own, as the sign-ins and the layout may still be had from it, and Home+ starts anew. -1: it's still there. */
+static int config_set_aside(const char *p)
+{
+    char kept[PATH_MAX + 48];
+    for (int i = 1; i <= CONFIG_DAMAGED_MOST; i++) {
+        if (i == 1) snprintf(kept, sizeof kept, "%s.damaged", p);
+        else snprintf(kept, sizeof kept, "%s.damaged-%d", p, i);
+        struct stat st;
+        if (lstat(kept, &st) == 0) continue; /* (never over an earlier one) */
+        if (errno != ENOENT) return -1;
+        (void)chmod(p, 0600);
+        if (rename(p, kept) != 0) return -1;
+        log_msg("config.json is damaged: it's kept as %s, and Home+ starts with new settings", kept);
+        return 0;
+    }
+    errno = EEXIST;
+    return -1;
+}
+
 cJSON *config_read(void)
 {
     const char *p = config_file_path();
@@ -1257,11 +1279,16 @@ cJSON *config_read(void)
         if (none && why != ENOENT) none->valueint = why; /* (an object has no number of its own) for config_unread() */
         return none;
     }
+    errno = 0;
     cJSON *obj = cJSON_Parse(raw);
+    int why = !obj && errno == ENOMEM ? ENOMEM : 0; /* (the file may be fine) */
     free(raw);
     if (!obj || !cJSON_IsObject(obj)) {
         cJSON_Delete(obj);
-        return cJSON_CreateObject();
+        if (!why && config_set_aside(p) != 0) why = errno ? errno : EIO;
+        obj = cJSON_CreateObject();
+        if (obj) obj->valueint = why;
+        return obj;
     }
     last_counts(obj);
     return obj;
