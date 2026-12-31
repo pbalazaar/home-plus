@@ -851,7 +851,7 @@ void people_row(void);
 void people_page(int page, int index);
 void people_action(Action act, int arg, const char *id);
 void people_picture(int i, float cx, float cy, float d, Uint8 a);
-int people_index(void); /* who's in use, among S.people.who; -1: it's one person's TV */
+int people_index(void); /* who's in use, among S.people.who; -1: nobody has a profile */
 void people_add(void);
 void people_first(void);
 void people_tell(void);

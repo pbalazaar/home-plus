@@ -2754,6 +2754,10 @@ static void test_people(void)
     check(!strcmp(posted, "{\"remove\":\"2\"}"), "then removes her");
     answer(TAG_PEOPLE, 0, S.people.asked, 200, PEOPLE("1", ""));
     check(!people_on() && S.sheet.page == PAGE_ACCOUNTS && S.sheet.it[S.sheet.n - 1].act == ACT_PERSON_NAME, "one person again: Accounts, with Add Profile");
+    check(people_index() == -1, "nobody has a profile: the top bar has the figure");
+    answer(TAG_EVENTS, 0, 0, 200, "{\"events\":[\"people\"]}");
+    answer(TAG_ACCOUNTS, 1, S.people.asked, 200, PEOPLE("1", WHO("1", "Anna")));
+    check(!people_on() && people_index() == 0, "the last one left keeps their picture in the top bar");
     sheet_close();
     reset();
     check(live_tex == before, "nothing of them is left");
