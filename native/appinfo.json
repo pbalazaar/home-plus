@@ -9,5 +9,6 @@
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",
   "iconColor": "#1c1c1e",
-  "bgColor": "#000000"
+  "bgColor": "#000000",
+  "splashBackground": "splash.png"
 }

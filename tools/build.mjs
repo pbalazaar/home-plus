@@ -138,6 +138,7 @@ const ipk = buildPackage({
     fs.cpSync(path.join(root, 'native/assets'), path.join(appDir, 'assets'), { recursive: true, filter: shipped });
     fs.copyFileSync(path.join(root, 'native/img/icon.png'), path.join(appDir, 'icon.png'));
     fs.copyFileSync(path.join(root, 'native/img/largeIcon.png'), path.join(appDir, 'largeIcon.png'));
+    fs.copyFileSync(path.join(root, 'native/img/splash.png'), path.join(appDir, 'splash.png'));
     // cJSON is compiled into the binary, so its notice ships with it (the font's is in assets/)
     fs.copyFileSync(path.join(root, 'LICENSE'), path.join(appDir, 'LICENSE'));
     fs.copyFileSync(path.join(root, 'native/third_party/LICENSE-cJSON'), path.join(appDir, 'LICENSE-cJSON'));
