@@ -162,7 +162,7 @@ test('qml sizes: Settings\' choices are the launcher\'s', () => {
   assert.equal(tints.length, 10, 'Home+ has ten');
   for (const [name, hex] of tints) assert.match(PAGES, new RegExp(`\\{ tn\\("${name}"\\), +"${hex}" \\}`), `${name} is ${hex}`);
   const clients = [...C.matchAll(/\{ "([\w.]+)", SRC_(JELLYFIN|PLEX) \}/g)].map((m) => [m[1], m[2].toLowerCase()]);
-  assert.equal(clients.length, 5, 'the other apps it knows');
+  assert.equal(clients.length, 6, 'the other apps it knows');
   const known = [...PAGES.matchAll(/\{ "([\w.]+)", +"(\w+)" \}/g)].map((m) => `${m[1]} is ${m[2]}`);
   for (const [id, src] of clients) assert.ok(known.includes(`${id} is ${src}`), `${id} is ${src}`);
 });

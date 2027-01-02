@@ -63,6 +63,7 @@ static const struct { const char *id; const char *src; } CLIENTS[] = {
     { "org.moonfin.webos", "jellyfin" },
     { "com.breezyfin.app", "jellyfin" },
     { "com.ocenfin.app",   "jellyfin" },
+    { "com.sostk.nativejelly", "jellyfin" },
     { "com.beb.plxnative", "plex" }
 };
 #define NCLIENTS ((int)(sizeof CLIENTS / sizeof CLIENTS[0]))

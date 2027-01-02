@@ -827,6 +827,9 @@ appears in your own SSH command line** — it kills the session. Use:
   of them has it as `NowPlayingItem` (by `Id`). Home+'s entry shows that address only once it has registered
   (`POST /Sessions/Capabilities`): right after sign-in the entry's address is null, and after a server restart
   there's no entry, whatever it reads. Design: `docs/plans/2026-10-30-top-shelf-resume-design.md`.
+  Native Jelly (`com.sostk.nativejelly`) is "Native Jelly (LG TV)" there, and takes commands only once its owner allows
+  it (by issue 175; not tried here). As a session outlives its app's time on screen, a title goes to that one only when
+  Native Jelly is what was opened, and then to no other.
 - Emby (`emby.c`) was tried with a real server (4.10.3.0, Docker's `emby/embyserver`, 2026-12-11), not with its LG
   app, which nobody here has: its id isn't known, so an app with "emby" in its id or its name is taken for it. OK on
   a card opens the app and no more: the server takes Jellyfin's `POST /Sessions/<id>/Playing` too, but which of its

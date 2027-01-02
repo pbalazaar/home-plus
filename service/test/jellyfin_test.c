@@ -1238,6 +1238,37 @@ int main(void)
         }
     }
 
+    /* 29b. Native Jelly has a name of its own, and a title goes only to the app that was opened (#175) */
+    {
+#define NJ_S(more) "{\"Id\":\"nj\",\"DeviceId\":\"d3\",\"DeviceName\":\"Native Jelly (LG TV)\",\"Client\":\"Native Jelly\",\"RemoteEndPoint\":\"" AT_IP "\",\"SupportsRemoteControl\":" more "}"
+        struct { const char *what; const char *app; const char *before; const char *after; const char *want_path; } cases[] = {
+            { "Native Jelly", "com.sostk.nativejelly", "[" HOME_S "," NJ_S("true") "]",
+              "[" HOME_S "," NJ_S("true,\"NowPlayingItem\":{\"Id\":\"m1\"}") "]", "/Sessions/nj/Playing" },
+            { "Native Jelly, Jellyfin's app behind it", "com.sostk.nativejelly", "[" HOME_S "," APP_S "," NJ_S("true") "]",
+              "[" HOME_S "," APP_S "," NJ_S("true,\"NowPlayingItem\":{\"Id\":\"m1\"}") "]", "/Sessions/nj/Playing" },
+            { "Native Jelly that can't be controlled, Jellyfin's app behind it", "com.sostk.nativejelly",
+              "[" HOME_S "," APP_S "," NJ_S("false") "]", "[]", NULL },
+            { "Jellyfin's app, Native Jelly behind it", "org.jellyfin.webos", "[" HOME_S "," APP_S "," NJ_S("true") "]",
+              "[" HOME_S "," APP_PLAYING_M1 "," NJ_S("true") "]", "/Sessions/tv/Playing" }
+        };
+#undef NJ_S
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            reset_mode(&mode);
+            set_listing(&mode, cases[i].before, cases[i].after);
+            Store st = { .cfg = signed_in_cfg(base) };
+            MediaHooks h = st_hooks(&st);
+            Jellyfin *jf = jellyfin_new(loop, work, &h);
+            JellyfinPlayOpts opts = FAST;
+            opts.app = cases[i].app;
+            CHECK(sync_play(loop, jf, "m1", 0, &opts) == (cases[i].want_path != NULL), "29b.%zu: %s", i, cases[i].what);
+            const Hit *play = first_playing_hit(&mode);
+            CHECK(count_playing_hits(&mode) == (cases[i].want_path ? 1 : 0), "29b.%zu: how often sent", i);
+            CHECK(!cases[i].want_path || (play && !strcmp(play->path, cases[i].want_path)), "29b.%zu: whom it's sent to", i);
+            jellyfin_free(jf);
+            cJSON_Delete(st.cfg);
+        }
+    }
+
     /* 30. missing TV session logs a compact summary without IP addresses */
     {
         reset_mode(&mode);

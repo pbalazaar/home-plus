@@ -109,6 +109,7 @@ int main(void)
     check("org.moonfin.webos", "Moonfin", SRC_JELLYFIN);
     check("com.breezyfin.app", "Breezyfin", SRC_JELLYFIN);
     check("com.ocenfin.app", "OcenFin", SRC_JELLYFIN);
+    check("com.sostk.nativejelly", "Native Jelly", SRC_JELLYFIN);
     check("com.beb.plxnative", "PlxNative", SRC_PLEX);
     /* and everything else has none */
     check("netflix", "Netflix", SRC_NONE);

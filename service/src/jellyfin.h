@@ -18,6 +18,7 @@ typedef struct {
     int start_ms;    /* <=0 -> 15000 ms */
     int poll_ms;     /* <=0 -> 1000 ms */
     int register_ms; /* <=0 -> 4000 ms */
+    const char *app; /* the app that was opened, read during the call only; NULL: any but Native Jelly */
 } JellyfinPlayOpts;
 
 /* Async callbacks (always invoked on the Loop thread, never re-entrantly).

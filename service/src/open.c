@@ -301,8 +301,9 @@ static void on_opened_to_play(cJSON *json, void *ctx)
         StremioOriginItem item;
         stremio_origin_item_from_json(r->item, &item);
         stremio_origin_play(S.origin, &item, r->from_start, still_wanted, r, on_origin_played, r);
-    } else if (!jellyfin_play_on_tv(S.jellyfin, js_str(r->item, "id"), r->from_start, still_wanted, r, NULL, on_jellyfin_played, r)) {
-        played(r, 0);
+    } else {
+        JellyfinPlayOpts opts = { .app = r->app };
+        if (!jellyfin_play_on_tv(S.jellyfin, js_str(r->item, "id"), r->from_start, still_wanted, r, &opts, on_jellyfin_played, r)) played(r, 0);
     }
 }
 

@@ -853,6 +853,16 @@ static void test_16_accounts_detection_and_labels(void)
     cJSON_Delete(res);
     settings_free(st);
 
+    /* Native Jelly by id: its name doesn't say Jellyfin */
+    cJSON_Delete(e.apps_arr);
+    e.apps_arr = cJSON_Parse("[{\"id\":\"com.sostk.nativejelly\",\"title\":\"Native Jelly\"}]");
+    st = make_settings(&e, NULL);
+    res = get_state(st);
+    row_ids(res, "accounts", ids, sizeof ids);
+    CHECK_STR(ids, "trakt,jellyfin,tmdb", "t16 native jelly");
+    cJSON_Delete(res);
+    settings_free(st);
+
     /* YouTube by exact id, not YouTube Kids */
     cJSON_Delete(e.apps_arr);
     e.apps_arr = cJSON_Parse("[{\"id\":\"com.google.youtube.kids\",\"title\":\"YouTube Kids\"}]");
