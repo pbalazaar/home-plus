@@ -815,3 +815,22 @@ test('overlay: its files are read ahead once Home+ says that nobody\'s at the re
     fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('overlay: on webOS 26, where nothing of Home+\'s shows over an app, both keys open LG\'s own panels at once, as apps', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-webos26-')), log = path.join(d, 'luna.log');
+  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+  fs.writeFileSync(path.join(d, 'starfish-release'), 'Rockhopper release 11.2.0-3713 (x)');
+  fs.cpSync(path.join(ROOT, 'native/qml'), path.join(d, 'app', 'qml'), { recursive: true });
+  const s = await startService(d, { HOMEPLUS_APP_DIR: path.join(d, 'app'), HOMEPLUS_STARFISH_RELEASE: path.join(d, 'starfish-release'),
+    HOMEPLUS_PREVIEW_FOREGROUND: 'netflix', HOMEPLUS_PREVIEW_LUNA_LOG: log });
+  try {
+    for (const [key, opened, id] of [['settings', 'quickSettings', 'com.webos.app.quicksettings'], ['input', 'inputPicker', 'com.webos.app.quickinputpicker']]) {
+      assert.deepEqual((await s.call('POST', '/api/key', { body: { key } })).json, { opened });
+      assert.deepEqual(jsonLines(log).filter((c) => c.uri === 'luna://com.webos.applicationManager/launch').at(-1).params, { id });
+    }
+    assert.equal(jsonLines(log).filter((c) => c.uri === LAUNCH || c.uri === SHOT).length, 0, 'no panel of Home+\'s, and no frames for it');
+  } finally {
+    await s.stop();
+    fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

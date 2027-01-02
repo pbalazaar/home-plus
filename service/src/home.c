@@ -741,8 +741,9 @@ static cJSON *our_bind(const Home *h, const char *key)
  * and where that's gone, or isn't answering, does what the key does without it (Home, while Home+ is installed by a file
  * of its package, opens it: its folders can outlive it). The binds themselves are plain commands: LG Input Hook runs one
  * without a shell (on the C3, a bind starting with `[` or `{` did nothing). */
-static int write_key_scripts(const Home *h, LangProblem **err)
+static int write_key_scripts(Home *h, LangProblem **err)
 {
+    const char *panel = home_lg_panels_are_apps(h) ? APPMGR "/launch '{\"id\"" : SYSUI "/launch '{\"appId\"";
     struct { const char *file; char *want; } scripts[] = {
         { h->at.home_script, lang_fmt_dup(
             "#!/bin/sh\n"
@@ -754,12 +755,12 @@ static int write_key_scripts(const Home *h, LangProblem **err)
             "#!/bin/sh\n"
             "# Home+'s Settings button, run by LG Input Hook: Home+'s Control Center, or LG's Quick Settings once Home+ is gone.\n"
             "%s settings 2>/dev/null && exit\n"
-            "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_QUICK_SETTINGS "\"}'\n", h->at.key_program) },
+            "exec luna-send -n 1 %s:\"" HOME_QUICK_SETTINGS "\"}'\n", h->at.key_program, panel) },
         { h->at.input_script, lang_fmt_dup(
             "#!/bin/sh\n"
             "# Home+'s Input button, run by LG Input Hook: Home+'s inputs, or LG's Input picker once Home+ is gone.\n"
             "%s input 2>/dev/null && exit\n"
-            "exec luna-send -n 1 " SYSUI "/launch '{\"appId\":\"" HOME_INPUT_PICKER "\"}'\n", h->at.key_program) },
+            "exec luna-send -n 1 %s:\"" HOME_INPUT_PICKER "\"}'\n", h->at.key_program, panel) },
     };
     int ok = 1;
     for (size_t i = 0; i < sizeof scripts / sizeof *scripts; i++) {
@@ -970,10 +971,18 @@ static int filter_takes(const Home *h, const char *key)
     return keyfilter_takes(h->keyfilter, !strcmp(key, HOME_KEY_INPUT) ? "input" : "settings");
 }
 
-/* Home+'s key filter can be in the compositor's list: it has one, and it isn't Home Chooser's to keep */
-static int keyfilter_usable(const Home *h)
+/* webOS 26 (release 11) has another compositor: configd still has the list of JavaScript key filters, but none of them is
+ * run (LG's are native now), its system UI manager says yes to a launch and shows nothing, Home+'s Control Center
+ * neither, and LG's Quick Settings and Input picker are apps, which SAM opens. Seen on an LG G3 and a 43NU8E (issue 104). */
+int home_lg_panels_are_apps(Home *h)
 {
-    return keyfilter_available(h->keyfilter) && !home_chooser_owns_key_filters(h->chooser);
+    return h && home_chooser_release(h->chooser) >= 11;
+}
+
+/* Home+'s key filter can be in the compositor's list: it has one that it runs, and it isn't Home Chooser's to keep */
+static int keyfilter_usable(Home *h)
+{
+    return keyfilter_available(h->keyfilter) && !home_lg_panels_are_apps(h) && !home_chooser_owns_key_filters(h->chooser);
 }
 
 /* A key's button: LG Input Hook or Home+'s key filter is there to take the key, and it's Home+'s. It isn't on while neither
@@ -1403,7 +1412,7 @@ static void unmount_redirect(Home *h, StepCb cb, void *ctx)
 static void set_filter(Home *h, KeyFilterCb cb, void *ctx)
 {
     cJSON *cfg = read_cfg(h);
-    int ours = !home_chooser_owns_key_filters(h->chooser);
+    int ours = !home_lg_panels_are_apps(h) && !home_chooser_owns_key_filters(h->chooser);
     int home = ours && ((mode_is(h, cfg, "redirect") && !h->lg_page) || (mode_is(h, cfg, "watch") && h->lg_none));
     int keys = ours && !reload_guard_missing(h->reload_guard);
     int settings = keys && key_on(h, HOME_KEY_SETTINGS, cfg), input = keys && key_on(h, HOME_KEY_INPUT, cfg);
@@ -2007,16 +2016,21 @@ void home_open(Home *h, LunaCallCb cb, void *ctx)
     ask(h, APPMGR "/launch", "id", HOME_NATIVE_ID, cb, ctx);
 }
 
+static void open_lg_panel(Home *h, const char *app_id, LunaCallCb cb, void *ctx)
+{
+    home_reload_guard_asked(h, app_id);
+    if (home_lg_panels_are_apps(h)) ask(h, APPMGR "/launch", "id", app_id, cb, ctx);
+    else ask(h, SYSUI "/launch", "appId", app_id, cb, ctx);
+}
+
 void home_quick_settings(Home *h, LunaCallCb cb, void *ctx)
 {
-    home_reload_guard_asked(h, HOME_QUICK_SETTINGS);
-    ask(h, SYSUI "/launch", "appId", HOME_QUICK_SETTINGS, cb, ctx);
+    open_lg_panel(h, HOME_QUICK_SETTINGS, cb, ctx);
 }
 
 void home_input_picker(Home *h, LunaCallCb cb, void *ctx)
 {
-    home_reload_guard_asked(h, HOME_INPUT_PICKER);
-    ask(h, SYSUI "/launch", "appId", HOME_INPUT_PICKER, cb, ctx);
+    open_lg_panel(h, HOME_INPUT_PICKER, cb, ctx);
 }
 
 /* ------------------------------------------------------------------ LG Input Hook's binds, watched */
@@ -2225,7 +2239,7 @@ static void on_state_page(int yes, void *arg)
     StateAsk *a = arg;
     Home *h = a->h;
     /* (not while LG Input Hook's Home bind, Home+'s, takes the key) */
-    a->available = a->look && (yes || keyfilter_available(h->keyfilter)) && !hook_has(h, HOME_KEY_HOME);
+    a->available = a->look && (yes || keyfilter_usable(h)) && !hook_has(h, HOME_KEY_HOME);
     if (h->probe_piccap) h->probe_piccap(on_state_piccap, a, h->ctx);
     else on_state_piccap(0, a);
 }
@@ -3231,6 +3245,7 @@ void home_start(Home *h)
     if (!h) return;
     if (as_root(h)) {
         boot_history_start(h->boot_history, h->version);
+        if (home_lg_panels_are_apps(h)) log_msg("webOS 26: no key filter, and over other apps the settings and input keys open LG's own panels");
         reload_guard_start(h->reload_guard); /* (watching before the key filter's first change) */
         keyfilter_start(h->keyfilter);
         home_chooser_start(h->chooser); /* (once the key filter is: Home Chooser there takes Home+'s out of its list) */

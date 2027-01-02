@@ -429,6 +429,12 @@ static void on_asked_again(const char *err, void *ctx)
     else later_opened(ctx, "overlay");
 }
 
+static void open_lgs(Later *l, int input)
+{
+    if (input) home_input_picker(S.home, on_input_picker, l);
+    else home_quick_settings(S.home, on_quick_settings, l);
+}
+
 static void on_overlay_open(int open, const char *err, void *ctx)
 {
     Later *l = ctx;
@@ -437,8 +443,7 @@ static void on_overlay_open(int open, const char *err, void *ctx)
         return;
     }
     log_msg("control center overlay: %s", err);
-    if (!strcmp(js_str(l->body, "key"), "input")) home_input_picker(S.home, on_input_picker, l);
-    else home_quick_settings(S.home, on_quick_settings, l);
+    open_lgs(l, !strcmp(js_str(l->body, "key"), "input"));
 }
 
 static void remote_key(HttpReq *req, const cJSON *body)
@@ -460,6 +465,8 @@ static void remote_key(HttpReq *req, const cJSON *body)
     if (!strcmp(home_last_foreground(S.home), NATIVE_ID)) {
         emit(input ? "inputs" : "controlCenter");
         later_opened(l, "controlCenter");
+    } else if (home_lg_panels_are_apps(S.home)) { /* (nothing of Home+'s would show: not tried, for LG's to come at once) */
+        open_lgs(l, input);
     } else if (input && overlay_is_open(S.overlay)) {
         overlay_again_input(S.overlay, on_asked_again, l);
     } else {
