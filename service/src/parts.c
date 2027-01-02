@@ -502,6 +502,7 @@ static void lg_input_picker(void *ctx, OverlayDoneCb cb, void *cb_ctx)
 
 static int preload_keys_on(void *ctx)
 {
+    if (home_lg_panels_are_apps(S.home)) return 0; /* (the panel can't show there) */
     return home_settings_key_state(S.home).on || home_key_state(S.home, HOME_KEY_INPUT).on;
 }
 

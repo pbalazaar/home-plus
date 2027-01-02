@@ -14,6 +14,15 @@ The TVs Home+ has been tried on, from reports by the people who tried them. A re
 
 **How to read it:** "webOS" and "firmware" are as **Settings → General → About This TV** shows them. "Works" lists what the reporter tried. Up to Home+ 0.22.0, the Control Center over other apps and a Home button without a flash need [LG Input Hook](https://github.com/Simon34545/lginputhook) on every TV; from 0.23.0, Home+ does both itself where LG's key handling lets it (it does on the C3). So a report says which Home+ it tried, and whether LG Input Hook was installed.
 
+## webOS 26
+
+webOS 26 (release 11) has another window system than the webOS before it, which Home+'s Control Center can't yet be shown by over other apps. There:
+
+- the Settings and Input buttons can be Home+'s only with [LG Input Hook](https://github.com/Simon34545/lginputhook). In Home+ they then open its Control Center and its inputs; over another app they open LG's Quick Settings and Input picker;
+- **No Flash** isn't offered where it would need Home+'s own key handling.
+
+This comes from two owners' tests, on an LG G3 (11.2.0-3713) and an LG 43NU8E (11.2.0-3224), in [#104](https://github.com/pbalazaar/home-plus/issues/104).
+
 ## webOS 4
 
 That's 2018 TVs (webOS 4.0) and 2019 ones (webOS 4.5). Until 0.32.0, when Home+'s service became a program of its own, it needed a newer Node than theirs. Each build is now checked against LG's firmware for both (4.4.2 and 4.10.0): the libraries and functions Home+'s programs use are all there, which isn't to say that everything works. **One webOS 4 TV is known to run it**, an LG UM7400PLB from 2019. 0.32.0 crashed there at the first key press, in LG's own sound driver, so on webOS 4 the sounds now go through PulseAudio ([#136](https://github.com/pbalazaar/home-plus/issues/136)). [Your report](https://github.com/pbalazaar/home-plus/issues/new?template=compatibility.yml) would help, above all from a 2018 TV. [A port of 0.29.0](https://github.com/pablo7798/home-plus-webos4), with a service of its own, has run on an LG 50UK6950PLB (webOS 4.4.3, firmware 05.50.70): the launcher, the Home button, and coming back to Home+ after an app closes all worked.

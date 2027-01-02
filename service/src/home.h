@@ -117,6 +117,7 @@ int home_install_boot_script(Home *h);
 
 /* Home+ itself, for the Home button; then LG's own panels. cb's answer is NULL when the bus couldn't be asked. */
 void home_open(Home *h, LunaCallCb cb, void *ctx);
+int home_lg_panels_are_apps(Home *h); /* (webOS 26: and no Control Center over other apps) */
 void home_quick_settings(Home *h, LunaCallCb cb, void *ctx);
 void home_input_picker(Home *h, LunaCallCb cb, void *ctx);
 void home_reload_guard_asked(Home *h, const char *app_id);

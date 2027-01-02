@@ -2087,6 +2087,42 @@ static void test_hook_binds_without_system_ui(void)
     hf_free(f);
 }
 
+/* webOS 26 runs no JavaScript key filter, and LG's Quick Settings and Input picker are apps there: LG Input Hook alone can
+ * take the keys, and its scripts open LG's panels with SAM */
+static void test_lg_panels_are_apps(void)
+{
+    static const struct { const char *release; int apps; } CASES[] = {
+        { "Rockhopper release 10.3.1-3005 (x)\n", 0 }, { "Rockhopper release 11.2.0-3713 (x)\n", 1 }, { "", 0 },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        int apps = CASES[i].apps;
+        HomeFix *f = hf_new(0, 0, 0);
+        put(f->release_file, CASES[i].release);
+        f->kf_enable = 1;
+        hf_restart(f);
+        with_started(f);
+        CHECK(home_lg_panels_are_apps(f->h) == apps, "case %zu", i);
+        CHECK(!strcmp(state_of(f, "noFlashAvailable"), apps ? "false" : "true"), "case %zu: No Flash %s", i, state_of(f, "noFlashAvailable"));
+        OpRes r = sync_home_set(f, "{\"settingsKey\":true}");
+        if (apps) CHECK(!r.ok && !strcmp(r.err, "LG Input Hook isn't installed"), "nothing takes the key: %s", r.err);
+        else CHECK(r.ok, "case %zu: %s", i, r.err);
+
+        char hook[300], file[340];
+        snprintf(hook, sizeof hook, "%s/lginputhook", f->dir);
+        mkdir_p(hook, 0755);
+        r = sync_home_set(f, "{\"settingsKey\":true,\"inputKey\":true}");
+        CHECK(r.ok && !strcmp(state_of(f, "settingsKey"), ON) && !strcmp(state_of(f, "inputKey"), ON), "case %zu: the hook takes them: %s", i, r.err);
+        CHECK(!strcmp(filter_keys(f, ""), apps ? "" : TAKES_KEYS), "case %zu: the filter: %s", i, filter_keys(f, ""));
+        snprintf(file, sizeof file, "%s/homeplus-settings.sh", hook);
+        CHECK(has(file, apps ? "luna://com.webos.applicationManager/launch '{\"id\":\"com.webos.app.quicksettings\"}'"
+                             : "luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quicksettings\"}'"), "case %zu: %s", i, file);
+        snprintf(file, sizeof file, "%s/homeplus-input.sh", hook);
+        CHECK(has(file, apps ? "luna://com.webos.applicationManager/launch '{\"id\":\"com.webos.app.quickinputpicker\"}'"
+                             : "luna://com.webos.service.systemUIManager/launch '{\"appId\":\"com.webos.app.quickinputpicker\"}'"), "case %zu: %s", i, file);
+        hf_free(f);
+    }
+}
+
 /* Both of LG's home screens count, unless homeApps names others: webOS 4.5 and 5 come with the second */
 static void test_lg_new_home(void)
 {
@@ -2910,6 +2946,7 @@ int main(void)
     test_lg_home_is_no_app();
     test_keys_without_system_ui();
     test_hook_binds_without_system_ui();
+    test_lg_panels_are_apps();
     test_lg_new_home();
     test_whose_redirect();
     test_override_answer();

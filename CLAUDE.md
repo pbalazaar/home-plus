@@ -729,6 +729,15 @@ appears in your own SSH command line** — it kills the session. Use:
   screen). configd: `setConfigs` of `null` with `"volatile": true` takes away the volatile value and a persistent one
   over the layers too (Home Chooser's: its daemon puts it back ~0.16 s later, so two rebuilds); a volatile value
   under a persistent one changes nothing.
+- webOS 26 (release 11; an LG G3 on 11.2.0-3713 and a 43NU8E on 11.2.0-3224, their owners' reports in issue 104, never tried here): the
+  compositor is Weston with native key filters (configd's `com.webos.surfacemanager.keyFiltersCpp`, `.so` files). `keyFilters` is
+  still in configd, with Home+'s entry if it's put there, but nothing runs it, and LG's JavaScript files are gone. `systemUIManager/launch` answers
+  `returnValue: true` and shows nothing ("[SystemUI][process] error" in the system log), LG's Quick Settings and Input picker
+  neither: these are apps there (web and Flutter, `defaultWindowType: overlay`), which LG's own filters open with
+  `applicationManager/launch {"id"}`. What's on screen is in `com.webos.surfacemanager/getForegroundWindowInfo`, not in
+  `systemUIManager/getForegroundAppInfo`. So by the release (`home_lg_panels_are_apps()`, `home.c`) Home+ puts no key filter there (no No
+  Flash by it; the Settings and Input keys need LG Input Hook), and with an app in front the two keys open LG's panels at once,
+  with SAM. In Home+ they open its Control Center as anywhere. Home+'s panel over other apps would need to be a window of an app there.
 - When an app quits (its Exit, Back on its first screen, SAM's `closeByAppId`), SAM says `close` and `stop`
   (`getAppLifeEvents`), the foreground goes empty ~80 ms later, the screen is black, and 1.0 s after that SAM's
   last-app handler launches its idle app (settingsservice `general`/`lastAppHandlerPolicy` "idleApp", configd
