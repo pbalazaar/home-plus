@@ -747,7 +747,14 @@ appears in your own SSH command line** — it kills the session. Use:
   to `/api/overlay`, and its words are those `ControlCenterView.qml` has (`test/overlay.test.js` holds it to that). Its API calls carry an Origin:
   `from_panel()` takes the service's own, with the token. Left to Home+: editing, Settings, Recents, and it plays no sounds. Until the window is installed,
   and after two openings in a row that didn't show (until the service's next start), the keys open LG's panels at once. `on_front()` leaves its id out of what's in front, or it would
-  close itself. Not tried on a TV: the install from Home+'s folder, how long a first opening takes, what SAM says is in front meanwhile.
+  close itself. Tried on the 43NU8E by its owner on 2027-01-02, over YouTube and HDMI: the install, the remote, the controls and the inputs work. The first opening
+  after each start of the TV took 7 to 8 s, later ones about 4 (Settings) and 2 (Input). Home+ gave up at 6 s then and opened LG's menu, so it was the
+  second press that worked: it waits 15 s now, and a key pressed meanwhile is left alone (`still_opening()`). And its page is read ahead once a start
+  (`warm_up()`): its window is opened with nothing in it while Home+ is in front and nobody's at the remote (the event `rest`), and closes itself, so
+  nothing stays in memory. Not over another app, whose remote it could take. Whether that makes the first press as quick as the later ones isn't known yet.
+  The log says when its page was asked for after the key (until then it's webOS opening the window) and when it was on screen. In Chromium slowed 20 times no one
+  part of the page (fonts, glyphs, shadows, transitions) took much of its time, so what's left is to be looked for in that log. Its app isn't kept running
+  (`keepAlive`): that's a browser page's memory for as long as the TV is on.
 - When an app quits (its Exit, Back on its first screen, SAM's `closeByAppId`), SAM says `close` and `stop`
   (`getAppLifeEvents`), the foreground goes empty ~80 ms later, the screen is black, and 1.0 s after that SAM's
   last-app handler launches its idle app (settingsservice `general`/`lastAppHandlerPolicy` "idleApp", configd

@@ -111,6 +111,7 @@ int overlay_defer_home_chooser(Overlay *ov, char *err, size_t err_cap);
  * first moment when nobody's at the remote. overlay_in_front(): the app that has come to the front. */
 void overlay_start_preload(Overlay *ov);
 void overlay_in_front(Overlay *ov, const char *app_id);
+void overlay_page_asked(Overlay *ov); /* webOS 26: the panel's page is being read (the log says when) */
 
 /* Handles POST /api/overlay payloads ("frame", "recents", "opened", "closed", "failed", "open"; the launcher's "rest").
  * For event:"frame" long-poll waits, returns a non-zero wait handle cancellable via

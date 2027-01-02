@@ -439,6 +439,15 @@ body.contrast { --glass: #000; --second: 1; }
     });
   }
 
+  // Read ahead, with nothing to show: what an opening needs is in the browser's cache after it. A key ends it at once
+  function warm() {
+    var end = function () { if (!closing) { closing = true; leave({ event: 'closed' }); } };
+    document.addEventListener('keydown', end);
+    if (!document.fonts) return end();
+    Promise.all([document.fonts.load('500 18px Home'), document.fonts.load('600 18px Home')]).then(end, end);
+    setTimeout(end, 5000);
+  }
+
   // The same key again, for the panel on show (ControlCenter.qml: open())
   function relaunched(params) {
     if (!params || !params.token) return;
@@ -461,7 +470,8 @@ body.contrast { --glass: #000; --second: 1; }
   if (document.fonts) document.fonts.onloadingdone = function () { if (cc.controls) drawTiles(); }; // (what's too long is known only then)
   setInterval(clock, 5000);
   boot = first;
-  if (first.again) leave({ event: 'closed', gone: true }); // either key again, but the panel has gone: the service opens it anew
+  if (first.warm) warm();
+  else if (first.again) leave({ event: 'closed', gone: true }); // either key again, but the panel has gone: the service opens it anew
   else if (first.token) open(first);
   else window.close();
 }());

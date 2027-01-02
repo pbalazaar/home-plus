@@ -463,6 +463,7 @@ static void remote_key(HttpReq *req, const cJSON *body)
     Later *l = later(req);
     home_reload_guard_asked(S.home, input ? INPUT_PICKER_ID : QUICK_SETTINGS_ID); /* (LG's, if it ends there, is the owner's) */
     if (!strcmp(home_last_foreground(S.home), NATIVE_ID)) {
+        overlay_close(S.overlay); /* (the panel's page may be being read ahead, in a window over Home+) */
         emit(input ? "inputs" : "controlCenter");
         later_opened(l, "controlCenter");
     } else if (input && overlay_is_open(S.overlay)) {
@@ -1001,6 +1002,7 @@ static void panel_file(HttpReq *req, const char *name)
     const char *type = "font/ttf";
     if (!*name) {
         type = "text/html; charset=utf-8";
+        overlay_page_asked(S.overlay);
         snprintf(path, sizeof path, "%s/panel/panel.html", S.app_dir);
     } else if (!strcmp(name, "Inter-Medium.ttf") || !strcmp(name, "Inter-SemiBold.ttf")) {
         snprintf(path, sizeof path, "%s/assets/fonts/%s", S.app_dir, name);

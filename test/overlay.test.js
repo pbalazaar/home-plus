@@ -826,9 +826,10 @@ async function webos26(run, { panel = true, env = {} } = {}) {
   fs.cpSync(path.join(ROOT, 'native/assets/fonts'), path.join(app, 'assets/fonts'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'native/panel/panel.html'), path.join(app, 'panel/panel.html'));
   fs.writeFileSync(path.join(app, 'panel.ipk'), '');
+  fs.mkdirSync(path.join(d, 'lginputhook'));
   if (panel) fs.cpSync(path.join(ROOT, 'native/panel/app'), path.join(d, 'apps', PANEL), { recursive: true });
   const s = await startService(d, { HOMEPLUS_APP_DIR: app, HOMEPLUS_STARFISH_RELEASE: path.join(d, 'starfish-release'),
-    HOMEPLUS_PREVIEW_FOREGROUND: 'netflix', HOMEPLUS_PREVIEW_LUNA_LOG: log, ...env });
+    HOMEPLUS_INPUTHOOK_BINDS: path.join(d, 'lginputhook', 'keybinds.json'), HOMEPLUS_PREVIEW_FOREGROUND: 'netflix', HOMEPLUS_PREVIEW_LUNA_LOG: log, ...env });
   const asked = (uri) => jsonLines(log).filter((c) => c.uri === uri).map((c) => c.params);
   const key = async (name) => (await s.call('POST', '/api/key', { body: { key: name } })).json;
   const event = async (body) => (await s.call('POST', '/api/overlay', { body })).json;
@@ -879,6 +880,53 @@ test('overlay: on webOS 26, a panel that doesn\'t show gives LG\'s, and isn\'t t
   assert.deepEqual(await key('settings'), { opened: 'quickSettings' });
   assert.equal(launched(PANEL), 2);
 }, { env: { HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS: '100' } }));
+
+test('overlay: on webOS 26, a key pressed while the panel is still opening doesn\'t disturb it', () => webos26(async ({ s, asked, key, event }) => {
+  await key('settings');
+  assert.deepEqual(await key('settings'), { opened: 'overlay' });
+  assert.deepEqual(await key('input'), { opened: 'overlay' });
+  assert.deepEqual(asked(`${SAM}/launch`).map((p) => p.id), [PANEL], 'launched once');
+  await s.call('GET', '/panel/', { auth: false });
+  await event({ event: 'opened' });
+  await key('settings');
+  assert.equal(asked(`${SAM}/launch`).at(-1).params.again, 'settings', 'on show: it closes');
+}));
+
+// Home+ is in front, and says that nobody's at the remote
+const warmed = (run) => webos26(async (t) => {
+  const launches = () => t.asked(`${SAM}/launch`);
+  assert.ok((await t.s.call('POST', '/api/home', { body: { settingsKey: true } })).json.settingsKey.on);
+  await until(async () => { await t.event({ event: 'rest' }); return launches().length; }, 4000, 'the page to be read ahead');
+  assert.deepEqual(launches(), [{ id: PANEL, params: { warm: true, port: t.s.port, token: t.s.token } }]);
+  await run({ ...t, launches });
+}, { env: { HOMEPLUS_PRELOAD_MS: '50', HOMEPLUS_PREVIEW_FOREGROUND: 'com.github.pbalazaar.homeplus' } });
+
+test('overlay: on webOS 26, its page is read ahead once, and its window goes', () => warmed(async ({ asked, event, launches }) => {
+  await event({ event: 'closed' });
+  await until(() => asked(`${SAM}/closeByAppId`).some((p) => p.id === PANEL), 2000, 'its window to go');
+  await event({ event: 'rest' });
+  await sleep(600);
+  assert.equal(launches().length, 1, 'once, and nothing opens by itself after it');
+}));
+
+test('overlay: on webOS 26, a key pressed as the page is read ahead ends that, for Home+\'s own Control Center', () => warmed(async ({ asked, key, launches }) => {
+  assert.deepEqual(await key('settings'), { opened: 'controlCenter' });
+  await until(() => asked(`${SAM}/closeByAppId`).some((p) => p.id === PANEL), 2000, 'its window to go');
+  assert.equal(launches().length, 1);
+}));
+
+test('overlay: on webOS 26, a page that fails as it\'s read ahead brings up nothing', () => warmed(async ({ event, launches }) => {
+  await event({ event: 'failed', error: 'x' });
+  await sleep(600);
+  assert.equal(launches().length, 1);
+}));
+
+test('overlay: on webOS 26, its page isn\'t read ahead while another app is in front', () => webos26(async ({ s, asked, event }) => {
+  assert.ok((await s.call('POST', '/api/home', { body: { settingsKey: true } })).json.settingsKey.on);
+  await sleep(300);
+  await event({ event: 'rest' });
+  assert.equal(asked(`${SAM}/launch`).length, 0);
+}, { env: { HOMEPLUS_PRELOAD_MS: '50' } }));
 
 test('overlay: on webOS 26, its own window over an app isn\'t taken for the app in front', () => {
   const info = (...ids) => ({ foregroundAppInfo: ids.map((appId) => ({ appId })) });
