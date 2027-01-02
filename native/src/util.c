@@ -257,6 +257,7 @@ static const struct { const char *id; int src; } CLIENTS[] = {
     { "org.moonfin.webos", SRC_JELLYFIN }, /* Moonfin */
     { "com.breezyfin.app", SRC_JELLYFIN }, /* Breezyfin */
     { "com.ocenfin.app", SRC_JELLYFIN },   /* OcenFin */
+    { "com.sostk.nativejelly", SRC_JELLYFIN }, /* Native Jelly */
     { "com.beb.plxnative", SRC_PLEX },     /* PlxNative */
 };
 

@@ -12,6 +12,7 @@ const { mockServer, startService, sleep, until, jsonLines } = require('./helpers
 
 const MIN = 600000000;
 const JF = 'org.jellyfin.webos';
+const NJ = 'com.sostk.nativejelly';
 const MOVIE = { Id: 'm1', Type: 'Movie', Name: 'Film', RunTimeTicks: 100 * MIN, UserData: { PlaybackPositionTicks: 25 * MIN } };
 const NEXT = { Id: 'e2', Type: 'Episode', Name: 'Next', SeriesName: 'Show', ParentIndexNumber: 1, IndexNumber: 3, RunTimeTicks: 50 * MIN, UserData: { PlaybackPositionTicks: 0 } };
 const AT = '192.168.1.50';
@@ -23,8 +24,8 @@ const TODAY = '“Film” is in Jellyfin’s Continue Watching';
  * broken: the session list fails; silent: it takes every call and answers none, as one that's asleep does) */
 async function start(env = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-resume-'));
-  fs.writeFileSync(path.join(dir, 'apps.txt'), `${JF}|Jellyfin,youtube|YouTube,broken|Broken`);
-  const state = { connected: true, broken: false, unregistered: false, silent: false, playing: null };
+  fs.writeFileSync(path.join(dir, 'apps.txt'), `${JF}|Jellyfin,${NJ}|Native Jelly,youtube|YouTube,broken|Broken`);
+  const state = { connected: true, tv: TV, broken: false, unregistered: false, silent: false, playing: null };
   const server = await mockServer((req, url) => {
     if (state.silent) return { hang: true };
     if (url.pathname === '/UserItems/Resume') return { json: { Items: [MOVIE] } };
@@ -32,7 +33,7 @@ async function start(env = {}) {
     if (url.pathname === '/Sessions/Capabilities') return { status: state.unregistered ? 500 : 204, body: '' };
     if (url.pathname === '/Sessions') {
       if (state.broken) return { status: 500, json: {} };
-      return { json: [HOME].concat(state.connected ? [Object.assign({ NowPlayingItem: state.playing }, TV)] : []) };
+      return { json: [HOME].concat(state.connected ? [Object.assign({ NowPlayingItem: state.playing }, state.tv)] : []) };
     }
     if (url.pathname === '/Sessions/tv/Playing') {
       state.playing = { Id: url.searchParams.get('itemIds') };
@@ -93,6 +94,15 @@ describe('OK on a Jellyfin card', { concurrency: true }, () => {
     assert.equal((await t.resume({ source: 'constructor', id: 'm1' })).status, 400);
     assert.equal((await t.resume({ app: '', id: 'm1' })).status, 400);
     assert.deepEqual(t.launches(), []);
+  }));
+
+  test('in Native Jelly: that app opens, and its own session is told what to play', () => withService({}, async (t) => {
+    t.state.tv = Object.assign({}, TV, { DeviceName: 'Native Jelly (LG TV)', Client: 'Native Jelly' });
+    assert.equal((await t.resume({ app: NJ, id: 'm1' })).json.returnValue, true);
+    assert.deepEqual(t.launches(), [NJ]);
+    await until(() => t.toasts().length, 5000, 'the toast');
+    assert.equal(t.sent().length, 1);
+    assert.deepEqual(t.toasts(), ['Resuming “Film”']);
   }));
 
   test('a title you\'ve started: the app opens, then it plays from where it stopped, with "Resuming"', () => withService({}, async (t) => {

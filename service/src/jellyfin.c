@@ -12,6 +12,9 @@
 #include <strings.h>
 
 #define TV_DEVICE          "LG Smart TV"
+/* Native Jelly's own name for this TV: a title goes to it only when it's the app that was opened, and never to another */
+#define NATIVE_JELLY_APP    "com.sostk.nativejelly"
+#define NATIVE_JELLY_DEVICE "Native Jelly (LG TV)"
 #define SESSION_WAIT_MS    25000
 #define START_WAIT_MS      15000
 #define POLL_MS            1000
@@ -623,12 +626,13 @@ static int contains_word_ci(const char *haystack, const char *needle, int whole_
     return 0;
 }
 
-static int is_tv_session(const cJSON *s, const char *my_dev_id)
+static int is_tv_session(const cJSON *s, const char *my_dev_id, int native_jelly)
 {
     if (!s || !cJSON_IsObject(s)) return 0;
     if (strcmp(js_str(s, "DeviceId"), my_dev_id) == 0) return 0;
     const char *dev = js_str(s, "DeviceName");
     const char *client = js_str(s, "Client");
+    if (native_jelly || !strcmp(dev, NATIVE_JELLY_DEVICE)) return native_jelly && !strcmp(dev, NATIVE_JELLY_DEVICE);
     size_t tv_len = strlen(TV_DEVICE);
     if (strncmp(dev, TV_DEVICE, tv_len) == 0) return 1;
     if (contains_word_ci(dev, "webos", 1)) return 1;
@@ -707,6 +711,7 @@ struct PlayRun {
 
     char item_id[256];
     int from_start;
+    int native_jelly; /* the app opened is Native Jelly */
     MediaAccount acct;
     char my_dev_id[64];
 
@@ -859,7 +864,7 @@ static void play_on_confirm_resp(Loop *loop, const HttpJsonResp *resp, int signe
     if (find_my_session(resp->json, pr->my_dev_id, mine, sizeof mine) && mine[0]) {
         const cJSON *s = NULL;
         cJSON_ArrayForEach(s, resp->json) {
-            if (!is_tv_session(s, pr->my_dev_id)) continue;
+            if (!is_tv_session(s, pr->my_dev_id, pr->native_jelly)) continue;
             char ep[128];
             normalize_endpoint(js_str(s, "RemoteEndPoint"), ep, sizeof ep);
             if (strcmp(ep, mine) != 0) continue;
@@ -1001,7 +1006,7 @@ static void play_on_sessions_resp(Loop *loop, const HttpJsonResp *resp, int sign
     if (find_my_session(resp->json, pr->my_dev_id, mine, sizeof mine) && mine[0]) {
         const cJSON *s = NULL;
         cJSON_ArrayForEach(s, resp->json) {
-            if (!is_tv_session(s, pr->my_dev_id)) continue;
+            if (!is_tv_session(s, pr->my_dev_id, pr->native_jelly)) continue;
             if (!js_yes(js_get(s, "SupportsRemoteControl"))) continue;
             char ep[128];
             normalize_endpoint(js_str(s, "RemoteEndPoint"), ep, sizeof ep);
@@ -1132,6 +1137,7 @@ JellyfinPlayId jellyfin_play_on_tv(Jellyfin *jf, const char *item_id, int from_s
     jf_ref(jf);
     snprintf(pr->item_id, sizeof pr->item_id, "%s", item_id);
     pr->from_start = from_start ? 1 : 0;
+    pr->native_jelly = opts && opts->app && !strcmp(opts->app, NATIVE_JELLY_APP);
     pr->session_ms = (opts && opts->session_ms > 0) ? opts->session_ms : SESSION_WAIT_MS;
     pr->start_ms = (opts && opts->start_ms > 0) ? opts->start_ms : START_WAIT_MS;
     pr->poll_ms = (opts && opts->poll_ms > 0) ? opts->poll_ms : POLL_MS;
