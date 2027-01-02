@@ -33,8 +33,8 @@ static Person *person(const char *id)
     return NULL;
 }
 
-/* The one in use, or NULL: it's one person's TV */
-static Person *current(void) { return people_on() ? person(S.people.now) : NULL; }
+/* The one in use (also when they're the only one left), or NULL: nobody has a profile */
+static Person *current(void) { return person(S.people.now); }
 
 const char *people_name(void)
 {
@@ -412,7 +412,7 @@ void people_action(Action act, int arg, const char *id)
 /* ------------------------------------------------------------------ on screen */
 
 /* A person's picture: their own, or as tvOS makes one, the first letter of the name on their colour, lit from above; d wide around cx, cy.
- * i: their place; -1, one person's TV: a figure; S.people.n: a plus, for someone new. */
+ * i: their place; -1, nobody has a profile: a figure; S.people.n: a plus, for someone new. */
 void people_picture(int i, float cx, float cy, float d, Uint8 a)
 {
     static Tex *shade;

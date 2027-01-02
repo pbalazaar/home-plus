@@ -275,7 +275,7 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   `back-focus` (taken 10 ms after the return), `first-run-add-keys`, `signin-emby` and `wallpaper-phone` (their QR
   code's link is random).
 - The top bar is one capsule, as tvOS's: the time and the picture of whoever is in use (`draw_clock()`, `people_picture()`; a grey
-  figure for one person's TV). OK opens it. Opened, the Control Center has two tabs there (`cc_tab()`, `draw_tabs()`, `cc.c`): `CC_PEOPLE`, a list of
+  figure while nobody has a profile). OK opens it. Opened, the Control Center has two tabs there (`cc_tab()`, `draw_tabs()`, `cc.c`): `CC_PEOPLE`, a list of
   `cc_list.c`'s, and `CC_CONTROLS` (it opens there). Up from the controls' top row goes to the tabs (`S.cc.on_tabs`), and Up or Back from there closes it;
   it closed it from the top row up to 0.35.1. The panel over other apps (`native/qml/`) has no tabs.
 - Family profiles (`people.c` in the service and in the launcher; `GET`/`POST /api/people`, the event `people`): each
@@ -300,7 +300,7 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
   who's in use. Something under way in the launcher (a sign-in, a QR code, Move) isn't interrupted: `choose_ask()` then answers for them.
   A switch is said in the top bar for 2.8 s (`people_tell()`). Choosing one goes to the home screen and opens nothing of its own (the owner asked for that): the Top
   Shelf shows their titles in place of the ones before, on the same app if that's in their first row, else on their first app (`parse_layout()`).
-  With one person nothing shows but Add Profile. Preview: `HOMEPLUS_PREVIEW_PEOPLE=1`, `HOMEPLUS_PREVIEW_SCENE=people`.
+  With one person nothing shows but Add Profile, and the last one left keeps their picture in the top bar. Preview: `HOMEPLUS_PREVIEW_PEOPLE=1`, `HOMEPLUS_PREVIEW_SCENE=people`.
   A person's own picture (`faces.c`): the phone's page cuts a photo to a 256x256 JPEG, or draws an avatar (the phone's own emoji on a
   colour, so none is in the package), and sends it as base64 in the name's form: `face-<id>.jpg` beside config.json, its version
   in `people.list[].picture`, served at `/face/<id>/<version>`. The launcher keeps each at 64 px (`face`) and has the 224 px ones
