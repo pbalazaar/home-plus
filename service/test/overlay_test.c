@@ -780,9 +780,9 @@ static void test_08b_still_picture_captured_less(Loop *loop)
     for (int i = 0; i < 60 && f.cap_count < was + 2; i++) pump_ms(loop, 10);
     CHECK(f.cap_count >= was + 2, "t8b the change is seen");
     was = f.cap_count;
-    /* 6 more take 0.24 s at the full rate (a busy computer needs longer), and a still picture's rate gives 2 or 3 in 2 s */
-    for (int i = 0; i < 200 && f.cap_count < was + 6; i++) pump_ms(loop, 10);
-    CHECK(f.cap_count >= was + 6, "t8b and followed at the full rate: %d in 2 s", f.cap_count - was);
+    /* 6 more take 0.24 s at the full rate (a busy computer needs longer), and 1.5 s at a still picture's quickest, 4 a second */
+    for (int64_t end = monotonic_ms() + 1200; monotonic_ms() < end && f.cap_count < was + 6;) pump_ms(loop, 10);
+    CHECK(f.cap_count >= was + 6, "t8b and followed at the full rate: %d in 1.2 s", f.cap_count - was);
 
     ev = send_event_sync(ov, "{\"event\":\"closed\"}");
     cJSON_Delete(ev.json);
