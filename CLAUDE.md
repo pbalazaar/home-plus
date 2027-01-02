@@ -106,6 +106,8 @@ PicCap and HyperHDR run on the TV, so keep GPU/CPU use low.
     freed memory overwritten (`run.sh`), where the mistake crashes every time.
   - No logs: to debug, put a `Text` on screen and take a screenshot. `touch /tmp/homeplus-cc-fps` shows its
     frame rate and the last key code. A failure to load is reported to the service (`overlay failed:` in its log).
+- `native/panel/` — the same over other apps on webOS 26, where that compositor is gone: a web page in a small app's window
+  (see Known TV quirks, webOS 26).
 - `native/` — the launcher (`com.github.pbalazaar.homeplus`): C, SDL2 + our own GLES2 renderer
   (`src/render.c`: Liquid Glass shader, SDF shapes, Kawase blur; GL loaded at run time),
   `src/sound.c` (focus sounds made at the first quiet moment, in stereo: deeper on big items, softer on quick moves, panned
@@ -736,8 +738,23 @@ appears in your own SSH command line** — it kills the session. Use:
   neither: these are apps there (web and Flutter, `defaultWindowType: overlay`), which LG's own filters open with
   `applicationManager/launch {"id"}`. What's on screen is in `com.webos.surfacemanager/getForegroundWindowInfo`, not in
   `systemUIManager/getForegroundAppInfo`. So by the release (`home_lg_panels_are_apps()`, `home.c`) Home+ puts no key filter there (no No
-  Flash by it; the Settings and Input keys need LG Input Hook), and with an app in front the two keys open LG's panels at once,
-  with SAM. In Home+ they open its Control Center as anywhere. Home+'s panel over other apps would need to be a window of an app there.
+  Flash by it; the Settings and Input keys need LG Input Hook), and LG's panels are opened with SAM.
+  A web app with `"defaultWindowType": "overlay"` and `"transparent": true` shows over what plays, DRM'd video too (the 43NU8E's owner tried one,
+  not ours), with nothing blurred behind it. So Home+'s panel over other apps is one there (`is_web()`, `overlay.c`): `native/panel/app/` is only its
+  window, a hidden app of its own (`PANEL_ID`, as a package holds one app) whose package is `panel.ipk` in Home+'s, installed by the service 20 s
+  after its start or at a key press when a key is Home+'s; it goes on to `native/panel/panel.html`, which the service serves at `/panel/`, so it's
+  always the service's own version and the window's app needn't change. It opens with the same launch parameters as the QML one (behind the `#`), says the same
+  to `/api/overlay`, and its words are those `ControlCenterView.qml` has (`test/overlay.test.js` holds it to that). Its API calls carry an Origin:
+  `from_panel()` takes the service's own, with the token. Left to Home+: editing, Settings, Recents, and it plays no sounds. Until the window is installed,
+  and after two openings in a row that didn't show (until the service's next start), the keys open LG's panels at once. `on_front()` leaves its id out of what's in front, or it would
+  close itself. Tried on the 43NU8E by its owner on 2027-01-02, over YouTube and HDMI: the install, the remote, the controls and the inputs work. The first opening
+  after each start of the TV took 7 to 8 s, later ones about 4 (Settings) and 2 (Input). Home+ gave up at 6 s then and opened LG's menu, so it was the
+  second press that worked: it waits 15 s now, and a key pressed meanwhile is left alone (`still_opening()`). And its page is read ahead once a start
+  (`warm_up()`): its window is opened with nothing in it while Home+ is in front and nobody's at the remote (the event `rest`), and closes itself, so
+  nothing stays in memory. Not over another app, whose remote it could take. Whether that makes the first press as quick as the later ones isn't known yet.
+  The log says when its page was asked for after the key (until then it's webOS opening the window) and when it was on screen. In Chromium slowed 20 times no one
+  part of the page (fonts, glyphs, shadows, transitions) took much of its time, so what's left is to be looked for in that log. Its app isn't kept running
+  (`keepAlive`): that's a browser page's memory for as long as the TV is on.
 - When an app quits (its Exit, Back on its first screen, SAM's `closeByAppId`), SAM says `close` and `stop`
   (`getAppLifeEvents`), the foreground goes empty ~80 ms later, the screen is black, and 1.0 s after that SAM's
   last-app handler launches its idle app (settingsservice `general`/`lastAppHandlerPolicy` "idleApp", configd

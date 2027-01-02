@@ -326,6 +326,9 @@ test('setup: Remove Home+ keeps its own elevation files until dev/remove runs, t
   fs.mkdirSync(appDir, { recursive: true });
   const manifest = path.join(appDir, 'appinfo.json');
   fs.copyFileSync(path.join(ROOT, 'native', 'appinfo.json'), manifest);
+  const panel = path.join(d, 'applications', 'com.github.pbalazaar.homeplus.panel', 'appinfo.json'); /* webOS 26's window */
+  fs.mkdirSync(path.dirname(panel));
+  fs.writeFileSync(panel, '{}');
   const elev = path.join(d, 'luna-service2-dev');
   const roles = path.join(elev, 'roles.d');
   fs.mkdirSync(roles, { recursive: true });
@@ -351,7 +354,12 @@ test('setup: Remove Home+ keeps its own elevation files until dev/remove runs, t
     assert.equal(fs.existsSync(oldRole), false, 'old package elevation files go immediately');
     assert.equal(fs.existsSync(ownRole), true, 'current elevation files stay until dev/remove runs');
     assert.equal(fs.existsSync(otherRole), true, 'other services stay untouched');
-    await until(() => lines().some((l) => l.uri === 'luna://com.webos.appInstallService/dev/remove' && l.params && l.params.id === 'com.github.pbalazaar.homeplus'), 4000, 'dev/remove called');
+    const removed = () => lines().filter((l) => l.uri === 'luna://com.webos.appInstallService/dev/remove').map((l) => l.params.id);
+    await until(() => removed().length, 4000, 'dev/remove called');
+    await sleep(100);
+    assert.deepEqual(removed(), ['com.github.pbalazaar.homeplus.panel'], 'its window goes first');
+    fs.unlinkSync(panel);
+    await until(() => removed().includes('com.github.pbalazaar.homeplus'), 4000, 'dev/remove called for Home+ itself');
     assert.equal(fs.existsSync(ownRole), true, 'elevation files still present while package is removing');
     fs.unlinkSync(manifest); /* simulate appInstallService removing the package */
     await until(() => !fs.existsSync(ownRole), 4000, 'leftover elevation files cleaned once package is gone');

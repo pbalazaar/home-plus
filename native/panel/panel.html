@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Home+ Control Center</title>
+<style>
+@font-face { font-family: Home; font-weight: 500; src: url(Inter-Medium.ttf); }
+@font-face { font-family: Home; font-weight: 600; src: url(Inter-SemiBold.ttf); }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: transparent; }
+body { font: 500 18px Home, sans-serif; color: #fff; cursor: default; -webkit-user-select: none; user-select: none;
+  --glass: rgba(30, 30, 36, .72); --second: .7; --big: 0; }
+body.solid { --glass: #26262b; }
+body.contrast { --glass: #000; --second: 1; }
+#all { position: absolute; inset: 0; opacity: 0; transform: scale(.94); transform-origin: 1872px 80px;
+  transition: opacity .22s ease-out, transform .32s ease-out; }
+#all.in { opacity: 1; transform: none; }
+.still #all { transform: none; }
+.still * { transition-property: opacity !important; }
+#shade { position: absolute; left: 1032px; top: -480px; width: 1520px; height: 1120px;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, .38), rgba(0, 0, 0, .16) 45%, transparent); }
+#time { position: absolute; left: 1448px; font-weight: 600; font-size: calc(27px + 4px * var(--big)); line-height: 40px;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, .8); }
+#badge { position: absolute; border-radius: 50%; background: #f5f5f7; }
+.glyph { position: absolute; background: #fff; -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
+.tile, #list { position: absolute; background: var(--glass); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+.tile { transition: transform .22s ease-out, background-color .22s ease-out, opacity .22s ease-out; }
+.tile.focus { background: #f5f5f7; color: #1c1c1e; transform: scale(1.06); z-index: 2; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+.strong .focus { outline: 4px solid #fff; outline-offset: 5px; }
+.off { opacity: .45; }
+.tile.on .glyph { background: #10e8f4; }
+.tile.focus .glyph { background: #1c1c1e; }
+.tile.focus.on .glyph { background: #0089ad; }
+.disc { position: absolute; border-radius: 50%; background: rgba(255, 255, 255, .24); }
+.tile.focus .disc { background: rgba(0, 0, 0, .08); }
+.words { position: absolute; overflow: hidden; white-space: nowrap; }
+.words div { overflow: hidden; text-overflow: ellipsis; }
+.name { font-weight: 600; font-size: calc(19px + 2px * var(--big)); }
+.value { font-size: calc(18px + 2px * var(--big)); opacity: var(--second); }
+.large .words { text-align: center; }
+.large .name { font-size: calc(24px + 2px * var(--big)); }
+.flash { position: absolute; top: 99px; right: 50%; transform: translateX(50%); white-space: nowrap; font-size: calc(18px + 2px * var(--big));
+  text-shadow: 0 1px 4px #000; color: #fff; opacity: 0; transition: opacity .6s; }
+.flash.show { opacity: .86; transition: opacity .09s; }
+.listing .tile { opacity: 0; }
+#list { border-radius: 34px; opacity: 0; transition: opacity .22s ease-out; }
+.listing #list { opacity: 1; }
+#list h1 { font-weight: 600; font-size: calc(24px + 2px * var(--big)); line-height: 72px; text-align: center; padding: 0 38px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.row { position: absolute; left: 14px; right: 14px; height: 56px; border-radius: 28px; padding: 0 50px 0 22px; display: flex; flex-direction: column;
+  justify-content: center; white-space: nowrap; }
+.row div { overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+.row .label { font-weight: 600; font-size: calc(24px + 2px * var(--big)); }
+.row .detail { font-size: calc(18px + 2px * var(--big)); opacity: var(--second); }
+.row.focus { background: #f5f5f7; color: #1c1c1e; }
+.row .tick { position: absolute; right: 24px; top: 17px; width: 9px; height: 17px; border: solid; border-width: 0 3px 3px 0; transform: rotate(45deg); }
+#problem { position: absolute; left: 1448px; width: 424px; text-align: right; font-size: calc(26px + 3px * var(--big)); text-shadow: 0 1px 4px #000; }
+@keyframes shake { 20% { margin-left: 9px; } 50% { margin-left: -8px; } 80% { margin-left: 5px; } }
+.shake { animation: shake .26s; }
+.still .shake { animation: none; }
+</style>
+</head>
+<body>
+<div id="all">
+  <div id="shade"></div>
+  <div id="time"></div>
+  <div id="badge"><div class="glyph" style="inset:18%;background:#1c1c1e;-webkit-mask-image:url(glyphs/controls.png);mask-image:url(glyphs/controls.png)"></div></div>
+  <div id="tiles"></div>
+  <div id="list"></div>
+  <div id="problem"></div>
+</div>
+<script>
+// Home+'s Control Center over other apps on webOS 26, whose compositor runs no QML of ours (native/qml/, which this follows:
+// the same grid, sizes, words and rules). The service serves this page and launches the window it's in
+// (native/panel/app/), with the state to open with. Nothing is captured for its glass, as the compositor blurs nothing
+// behind a window: it's a plain tint. Editing, Settings and Recents are Home+'s own: their controls open it.
+'use strict';
+(function () {
+  var U = 91, G = 20, X = 1448, W = 424, ROWS = 7, ROW = 62, HEAD = 66, SHOWN = 8;
+  var $ = function (id) { return document.getElementById(id); };
+  var boot = {}, cc = {}, tiles = [], focus = 0, list = null, closing = false, opened = false, problem = '';
+  var runs = 0, answered = 0, owed = false, looks = 0, turn = 0, bye = 0, lastArrow = 0, pointer = null, idle = 0, speaking = 0, flash = {};
+
+  function tr(english, name) {
+    var words = boot.words || {}, text = typeof words[english] === 'string' ? words[english] : english;
+    return name === undefined ? text : text.replace(/%%|%(?:1\$)?s/g, function (m) { return m === '%%' ? '%' : name; });
+  }
+
+  // POST /api/<what>; done has its answer, {returnValue: false} if there's none
+  function call(what, body, done) {
+    var x = new XMLHttpRequest();
+    x.onreadystatechange = function () {
+      var r = null;
+      if (x.readyState !== 4 || !done) return;
+      try { r = JSON.parse(x.responseText); } catch (e) { r = null; }
+      done(x.status === 200 && r ? r : { returnValue: false });
+    };
+    x.open('POST', '/api/' + what);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.setRequestHeader('X-Homeplus-Token', boot.token || '');
+    x.send(JSON.stringify(body || {}));
+  }
+
+  function el(parent, cls, text) {
+    var e = document.createElement('div');
+    e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  }
+  function box(e, x, y, w, h) {
+    e.style.left = x + 'px';
+    e.style.top = y + 'px';
+    e.style.width = w + 'px';
+    e.style.height = h + 'px';
+  }
+
+  // Each control in the first space it fits, in order (ControlCenterView.qml: relayout())
+  function place(controls) {
+    var used = [], out = [];
+    for (var i = 0; i < ROWS * 4; i++) used.push(false);
+    controls.forEach(function (c) {
+      var w = c.size === 'small' ? 1 : 2, h = c.size === 'large' ? 2 : 1;
+      for (var at = 0; at < ROWS * 4; at++) {
+        var col = at % 4, row = (at - col) / 4, cells = [];
+        if (col + w > 4 || row + h > ROWS) continue;
+        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) cells.push(at + y * 4 + x);
+        if (cells.some(function (k) { return used[k]; })) continue;
+        cells.forEach(function (k) { used[k] = true; });
+        out.push({ c: c, col: col, row: row, w: w, h: h });
+        return;
+      }
+    });
+    return out;
+  }
+  function gridY() { return (cc.largeText ? 102 : 108) + 26; }
+  function rect(t) { return { x: X + t.col * (U + G), y: gridY() + t.row * (U + G), w: t.w * U + (t.w - 1) * G, h: t.h * U + (t.h - 1) * G }; }
+
+  function draw() {
+    var b = document.body, big = cc.largeText === 1 || cc.largeText === 2 ? cc.largeText : 0, r = big ? 34 : 29, mid = big ? 68 : 80;
+    var flags = { solid: cc.reduceTransparency, contrast: cc.highContrast, still: cc.reduceMotion, strong: cc.strongFocus, listing: list };
+    Object.keys(flags).forEach(function (k) { b.classList.toggle(k, !!flags[k]); });
+    b.style.setProperty('--big', big);
+    box($('badge'), 1843 - r, mid - r, 2 * r, 2 * r);
+    $('time').style.top = mid - 20 + 'px';
+    clock();
+    drawTiles();
+    drawList();
+    $('problem').textContent = list ? '' : problem;
+    $('problem').style.top = gridY() + tiles.reduce(function (n, t) { return Math.max(n, t.row + t.h); }, 1) * (U + G) + 4 + 'px';
+    say();
+  }
+
+  function clock() {
+    var d = new Date(), h = d.getHours(), m = ('0' + d.getMinutes()).slice(-2);
+    $('time').textContent = cc.clock24 ? ('0' + h).slice(-2) + ':' + m : (h % 12 || 12) + ':' + m + ' ' + tr(h < 12 ? 'AM' : 'PM');
+  }
+
+  function drawTiles() {
+    var host = $('tiles'), key = tiles.map(function (t) { return [t.c.id, t.c.size, t.col, t.row]; }).join();
+    if (host.key !== key || host.big !== cc.largeText) { // others, or elsewhere: made anew. Else only what they say changes
+      host.key = key;
+      host.big = cc.largeText;
+      host.textContent = '';
+      tiles.forEach(function (t, i) {
+        var p = rect(t), large = t.h === 2, size = large ? 76 : t.w === 1 ? 40 : 30, e = el(host, 'tile');
+        var x = large || t.w === 1 ? (p.w - size) / 2 : 18, y = (large ? p.h * 0.42 : p.h / 2) - size / 2, d = size * (large ? 1.35 : 1.4);
+        box(e, p.x, p.y, p.w, p.h);
+        e.style.borderRadius = (large ? 40 : p.h / 2) + 'px';
+        box(el(e, 'disc'), x - (d - size) / 2, y - (d - size) / 2, d, d);
+        box(el(e, 'glyph'), x, y, size, size);
+        if (t.w > 1) {
+          var words = el(e, 'words');
+          words.style.cssText = large ? 'left:16px;right:16px;bottom:26px' : 'left:60px;right:22px;top:50%;transform:translateY(-50%)';
+          el(words, 'name');
+          if (!large) el(words, 'value');
+        } else el(e, 'flash');
+        e.onmousemove = function (ev) { if (pointed(ev) && !list && focus !== i) { focus = i; problem = ''; draw(); } };
+        e.onclick = function () { if (!cc.pointerOff && !list) { focus = i; ok(); } };
+      });
+    }
+    tiles.forEach(function (t, i) {
+      var e = host.children[i], c = t.c, there = c.available !== false, icon = 'url(glyphs/' + (c.icon || 'controls') + '.png)';
+      e.className = 'tile' + (t.h === 2 ? ' large' : '') + (c.on === true && there ? ' on' : '') + (i === focus && !list ? ' focus' : '');
+      Array.prototype.forEach.call(e.children, function (k) { if (!k.classList.contains('disc')) k.classList.toggle('off', !there); });
+      e.querySelector('.disc').style.display = c.kind === 'switch' && c.on === false && there ? '' : 'none';
+      var g = e.querySelector('.glyph');
+      if (g.icon !== icon) g.style.webkitMaskImage = g.style.maskImage = g.icon = icon;
+      if (e.querySelector('.name')) e.querySelector('.name').textContent = c.title || '';
+      var value = e.querySelector('.value') || e.querySelector('.flash');
+      if (value) value.textContent = c.value || '';
+      if (value && value.classList.contains('value')) value.style.display = c.value ? '' : 'none';
+      if (t.w > 1 && t.h === 1) Array.prototype.forEach.call(e.querySelector('.words').children, function (w) { scroll(w, i === focus && !list && !cc.reduceMotion); });
+    });
+  }
+  // A name too long for its pill goes by while it has the focus (Marquee.qml)
+  function scroll(w, on) {
+    if (w.going && on && w.said === w.textContent) return;
+    if (w.going) w.going.cancel();
+    w.going = null;
+    w.said = w.textContent;
+    w.style.textOverflow = '';
+    var over = on ? w.scrollWidth - w.clientWidth : 0;
+    if (over <= 0) return;
+    var ms = 2400 + over * 25;
+    w.style.textOverflow = 'clip';
+    w.going = w.animate([{ textIndent: 0 }, { textIndent: 0, offset: 1200 / ms }, { textIndent: -over + 'px', offset: 1 - 1200 / ms }, { textIndent: -over + 'px' }],
+      { duration: ms, iterations: Infinity });
+  }
+  function shake() {
+    var e = $('tiles').children[focus];
+    if (!e) return;
+    e.classList.remove('shake');
+    void e.offsetWidth;
+    e.classList.add('shake');
+  }
+
+  // ---- a list in the grid's place: picture modes, inputs
+
+  function itemsOf(kind) {
+    if (kind === 'picture') {
+      var p = cc.picture || {};
+      return (p.modes || []).map(function (m) { return { id: m.id, label: m.label, detail: '', ticked: m.id === p.mode }; });
+    }
+    return (cc.inputs || []).map(function (i) {
+      return { id: i.appId, label: i.device ? i.label + ' · ' + i.device : i.label, detail: i.plugged ? '' : tr('Nothing Connected') };
+    });
+  }
+  function openList(kind) {
+    list = { kind: kind, items: itemsOf(kind), at: 0 };
+    list.items.forEach(function (it, i) { if (it.ticked) list.at = i; });
+    draw();
+  }
+  function drawList() {
+    var host = $('list');
+    if (!list) return; // (what it had fades out with it)
+    var n = Math.min(list.items.length, SHOWN), first = Math.max(0, Math.min(list.at - 4, list.items.length - n));
+    host.textContent = '';
+    box(host, X, gridY(), W, HEAD + (n ? n * ROW - 6 : 40) + 14);
+    var h = document.createElement('h1');
+    h.textContent = tr(list.kind === 'picture' ? 'Picture Mode' : 'Inputs');
+    host.appendChild(h);
+    list.items.slice(first, first + n).forEach(function (it, k) {
+      var i = first + k, e = el(host, 'row' + (i === list.at ? ' focus' : ''));
+      e.style.top = HEAD + k * ROW + 'px';
+      el(e, 'label', it.label);
+      if (it.detail) el(e, 'detail', it.detail);
+      if (it.ticked) el(e, 'tick');
+      e.onmousemove = function (ev) { if (pointed(ev) && list && list.at !== i) { list.at = i; draw(); } };
+      e.onclick = function () { if (!cc.pointerOff && list) { list.at = i; ok(); } };
+    });
+  }
+
+  // ---- the state
+
+  function take(state) {
+    var on = tiles[focus] && tiles[focus].c.id, was = list && (list.items[list.at] || {}).id;
+    if (!state || !state.controls) return;
+    Object.keys(cc).forEach(function (k) { if (state[k] === undefined) state[k] = cc[k]; }); // (the preferences come only as it opens)
+    cc = state;
+    tiles = place(cc.controls);
+    focus = Math.max(0, tiles.findIndex(function (t) { return t.c.id === on; }));
+    if (list) {
+      list.items = itemsOf(list.kind);
+      list.at = Math.max(0, list.items.findIndex(function (it) { return it.id === was; }));
+    }
+    draw();
+  }
+
+  // What was pressed shows as soon as the TV has done it (`quick`); the TV's own state is asked for after. An older answer
+  // never undoes a newer one (ControlCenterView.qml: run(), look()).
+  function run(body, then) {
+    var turn = ++runs;
+    problem = '';
+    body.quick = true;
+    call('control', body, function (r) {
+      if (closing) return;
+      var refused = r.returnValue === false, late = turn < answered;
+      if (refused) {
+        problem = tr('The TV didn’t do that');
+        draw();
+        shake();
+      } else if (!late) take(r);
+      if (!late) answered = turn;
+      if (then && !refused) then();
+      if (answered < runs) owed = true;
+      else if (refused || late || r.quick || owed) look();
+    });
+  }
+  function look() {
+    var turn = runs, n = ++looks;
+    owed = false;
+    call('control', { action: 'state' }, function (s) {
+      if (!closing && turn === runs && n === looks && s.returnValue !== false) take(s);
+    });
+  }
+
+  // ---- what the remote does
+
+  function openHere(what) {
+    call('overlay', Object.assign({ event: 'open' }, what));
+    close();
+  }
+  function ok() {
+    if (closing) return;
+    if (list) {
+      var it = list.items[list.at];
+      if (it && list.kind === 'picture') run({ action: 'pictureMode', value: it.id });
+      else if (it) openHere({ app: it.id });
+      return;
+    }
+    var t = tiles[focus];
+    if (!t) return;
+    var c = t.c;
+    if (c.available === false) return shake();
+    if (c.id === 'power' || c.id === 'screenOff') {
+      run({ action: c.id === 'power' ? 'powerOff' : 'screenOff' });
+      close();
+    } else if (c.id === 'pictureMode') openList('picture');
+    else if (c.id === 'inputs') openList('inputs');
+    else if (['network', 'recents', 'accessibility', 'settings'].indexOf(c.id) >= 0) openHere({ target: c.id });
+    else if (c.kind === 'stepper' || c.kind === 'switch') {
+      run({ action: 'run', value: c.id }, function () {
+        var i = tiles.findIndex(function (o) { return o.c.id === c.id; }), f = i >= 0 && c.kind === 'stepper' && $('tiles').children[i].querySelector('.flash');
+        if (!f) return;
+        f.classList.add('show');
+        clearTimeout(flash[c.id]);
+        flash[c.id] = setTimeout(function () { f.classList.remove('show'); }, 1200);
+      });
+    }
+  }
+
+  // The control nearest that way: one beside it in the same row (or column) first
+  function move(dx, dy) {
+    var from = tiles[focus] && rect(tiles[focus]), best = -1, least = 1e9;
+    if (!from) return;
+    tiles.forEach(function (t, i) {
+      var r = rect(t), ex = r.x + r.w / 2 - from.x - from.w / 2, ey = r.y + r.h / 2 - from.y - from.h / 2;
+      var along = dx ? ex * dx : ey * dy, across = Math.abs(dx ? ey : ex);
+      var beside = dx ? r.y < from.y + from.h && from.y < r.y + r.h : r.x < from.x + from.w && from.x < r.x + r.w;
+      if (i === focus || along <= 1 || (!beside && across > along)) return;
+      var score = beside ? along - (dx ? r.w : r.h) / 2 + across / 4096 : 1920 + along + 2.5 * across;
+      if (score < least) { least = score; best = i; }
+    });
+    if (best >= 0) {
+      focus = best;
+      problem = '';
+      draw();
+    } else if (dy < 0) close(); // up past the top: it goes
+  }
+  function back() {
+    if (!list || boot.list === 'inputs') return close();
+    list = null;
+    draw();
+  }
+  function key(e) {
+    var k = e.keyCode, dx = k === 37 ? -1 : k === 39 ? 1 : 0, dy = k === 38 ? -1 : k === 40 ? 1 : 0, now = Date.now();
+    wait();
+    if (k !== 13 && k !== 461 && k !== 27 && !dx && !dy) return;
+    e.preventDefault();
+    if (closing) return;
+    if (k === 13) {
+      if (!e.repeat) ok();
+    } else if (!dx && !dy) back();
+    else {
+      if (cc.slowRepeat && e.repeat && now - lastArrow < 250) return;
+      lastArrow = now;
+      pointer = null;
+      if (!list) move(dx, dy);
+      else if (dy) {
+        list.at = Math.max(0, Math.min(list.items.length - 1, list.at + dy));
+        draw();
+      }
+    }
+  }
+  // The pointer has the focus once it has really moved: webOS also says so as a window comes under it
+  function pointed(e) {
+    wait();
+    if (cc.pointerOff || closing) return false;
+    if (!pointer) pointer = { x: e.screenX, y: e.screenY };
+    return Math.abs(e.screenX - pointer.x) + Math.abs(e.screenY - pointer.y) > 12;
+  }
+  function wait() { // left open, untouched
+    clearTimeout(idle);
+    idle = setTimeout(close, 60000);
+  }
+
+  function say() { // spoken guidance: what the focus settles on
+    clearTimeout(speaking);
+    if (cc.spoken !== true || closing) return;
+    var it = list ? list.items[list.at] : tiles[focus] && { label: tiles[focus].c.name || tiles[focus].c.title, detail: tiles[focus].c.value };
+    var text = problem || (it ? it.label + (it.detail ? '. ' + it.detail : '') : '');
+    if (text) speaking = setTimeout(function () { call('speak', { text: text.slice(0, 512) }); }, 150);
+  }
+
+  // ---- opening and closing
+
+  function close() {
+    if (closing) return;
+    closing = true;
+    clearTimeout(speaking);
+    clearTimeout(idle);
+    $('all').classList.remove('in');
+    bye = setTimeout(function () { leave({ event: 'closed' }); }, 220);
+  }
+  // The service is told first: a request still on its way goes with the window
+  function leave(body) {
+    var gone = false, mine = turn;
+    function go() {
+      if (gone || mine !== turn) return; // (launched again meanwhile: it stays)
+      gone = true;
+      window.close();
+    }
+    call('overlay', body, go);
+    setTimeout(go, 300);
+  }
+
+  function open(params) {
+    turn++;
+    clearTimeout(bye);
+    boot = params;
+    closing = opened = false;
+    list = null;
+    tiles = [];
+    cc = {};
+    focus = runs = answered = looks = 0;
+    take(params.state || { controls: [] });
+    focus = Math.max(0, tiles.findIndex(function (t) { return t.c.id === 'network'; })); // nearest the clock, and harmless
+    if (params.list === 'inputs') openList('inputs');
+    else draw();
+    wait();
+    requestAnimationFrame(function () {
+      $('all').classList.add('in');
+      requestAnimationFrame(function () { // its first frame is on screen: the answer is the TV's own state, once that's in
+        if (closing || opened) return;
+        opened = true;
+        call('overlay', { event: 'opened' }, function (r) { if (r.state && !closing && !runs) take(r.state); });
+      });
+    });
+  }
+
+  // Read ahead, with nothing to show: what an opening needs is in the browser's cache after it. A key ends it at once
+  function warm() {
+    var end = function () { if (!closing) { closing = true; leave({ event: 'closed' }); } };
+    document.addEventListener('keydown', end);
+    if (!document.fonts) return end();
+    Promise.all([document.fonts.load('500 18px Home'), document.fonts.load('600 18px Home')]).then(end, end);
+    setTimeout(end, 5000);
+  }
+
+  // The same key again, for the panel on show (ControlCenter.qml: open())
+  function relaunched(params) {
+    if (!params || !params.token) return;
+    boot.token = params.token;
+    if (!params.again) return open(params);
+    if (closing) return;
+    if (params.again === 'input' && !(list && list.kind === 'inputs')) openList('inputs');
+    else close();
+  }
+
+  var first = {};
+  try { first = JSON.parse(decodeURIComponent(location.hash.slice(1))) || {}; } catch (e) { first = {}; }
+  document.addEventListener('keydown', key);
+  document.addEventListener('webOSRelaunch', function (e) { relaunched(e.detail); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) close(); }); // (another app, standby)
+  window.onerror = function (message) {
+    if (opened) call('log', { message: 'overlay: ' + message });
+    else leave({ event: 'failed', error: String(message) });
+  };
+  if (document.fonts) document.fonts.onloadingdone = function () { if (cc.controls) drawTiles(); }; // (what's too long is known only then)
+  setInterval(clock, 5000);
+  boot = first;
+  if (first.warm) warm();
+  else if (first.again) leave({ event: 'closed', gone: true }); // either key again, but the panel has gone: the service opens it anew
+  else if (first.token) open(first);
+  else window.close();
+}());
+</script>
+</body>
+</html>

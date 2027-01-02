@@ -33,6 +33,10 @@
 #define FRAMES_MAX_MS         (5 * 60 * 1000)
 #define PRELOAD_DELAY_MS      20000
 #define PRELOAD_APP_MS        (5 * 60 * 1000)
+#define PANEL_INSTALL_MS      60000 /* from one try to install the panel's window to the next */
+#define PANEL_FAILURES        2     /* so many in a row, and the keys are LG's until the service starts again */
+#define WEB_OPENED_MS         15000 /* a page's first opening since the TV started took 7 to 8 s on a 43NU8E */
+#define WEB_REOPEN_MS         400   /* (an app takes longer to go) */
 #define REOPEN_MS             150   /* a window that had no panel left goes first */
 #define MAX_RETRY_STEPS       16
 
@@ -118,6 +122,11 @@ struct Overlay {
 
     char app_dir[1024];
     char overlay_qml[1100];
+    char panel_app[1100], panel_ipk[1100]; /* webOS 26's window for the panel: its installed app's appinfo.json, its package in ours */
+    int64_t panel_install_ms;              /* when that was last asked for */
+    int64_t page_ms;                       /* when its page was asked for, in this opening */
+    LoopTimerId warm_timer;                /* set while the page is read ahead (warm_up()) */
+    int panel_failures;                    /* in a row: it was launched and never showed */
     char native_id[128];
     char app_mgr[128];
     char token[128];
@@ -128,7 +137,7 @@ struct Overlay {
     char **home_targets;
     int home_targets_count;
 
-    int opened_timeout_ms;
+    int opened_timeout_ms, opened_timeout_set;
     int home_chooser_close_ms;
     int home_chooser_exit_delay_ms;
     int capture_timeout_ms;
@@ -252,17 +261,65 @@ static int luna_not_false(const cJSON *r)
     return r && cJSON_IsObject(r) && !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(r, "returnValue"));
 }
 
-static void call_close_sysui(void)
-{
-    cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "appId", OVERLAY_ID);
-    (void)luna_call_obj(LUNA_SYSUI "/closeByAppId", p, 0, NULL, NULL);
-    cJSON_Delete(p);
-}
-
 static int is_uninstalling_now(const Overlay *ov)
 {
     return ov->opts.is_uninstalling ? ov->opts.is_uninstalling(ov->opts.ctx) : 0;
+}
+
+/* webOS 26's compositor runs no QML of ours, but shows an app's window of the type "overlay" over what plays. So there the
+ * panel is a web page of the service's (native/panel/panel.html, served by api.c) in a small app's window: PANEL_ID, whose
+ * package is in Home+'s. The state, the key pressed again and what the panel says go the same way as the QML one's. */
+static int is_web(const Overlay *ov)
+{
+    return ov->opts.web_panel && ov->opts.web_panel(ov->opts.ctx);
+}
+
+static void close_panel(const Overlay *ov)
+{
+    int web = is_web(ov);
+    char uri[256];
+    snprintf(uri, sizeof uri, "%s/closeByAppId", web ? ov->app_mgr : LUNA_SYSUI);
+    cJSON *p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, web ? "id" : "appId", web ? PANEL_ID : OVERLAY_ID);
+    (void)luna_call_obj(uri, p, 0, NULL, NULL);
+    cJSON_Delete(p);
+}
+
+/* Launches the panel with params, which it takes (main_url: the QML one's file) */
+static void launch_panel(const Overlay *ov, const char *main_url, cJSON *params, void (*cb)(const cJSON *, void *), void *ctx)
+{
+    int web = is_web(ov);
+    char uri[256];
+    snprintf(uri, sizeof uri, "%s/launch", web ? ov->app_mgr : LUNA_SYSUI);
+    cJSON *launch = cJSON_CreateObject();
+    cJSON_AddStringToObject(launch, web ? "id" : "appId", web ? PANEL_ID : OVERLAY_ID);
+    if (!web) {
+        cJSON_AddStringToObject(launch, "main", main_url);
+        cJSON_AddStringToObject(launch, "windowType", "_WEBOS_SYSTEM_UI_TYPE_OVERLAY");
+        cJSON_AddStringToObject(launch, "defaultWindowType", "overlay");
+    }
+    cJSON_AddItemToObject(launch, "params", params);
+    luna_ask(uri, launch, cb, ctx);
+    cJSON_Delete(launch);
+}
+
+static void on_panel_install(const cJSON *r, void *ctx)
+{
+    (void)ctx;
+    log_msg("control center overlay: its window's app: %s", luna_not_false(r) ? "installing" : luna_error(r, "the TV didn't install it"));
+}
+
+/* Installs the window's app if it isn't there, asking once in a while at most */
+static void install_panel(Overlay *ov)
+{
+    if (is_uninstalling_now(ov) || !is_root() || access(ov->panel_app, F_OK) == 0 || access(ov->panel_ipk, F_OK) != 0) return;
+    if (ov->panel_install_ms && monotonic_ms() - ov->panel_install_ms < PANEL_INSTALL_MS) return;
+    ov->panel_install_ms = monotonic_ms();
+    cJSON *p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "id", "com.ares.defaultName");
+    cJSON_AddStringToObject(p, "ipkUrl", ov->panel_ipk);
+    luna_ask("luna://com.webos.appInstallService/dev/install", p, on_panel_install, NULL);
+    cJSON_Delete(p);
 }
 
 static int default_wants_frames(const cJSON *prefs)
@@ -272,6 +329,7 @@ static int default_wants_frames(const cJSON *prefs)
 
 static int check_wants_frames(const Overlay *ov, const cJSON *prefs)
 {
+    if (is_web(ov)) return 0; /* (its page shows none) */
     if (ov->opts.wants_frames) return ov->opts.wants_frames(prefs, ov->opts.ctx) ? 1 : 0;
     return default_wants_frames(prefs);
 }
@@ -1152,6 +1210,7 @@ static void on_opened_timeout(Loop *loop, void *ctx)
         return;
     }
     log_msg("control center overlay: never reported opened; falling back");
+    if (is_web(ov)) ov->panel_failures++;
     ov->overlay_open = 0;
     ov->overlay_shown = 0;
     ov->overlay_asked_ms = 0;
@@ -1161,7 +1220,7 @@ static void on_opened_timeout(Loop *loop, void *ctx)
     fresh_drop(ov);
     ov->overlay_gen++;
     fs_wakeup(ov);
-    call_close_sysui();
+    close_panel(ov);
     trigger_fallback(ov);
 }
 
@@ -1231,7 +1290,7 @@ static void on_open_launch_reply(const cJSON *r, void *ctx)
         return;
     }
     if (!ov->alive || j->gen != ov->overlay_gen) {
-        call_close_sysui();
+        close_panel(ov);
         open_finish_cleanup(j);
         open_job_unref(j);
         if (cb) cb(0, NULL, cb_ctx);
@@ -1256,7 +1315,7 @@ static void on_open_launch_reply(const cJSON *r, void *ctx)
 
     if (!j->closing && !ov->overlay_shown) {
         ov->overlay_opened_timer_gen = j->gen;
-        ov->overlay_opened_timer = loop_timer_add(ov->opts.loop, ov->opened_timeout_ms, 0,
+        ov->overlay_opened_timer = loop_timer_add(ov->opts.loop, is_web(ov) && !ov->opened_timeout_set ? WEB_OPENED_MS : ov->opened_timeout_ms, 0,
                                                   on_opened_timeout, ov);
     }
 
@@ -1306,9 +1365,9 @@ static void on_open_control_state(cJSON *state, const char *err, void *ctx)
     j->asked = 1;
     ov->overlay_launch_gen = j->gen;
 
-    char main_url[1300];
+    char main_url[1300] = { 0 };
     char merr[160] = { 0 };
-    if (overlay_main_url(ov, main_url, sizeof main_url, merr, sizeof merr) < 0) {
+    if (!is_web(ov) && overlay_main_url(ov, main_url, sizeof main_url, merr, sizeof merr) < 0) {
         cJSON_Delete(state);
         open_finish_cleanup(j);
         open_job_unref(j);
@@ -1320,11 +1379,6 @@ static void on_open_control_state(cJSON *state, const char *err, void *ctx)
     char frame_url[1200];
     format_frame_url(j->frames, frame_url, sizeof frame_url);
 
-    cJSON *launch = cJSON_CreateObject();
-    cJSON_AddStringToObject(launch, "appId", OVERLAY_ID);
-    cJSON_AddStringToObject(launch, "main", main_url);
-    cJSON_AddStringToObject(launch, "windowType", "_WEBOS_SYSTEM_UI_TYPE_OVERLAY");
-    cJSON_AddStringToObject(launch, "defaultWindowType", "overlay");
     cJSON *params = cJSON_CreateObject();
     cJSON_AddItemToObject(params, "state", state);
     cJSON_AddNumberToObject(params, "port", ov->opts.port);
@@ -1332,11 +1386,9 @@ static void on_open_control_state(cJSON *state, const char *err, void *ctx)
     cJSON_AddStringToObject(params, "frame", frame_url);
     cJSON_AddStringToObject(params, "list", ov->overlay_list);
     if (words) cJSON_AddItemToObject(params, "words", words);
-    cJSON_AddItemToObject(launch, "params", params);
 
     ov->overlay_launch_ms = monotonic_ms();
-    luna_ask(LUNA_SYSUI "/launch", launch, on_open_launch_reply, j);
-    cJSON_Delete(launch);
+    launch_panel(ov, main_url, params, on_open_launch_reply, j);
 }
 
 /* A key pressed again: the panel on show does what it means (ControlCenter.qml: open()), for which it needs no state,
@@ -1363,13 +1415,13 @@ static void on_again_reply(const cJSON *r, void *ctx)
 
 static void ask_again(Overlay *ov, const char *key, const char *list, AgainCtx c)
 {
-    char main_url[1300];
+    char main_url[1300] = { 0 };
     char merr[160] = { 0 };
     if (!ov || !ov->alive) {
         again_done(c, "overlay closed");
         return;
     }
-    if (overlay_main_url(ov, main_url, sizeof main_url, merr, sizeof merr) < 0) {
+    if (!is_web(ov) && overlay_main_url(ov, main_url, sizeof main_url, merr, sizeof merr) < 0) {
         again_done(c, merr[0] ? merr : "overlay main failed");
         return;
     }
@@ -1381,18 +1433,24 @@ static void ask_again(Overlay *ov, const char *key, const char *list, AgainCtx c
     *keep = c;
     ov->again_ms = monotonic_ms();
     snprintf(ov->again_list, sizeof ov->again_list, "%s", list);
-    cJSON *launch = cJSON_CreateObject();
-    cJSON_AddStringToObject(launch, "appId", OVERLAY_ID);
-    cJSON_AddStringToObject(launch, "main", main_url);
-    cJSON_AddStringToObject(launch, "windowType", "_WEBOS_SYSTEM_UI_TYPE_OVERLAY");
-    cJSON_AddStringToObject(launch, "defaultWindowType", "overlay");
     cJSON *params = cJSON_CreateObject();
     cJSON_AddStringToObject(params, "again", key);
     cJSON_AddNumberToObject(params, "port", ov->opts.port);
     cJSON_AddStringToObject(params, "token", ov->token);
-    cJSON_AddItemToObject(launch, "params", params);
-    luna_ask(LUNA_SYSUI "/launch", launch, on_again_reply, keep);
-    cJSON_Delete(launch);
+    launch_panel(ov, main_url, params, on_again_reply, keep);
+}
+
+static void warm_end(Overlay *ov);
+
+/* Launched, and not on screen yet. Another launch meanwhile would change the parameters its page is about to read */
+static int still_opening(const Overlay *ov)
+{
+    return ov->overlay_opened_timer != 0 || (ov->overlay_launch_gen && ov->overlay_launch_gen == ov->overlay_gen);
+}
+
+void overlay_page_asked(Overlay *ov)
+{
+    if (ov) ov->page_ms = monotonic_ms();
 }
 
 void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx)
@@ -1401,10 +1459,22 @@ void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx)
         if (cb) cb(0, "overlay closed", ctx);
         return;
     }
-    if (access(ov->overlay_qml, F_OK) != 0) {
-        if (cb) cb(0, "not installed", ctx);
+    int web = is_web(ov);
+    if (web) install_panel(ov); /* (missing: for the next time) */
+    if (access(web ? ov->panel_app : ov->overlay_qml, F_OK) != 0) {
+        if (cb) cb(0, web ? "its window's app isn't installed yet" : "not installed", ctx);
         return;
     }
+    if (web && ov->panel_failures >= PANEL_FAILURES) {
+        if (cb) cb(0, "it didn't show before: not tried again", ctx);
+        return;
+    }
+    warm_end(ov);
+    if (web && still_opening(ov)) {
+        if (cb) cb(1, NULL, ctx);
+        return;
+    }
+    ov->page_ms = 0;
 
     int closing = ov->overlay_open && ov->overlay_shown;
     clear_opened_timer(ov);
@@ -1488,6 +1558,10 @@ void overlay_open(Overlay *ov, const char *list, OverlayBoolCb cb, void *ctx)
 
 void overlay_again_input(Overlay *ov, OverlayDoneCb cb, void *ctx)
 {
+    if (ov && is_web(ov) && still_opening(ov)) {
+        if (cb) cb(NULL, ctx);
+        return;
+    }
     ask_again(ov, "input", "inputs", (AgainCtx){ .done = cb, .ctx = ctx });
 }
 
@@ -1498,7 +1572,11 @@ void overlay_again_input(Overlay *ov, OverlayDoneCb cb, void *ctx)
 
 static int can_preload(const Overlay *ov)
 {
-    return ov->preload_due && !is_uninstalling_now(ov) && is_root() && access(ov->overlay_qml, F_OK) == 0 &&
+    if (is_web(ov)) { /* only with Home+ in front: its window could take the remote from another app for a moment */
+        const char *app = ov->opts.get_last_foreground ? ov->opts.get_last_foreground(ov->opts.ctx) : NULL;
+        if (!app || strcmp(app, ov->native_id)) return 0;
+    }
+    return ov->preload_due && !is_uninstalling_now(ov) && is_root() && access(is_web(ov) ? ov->panel_app : ov->overlay_qml, F_OK) == 0 &&
            ov->opts.preload_keys_on && ov->opts.preload_keys_on(ov->opts.ctx);
 }
 
@@ -1522,22 +1600,47 @@ static void on_preload_reply(const cJSON *r, void *ctx)
     log_msg("control center overlay: preloaded%s%s", et[0] ? " " : "", et);
 }
 
+/* webOS 26: the first opening since the TV started takes a page 7 to 8 s, the next ones 2 to 4 (a 43NU8E). So its window is
+ * opened once with nothing in it, which reads in what those have by then, and closes itself: nothing of it stays in memory. */
+static void warm_end(Overlay *ov)
+{
+    if (!ov->warm_timer) return;
+    loop_timer_cancel(ov->opts.loop, ov->warm_timer);
+    ov->warm_timer = 0;
+    close_panel(ov);
+}
+
+static void on_warm_timeout(Loop *loop, void *ctx)
+{
+    (void)loop;
+    log_msg("control center overlay: its page wasn't read ahead");
+    warm_end(ctx);
+}
+
+static void warm_up(Overlay *ov)
+{
+    cJSON *params = cJSON_CreateObject();
+    cJSON_AddTrueToObject(params, "warm");
+    cJSON_AddNumberToObject(params, "port", ov->opts.port);
+    cJSON_AddStringToObject(params, "token", ov->token);
+    ov->warm_timer = loop_timer_add(ov->opts.loop, WEB_OPENED_MS, 0, on_warm_timeout, ov);
+    launch_panel(ov, NULL, params, on_preload_reply, NULL);
+}
+
 static void preload(Overlay *ov)
 {
     char main_url[1300];
     if (!can_preload(ov) || ov->overlay_open || ov->overlay_busy) return;
+    if (is_web(ov)) {
+        preload_done(ov);
+        warm_up(ov);
+        return;
+    }
     if (overlay_main_url(ov, main_url, sizeof main_url, NULL, 0) < 0) return;
     preload_done(ov);
-    cJSON *launch = cJSON_CreateObject();
-    cJSON_AddStringToObject(launch, "appId", OVERLAY_ID);
-    cJSON_AddStringToObject(launch, "main", main_url);
-    cJSON_AddStringToObject(launch, "windowType", "_WEBOS_SYSTEM_UI_TYPE_OVERLAY");
-    cJSON_AddStringToObject(launch, "defaultWindowType", "overlay");
     cJSON *params = cJSON_CreateObject();
     cJSON_AddTrueToObject(params, "preload");
-    cJSON_AddItemToObject(launch, "params", params);
-    luna_ask(LUNA_SYSUI "/launch", launch, on_preload_reply, NULL);
-    cJSON_Delete(launch);
+    launch_panel(ov, main_url, params, on_preload_reply, NULL);
 }
 
 static void on_preload_app(Loop *loop, void *ctx) /* the app in front has been there for five minutes */
@@ -1563,6 +1666,7 @@ static void on_preload_due(Loop *loop, void *ctx)
     Overlay *ov = ctx;
     const char *app = ov->opts.get_last_foreground ? ov->opts.get_last_foreground(ov->opts.ctx) : NULL;
     ov->preload_timer = 0;
+    if (is_web(ov) && ov->opts.preload_keys_on && ov->opts.preload_keys_on(ov->opts.ctx)) install_panel(ov);
     ov->preload_due = 1;
     overlay_in_front(ov, app ? app : "");
 }
@@ -1581,6 +1685,7 @@ void overlay_close(Overlay *ov)
     clear_opened_timer(ov);
     clear_reopen_timer(ov);
     fresh_drop(ov);
+    warm_end(ov);
     ov->overlay_launch_gen = 0;
     ov->overlay_gen++;
     fs_wakeup(ov);
@@ -1588,13 +1693,14 @@ void overlay_close(Overlay *ov)
     ov->overlay_open = 0;
     ov->overlay_shown = 0;
     ov->overlay_frames[0] = '\0';
-    call_close_sysui();
+    close_panel(ov);
 }
 
 void overlay_stop(Overlay *ov)
 {
     if (!ov) return;
     preload_done(ov);
+    warm_end(ov);
     clear_opened_timer(ov);
     clear_reopen_timer(ov);
     fresh_drop(ov);
@@ -1899,7 +2005,15 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
         return 0;
     }
 
+    if (ov->warm_timer && (!strcmp(ev, "closed") || !strcmp(ev, "failed"))) {
+        log_msg("control center overlay: its page was read ahead%s", *ev == 'f' ? ", with an error" : "");
+        warm_end(ov);
+        reply_ok_json(cb, ctx);
+        return 0;
+    }
+
     if (strcmp(ev, "opened") == 0) {
+        ov->panel_failures = 0;
         clear_opened_timer(ov);
         preload_done(ov);
         if (ov->overlay_launch_gen && ov->overlay_launch_gen == ov->overlay_gen) {
@@ -1910,6 +2024,7 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
             log_msg("control center overlay: on screen %lld ms after the key, asked for after %lld%s",
                     (long long)(monotonic_ms() - ov->overlay_asked_ms), (long long)(ov->overlay_launch_ms - ov->overlay_asked_ms),
                     ov->fresh || ov->fresh_gen ? " with the last state known" : "");
+            if (ov->page_ms) log_msg("control center overlay: its page was asked for %lld ms after the key", (long long)(ov->page_ms - ov->overlay_asked_ms));
         }
         ov->overlay_asked_ms = 0;
         if (ov->fresh_cb) fresh_answer(ov); /* (it asked before: it has its answer) */
@@ -1933,11 +2048,12 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
         ov->overlay_frames[0] = '\0';
         fresh_drop(ov);
         fs_wakeup(ov);
+        if (is_web(ov) && !ov->overlay_busy) close_panel(ov); /* (should its page not manage to close its window) */
         flush_pending_home_chooser(ov);
         reply_ok_json(cb, ctx);
         if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "gone")) && ov->again_ms && monotonic_ms() - ov->again_ms < 3000) {
             clear_reopen_timer(ov); /* the panel the key was for wasn't there: a new one, once this window has gone */
-            ov->reopen_timer = loop_timer_add(ov->opts.loop, REOPEN_MS, 0, on_reopen_timer, ov);
+            ov->reopen_timer = loop_timer_add(ov->opts.loop, is_web(ov) ? WEB_REOPEN_MS : REOPEN_MS, 0, on_reopen_timer, ov);
         }
         ov->again_ms = 0;
         return 0;
@@ -1958,6 +2074,7 @@ uint64_t overlay_event(Overlay *ov, const cJSON *p, OverlayJsonCb cb, void *ctx)
         char clean[1024];
         clean_error(raw_err ? raw_err : "", clean, sizeof clean);
         log_msg("control center overlay failed: %s", clean);
+        if (is_web(ov)) ov->panel_failures++;
 
         if (!ov->overlay_fallback_sent) {
             ov->overlay_fallback_sent = 1;
@@ -2078,6 +2195,8 @@ Overlay *overlay_new(const OverlayOpts *opts)
     snprintf(ov->app_dir, sizeof ov->app_dir, "%s", opts->app_dir ? opts->app_dir : "");
     strip_slashes(ov->app_dir);
     snprintf(ov->overlay_qml, sizeof ov->overlay_qml, "%s/qml/ControlCenter.qml", ov->app_dir);
+    snprintf(ov->panel_app, sizeof ov->panel_app, "%s/../" PANEL_ID "/appinfo.json", ov->app_dir);
+    snprintf(ov->panel_ipk, sizeof ov->panel_ipk, "%s/panel.ipk", ov->app_dir);
     snprintf(ov->native_id, sizeof ov->native_id, "%s",
              (opts->native_id && opts->native_id[0]) ? opts->native_id : NATIVE_ID);
     snprintf(ov->app_mgr, sizeof ov->app_mgr, "%s",
@@ -2096,6 +2215,7 @@ Overlay *overlay_new(const OverlayOpts *opts)
 
     int ot = opts->opened_timeout_ms > 0 ? opts->opened_timeout_ms : env_int("HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS", 3000);
     ov->opened_timeout_ms = ot > 0 ? ot : 3000;
+    ov->opened_timeout_set = ov->opened_timeout_ms != 3000;
 
     int hc = opts->home_chooser_close_ms > 0 ? opts->home_chooser_close_ms : env_int("HOMEPLUS_HOME_CHOOSER_CLOSE_MS", 1200);
     ov->home_chooser_close_ms = hc > 0 ? hc : 1200;

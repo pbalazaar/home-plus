@@ -1,4 +1,4 @@
-/* Home+ native service: Control Center QML overlay over other apps.
+/* Home+ native service: Control Center overlay over other apps: QML, or on webOS 26 a page in a small app's window.
  * Handles systemUIManager launch lifecycle,
  * cache-busting qml-<mtime36> symlink, QML words, serialized 96x54 PNG
  * backdrop capture with Rec.601 dark-frame filtering & PicCap live pause,
@@ -54,6 +54,7 @@ typedef struct {
     void (*pic_resume)(void *pic_ctx);
 
     /* Key state / lifecycle / recents hooks. */
+    int (*web_panel)(void *ctx);                           /* webOS 26: the panel is a page in an app's window */
     int (*preload_keys_on)(void *ctx);                     /* settingsKey.on || inputKey.on */
     void (*api_running)(void *ctx, OverlayJsonCb cb, void *cb_ctx);
     void (*image_file)(const char *kind, const char *id, void *ctx, OverlayStrCb cb, void *cb_ctx);
@@ -110,6 +111,7 @@ int overlay_defer_home_chooser(Overlay *ov, char *err, size_t err_cap);
  * first moment when nobody's at the remote. overlay_in_front(): the app that has come to the front. */
 void overlay_start_preload(Overlay *ov);
 void overlay_in_front(Overlay *ov, const char *app_id);
+void overlay_page_asked(Overlay *ov); /* webOS 26: the panel's page is being read (the log says when) */
 
 /* Handles POST /api/overlay payloads ("frame", "recents", "opened", "closed", "failed", "open"; the launcher's "rest").
  * For event:"frame" long-poll waits, returns a non-zero wait handle cancellable via

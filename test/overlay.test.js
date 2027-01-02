@@ -816,21 +816,145 @@ test('overlay: its files are read ahead once Home+ says that nobody\'s at the re
   }
 });
 
-test('overlay: on webOS 26, where nothing of Home+\'s shows over an app, both keys open LG\'s own panels at once, as apps', async () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-webos26-')), log = path.join(d, 'luna.log');
-  fs.writeFileSync(path.join(d, 'apps.txt'), 'netflix|Netflix');
+// webOS 26 runs no QML of ours: there the panel is a page of the service's in a small app's window (PANEL), which the service installs
+const PANEL = 'com.github.pbalazaar.homeplus.panel', SAM = 'luna://com.webos.applicationManager', INSTALL = 'luna://com.webos.appInstallService/dev/install';
+async function webos26(run, { panel = true, env = {} } = {}) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'homeplus-webos26-')), log = path.join(d, 'luna.log'), app = path.join(d, 'apps', 'home');
+  fs.writeFileSync(path.join(d, 'apps.txt'), `netflix|Netflix,${PANEL}|Panel`);
   fs.writeFileSync(path.join(d, 'starfish-release'), 'Rockhopper release 11.2.0-3713 (x)');
-  fs.cpSync(path.join(ROOT, 'native/qml'), path.join(d, 'app', 'qml'), { recursive: true });
-  const s = await startService(d, { HOMEPLUS_APP_DIR: path.join(d, 'app'), HOMEPLUS_STARFISH_RELEASE: path.join(d, 'starfish-release'),
-    HOMEPLUS_PREVIEW_FOREGROUND: 'netflix', HOMEPLUS_PREVIEW_LUNA_LOG: log });
+  fs.cpSync(path.join(ROOT, 'native/qml'), path.join(app, 'qml'), { recursive: true });
+  fs.cpSync(path.join(ROOT, 'native/assets/fonts'), path.join(app, 'assets/fonts'), { recursive: true });
+  fs.cpSync(path.join(ROOT, 'native/panel/panel.html'), path.join(app, 'panel/panel.html'));
+  fs.writeFileSync(path.join(app, 'panel.ipk'), '');
+  fs.mkdirSync(path.join(d, 'lginputhook'));
+  if (panel) fs.cpSync(path.join(ROOT, 'native/panel/app'), path.join(d, 'apps', PANEL), { recursive: true });
+  const s = await startService(d, { HOMEPLUS_APP_DIR: app, HOMEPLUS_STARFISH_RELEASE: path.join(d, 'starfish-release'),
+    HOMEPLUS_INPUTHOOK_BINDS: path.join(d, 'lginputhook', 'keybinds.json'), HOMEPLUS_PREVIEW_FOREGROUND: 'netflix', HOMEPLUS_PREVIEW_LUNA_LOG: log, ...env });
+  const asked = (uri) => jsonLines(log).filter((c) => c.uri === uri).map((c) => c.params);
+  const key = async (name) => (await s.call('POST', '/api/key', { body: { key: name } })).json;
+  const event = async (body) => (await s.call('POST', '/api/overlay', { body })).json;
   try {
-    for (const [key, opened, id] of [['settings', 'quickSettings', 'com.webos.app.quicksettings'], ['input', 'inputPicker', 'com.webos.app.quickinputpicker']]) {
-      assert.deepEqual((await s.call('POST', '/api/key', { body: { key } })).json, { opened });
-      assert.deepEqual(jsonLines(log).filter((c) => c.uri === 'luna://com.webos.applicationManager/launch').at(-1).params, { id });
-    }
-    assert.equal(jsonLines(log).filter((c) => c.uri === LAUNCH || c.uri === SHOT).length, 0, 'no panel of Home+\'s, and no frames for it');
+    await run({ s, asked, key, event, dir: d, said: () => fs.readFileSync(path.join(d, 'service.log'), 'utf8') });
+    assert.equal(asked(LAUNCH).length + asked(SHOT).length, 0, 'nothing of LG\'s system UI manager, and no frames');
   } finally {
     await s.stop();
     fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+test('overlay: on webOS 26, both keys open LG\'s own panels at once, as apps, until the panel\'s window is installed', () => webos26(async ({ asked, key }) => {
+  for (const [name, opened, id] of [['settings', 'quickSettings', 'com.webos.app.quicksettings'], ['input', 'inputPicker', 'com.webos.app.quickinputpicker']]) {
+    assert.deepEqual(await key(name), { opened });
+    assert.deepEqual(asked(`${SAM}/launch`).at(-1), { id });
+  }
+  assert.equal(asked(INSTALL).length, 1, 'asked for once, not with every key');
+  assert.match(asked(INSTALL)[0].ipkUrl, /\/panel\.ipk$/);
+}, { panel: false }));
+
+test('overlay: on webOS 26, a key opens the panel in its app\'s window, again closes it or turns it to the inputs, and it says what it does', () => webos26(async ({ s, asked, key, event }) => {
+  assert.deepEqual(await key('settings'), { opened: 'overlay' });
+  const { id, params } = asked(`${SAM}/launch`).at(-1);
+  assert.equal(id, PANEL);
+  assert.ok(params.state.controls.length, 'with the controls');
+  assert.deepEqual([params.port, params.token, params.list, params.frame], [s.port, s.token, '', '']);
+  assert.ok((await event({ event: 'opened' })).returnValue);
+  assert.deepEqual(await key('input'), { opened: 'overlay' });
+  assert.equal(asked(`${SAM}/launch`).at(-1).params.again, 'input');
+  await key('settings');
+  assert.equal(asked(`${SAM}/launch`).at(-1).params.again, 'settings');
+  await event({ event: 'closed' });
+  await until(() => asked(`${SAM}/closeByAppId`).some((p) => p.id === PANEL), 2000, 'its window to be closed as well');
+  await key('input');
+  assert.equal(asked(`${SAM}/launch`).at(-1).params.list, 'inputs');
+  assert.equal(asked(INSTALL).length, 0, 'it was there');
+  const apps = JSON.stringify((await s.call('GET', '/api/apps')).json);
+  assert.ok(apps.includes('netflix') && !apps.includes(PANEL), 'the window is no app to open');
+}));
+
+test('overlay: on webOS 26, a panel that doesn\'t show gives LG\'s, and isn\'t tried a third time', () => webos26(async ({ asked, key }) => {
+  const launched = (id) => asked(`${SAM}/launch`).filter((p) => p.id === id).length;
+  for (const n of [1, 2]) {
+    assert.deepEqual(await key('settings'), { opened: 'overlay' });
+    await until(() => launched('com.webos.app.quicksettings') === n, 3000, 'LG\'s Quick Settings');
+  }
+  assert.deepEqual(await key('settings'), { opened: 'quickSettings' });
+  assert.equal(launched(PANEL), 2);
+}, { env: { HOMEPLUS_OVERLAY_OPENED_TIMEOUT_MS: '100' } }));
+
+test('overlay: on webOS 26, a key pressed while the panel is still opening doesn\'t disturb it', () => webos26(async ({ s, asked, key, event }) => {
+  await key('settings');
+  assert.deepEqual(await key('settings'), { opened: 'overlay' });
+  assert.deepEqual(await key('input'), { opened: 'overlay' });
+  assert.deepEqual(asked(`${SAM}/launch`).map((p) => p.id), [PANEL], 'launched once');
+  await s.call('GET', '/panel/', { auth: false });
+  await event({ event: 'opened' });
+  await key('settings');
+  assert.equal(asked(`${SAM}/launch`).at(-1).params.again, 'settings', 'on show: it closes');
+}));
+
+// Home+ is in front, and says that nobody's at the remote
+const warmed = (run) => webos26(async (t) => {
+  const launches = () => t.asked(`${SAM}/launch`);
+  assert.ok((await t.s.call('POST', '/api/home', { body: { settingsKey: true } })).json.settingsKey.on);
+  await until(async () => { await t.event({ event: 'rest' }); return launches().length; }, 4000, 'the page to be read ahead');
+  assert.deepEqual(launches(), [{ id: PANEL, params: { warm: true, port: t.s.port, token: t.s.token } }]);
+  await run({ ...t, launches });
+}, { env: { HOMEPLUS_PRELOAD_MS: '50', HOMEPLUS_PREVIEW_FOREGROUND: 'com.github.pbalazaar.homeplus' } });
+
+test('overlay: on webOS 26, its page is read ahead once, and its window goes', () => warmed(async ({ asked, event, launches }) => {
+  await event({ event: 'closed' });
+  await until(() => asked(`${SAM}/closeByAppId`).some((p) => p.id === PANEL), 2000, 'its window to go');
+  await event({ event: 'rest' });
+  await sleep(600);
+  assert.equal(launches().length, 1, 'once, and nothing opens by itself after it');
+}));
+
+test('overlay: on webOS 26, a key pressed as the page is read ahead ends that, for Home+\'s own Control Center', () => warmed(async ({ asked, key, launches }) => {
+  assert.deepEqual(await key('settings'), { opened: 'controlCenter' });
+  await until(() => asked(`${SAM}/closeByAppId`).some((p) => p.id === PANEL), 2000, 'its window to go');
+  assert.equal(launches().length, 1);
+}));
+
+test('overlay: on webOS 26, a page that fails as it\'s read ahead brings up nothing', () => warmed(async ({ event, launches }) => {
+  await event({ event: 'failed', error: 'x' });
+  await sleep(600);
+  assert.equal(launches().length, 1);
+}));
+
+test('overlay: on webOS 26, its page isn\'t read ahead while another app is in front', () => webos26(async ({ s, asked, event }) => {
+  assert.ok((await s.call('POST', '/api/home', { body: { settingsKey: true } })).json.settingsKey.on);
+  await sleep(300);
+  await event({ event: 'rest' });
+  assert.equal(asked(`${SAM}/launch`).length, 0);
+}, { env: { HOMEPLUS_PRELOAD_MS: '50' } }));
+
+test('overlay: on webOS 26, its own window over an app isn\'t taken for the app in front', () => {
+  const info = (...ids) => ({ foregroundAppInfo: ids.map((appId) => ({ appId })) });
+  const script = { getForegroundAppInfo: [[0, { appId: 'netflix' }], [50, { appId: PANEL, ...info(PANEL) }], [100, { appId: PANEL, ...info(PANEL, 'netflix') }],
+    [150, { appId: '', ...info(PANEL) }], [200, { appId: 'youtube', ...info('youtube') }]] };
+  return webos26(async ({ said }) => {
+    await until(() => said().includes('-> youtube'), 4000, 'the last of them');
+    assert.deepEqual(said().match(/foreground \S+ -> \S+/g), ['foreground - -> netflix', 'foreground netflix -> youtube']);
+  }, { env: { HOMEPLUS_PREVIEW_SUBSCRIPTIONS: JSON.stringify(script) } });
+});
+
+test('overlay: the webOS 26 panel\'s page is served as it is, and its API calls are taken from it alone', () => webos26(async ({ s }) => {
+  const get = (p, headers) => s.call('GET', p, { auth: false, headers }).then((r) => r.status);
+  for (const p of ['', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf', 'glyphs/controls.png']) assert.equal(await get(`/panel/${p}`), 200, p);
+  for (const p of ['panel.html', 'glyphs/../ControlCenter.qml', 'glyphs/..%2fx.png', 'glyphs/no.png', '../api-token', 'glyphs/controls.pngx']) {
+    assert.equal(await get(`/panel/${p}`), 404, p);
+  }
+  assert.equal(await get('/panel/', { Host: 'example.com' }), 403);
+  const own = `http://127.0.0.1:${s.port}`;
+  const control = (Origin, auth = true) => s.call('POST', '/api/control', { auth, headers: { Origin }, body: { action: 'state' } }).then((r) => r.status);
+  assert.equal(await control(own), 200);
+  assert.equal(await control(own, false), 403, 'not without the token');
+  for (const other of ['http://127.0.0.1:1', 'http://example.com', `${own}.example.com`, 'null', 'file://']) assert.equal(await control(other), 403, other);
+}));
+
+test('overlay: the webOS 26 page\'s words are the QML panel\'s, which are translated', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'native/panel/panel.html'), 'utf8'), view = fs.readFileSync(path.join(ROOT, 'native/qml/ControlCenterView.qml'), 'utf8');
+  const words = [...page.matchAll(/\btr\(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((w) => w[1])).filter((w) => w !== 'picture');
+  assert.ok(words.length >= 6, String(words));
+  for (const w of words) assert.ok(view.includes(`"${w}"`), w);
 });

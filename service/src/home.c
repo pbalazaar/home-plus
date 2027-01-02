@@ -2,6 +2,7 @@
  * on the TV (Known TV quirks). */
 #include "home.h"
 #include "js.h"
+#include "service.h"
 #include "util.h"
 
 #include <dirent.h>
@@ -21,6 +22,7 @@
 
 #define APPMGR "luna://com.webos.applicationManager"
 #define SYSUI  "luna://com.webos.service.systemUIManager"
+#define PANEL_REMOVAL_MS 5000 /* the panel's window goes first, then Home+ whatever became of it */
 #define HOOK_SERVICE "org.webosbrew.inputhook.service"
 #define ENDING "the service is ending" /* what whoever still waits is told as Home is freed */
 
@@ -2770,10 +2772,39 @@ static void on_removing(const cJSON *answer, void *arg)
     wait_for_removal(h);
 }
 
-static void on_launcher_closed(const cJSON *answer, void *arg)
+static int panel_installed(Home *h)
 {
+    char *manifest = lang_fmt_dup("%s/../" PANEL_ID "/appinfo.json", h->at.app);
+    int there = manifest && exists(manifest);
+    free(manifest);
+    return there;
+}
+
+static void remove_home(void *arg)
+{
+    Home *h = arg;
+    if (panel_installed(h) && monotonic_ms() < h->uninstall_until) { /* (one removal at a time) */
+        later(h, h->uninstall_poll_ms, remove_home, h);
+        return;
+    }
     /* the package goes while the service is still elevated: without its elevation files it may no longer ask for this */
     ask(arg, "luna://com.webos.appInstallService/dev/remove", "id", HOME_NATIVE_ID, on_removing, arg);
+}
+
+static void on_removing_panel(const cJSON *answer, void *arg)
+{
+    const char *why = refusal(answer);
+    log_msg("uninstall: remove the panel's window %s", why ? why : "requested");
+    if (why) ((Home *)arg)->uninstall_until = 0;
+    remove_home(arg);
+}
+
+static void on_launcher_closed(const cJSON *answer, void *arg)
+{
+    Home *h = arg;
+    h->uninstall_until = monotonic_ms() + PANEL_REMOVAL_MS;
+    if (panel_installed(h)) ask(h, "luna://com.webos.appInstallService/dev/remove", "id", PANEL_ID, on_removing_panel, h); /* (webOS 26's) */
+    else remove_home(h);
 }
 
 static void on_lg_home_open(const cJSON *answer, void *arg)
@@ -2917,6 +2948,7 @@ static void watch(void *arg)
 
 static void on_life(const cJSON *m, void *arg)
 {
+    if (!strcmp(js_str(m, "appId"), PANEL_ID)) return; /* (Home+'s own window over an app, webOS 26) */
     home_on_app_life_event(((Watch *)arg)->h, js_str(m, "appId"), js_str(m, "event"));
 }
 
@@ -2930,8 +2962,20 @@ static void on_front(const cJSON *m, void *arg)
     Home *h = ((Watch *)arg)->h;
     const cJSON *app = js_get(m, "appId"), *info = js_get(m, "foregroundAppInfo");
     const char *id = js_str(m, "appId");
+    const cJSON *i, *first = NULL;
+    int panel = !strcmp(id, PANEL_ID);
+    cJSON_ArrayForEach(i, info) {
+        if (!strcmp(js_str(i, "appId"), PANEL_ID)) panel = 1;
+        else if (!first) first = i;
+    }
+    if (panel) { /* Home+'s own window is over an app (webOS 26): that one is still in front */
+        if (!strcmp(id, PANEL_ID)) id = "";
+        if (!*id) id = js_str(first, "appId");
+        if (*id) home_on_foreground(h, id);
+        return;
+    }
     if ((cJSON_IsString(app) && !*id) || (cJSON_IsArray(info) && !info->child)) home_on_no_foreground(h); /* (one may have quit) */
-    else home_on_foreground(h, *id || !cJSON_IsArray(info) ? id : js_str(info->child, "appId"));
+    else home_on_foreground(h, *id || !cJSON_IsArray(info) ? id : js_str(first, "appId"));
 }
 
 /* ------------------------------------------------------------------ Home Chooser, the default Home app, the key filter */
@@ -3245,7 +3289,7 @@ void home_start(Home *h)
     if (!h) return;
     if (as_root(h)) {
         boot_history_start(h->boot_history, h->version);
-        if (home_lg_panels_are_apps(h)) log_msg("webOS 26: no key filter, and over other apps the settings and input keys open LG's own panels");
+        if (home_lg_panels_are_apps(h)) log_msg("webOS 26: no key filter, and the Control Center over other apps is a page in an app's window");
         reload_guard_start(h->reload_guard); /* (watching before the key filter's first change) */
         keyfilter_start(h->keyfilter);
         home_chooser_start(h->chooser); /* (once the key filter is: Home Chooser there takes Home+'s out of its list) */

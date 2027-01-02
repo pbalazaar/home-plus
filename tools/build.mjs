@@ -82,7 +82,7 @@ function tarGz(dir, executable = new Set()) {
 
 // stage(appDir) fills the data tree; services lists service ids for packageinfo; executable lists
 // the programs in it (paths in the data tree).
-function buildPackage({ appinfo, stage: fill, services = [], executable = [] }) {
+function buildPackage({ appinfo, stage: fill, services = [], executable = [], to = dist }) {
   const { id, version } = appinfo;
   const build = path.join(root, 'build', id);
   const data = path.join(build, 'data');
@@ -110,8 +110,8 @@ function buildPackage({ appinfo, stage: fill, services = [], executable = [] }) 
   fs.writeFileSync(path.join(build, 'data.tar.gz'), tarGz(data, new Set(executable)));
   fs.writeFileSync(path.join(build, 'debian-binary'), '2.0\n');
 
-  fs.mkdirSync(dist, { recursive: true });
-  const out = path.join(dist, `${id}_${version}_all.ipk`);
+  fs.mkdirSync(to, { recursive: true });
+  const out = path.join(to, `${id}_${version}_all.ipk`);
   fs.writeFileSync(out, ar(build, ['debian-binary', 'control.tar.gz', 'data.tar.gz']));
   console.log(`built ${path.relative(root, out)} (${fs.statSync(out).size} bytes)`);
   return out;
@@ -127,6 +127,16 @@ const built = (dir, name) => { // a program for the TV
 };
 const bin = built('native', 'homeplus'), svcBins = [svc.executable, 'homeplus-key'].map((f) => built('service', f));
 const shipped = (src) => !path.basename(src).startsWith('.'); // (never hidden files: .DS_Store)
+// The window of the Control Center over other apps on webOS 26: a package of its own, which travels in Home+'s and is installed by
+// its service, on those TVs alone (service/src/overlay.c). The page it shows is Home+'s (panel/panel.html).
+const panel = buildPackage({
+  appinfo: readJSON('native/panel/app/appinfo.json'),
+  to: path.join(root, 'build'),
+  stage(appDir) {
+    for (const f of ['appinfo.json', 'index.html']) fs.copyFileSync(path.join(root, 'native/panel/app', f), path.join(appDir, f));
+    fs.copyFileSync(path.join(root, 'native/img/icon.png'), path.join(appDir, 'icon.png'));
+  }
+});
 const ipk = buildPackage({
   appinfo,
   services: [svc.id],
@@ -150,6 +160,10 @@ const ipk = buildPackage({
     fs.copyFileSync(path.join(root, 'service/LICENSE-OpenSSL'), path.join(appDir, 'LICENSE-OpenSSL'));
     // the Control Center over other apps: QML that LG's compositor runs, and its glyphs
     fs.cpSync(path.join(root, 'native/qml'), path.join(appDir, 'qml'), { recursive: true, filter: shipped });
+    // the same over other apps on webOS 26: its page, and the app its window is
+    fs.mkdirSync(path.join(appDir, 'panel'));
+    fs.copyFileSync(path.join(root, 'native/panel/panel.html'), path.join(appDir, 'panel/panel.html'));
+    fs.copyFileSync(panel, path.join(appDir, 'panel.ipk'));
     // the boot script travels with the app, so it can be installed on the TV with cp
     fs.cpSync(path.join(root, 'init.d'), path.join(appDir, 'init.d'), { recursive: true, filter: shipped });
     // the service: its program, the certificates it trusts, and what LG Input Hook runs for the remote's keys. Only these:
