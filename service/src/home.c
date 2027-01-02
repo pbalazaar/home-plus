@@ -1802,8 +1802,10 @@ void home_on_foreground(Home *h, const char *app_id)
     cJSON *cfg = read_cfg(h);
     const char *target = target_of(cfg);
     if (!strcmp(app_id, target)) h->takeover_landed = 1;
-    /* the TV itself opens a default Home app, and the no-flash page opens Home+: LG's home opened then was asked for */
-    if (!js_yes(js_get(cfg, "defaultHomeEnabled")) && !left_alone(h, cfg) && is_home_app(cfg, app_id) && !h->redirect_target)
+    /* the TV itself opens a default Home app, and the no-flash page opens Home+: LG's home opened then was asked for. That
+     * page is com.webos.app.home's: a TV's other LG home (HOME_LG_NEW_ID) still shows its own. */
+    int redirected = h->redirect_target && !strcmp(app_id, HOME_LG_ID);
+    if (!js_yes(js_get(cfg, "defaultHomeEnabled")) && !left_alone(h, cfg) && is_home_app(cfg, app_id) && !redirected)
         takeover(h, target, "");
     cJSON_Delete(cfg);
     starting(h);

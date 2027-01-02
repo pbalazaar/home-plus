@@ -353,6 +353,36 @@ describe('getting back to Home+', { concurrency: Math.min(4, Math.max(2, os.cpus
     }
   });
 
+  /* Home+'s service can start long after the TV (43 s on a CX, issue 163), with LG's home on screen already */
+  for (const appId of ['com.webos.app.home', 'com.webos.app.fullhome']) {
+    for (const homeMode of ['watch', 'redirect']) {
+      test(`LG's home in front as the service starts is replaced by Home+ (${appId}, ${homeMode})`, async () => {
+        const t = await start({ getForegroundAppInfo: [[5, { appId }]] }, { HOMEPLUS_PREVIEW_REDIRECT: '1' }, { homeMode, homeAsked: true });
+        try {
+          await until(() => t.launches().length, 4000, 'Home+ launched');
+        } finally {
+          await t.stop();
+        }
+      });
+    }
+  }
+
+  /* No Flash's page is com.webos.app.home's, and webOS 4.5 and 5 have another LG home too */
+  for (const [appId, launches] of [['com.webos.app.home', 0], ['com.webos.app.fullhome', 1]]) {
+    test(`No Flash's page in place: ${appId} ${launches ? 'is replaced by Home+' : 'opens Home+ itself'}`, async () => {
+      const t = await start({ getForegroundAppInfo: [[5, { appId: 'com.webos.app.hdmi1' }], [3500, { appId }]] },
+        { HOMEPLUS_PREVIEW_REDIRECT: '1' }, { homeMode: 'redirect', homeAsked: true });
+      try {
+        await until(() => t.said('getForegroundAppInfo', appId), 6000, 'LG home in front');
+        assert.match(t.log(), /no-flash mode on/, 'the page was in place before');
+        await sleep(500);
+        assert.equal(t.launches().length, launches);
+      } finally {
+        await t.stop();
+      }
+    });
+  }
+
   test('HDMI in front before standby stays in front after wake', async () => {
     const tv = await start({
       getPowerState: [[100, { state: 'Active' }], [250, { state: 'Active Standby' }], [500, { state: 'Active' }]],
