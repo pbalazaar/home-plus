@@ -1,0 +1,16 @@
+{
+  "id": "com.github.pbalazaar.homeplus.panel",
+  "version": "1.0.0",
+  "vendor": "pbalazaar",
+  "type": "web",
+  "main": "index.html",
+  "title": "Home+ Control Center",
+  "icon": "icon.png",
+  "resolution": "1920x1080",
+  "transparent": true,
+  "defaultWindowType": "overlay",
+  "disableBackHistoryAPI": true,
+  "noSplashOnLaunch": true,
+  "spinnerOnLaunch": false,
+  "visible": false
+}

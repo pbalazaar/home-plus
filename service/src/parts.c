@@ -500,9 +500,13 @@ static void lg_input_picker(void *ctx, OverlayDoneCb cb, void *cb_ctx)
     home_input_picker(S.home, on_system_ui, overlay_done(cb, cb_ctx));
 }
 
+static int web_panel(void *ctx)
+{
+    return home_lg_panels_are_apps(S.home);
+}
+
 static int preload_keys_on(void *ctx)
 {
-    if (home_lg_panels_are_apps(S.home)) return 0; /* (the panel can't show there) */
     return home_settings_key_state(S.home).on || home_key_state(S.home, HOME_KEY_INPUT).on;
 }
 
@@ -741,7 +745,7 @@ void parts_new(void)
         .home_targets = HOME_TARGETS, .home_targets_count = COUNT(HOME_TARGETS),
         .wants_frames = prefs_want_frames, .state_for_prefs = prefs_for_overlay,
         .hc_installed = chooser_installed, .hc_request = chooser_ask, .pic_pause = piccap_pause, .pic_resume = piccap_resume,
-        .preload_keys_on = preload_keys_on, .api_running = overlay_running, .image_file = overlay_image_file,
+        .web_panel = web_panel, .preload_keys_on = preload_keys_on, .api_running = overlay_running, .image_file = overlay_image_file,
         .emit = on_emit, .clear_wake = clear_wake, .is_uninstalling = is_uninstalling, .get_last_foreground = in_front,
         .quick_settings = lg_quick_settings, .input_picker = lg_input_picker,
     });

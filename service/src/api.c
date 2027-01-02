@@ -465,8 +465,6 @@ static void remote_key(HttpReq *req, const cJSON *body)
     if (!strcmp(home_last_foreground(S.home), NATIVE_ID)) {
         emit(input ? "inputs" : "controlCenter");
         later_opened(l, "controlCenter");
-    } else if (home_lg_panels_are_apps(S.home)) { /* (nothing of Home+'s would show: not tried, for LG's to come at once) */
-        open_lgs(l, input);
     } else if (input && overlay_is_open(S.overlay)) {
         overlay_again_input(S.overlay, on_asked_again, l);
     } else {
@@ -985,9 +983,44 @@ static void face_picture(HttpReq *req, const char *which)
     free(jpeg);
 }
 
+/* The panel's page on webOS 26 is the service's own (/panel/), so its browser names the service as the Origin. Only that
+ * one, which no other page can have: and it needs the token all the same */
+static int from_panel(HttpReq *req)
+{
+    char own[64];
+    const char *origin = http_req_header(req, "Origin");
+    snprintf(own, sizeof own, "http://127.0.0.1:%d", S.port);
+    return origin && !strcmp(origin, own) && http_is_local_host(http_req_header(req, "Host"));
+}
+
+/* That page and what it's drawn with, files of the package: for anyone on the TV, as there's nothing in them */
+static void panel_file(HttpReq *req, const char *name)
+{
+    char path[1300], glyph[32];
+    int end = 0;
+    const char *type = "font/ttf";
+    if (!*name) {
+        type = "text/html; charset=utf-8";
+        snprintf(path, sizeof path, "%s/panel/panel.html", S.app_dir);
+    } else if (!strcmp(name, "Inter-Medium.ttf") || !strcmp(name, "Inter-SemiBold.ttf")) {
+        snprintf(path, sizeof path, "%s/assets/fonts/%s", S.app_dir, name);
+    } else if (sscanf(name, "glyphs/%31[A-Za-z].png%n", glyph, &end) == 1 && end && !name[end]) {
+        type = "image/png";
+        snprintf(path, sizeof path, "%s/qml/glyphs/%s.png", S.app_dir, glyph);
+    } else {
+        http_reply_empty(req, 404);
+        return;
+    }
+    size_t len = 0;
+    char *file = read_file_all(path, 1024 * 1024, &len);
+    if (file) http_reply(req, 200, type, *name ? "Cache-Control: max-age=86400\r\n" : "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\n", file, len);
+    else http_reply_empty(req, 404);
+    free(file);
+}
+
 static int allowed(HttpReq *req)
 {
-    if (!http_req_is_local(req)) return 0;
+    if (!http_req_is_local(req) && !from_panel(req)) return 0;
     if (http_req_token_eq(req, S.token)) return 1;
     return !strcmp(http_req_method(req), "POST") && !strcmp(http_req_raw_path(req), "/api/key") && http_req_token_eq(req, home_key_token(S.home)); /* (the key filter's) */
 }
@@ -1009,6 +1042,10 @@ void api_handle(HttpReq *req, void *ctx)
     /* (refused once elevated, so it can't be used to knock a working service over) */
     if (!strcmp(url, "/api/restart") && !strcmp(http_req_method(req), "POST") && http_req_is_local(req) && !is_root()) {
         restart(req);
+        return;
+    }
+    if ((rest = after(http_req_raw_pathname(req), "/panel/")) && !strcmp(http_req_method(req), "GET") && http_is_local_host(http_req_header(req, "Host"))) {
+        panel_file(req, rest);
         return;
     }
     if (!allowed(req)) {

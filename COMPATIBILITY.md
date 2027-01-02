@@ -17,12 +17,13 @@ The TVs Home+ has been tried on, from reports by the people who tried them. A re
 
 ## webOS 26
 
-webOS 26 (release 11) has another window system than the webOS before it, which Home+'s Control Center can't yet be shown by over other apps. There:
+webOS 26 (release 11) has another window system than the webOS before it, which can't show Home+'s Control Center over other apps as it does elsewhere. There:
 
-- the Settings and Input buttons can be Home+'s only with [LG Input Hook](https://github.com/Simon34545/lginputhook). In Home+ they then open its Control Center and its inputs; over another app they open LG's Quick Settings and Input picker;
+- the Settings and Input buttons can be Home+'s only with [LG Input Hook](https://github.com/Simon34545/lginputhook). They then open its Control Center and its inputs, in Home+ and over other apps;
+- over another app the Control Center is a page in a window of its own, a small hidden app (`com.github.pbalazaar.homeplus.panel`) that Home+ installs on these TVs alone, once one of the two buttons is its own. Until that's there, or if it doesn't show, the buttons open LG's Quick Settings and Input picker. Its glass is a plain tint, and Settings, Recents and editing open in Home+. **It hasn't been tried on a TV yet.** **Remove Home+** takes it away too; removing Home+ from the Homebrew Channel leaves it, and it does nothing by itself;
 - **No Flash** isn't offered where it would need Home+'s own key handling.
 
-This comes from two owners' tests, on an LG G3 (11.2.0-3713) and an LG 43NU8E (11.2.0-3224), in [#104](https://github.com/pbalazaar/home-plus/issues/104).
+Apart from that window, this comes from two owners' tests, on an LG G3 (11.2.0-3713) and an LG 43NU8E (11.2.0-3224), in [#104](https://github.com/pbalazaar/home-plus/issues/104).
 
 ## webOS 4
 

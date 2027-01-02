@@ -1,4 +1,4 @@
-/* Home+ native service: Control Center QML overlay over other apps.
+/* Home+ native service: Control Center overlay over other apps: QML, or on webOS 26 a page in a small app's window.
  * Handles systemUIManager launch lifecycle,
  * cache-busting qml-<mtime36> symlink, QML words, serialized 96x54 PNG
  * backdrop capture with Rec.601 dark-frame filtering & PicCap live pause,
@@ -54,6 +54,7 @@ typedef struct {
     void (*pic_resume)(void *pic_ctx);
 
     /* Key state / lifecycle / recents hooks. */
+    int (*web_panel)(void *ctx);                           /* webOS 26: the panel is a page in an app's window */
     int (*preload_keys_on)(void *ctx);                     /* settingsKey.on || inputKey.on */
     void (*api_running)(void *ctx, OverlayJsonCb cb, void *cb_ctx);
     void (*image_file)(const char *kind, const char *id, void *ctx, OverlayStrCb cb, void *cb_ctx);

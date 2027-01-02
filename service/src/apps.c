@@ -62,6 +62,7 @@ struct Apps {
 
 static const char *const HIDDEN_APPS[] = {
     NATIVE_ID,
+    PANEL_ID,
     OLD_ID,
     LG_HOME_ID,
     "com.webos.app.fullhome", /* (LG's other home: webOS 4.5's and 5's) */

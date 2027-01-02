@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Home+ Control Center</title>
+<style>html, body { background: transparent; }</style>
+</head>
+<body>
+<script>
+// Only the window: the panel itself is a page of Home+'s service (native/panel/panel.html), so this app stays as it is when
+// Home+ is updated. What the service launched it with goes along behind the #, which no request carries.
+(function () {
+  var sys = window.webOSSystem || window.PalmSystem, text = (sys && sys.launchParams) || '', params = {};
+  try { params = JSON.parse(text) || {}; } catch (e) { params = {}; }
+  if (params.token && params.port > 0) location.replace('http://127.0.0.1:' + Number(params.port) + '/panel/#' + encodeURIComponent(text));
+  else window.close(); // (opened by anything else: there's nothing to show)
+}());
+</script>
+</body>
+</html>

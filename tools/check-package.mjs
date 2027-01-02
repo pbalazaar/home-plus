@@ -127,7 +127,7 @@ if (!problems.length) {
 
   // everything the TV needs
   const wanted = [
-    ...['appinfo.json', 'homeplus', 'icon.png', 'largeIcon.png', 'splash.png', 'LICENSE', 'LICENSE-cJSON', 'LICENSE-SDL2.txt', 'LICENSE-libjpeg', 'LICENSE-OpenSSL', 'THIRD_PARTY_NOTICES.md'],
+    ...['appinfo.json', 'homeplus', 'icon.png', 'largeIcon.png', 'splash.png', 'LICENSE', 'LICENSE-cJSON', 'LICENSE-SDL2.txt', 'LICENSE-libjpeg', 'LICENSE-OpenSSL', 'THIRD_PARTY_NOTICES.md', 'panel/panel.html', 'panel.ipk'],
     ...walk('native/assets').map((f) => `assets/${f}`),
     ...walk('native/qml').map((f) => `qml/${f}`),
     ...walk('init.d').map((f) => `init.d/${f}`)
@@ -135,6 +135,14 @@ if (!problems.length) {
   const programs = [svc.executable, 'homeplus-key'], service = [...programs, 'services.json', 'cacert.pem'].map((f) => `${SVC}/${f}`);
   wanted.push(...service);
   for (const f of wanted) check(file(f), `missing: ${f}`);
+
+  // webOS 26's window for the Control Center over other apps: the app the service launches, whole
+  const panelApp = JSON.parse(fs.readFileSync(path.join(root, 'native/panel/app/appinfo.json'), 'utf8'));
+  const inner = file(`${APP}/panel.ipk`) && tarEntries(arMembers(file(`${APP}/panel.ipk`).data).get('data.tar.gz'));
+  for (const f of ['appinfo.json', 'index.html', 'icon.png']) {
+    check(inner && inner.has(`usr/palm/applications/${panelApp.id}/${f}`), `panel.ipk has no ${f}`);
+  }
+  check(fs.readFileSync(path.join(root, 'service/src/service.h'), 'utf8').includes(`"${panelApp.id}"`), `the service launches another app than ${panelApp.id}`);
 
   // nothing that mustn't ship: more in the service's folder than that (its source; a local config, which can hold
   // sign-ins), the API token, the language in use and the shader programs (the service's to write), tests
